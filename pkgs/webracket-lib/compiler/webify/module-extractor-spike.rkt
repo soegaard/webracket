@@ -36,6 +36,7 @@
          webify-module-bundle-entry-datum
          webify-module-bundle-entry-value
          webify-module-bundle-entry-ref
+         webify-module-extractor-spike/map-module-path-indexes
          webify-module-extractor-spike-import-map
          webify-module-extractor-spike-required-provider-names
          webify-module-extractor-spike->required-provider-spikes
@@ -792,9 +793,11 @@
   (string->symbol (format "~a:syntax-literals" name)))
 
 ;; local-source-module-name? : symbol? -> boolean?
-;;   Recognize source modules from probes, as opposed to installed providers.
+;;   Recognize local graph modules and bare names from standalone extraction probes.
 (define (local-source-module-name? name)
-  (not (string-contains? (symbol->string name) "/")))
+  (define local-names (current-module-bridge-local-report-names))
+  (or (and local-names (set-member? local-names name))
+      (not (string-contains? (symbol->string name) "/"))))
 
 ;; simple-syntax-literal-datum? : any/c -> boolean?
 ;;   Keep generated syntax-literal providers within WebRacket's quotation
@@ -989,6 +992,68 @@
          [`(deserialize-module-path-indexes ',mpi-vector ',_self-vector)
           mpi-vector]
          [_ #f])))
+
+;; phase0-linklet-import-providers : report import-map -> (listof (or/c symbol? #f))
+;;   Decode the compiled provider order for a local module's phase-0 import groups.
+(define (phase0-linklet-import-providers report import-map)
+  (define self-name (webify-module-extractor-spike-name report))
+  (define local-names (current-module-bridge-local-report-names))
+  (cond
+    [(and local-names (set-member? local-names self-name))
+     (define data-entry (maybe-module-bundle-entry-ref report 'data))
+     (define order
+       (match (and data-entry
+                   (linklet-body-definition-expression
+                    (webify-module-bundle-entry-datum data-entry)
+                    '.mpi-vector))
+         [`(deserialize-module-path-indexes ',_indexes ',(? vector? order)) order]
+         [_ #f]))
+     (define indexes (webify-module-import-map-data-module-path-indexes import-map))
+     (define phase-to-link
+       (webify-module-import-map-decl-phase-to-link-modules-expression import-map))
+     (cond
+       [(and order (vector? indexes))
+        (match phase-to-link
+          [`(hasheqv ,phases ...)
+           (let loop ([phases phases])
+             (match phases
+               [(list* 0 `(list ,uses ...) _)
+                (for/list ([use (in-list uses)])
+                  (match use
+                    [`(module-use (unsafe-vector*-ref .mpi-vector ,(? exact-nonnegative-integer? i)) 0)
+                     (and (< i (vector-length order))
+                          (let ([seed-index (vector-ref order i)])
+                            (and (exact-nonnegative-integer? seed-index)
+                                 (mpi-index->dependency-name indexes seed-index self-name))))]
+                    [_ #f]))]
+               [(list* _ _ rest) (loop rest)]
+               [_ '()]))]
+          [_ '()])]
+       [else '()])]
+    [else '()]))
+
+;; webify-module-extractor-spike/map-module-path-indexes : report (vector? -> vector?) -> report
+;;   Map path identities in the decompiled metadata used for bridge reflection.
+(define (webify-module-extractor-spike/map-module-path-indexes report map-indexes)
+  (define entry (maybe-module-bundle-entry-ref report 'data))
+  (match (and entry (webify-module-bundle-entry-datum entry))
+    [`(linklet ,imports ,exports . ,body)
+     (define mapped-body
+       (for/list ([form (in-list body)])
+         (match form
+           [`(define-values (.mpi-vector)
+               (deserialize-module-path-indexes ',(? vector? indexes) ',order))
+            `(define-values (.mpi-vector)
+               (deserialize-module-path-indexes ',(map-indexes indexes) ',order))]
+           [_ form])))
+     (define mapped-entry
+       (struct-copy webify-module-bundle-entry entry
+                    [datum `(linklet ,imports ,exports ,@mapped-body)]))
+     (struct-copy webify-module-extractor-spike report
+                  [bundle-entries
+                   (replace-bundle-entry (webify-module-extractor-spike-bundle-entries report)
+                                         mapped-entry)])]
+    [_ report]))
 
 ;; module-path-index->dependency-name : any/c -> (or/c symbol? #f)
 ;;   Convert a simple quoted module-path vector into a registry dependency name.
@@ -1615,6 +1680,32 @@
 (define (dependency-export-cache-dependencies cache)
   (for/list ([row (in-list (dependency-export-cache-rows cache))])
     (car row)))
+
+;; import-groups->phase-link-aliases : import-groups list? dependency-export-cache? imports symbol? -> aliases
+;;   Use compiled provenance when a local provider shares an exact export name.
+(define (import-groups->phase-link-aliases groups providers cache known-locals self-name)
+  (define local-names (current-module-bridge-local-report-names))
+  (define (exact-export? provider external)
+    (dependency-export-cache-has-exact-external? cache provider external))
+  (define (ambiguous-local-export? provider external)
+    (for/or ([other (in-list (dependency-export-cache-candidates cache external))])
+      (and (not (eq? provider other))
+           (not (eq? self-name other))
+           (or (set-member? local-names provider)
+               (set-member? local-names other))
+           (exact-export? other external))))
+  (cond
+    [(and local-names (= (length groups) (length providers)))
+     (for*/list ([(group provider) (in-parallel (in-list groups) (in-list providers))]
+                 #:when (and provider
+                             (for/and ([binding (in-list group)])
+                               (exact-export? provider (cadr binding))))
+                 [binding (in-list group)]
+                 #:do [(match-define (list local external) binding)]
+                 #:when (and (not (memq local known-locals))
+                             (ambiguous-local-export? provider external)))
+       (list local provider external))]
+    [else '()]))
 
 ;; resolve-compiled-rename-aliases : aliases dependency-export-cache? -> aliases
 ;;   Fill provider modules for compiled rename aliases using cached provider export rows.
@@ -3018,6 +3109,7 @@
                                            require-rename-aliases
                                            required-module-candidates
                                            require-provider-order
+                                           phase-link-providers
                                            module-protocol-dependency
                                            reflection-hints
                                            module-name)
@@ -3088,57 +3180,50 @@
          (make-dependency-export-cache preferred-dependency-exports))
        (define resolved-require-rename-aliases
          (resolve-compiled-rename-aliases require-rename-aliases dependency-cache))
+       (define known-aliases
+         (append import-aliases resolved-require-rename-aliases))
+       (define known-locals
+         (append explicit-locals reflection-hint-locals (map car known-aliases)))
+       (define phase-link-aliases
+         (import-groups->phase-link-aliases
+          unresolved-groups
+          phase-link-providers
+          preferred-dependency-cache
+          known-locals
+          module-name))
+       (define source-aliases (append known-aliases phase-link-aliases))
+       (define source-alias-locals (append known-locals (map car phase-link-aliases)))
        (define require-order-coverage-aliases
          (import-groups->require-order-coverage-aliases
           unresolved-groups
           require-provider-order
           preferred-dependency-cache
-          (append explicit-locals
-                  reflection-hint-locals
-                  (for/list ([alias (in-list (append import-aliases
-                                                      resolved-require-rename-aliases))])
-                    (car alias)))
+          source-alias-locals
           module-name))
+       (define ordered-aliases (append source-aliases require-order-coverage-aliases))
+       (define ordered-alias-locals
+         (append source-alias-locals (map car require-order-coverage-aliases)))
        (define alias-complement-aliases
          (import-groups->alias-complement-aliases
           unresolved-groups
           required-module-candidates
           dependency-cache
-          (append import-aliases
-                  resolved-require-rename-aliases
-                  require-order-coverage-aliases)
-          (append explicit-locals
-                  reflection-hint-locals
-                  (for/list ([alias (in-list (append import-aliases
-                                                      resolved-require-rename-aliases
-                                                      require-order-coverage-aliases))])
-                    (car alias)))))
+          ordered-aliases
+          ordered-alias-locals))
        (define grouped-provider-aliases
          (import-groups->provider-coverage-aliases
           unresolved-groups
           required-module-candidates
           dependency-cache
-          (append explicit-locals
+          (append ordered-alias-locals
                   racket-list-generated-sort-locals
-                  reflection-hint-locals
-                  (for/list ([alias (in-list (append import-aliases
-                                                      resolved-require-rename-aliases
-                                                      require-order-coverage-aliases
-                                                      alias-complement-aliases))])
-                    (car alias)))
+                  (map car alias-complement-aliases))
           #:candidate-cache preferred-dependency-cache
           #:self-name module-name))
        (define explicit-or-alias-locals
-         (append explicit-locals
-                 reflection-hint-locals
-                 (map car require-order-coverage-aliases)
+         (append ordered-alias-locals
                  (map car alias-complement-aliases)
-                 (map car grouped-provider-aliases)
-                 (for/list ([alias (in-list (append import-aliases
-                                                     resolved-require-rename-aliases))]
-                            #:do [(match-define (list local _dependency _export) alias)]
-                            #:when (assoc local module-bindings))
-                   local)))
+                 (map car grouped-provider-aliases)))
        (define (dependency-cache-external? cache dependency external)
          (dependency-export-cache-has-external? cache dependency external))
        (define (dependency-exports-exact-external? dependency external)
@@ -3813,9 +3898,7 @@
         #:dependencies (append dependencies inferred-dependencies)
         #:reflection-hints reflection-hints
         #:import-aliases
-        (append import-aliases
-                resolved-require-rename-aliases
-                require-order-coverage-aliases
+        (append ordered-aliases
                 alias-complement-aliases
                 grouped-provider-aliases))]))
   (define triples-by-import
@@ -4669,6 +4752,7 @@
      (webify-module-import-map-source-provider-order
       import-map
       (webify-module-extractor-spike-name report))
+     (phase0-linklet-import-providers report import-map)
      module-protocol-dependency
      reflection-hints
      (webify-module-extractor-spike-name report)))
@@ -4724,6 +4808,7 @@
      (webify-module-import-map-source-provider-order
       import-map
       (webify-module-extractor-spike-name report))
+     (phase0-linklet-import-providers report import-map)
      module-protocol-dependency
      reflection-hints
      (webify-module-extractor-spike-name report)))

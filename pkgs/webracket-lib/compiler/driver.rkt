@@ -38,6 +38,7 @@
 (require (only-in syntax/modread    with-module-reading-parameterization)
          (only-in racket/path       file-name-from-path
                                     find-relative-path
+                                    normalize-path
                                     path-only
                                     path-get-extension)
          (only-in racket/file       delete-directory/files
@@ -264,6 +265,7 @@
                   webify-module-bundle-entry-kind
                   webify-module-bundle-entry-value
                   webify-module-report
+                  webify-module-report/map-module-path-indexes
                   webify-module-report-bundle-entries
                   webify-module-report-bundle-keys
                   webify-module-report-directory-keys
@@ -3517,7 +3519,7 @@
     ,module-protocol-dependency
     ,(version)
     ,(collection-paths-fingerprint)
-    ,(provider-report-extractor-fingerprint)
+    ,(local-module-graph-extractor-fingerprint)
     ,(source-path-fingerprint
       'discovered-provider-graph-local-sources
       2
@@ -6493,14 +6495,6 @@
      (append* (map spec->paths specs))]
     [_ '()]))
 
-(define (candidate-module-symbol->relative-rkt-path candidate)
-  (and (symbol? candidate)
-       (let ([name (symbol->string candidate)])
-         (define path (string->path name))
-         (if (path-get-extension path)
-             path
-             (string->path (string-append name ".rkt"))))))
-
 ;; path-within? : path-string? path-string? -> boolean?
 ;;   Check whether child is contained in parent after complete-path normalization.
 (define (path-within? parent child)
@@ -6515,9 +6509,16 @@
 ;; configured-local-collection-root : -> (or/c path? #f)
 ;;   Return the explicit highest-precedence collection root, when configured.
 (define (configured-local-collection-root)
+  (define roots (current-library-collection-paths))
   (and (getenv "PLTCOLLECTS")
-       (pair? (current-library-collection-paths))
-       (car (current-library-collection-paths))))
+       (pair? roots)
+       ;; Setting PLTCOLLECTS to the WebRacket packages is also a common way
+       ;; to run the compiler from source; those remain installed providers.
+       (not (path-within? (normalize-path (build-path webracket-root "pkgs"))
+                          (if (directory-exists? (car roots))
+                              (normalize-path (car roots))
+                              (car roots))))
+       (car roots)))
 
 ;; collection-module->local-source-path : symbol? -> (or/c path? #f)
 ;;   Resolve a collection name only when it names source under the explicit local root.
@@ -6539,7 +6540,7 @@
 ;;   Discover source-visible local files before expanded metadata is available.
 (define (local-require-spec-paths spec source-dir)
   (define (relative-path->complete path-string base-dir)
-    (simplify-path (build-path base-dir path-string)))
+    (simplify-path (path->complete-path path-string base-dir)))
   (define (module-path->local-complete-path module-path base-dir)
     (match module-path
       [(? string? path)
@@ -6591,66 +6592,58 @@
                    specs))]
     [_ '()]))
 
-;; webracket/base-report-local-dependencies : report path? -> (listof pair?)
-;;   Find local source files and the exact provider names requested by one report.
-(define (webracket/base-report-local-dependencies report source-dir)
-  (define import-map (webify-module-report-import-map report))
+;; localize-module-report : report path? (path? -> symbol?) -> (values report (listof path?))
+;;   Resolve file imports from their original MPIs and use one bridge name per local source.
+(define (localize-module-report report source-path path->name)
+  (define collection-root (configured-local-collection-root))
   (define self-name (webify-module-report-name report))
-  (remove-duplicates
-   (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
-                                    import-map))]
-              #:when (= 0 (car candidate))
-              #:do [(define module-name (cadr candidate))
-                    (define local-collection-path
-                      (collection-module->local-source-path module-name))
-                    (define relative-path
-                      (candidate-module-symbol->relative-rkt-path module-name))
-                    (define path
-                      (or local-collection-path
-                          (and relative-path
-                               (simplify-path
-                                (if (absolute-path? relative-path)
-                                    relative-path
-                                    (build-path source-dir relative-path))))))]
-              #:when (and (symbol? module-name)
-                          path
-                          (not (eq? module-name self-name))
-                          (file-exists? path)))
-     (cons module-name path))
-   equal?))
-
-;; webracket/base-report-local-dependency-name : report path? -> (or/c symbol? #f)
-;;   Recover one unique report provider name for a source-visible local path.
-(define (webracket/base-report-local-dependency-name report source-path)
-  (define import-map (webify-module-report-import-map report))
-  (define source-name (file-name-from-path source-path))
-  (define matching-names
-    (remove-duplicates
-     (for/list
-         ([candidate (in-list (webify-module-import-map-required-module-candidates
-                               import-map))]
-          #:when (= 0 (car candidate))
-          #:do [(define module-name (cadr candidate))
-                (define local-collection-path
-                  (collection-module->local-source-path module-name))
-                (define candidate-path
-                  (candidate-module-symbol->relative-rkt-path module-name))]
-          #:when (and (symbol? module-name)
-                      (or (and local-collection-path
-                               (equal? (simplify-path source-path)
-                                       local-collection-path))
-                          (and candidate-path
-                               (equal? source-name
-                                       (file-name-from-path candidate-path))))))
-       module-name)
-     eq?))
-  (and (= (length matching-names) 1)
-       (car matching-names)))
-
-;; webracket/base-report-local-dependency-paths : report path? -> (listof path?)
-;;   Find the local source files named by one extracted report.
-(define (webracket/base-report-local-dependency-paths report source-dir)
-  (map cdr (webracket/base-report-local-dependencies report source-dir)))
+  (define self-mpi (module-path-index-join source-path #f))
+  (define local-paths '())
+  (define localized
+    (webify-module-report/map-module-path-indexes
+     report
+     (lambda (indexes)
+       (define origins (make-hasheqv))
+       (for/vector ([entry (in-vector indexes)] [i (in-naturals)])
+         (match entry
+           [(box name)
+            ;; Racket can serialize the source's self name as an uninterned symbol.
+            (when (and (symbol? name)
+                       (or (string=? (symbol->string name) (symbol->string self-name))
+                           (string=? (symbol->string name) "self")))
+              (hash-set! origins i (cons self-mpi #t)))
+            entry]
+           [(or (vector (? module-path? spec))
+                (vector (? module-path? spec) (? exact-nonnegative-integer?)))
+            (define has-parent? (= (vector-length entry) 2))
+            (define parent (and has-parent? (hash-ref origins (vector-ref entry 1) #f)))
+            (define file-spec?
+              (or (path-string? spec)
+                  (and (pair? spec) (eq? (car spec) 'file))))
+            (define mpi
+              (and (or (not has-parent?) parent)
+                   (module-path-index-join spec (if parent (car parent) (and file-spec? self-mpi)))))
+            (define from-local-file? (and file-spec? (or (not parent) (cdr parent))))
+            (define target
+              (and mpi
+                   (or from-local-file? collection-root)
+                   (with-handlers ([exn:fail? (lambda (_exn) #f)])
+                     (resolved-module-path-name (module-path-index-resolve mpi)))))
+            (define local-path
+              (and (path? target)
+                   (or from-local-file?
+                       (and collection-root (path-within? collection-root target)))
+                   (file-exists? target)
+                   (simplify-path target)))
+            (when mpi (hash-set! origins i (cons mpi (and local-path #t))))
+            (cond
+              [(and local-path (not (equal? local-path source-path)))
+               (set! local-paths (cons local-path local-paths))
+               (vector (path->name local-path))]
+              [else entry])]
+           [_ entry])))))
+  (values (webify-module-report/rename localized (path->name source-path))
+          (remove-duplicates (reverse local-paths) equal?)))
 
 (define (simple-defined-symbols forms)
   (append-map stdlib-definition-form-symbols forms))
@@ -7373,6 +7366,40 @@
 (define (webracket/base-file->local-module-reports filename)
   (define root-resolved (simplify-path (path->complete-path filename)))
   (define root-source-dir (or (path-only root-resolved) (current-directory)))
+  (define collection-root (configured-local-collection-root))
+  (define naming-root
+    (if (and collection-root (path-within? collection-root root-resolved))
+        collection-root
+        root-source-dir))
+  (define local-names (make-hash))
+  ;; name-local-source : path? -> symbol?
+  ;;   Assign a stable local name and reserve installed-provider names.
+  (define (name-local-source path)
+    (hash-ref!
+     local-names path
+     (lambda ()
+       (define name (local-source-path->provider-name naming-root path))
+       (define name-text (symbol->string name))
+       (define rkt-source? (equal? (path-get-extension path) #".rkt"))
+       (define installed-path
+         (with-handlers ([exn:fail? (lambda (_exn) #f)])
+           (resolved-module-path-name
+            (module-path-index-resolve (module-path-index-join name #f)))))
+       (cond
+         ;; Keep the full filename when its suffix distinguishes it from
+         ;; another file. The marker also survives registry normalization.
+         [(or (not rkt-source?) (string-suffix? name-text ".rkt"))
+          (string->symbol
+           (string-append "webracket-local-file/" name-text
+                          (if rkt-source? ".rkt!" "!")))]
+         [(or (webracket/base-private-local-name? name)
+              (webracket/base-language-provider-name? name)
+              (webify-provider-trial-module-allowed? name)
+              (and (path? installed-path)
+                   (file-exists? installed-path)
+                   (not (equal? (simplify-path installed-path) path))))
+          (webracket/base-local-collision-name name)]
+         [else name]))))
   (define extraction-namespace (make-base-namespace))
   (define base-module-name-resolver (current-module-name-resolver))
   (define (provider-namespace/ref)
@@ -7380,7 +7407,6 @@
   (define (provider-module-name-resolver/ref)
     (shared-webify-contract-erasing-module-name-resolver/ref))
   (define compile-stub-names '())
-  (define local-report-names (make-hash))
   (define (module-name-resolver module-path source syntax load?)
     (define stub-name (module-path-compile-stub-name module-path))
     (cond
@@ -7447,70 +7473,15 @@
               (append (provider-compile-stub-exports-public-exports stub-exports)
                       (provider-compile-stub-exports-phase0-exports stub-exports)))
              (set! compile-stub-names (cons name compile-stub-names))))))))
-  ;; local-dependency-pairs : report path? (listof path?) -> (listof pair?)
-  ;;   Pair discovered local source files with their required provider names.
-  (define (local-dependency-pairs report source-dir source-dependency-paths)
-    (define report-dependencies
-      (webracket/base-report-local-dependencies report source-dir))
-    (define fallback-dependencies
-      (for/list ([path (in-list source-dependency-paths)]
-                 #:unless (member path (map cdr report-dependencies) equal?))
-        (cons (or (webracket/base-report-local-dependency-name report path)
-                  (local-source-path->provider-name root-source-dir path))
-              path)))
-    (remove-duplicates
-     (append report-dependencies fallback-dependencies)
-     equal?))
-  ;; register-local-report! : path? report symbol? -> symbol?
-  ;;   Register one requested alias for a previously extracted local source module.
-  (define (register-local-report! path report module-name)
-    (define names (hash-ref local-report-names path '()))
-    (unless (memq module-name names)
-      (set! reports-reverse
-            (cons (webify-module-report/rename report module-name)
-                  reports-reverse))
-      (hash-set! local-report-names path (cons module-name names)))
-    module-name)
-  ;; source-path-matches-provider-name? : path? symbol? -> boolean?
-  ;;   Recognize an unresolved local alias by its complete discovered source-file suffix.
-  (define (source-path-matches-provider-name? source-path provider-name)
-    (define candidate-path
-      (candidate-module-symbol->relative-rkt-path provider-name))
-    (and (local-looking-provider-name? provider-name)
-         candidate-path
-         (string-suffix? (path->string source-path)
-                         (string-append "/" (path->string candidate-path)))))
-  ;; register-external-local-aliases! : void? -> boolean?
-  ;;   Add aliases only for unresolved names that identify one discovered local file.
-  (define (register-external-local-aliases!)
-    (define reports (reverse reports-reverse))
-    (define changed? #f)
-    (for ([provider-name (in-list (webracket/base-external-provider-names reports))])
-      (define matching-paths
-        (for/list ([source-path (in-list (hash-keys permanent))]
-                   #:when (source-path-matches-provider-name? source-path provider-name))
-          source-path))
-      (when (= (length matching-paths) 1)
-        (define source-path (car matching-paths))
-        (unless (memq provider-name (hash-ref local-report-names source-path '()))
-          (set! changed? #t)
-          (register-local-report! source-path
-                                  (hash-ref permanent source-path)
-                                  provider-name))))
-    changed?)
   (define visiting (make-hash))
   (define permanent (make-hash))
   (define reports-reverse '())
-  (define (visit path [requested-name #f])
+  ;; visit : path? -> void?
+  ;;   Extract each reachable source once, using its resolved path as identity.
+  (define (visit path)
     (define resolved (simplify-path (path->complete-path path)))
     (cond
-      [(hash-ref permanent resolved #f)
-       => (lambda (report)
-            (register-local-report!
-             resolved
-             report
-             (or requested-name
-                 (local-source-path->provider-name root-source-dir resolved))))]
+      [(hash-has-key? permanent resolved) (void)]
       [(hash-ref visiting resolved #f)
        (raise-arguments-error
         'read-top-level-from-file
@@ -7523,20 +7494,12 @@
           'local-module-report-cache-lookup
           (lambda ()
             (read-local-module-report-cache resolved))))
-       (define-values (report dependencies)
+       (define-values (raw-report source-dependencies)
          (cond
            [cached
             (provider-cache-log "#lang webracket/base local module report hit: ~a"
                                 resolved)
-            (with-module-bridge-timing
-             'local-module-report-cache-hit
-             (lambda ()
-               (define report (vector-ref cached 0))
-               (define source-dir (or (path-only resolved) (current-directory)))
-               (values report
-                       (local-dependency-pairs report
-                                               source-dir
-                                               (vector-ref cached 1)))))]
+            (values (vector-ref cached 0) (vector-ref cached 1))]
            [else
             (provider-cache-log "#lang webracket/base local module report miss: ~a"
                                 resolved)
@@ -7561,27 +7524,19 @@
                                 [`(module ,_name ,_language ,forms ...) forms]
                                 [_ '()]))
                   equal?))
-               (define dependencies
-                 (local-dependency-pairs report source-dir source-dependency-paths))
-               (write-local-module-report-cache! resolved report (map cdr dependencies))
-               (values report dependencies)))]))
-       (define module-name
-         (or requested-name
-             (local-source-path->provider-name root-source-dir resolved)))
-       (for ([dependency (in-list dependencies)])
-         (visit (cdr dependency) (car dependency)))
+               (write-local-module-report-cache! resolved report source-dependency-paths)
+               (values report source-dependency-paths)))]))
+       (define-values (report metadata-dependencies)
+         (localize-module-report raw-report resolved name-local-source))
+       (for ([dependency (in-list (remove-duplicates
+                                  (append metadata-dependencies source-dependencies)
+                                  equal?))])
+         (visit dependency))
        (hash-remove! visiting resolved)
-       (hash-set! permanent resolved report)
-       (register-local-report! resolved report module-name)]))
-  (define root (visit filename))
-  (let loop ([remaining (add1 (length (hash-keys permanent)))])
-    (when (register-external-local-aliases!)
-      (when (zero? remaining)
-        (raise-arguments-error
-         'webracket/base-file->local-module-reports
-         "local provider aliases did not reach a bounded fixed point"
-         "local source paths" (hash-keys permanent)))
-      (loop (sub1 remaining))))
+       (hash-set! permanent resolved #t)
+       (set! reports-reverse (cons report reports-reverse))]))
+  (visit root-resolved)
+  (define root (name-local-source root-resolved))
   (define local-source-paths
     (sort (hash-keys permanent)
           string<?
@@ -7655,13 +7610,10 @@
 ;;   List required providers outside local reports and the language root.
 (define (webracket/base-external-provider-names reports)
   (define local-provider-names (map webify-module-report-name reports))
-  (define (local-bridge-provider-name? name)
-    (and (symbol? name)
-         (string-prefix? (symbol->string name) "webracket/local/")))
   (define (local-provider-name? name)
     (and (symbol? name)
          (or (memq name local-provider-names)
-             (local-bridge-provider-name? name))))
+             (webracket/base-private-local-name? name))))
   (remove-duplicates
    (append
     (for/list ([report (in-list reports)]
@@ -7672,7 +7624,7 @@
       name)
     (for*/list ([report (in-list reports)]
                 [name (in-list (webify-module-report-required-provider-names report))]
-                #:unless (or (local-bridge-provider-name? name)
+                #:unless (or (webracket/base-private-local-name? name)
                              (and (local-provider-name? name)
                                    ;; A file module can have the same name as
                                    ;; an external collection provider, such as
@@ -7722,7 +7674,13 @@
 ;; webracket/base-local-collision-name : symbol? -> symbol?
 ;;   Build a private bridge name for a local module/provider-name collision.
 (define (webracket/base-local-collision-name name)
-  (string->symbol (format "webracket/local/~a" name)))
+  (string->symbol (format "webracket-local/~a" name)))
+
+;; webracket/base-private-local-name? : symbol? -> boolean?
+;;   Recognize the bridge namespaces reserved for local source modules.
+(define (webracket/base-private-local-name? name)
+  (and (symbol? name)
+       (regexp-match? #rx"^webracket-local(-file)?/" (symbol->string name))))
 
 ;; webracket/base-rename-self-colliding-local-reports : symbol? reports -> values
 ;;   Rename local modules that import an external provider with the same name.

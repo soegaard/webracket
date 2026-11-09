@@ -13,6 +13,8 @@
   [webify-module-extractor-spike-phase0-linklet-datum webify-module-report-phase0-linklet-datum]
   [webify-module-extractor-spike-manifest-ready? webify-module-report-manifest-ready?]
   [webify-module-extractor-spike-notes webify-module-report-notes]
+  [webify-module-extractor-spike/map-module-path-indexes
+   webify-module-report/map-module-path-indexes]
   [webify-module-extractor-spike-import-map webify-module-report-import-map]
   [webify-module-extractor-spike-required-provider-names
    webify-module-report-required-provider-names]
