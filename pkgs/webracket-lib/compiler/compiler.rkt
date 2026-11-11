@@ -19078,6 +19078,14 @@
                 [else #f]))]
         [else #f]))
 
+    ;; closure-allocation? : Expr -> boolean?
+    ;;   Recognize allocations that always return a single closure reference.
+    (define (closure-allocation? e)
+      (nanopass-case (LANF+closure Expr) e
+        [(closure ,s ,k ,in ,l ,ar ,ae1 ...) #t]
+        [(case-closure ,s ,in ,l [,ar ,ca] ...) #t]
+        [else #f]))
+
     ;; used-prologue-locals : datum? (listof datum?) -> (set/c symbol?)
     ;;   Collect locals touched by the generated body and local initializers.
     (define (used-prologue-locals body local-initializers)
@@ -20803,7 +20811,9 @@
              ; of length 1. Anything else must raise a value-count error.
              [(list x)         `(block
                                   ,(CExpr ce x <stat>)
-                                  ,(Store! x `(call $expect-one-value ,(Reference x))))]
+                                  ,@(if (closure-allocation? ce)
+                                        '()
+                                        (list (Store! x `(call $expect-one-value ,(Reference x))))))]
              ; multiple values are returned in an $Values array [v0,v1,...].
              ; Reuse x0 for the raw result, then unpack the validated $Values.
              [(list x0 x1 ...)  (define mv (emit-fresh-local 'mv  '(ref null $Values)))
@@ -21377,7 +21387,9 @@
        [(list x0)     (define vals (emit-fresh-local 'vals '(ref eq) '(global.get $undefined)))
                       `(block
                         ,(Expr e vals <stat>)
-                        ,(Store! x0 `(call $expect-one-value ,(Reference vals))))]
+                        ,(Store! x0 (if (closure-allocation? e)
+                                        (Reference vals)
+                                        `(call $expect-one-value ,(Reference vals)))))]
        #;[(list x0)     `(block
                           (global.set ,($$ (variable-id x0)) 
                                     (ref.cast (ref eq) 

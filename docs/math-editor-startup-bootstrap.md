@@ -466,3 +466,111 @@ All 12 ordinary and profiled runs passed.
 The raw results and function-level profile summaries are in
 `local/checked-global-scratch-study/comparison-isolated/` and
 `local/checked-global-scratch-study/comparison-compiler/`.
+
+## Single-value checks after closure allocation
+
+Code generation recognizes the `closure` and `case-closure` forms after
+closure conversion. Each allocates a Wasm struct, which `$expect-one-value`
+would return unchanged. A single-target `let-values` can use its original
+assignment directly. A single-target top-level `define-values` still
+evaluates into a temporary before storing into the boxed global. Calls and
+other right-hand sides retain their single-value checks. Zero- and
+multiple-target bindings still validate their value counts.
+
+The compiled provider-fragment cache version increases to 11 so that the
+compiler regenerates existing cached initializer code.
+
+The split and monolithic regression runs compare native Racket and Wasm.
+They cover ordinary and case-lambda allocations, a single evaluation of an
+indirect producer, and `exn:fail:contract:arity` with the received count
+when a single target receives zero or two values. The broader compiler and
+module-bridge ABI run reports the same 11 closure-analysis assertion
+failures as the preceding build.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+node test/run-known-closure-single-value.mjs "$racket" local/known-closure-values/split split
+node test/run-known-closure-single-value.mjs "$racket" local/known-closure-values/monolithic monolithic
+```
+
+The isolated comparison rewrites the retained shared-scratch editor's WAT.
+It removes 3,719 calls across 655 functions, including 3,496 local
+bindings and 223 top-level definitions. There are 3,700 ordinary closure
+allocations and 19 case-closure allocations. All 104,168 remaining
+single-value checks and 431 multiple-value checks are also present in the
+compiler rebuild. The isolated rewrite changes only the main Wasm code
+section, reducing the binary from 21,277,449 to 21,248,096 bytes. The
+compiler rebuild is 21,249,105 bytes and has other emission differences,
+including reordered function indices.
+
+The build and benchmark commands are in
+`local/closure-value-check-study/reproduce.txt`. The compiler-built
+candidate uses base revision `d64ab7015`, compiler input fingerprint
+`fdfbe02010d7a320171a3f1f6fd0bb888272912a`, and editor input fingerprint
+`1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained editor,
+isolated rewrite, and compiler-built main Wasm SHA-256 hashes are
+`33c2a53b16083cc98e0a53e59155721ddfbe0c341bc580df939dab5d7d95ff06`,
+`c07ae97c4d17e6f35603c871d83ce7dfb461d4699abfbf7e897c4a8d3a905928`, and
+`9814d59bd343e557f55c17f19b3a4f397031672948784b5c4b9b936f60fb123a`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Pair order alternated. Each sample had a fresh browser process, with a
+priming navigation before warm reloads. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Closure checks elided |
+| --- | ---: | ---: |
+| Cold input ready | 862.1 [844.6–1,112.3] | 854.7 [845.0–879.8] |
+| Cold geometry ready | 867.1 [849.8–1,121.7] | 859.7 [850.1–885.6] |
+| Cold explicit Wasm compile | 33.5 [32.7–36.2] | 33.4 [32.8–34.4] |
+| Cold initialization callback | 716.2 [698.0–752.3] | 704.6 [692.3–731.1] |
+| Cold first typed key to export | 27.7 [24.6–31.6] | 26.2 [24.6–27.3] |
+| Warm input ready | 257.6 [249.7–274.0] | 259.5 [249.9–281.4] |
+| Warm initialization callback | 128.0 [126.0–135.3] | 129.4 [125.4–142.1] |
+| Warm first typed key to export | 27.6 [24.6–33.8] | 25.2 [23.8–27.0] |
+
+Input readiness improved in three of seven cold pairs and three of seven
+warm pairs. The median paired change was 5.7 ms slower cold and 9.0 ms
+slower warm. Cold initialization was 4.5 ms slower at the paired median.
+The served Brotli main Wasm fell from 2,252,176 to 2,233,942 bytes.
+All 28 ordinary runs and both profile runs passed input, geometry, typed
+export and preview checks.
+
+One cold trace per build captured 36,411 baseline compilation events
+during application initialization. V8 compiled 465 of the 655 affected
+functions during that window. Those functions contained 3,449 of the
+removed checks and lost 27,463 bytes of function bodies. Timings below
+are from the separate traces, in milliseconds.
+
+| Compilation during application initialization | Current editor | Closure checks elided |
+| --- | ---: | ---: |
+| Baseline compilation in the 465 affected functions | 180.224 | 167.060 |
+| Baseline compilation in all functions | 434.515 | 403.696 |
+| Enclosing lazy compilation time | 588.717 | 547.198 |
+
+### Compiler-built comparison
+
+Five additional cold pairs compared the retained editor and the rebuilt
+compiler artifact. The table includes the rebuild's other emission
+differences. Timings are milliseconds as median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 899.1 [851.6–1,094.0] | 864.4 [846.2–872.3] |
+| Cold geometry ready | 905.1 [857.3–1,103.2] | 869.6 [852.0–877.6] |
+| Cold explicit Wasm compile | 33.9 [32.8–40.5] | 32.8 [32.7–33.8] |
+| Cold initialization callback | 735.9 [703.1–745.2] | 713.4 [701.6–722.9] |
+| Cold first typed key to export | 28.4 [26.8–30.6] | 25.4 [24.9–29.1] |
+
+Three of five input-readiness pairs improved, with a median paired
+improvement of 34.7 ms. The rebuilt Brotli main Wasm was 2,235,150 bytes.
+Separate cold profiles measured 407.985 → 433.940 ms of baseline
+compilation during application initialization. All ten ordinary runs and
+both profile runs passed.
+
+The raw results and function-level profile summaries are under
+`local/closure-value-check-study/comparison-isolated/` and
+`local/closure-value-check-study/comparison-compiler/`.
