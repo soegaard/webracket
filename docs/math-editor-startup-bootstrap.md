@@ -1,0 +1,259 @@
+# Math editor startup and the generated WebRacket bootstrap
+
+The November 11 editor study observed a 2,058,886-byte `$entry-bootstrap` with zero
+locals. Chromium spent 159 ms baseline-compiling that function in the retained
+profile. Across startup it recorded 37,290 main-thread baseline compilation
+events totaling 629 ms. The program module accounted for 36,673 events and
+621 ms, including 142 application initializer helpers that took 75 ms to
+compile. The rest of the program accounted for 36,530 events and 387 ms. The
+explicit `WebAssembly.compile()` call measures a different interval from those
+lazy compilation events.
+
+## Candidate
+
+The compiler partitions the final program's bootstrap into consecutive groups
+of at most 8,000 folded expressions, keeping each original instruction intact.
+A single instruction that exceeds the budget gets its own group. The original
+bootstrap calls the generated zero-local helpers in order. The compiler applies
+the partition after provider-fragment deduplication and the split-runtime
+initialization ownership decisions, before emitting WAT. The measured candidate
+used the existing 8,000-expression budget for application initializer helpers
+as its starting point.
+
+The matched control has a 2,072,443-byte bootstrap body. The candidate emits
+80 helpers, the largest at 26,665 bytes, and a 322-byte dispatcher. Removing
+the function boundaries yields the same 2,072,441 bytes of bootstrap
+instructions. All 65,368 other function bodies match byte-for-byte. The two
+program binaries differ in their function and code sections and in the
+exported entry index. The largest of the 142 application initializer helpers
+is 24,994 bytes in both builds.
+
+The matched main Wasm grows by 878 bytes, from 21,635,926 to 21,636,804.
+Gzip level 9 grows by 1,197 bytes, from 4,493,482 to 4,494,679. These static
+sizes differ from the actual Brotli quality-11 response body, which shrinks
+by 2,482 bytes, from 2,288,312 to 2,285,830. The core and FFI response bodies
+are identical at 177,323 and 26,424 Brotli bytes, respectively.
+
+## Startup measurements
+
+Apple M4 Pro, Mac16,8, 48 GiB RAM, macOS 26.5 (25F71), Playwright-managed
+headless Chromium 149.0.7827.55. Each sample uses a fresh browser process.
+Warm samples prime and reload in that process. The loopback server pre-encodes
+the tested responses with Brotli quality 11. Simulated-network runs use CDP
+at 20 Mbit/s and 100 ms latency. Background load and power state were
+uncontrolled. The process-tree RSS guard limit was 4 GiB and the highest
+observed peak was 1,496 MiB.
+
+Five samples per variant and condition, interleaved in alternating order.
+All 30 ordinary samples and the two separate profiled samples passed the
+public input, geometry, typed export and preview checks. Values are in
+milliseconds as median [minimum–maximum].
+
+| Condition and endpoint | Flat control | Batched |
+| --- | ---: | ---: |
+| Cold loopback, input ready | 1,045.2 [1,029.1–1,287.7] | 976.2 [942.3–1,049.8] |
+| Cold loopback, geometry ready | 1,051.3 [1,035.3–1,296.6] | 981.8 [947.7–1,055.1] |
+| Cold loopback, MathJax preview ready | 1,312.1 [1,267.4–1,696.3] | 1,355.6 [1,183.3–1,455.8] |
+| Cold loopback, first edit to committed export | 30.0 [26.2–32.8] | 29.2 [28.4–30.0] |
+| Warm reload, input ready | 283.8 [271.9–300.1] | 286.6 [276.7–288.4] |
+| Warm reload, geometry ready | 286.3 [274.5–302.7] | 289.6 [279.4–291.0] |
+| Warm reload, MathJax preview ready | 493.4 [473.7–508.0] | 492.9 [482.2–497.8] |
+| Warm reload, first edit to committed export | 27.5 [25.0–44.0] | 27.9 [25.2–29.2] |
+| Simulated network, input ready | 2,587.6 [2,565.9–2,608.6] | 2,517.3 [2,493.9–2,522.7] |
+| Simulated network, geometry ready | 2,592.7 [2,571.4–2,614.0] | 2,522.6 [2,499.2–2,528.3] |
+| Simulated network, MathJax preview ready | 3,176.2 [3,153.1–3,200.7] | 3,103.2 [3,078.7–3,110.1] |
+| Simulated network, first edit to committed export | 27.7 [24.6–33.7] | 25.5 [24.9–28.2] |
+
+Cold input readiness improved in four of five loopback pairs and all five
+simulated-network pairs. Warm input readiness was 2.8 ms slower by group
+median. Cold loopback preview readiness was 43.5 ms slower by group median,
+with mixed paired results and overlapping ranges. The first-edit metric
+starts at the `+` key event and ends at the committed `x+1+2` export. The
+runner also records End-key and final-edit-key timing. The interaction begins
+after initial preview readiness, so these samples cover that editor journey.
+
+The main module's cold loopback `Response.arrayBuffer()` median was
+33.7 → 32.7 ms, including body delivery and decoding. The browser resource
+timings retain separate response-header and transfer timestamps. The tracer
+leaves decoder CPU time unmeasured. Explicit compilation was
+39.7 → 34.0 ms, instantiation was 23.9 → 22.6 ms, and the following
+initialization callback was 883.1 → 812.4 ms. That callback includes
+bootstrap, application/library initialization, and compilation on first call.
+On simulated networking the body interval was 919.9 → 919.2 ms while the
+initialization callback was 877.4 → 806.9 ms.
+
+### Separate cold profiles
+
+| Renderer main-thread baseline compilation | Flat control | Batched |
+| --- | ---: | ---: |
+| Bootstrap dispatcher and helpers | 154.480 ms | 80.576 ms |
+| 142 application initializer helpers | 81.614 ms | 80.588 ms |
+| 36,629 other identified program functions | 414.934 ms | 409.486 ms |
+| All modules | 659.253 ms | 578.865 ms |
+| All events | 37,402 | 37,482 |
+
+The largest chunk took 1.136 ms to baseline-compile. From the start of
+bootstrap compilation to the first application helper compilation, elapsed
+time fell from 206.857 to 130.505 ms. The union of lazy compilation intervals
+in that window fell from 171.971 to 94.573 ms. The residual was
+34.886 → 35.932 ms and includes bootstrap execution and allocation,
+intervening work, GC and scheduling. Allocator time remains unmeasured.
+The ordinary timing samples use separate runs.
+
+## Retained closures
+
+In Node 26.3.1 with V8 lazy compilation enabled and tier-up disabled, a
+WebRacket workload constructs and retains 600 distinct closures with their
+constants and top-level bindings. The retain-only run compiled none of the
+600 closure bodies. The invocation run compiled 597 uniquely identifiable
+closure bodies. The other three function index and size pairs collide with
+core-runtime functions in the trace. The independent result confirms that all
+600 closures ran. Whole-process baseline compilation events rose from 8,793
+to 9,401. The event counts include compiler-generated module initialization,
+runtime and application functions.
+
+The retain-only trace's largest individual compilation was a bridge-generated
+module body with 4,836 Wasm locals and a 322,567-byte body. It took 560 ms in
+that Node profile. The editor's application initializer helpers and source
+map show where to look for the remaining work. Source locations alone are
+insufficient to assign generated functions to providers because many entries
+point into macro expansions or have no location. A follow-up should carry the
+module-bridge binding ID and provider origin through lifting and constant
+generation, report costs against those owners, and check initialization side
+effects, exports and reflection before removing or deferring any work.
+The matched bootstrap has 66,937 writes to generated `$symbol:label.*`
+debug IDs, and other functions have 107,416 reads of that family. The
+runtime uses these IDs in arity diagnostics. A more compact representation
+could preserve those diagnostics and reduce interning work. The evidence
+supports measuring that representation separately.
+
+## Reproduction
+
+The editor source and retained study are in the sibling `math-editor` checkout.
+The candidate was built with Racket 9.3.0.2 and wasm-tools 1.243.0. The build used
+writable copies of the editor's provider, runtime and compiled Racket caches
+under `local/startup-bootstrap-20261111/`. The compiled artifact and the build
+log are in that directory.
+
+```sh
+run="$PWD/local/startup-bootstrap-20261111"
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+env PLTCOMPILEDROOTS="$run/racket-compiled" \
+  A1_WEBRACKET_PROVIDER_CACHE_DIR="$run/provider-cache" \
+  A1_WEBRACKET_RUNTIME_PROVIDER_CACHE_DIR="$run/runtime-cache" \
+  python3 tools/run-guarded.py --timeout-sec 900 --rss-limit-mb 12000 -- \
+  "$racket" ../math-editor/examples/math-editor-a1/tools/build-webracket-direct-host.rkt \
+  --webracket-root "$PWD" --example demo --diagnostic-assets inline \
+  --dest "$run/candidate"
+
+node test/run-bootstrap-workload.mjs "$racket" \
+  "$PWD/local/startup-bootstrap-workload/candidate/retain-600" 600 retain split
+node test/run-bootstrap-workload.mjs "$racket" \
+  "$PWD/local/startup-bootstrap-workload/candidate/call-600" 600 call split
+```
+
+The workload runner also accepts `monolithic`, `provider-runtime` and
+`cache-reference`. It compares native Racket and two Wasm instances in one Node
+process against the expected result. It checks ordered effects, symbol
+interning, immutable constants, procedure names, cross-module identity and
+instance isolation.
+
+The raw trace and attribution files are under `local/startup-bootstrap-20261111/`.
+`baseline-attribution-historical.json` describes the original editor trace.
+`comparison-control/comparison.json` contains the paired browser results,
+individual observation paths, ranges and served-byte counts.
+`{matched-flat,candidate}-attribution-profile.json` contains profile attribution.
+`workload-{retain,call}-{trace,attribution}.json` contains the closure
+experiment. `attribute.mjs` matches Wasm function indices and binary body
+sizes against the trace. The build manifest and input hashes are available in
+`candidate/direct-build-manifest.json`.
+
+From the WebRacket root, the matched control can be reproduced from the
+candidate's WAT and verified independently. Use fresh output destinations for
+the build and comparison.
+
+```sh
+node "$run/make-flat-control.mjs" "$run/candidate" \
+  "$run/matched-flat" "$run/matched-flat-program.wat"
+
+chromium="$HOME/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+node tools/measure-editor-bootstrap.mjs \
+  --baseline "$run/matched-flat" \
+  --baseline-manifest-sha256 72758765ccc93520dc7b5625c1f6ea5e36b318c14af7793b593ea5513300287a \
+  --candidate "$run/candidate" --out "$run/comparison-control" \
+  --playwright-managed-executable "$chromium" --samples 5
+```
+
+The control manifest hash is written by the first command. The recorded hash
+above identifies this run's artifact and may differ when rebuilding.
+
+## Verification and remaining work
+
+The focused compiler checks passed 132 assertions across the bootstrap,
+initializer batching, entry support, provider splice, runtime source,
+runtime analysis and split cache modules. Six generated program lanes
+passed native-oracle and two-instance checks, and their Wasm validated.
+The exception fixture under `local/startup-bootstrap-20261111/` confirms
+that both shapes throw the same Wasm tag and value after a cross-chunk
+global read and skip later writes.
+
+The broader `split-runtime.rkt` suite still has two failures. Its standalone
+core fixture references the undefined `$hash-code-result->i32` helper.
+Assembly fails and the subsequent Node check cannot open the expected Wasm.
+The fixture exercises the split generator directly. The real split,
+provider-runtime and cached provider lanes described above passed.
+The failure log is `local/startup-bootstrap-20261111/split-runtime-unit.log`.
+
+```sh
+compiler=pkgs/webracket-lib/compiler
+'/Applications/Racket v9.3.0.2/bin/raco' test \
+  "$compiler/private/program-bootstrap.rkt" \
+  "$compiler/runtime-wasm/"{initializer-batches,entry-support,provider-fragment-splice,runtime-source,runtime-analysis,split-runtime-cache}.rkt
+```
+
+The cold input and compile measurements support keeping the bounded change.
+The next investigations are module/provider attribution and large inner
+module initializer bodies. Loader concurrency remains a separate change.
+This study covers one editor journey in Chromium. Milestone G qualification,
+other browsers and devices, IME, assistive technology and additional
+interaction paths remain open.
+
+## Integration fingerprints
+
+Both compiler builds are based on WebRacket revision
+`89fc1d430c85b9f61a868d071521857ff9d7932b`. The candidate is an uncommitted
+change. Its compiler-input fingerprint differs from the historical artifact
+in two file records, `compiler/driver.rkt` and
+`compiler/private/program-bootstrap.rkt`. Both manifests record the editor
+input fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`.
+
+| Build | Compiler-input fingerprint | Main Wasm SHA-256 |
+| --- | --- | --- |
+| Archived editor | `6dc1a84bf061171eea93c7d7b9ef15e6bff931d0` | `19c2d74e2dfd85659b042f1fa4ae8649b4be93b9aa7fbf2b68c9b2ef3112022a` |
+| Matched control, derived from candidate | `31c9dedb578caf67b47038875de096663964ecaa` | `e40596492e6cd79a8df71aa4ef8b9ff5d8ca13b230c16a43402e84084c8f737f` |
+| Compiler candidate | `31c9dedb578caf67b47038875de096663964ecaa` | `e61efc04c158f013a6976816d0f22e9019a8f0b93071770076f21186958b18c7` |
+
+The candidate manifest SHA-256 is
+`37739468e80580148ee4abb6e129ba6d5b327be5f4ce732e2de8cf8fe018f1e5`.
+The two changed compiler files have the following SHA-256 hashes.
+
+- `compiler/driver.rkt` `7cbe70b759eeba56d7c1044ea09e952c2e175551b912a029492bfd2956a8277e`
+- `compiler/private/program-bootstrap.rkt` `e6aaabd050ce5a12fecd75dd0561c9ca662fdc0accef5170465d7afe21c1f05f`
+
+## Work log
+
+- 2026-11-11. Verified the archived editor build and trace. Confirmed that the
+  prior zero-local bootstrap and application initializer batching were already
+  present. The original trace shows that most of the baseline compilation
+  events began after the bootstrap, during application initialization.
+- 2026-11-11. Built the partitioned editor and compared generated sections with
+  the archived build. The editor inputs and the core and FFI Wasm bytes match.
+  The program has changes in its data, global and export sections, so the
+  experiment uses a control derived from the candidate by flattening only its
+  generated bootstrap helpers. The control has the same host and sidecars.
+- 2026-11-11. The first benchmark attempt stopped during server preflight.
+  The preload scanner mistook a generated JavaScript expression for an asset
+  path. The completed run primed explicit asset URLs and retained its results
+  separately. Cold input readiness improved by 69 ms on loopback and 70 ms on
+  simulated networking. The matched cold profiles attributed most of the
+  difference to reduced lazy compilation in the bootstrap.

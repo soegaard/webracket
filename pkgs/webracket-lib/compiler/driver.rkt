@@ -98,6 +98,8 @@
                   provider-runtime-merge-info-merged-runtime-form-count)
          (only-in "runtime-wasm/split-runtime.rkt"
                   strip-split-runtime-program-entry-init)
+         (only-in "private/program-bootstrap.rkt"
+                  batch-program-bootstrap)
          (only-in "runtime-wasm/split-runtime-cache.rkt"
                   cacheable-datum
                   cached-datum->value
@@ -6048,9 +6050,10 @@
               (make-split-runtime-core-only-cache-key
                (runtime-source-fingerprint))))))
   (define program-wat
-    (if split-runtime?
-        (split-runtime-modules-program split-modules)
-        compiled-module))
+    (batch-program-bootstrap
+     (if split-runtime?
+         (split-runtime-modules-program split-modules)
+         compiled-module)))
   (define split-ffi-module
     (and split-runtime?
          (split-runtime-modules-ffi-module split-modules)))
