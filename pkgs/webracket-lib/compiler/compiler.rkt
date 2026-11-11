@@ -61,6 +61,8 @@
                   top-level-initializer
                   batch-top-level-initializers
                   initializer-batch-function-forms)
+         (only-in "runtime-wasm/bridge-startup-thunks.rkt"
+                  bypass-bridge-startup-thunks)
          "private/define-foreign.rkt"
          (only-in "private/checked-global-scratch.rkt"
                   reuse-checked-global-scratch)
@@ -21577,7 +21579,8 @@
        (define-values (initializer-functions initializer-calls)
          (initializer-batch-function-forms (batch-top-level-initializers initializers)
                                            #:result-locals entry-result-locals))
-       (values (append label-functions initializer-functions)
+       (values (append label-functions
+                       (bypass-bridge-startup-thunks initializer-functions label-functions))
                modules
                (if (null? initializer-calls)
                    `(global.set $result (global.get $void))

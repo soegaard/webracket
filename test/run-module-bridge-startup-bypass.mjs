@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const [racket, output, lane] = process.argv.slice(2);
+const runtimeFlags = new Map([
+  ["split", "--split-runtime"],
+  ["monolithic", "--no-split-runtime"],
+]);
+if (process.argv.length !== 5 || !runtimeFlags.has(lane)) {
+  throw new Error("Usage: node test/run-module-bridge-startup-bypass.mjs RACKET LOCAL_OUTPUT split|monolithic");
+}
+
+const outputDir = path.resolve(output);
+assert(outputDir.startsWith(path.join(repo, "local") + path.sep), "write test artifacts under local/");
+mkdirSync(outputDir, { recursive: true });
+const env = {
+  ...process.env,
+  PLTCOLLECTS: [path.join(repo, "pkgs"), process.env.PLTCOLLECTS ?? ""].join(path.delimiter),
+};
+
+function run(name, executable, args) {
+  const result = spawnSync(executable, args, { cwd: repo, env, encoding: "utf8" });
+  writeFileSync(path.join(outputDir, name + ".stdout.log"), result.stdout ?? "");
+  writeFileSync(path.join(outputDir, name + ".stderr.log"), result.stderr ?? "");
+  if (result.error) throw result.error;
+  return result;
+}
+
+const provider = path.join(outputDir, "provider.rkt");
+const consumer = path.join(outputDir, "main.rkt");
+const watFile = path.join(outputDir, "main.wat");
+writeFileSync(provider, `#lang webracket/base
+(provide counter next!)
+(define counter (box 40))
+(define (next!)
+  (set-box! counter (+ (unbox counter) 1))
+  (unbox counter))
+`);
+writeFileSync(consumer, `#lang webracket/base
+(require "provider.rkt")
+(define result (list (unbox counter) (next!) (next!) (unbox counter)))
+(displayln result)
+`);
+
+const compiled = run("compile", racket, [
+  path.join(repo, "webracket.rkt"), "--node", "--webracket-module-bridge",
+  "--no-stdlib", runtimeFlags.get(lane), "--dest", outputDir, "--wat-file", watFile,
+  "--provider-cache-dir", path.join(outputDir, "cache", "provider"),
+  "--runtime-provider-cache-dir", path.join(outputDir, "cache", "runtime"), consumer,
+]);
+assert.equal(compiled.status, 0, compiled.stderr);
+
+const native = run("native", racket, [consumer]);
+const wasm = run("node", process.execPath, [path.join(outputDir, "main.js")]);
+assert.equal(native.status, 0, native.stderr);
+assert.equal(native.stdout.trim(), "(40 41 42 42)");
+assert.equal(wasm.status, 0, wasm.stderr);
+assert.equal(wasm.stdout.trim(), native.stdout.trim() + "\n#<void>");
+
+// Return the immediate folded forms, ignoring parentheses inside WAT strings.
+function children(form) {
+  const result = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of form.matchAll(/"(?:\\.|[^"\\])*"|[()]/g)) {
+    if (match[0] === "(") {
+      if (depth === 1) start = match.index;
+      depth += 1;
+    } else if (match[0] === ")") {
+      depth -= 1;
+      if (depth === 1) result.push(form.slice(start, match.index + 1));
+    }
+  }
+  return result;
+}
+
+const wat = readFileSync(watFile, "utf8").split("\n").filter(line => !line.startsWith(";;")).join(" ")
+  .replace(/\s+/g, " ");
+const functions = new Map();
+for (const form of children(wat)) {
+  const name = /^\(func (\$[^ ()]+)/.exec(form)?.[1];
+  if (name) functions.set(name, form);
+}
+const module = new WebAssembly.Module(readFileSync(path.join(outputDir, "main.wasm")));
+const exports = new Set(WebAssembly.Module.exports(module)
+  .filter(({ kind }) => kind === "function").map(({ name }) => name));
+const startup = [...functions.entries()]
+  .filter(([name]) => /^\$entry-initialize\d+$/.test(name))
+  .map(([, form]) => form);
+
+const allocation =
+  "(drop (block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) (array.new_fixed $Args 0)))";
+const procedure = "(global.set $debug-current-procedure (global.get $false))";
+const invocation = "(call $debug-invoke-tick)";
+const boxedStore = /^\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$webify-export-(cell|value)\d+\$\d+\)\) /;
+const seen = new Set();
+let retainedNontrivialCall = false;
+
+for (const helper of startup) {
+  for (const block of children(helper)) {
+    if (!block.startsWith("(block ")) continue;
+    const [assignment, store, extra] = children(block);
+    const target = boxedStore.exec(store ?? "");
+    if (!target) continue;
+    const [, kind] = target;
+    assert.equal(extra, undefined, "bridge definition keeps the write followed by its boxed store");
+    assert.equal(store.slice(target[0].length),
+      "(call $expect-one-value (local.get $entry-result-scratch)))");
+    assert(assignment.startsWith("(local.set $entry-result-scratch "));
+    const [rhs] = children(assignment);
+    const calledLabel = /^\(call \$(label\.\d+) /.exec(rhs)?.[1];
+    if (calledLabel) {
+      const wrapper = functions.get(`$${calledLabel}`);
+      assert.match(wrapper, /\(return_call_ref \$ProcedureInvoker /, "only the nontrivial bridge call remains");
+      assert(exports.has(calledLabel));
+      retainedNontrivialCall = true;
+      continue;
+    }
+    assert(rhs.startsWith("(block (result (ref eq)) "), "bridge thunk is bypassed at startup");
+    const [type, allocate, name, reset, tick, operation, trailing] = children(rhs);
+    assert.equal(type, "(result (ref eq))");
+    assert.equal(allocate, allocation);
+    const label = /^\(global.set \$debug-current-procedure-name \(global.get \$symbol:(label\.\d+)\)\)$/.exec(name)?.[1];
+    assert(label, "startup invocation keeps the original wrapper's debug label");
+    assert.equal(reset, procedure);
+    assert.equal(tick, invocation);
+    const primitive = kind === "cell" ? "$module-variable-make" : "$module-variable-ref";
+    assert(operation.startsWith(`(call ${primitive} `));
+    if (kind === "value") {
+      assert.match(operation, /\(call \$raise-unbound-variable-reference \(global.get \$symbol:wr-top-level\/webify-export-cell/);
+    }
+    assert.equal(trailing, undefined);
+    assert(exports.has(label), `${label} remains a Wasm function export`);
+    const wrapper = functions.get(`$${label}`);
+    assert(wrapper?.startsWith(`(func $${label} (export "${label}") (type $ClosureCode) `));
+    assert(wrapper.includes(`${name} ${procedure} ${invocation}`));
+    assert(wrapper.includes("(call $raise-arity-mismatch/proc "));
+    const original = children(wrapper).at(-1);
+    assert(original.startsWith(`(return_call ${primitive} `));
+    assert.equal(operation,
+      original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, "$entry-result-scratch"),
+      `${label} keeps the primitive operands and checked read`);
+    assert(!startup.some(form => form.includes(`(call $${label} `)), `${label} has no internal startup call`);
+    seen.add(kind);
+  }
+}
+assert.deepEqual(seen, new Set(["cell", "value"]), "fixture exercises both cell creation and checked reads");
+assert(retainedNontrivialCall, "fixture retains a module-initializer wrapper with other work");
+console.log("PASS", lane, "module-bridge startup bypass preserves exports, stores, and probes");

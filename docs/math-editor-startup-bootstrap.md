@@ -684,3 +684,124 @@ passed.
 The raw results and function-level profile summaries are under
 `local/entry-result-scratch-study/comparison-isolated/` and
 `local/entry-result-scratch-study/comparison-compiler/`.
+
+## Direct bridge operations in entry initializer helpers
+
+After batching top-level initializers, code generation recognizes an exact
+zero-argument startup call to an exported module-bridge thunk. It emits
+the cell creation, checked cell read, or boxed alias read in the entry
+helper. The helper still allocates the empty argument array after its
+allocation probe, sets the original debug procedure name and value, and
+runs the invocation probe before the bridge operation. The result uses
+the existing single-value check and boxed store. The fixed call operands
+prove the thunk's arity guard and unused environment load can be skipped
+on this path. The exported wrapper retains its body and arity guard.
+Calls that carry out module instantiation or other work retain their
+original call path.
+
+The isolated rewrite bypasses 16,101 calls in 139 entry helpers. They
+comprise 8,101 cell allocations, 7,976 checked cell reads, and 24 boxed
+alias reads. Only the main Wasm code section changes. All exported
+functions and function indices are preserved, as are the 104,168
+single-value and 431 multiple-value checks. Inlining increases the
+main Wasm from 21,197,044 to 21,759,214 bytes because both the helpers and
+the exported wrappers contain the bridge operations.
+
+The compiler rebuild bypasses the same 16,101 calls and retains all
+65,223 main Wasm export names and kinds. The rebuilt main Wasm is
+21,759,725 bytes and includes other emission differences, including
+reordered function indices. The runtime and FFI Wasm bytes match the
+retained build.
+
+The compiler rebuild uses base revision `b090be0ab`, compiler input
+fingerprint `c53789c9681e9296c3f17282651a2bd1b60a2236`, and editor input
+fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained
+editor and compiler rebuild main Wasm SHA-256 hashes are
+`19ada7278d35ebb3de49a950be33dd3c7b27ecc58ae98aae588fceb3dd4d3f28` and
+`78f946b8308c085f13e7e3562513874d7524028781cc8e2925ead864ffca7fe1`.
+Build, audit, and benchmark commands are in
+`local/bridge-startup-bypass-study/reproduce.txt`.
+
+The split and monolithic regression runs compare native Racket and Wasm
+for a provider with mutable boxed state. They verify the preserved
+wrapper exports, arity guards, checked-read operands, probe sequence,
+and result stores. A separate watchdog probe in both layouts reaches
+the inlined checked read with the original debug label and counters.
+Restoring the old call at the probe site reproduces those counters and
+the diagnostic, with the wrapper frame in the Wasm stack. The initializer
+batching and bootstrap tests pass. The broader compiler and module-bridge
+ABI run reports the same 11 closure-analysis assertion failures as the
+retained compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+node test/run-module-bridge-startup-bypass.mjs "$racket" local/bridge-startup-bypass-study/test-split split
+node test/run-module-bridge-startup-bypass.mjs "$racket" local/bridge-startup-bypass-study/test-monolithic monolithic
+```
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Direct bridge operations |
+| --- | ---: | ---: |
+| Cold input ready | 857.0 [850.5–1,145.5] | 810.0 [797.9–820.6] |
+| Cold geometry ready | 862.1 [855.6–1,155.1] | 815.1 [803.1–826.3] |
+| Cold explicit Wasm compile | 34.7 [32.9–36.1] | 33.7 [33.2–37.2] |
+| Cold initialization callback | 701.6 [693.6–733.9] | 653.6 [646.7–667.6] |
+| Cold first typed key to export | 28.5 [27.0–49.2] | 27.1 [25.8–32.9] |
+| Warm input ready | 274.3 [260.6–303.0] | 257.2 [243.9–278.8] |
+| Warm initialization callback | 136.9 [131.4–139.0] | 124.3 [120.8–135.0] |
+
+Input readiness improved in all seven cold and all seven warm pairs.
+The median paired improvements were 52.8 ms cold and 16.0 ms warm.
+Cold initialization improved by a paired median of 47.7 ms. The Brotli
+main Wasm grew from 2,225,303 to 2,258,052 bytes. All 28 ordinary and six
+profiled runs passed input, geometry, typed export, and preview checks.
+
+Three separate cold profile pairs recorded 36,411 → 20,310 baseline
+compilation events during application initialization. Of those,
+16,099 → 0 events matched the retained wrappers unambiguously.
+Three events in the baseline and one in the candidate had ambiguous
+function index and body size pairs. Timings are milliseconds as median
+[minimum–maximum].
+
+| Compilation during application initialization | Current editor | Direct bridge operations |
+| --- | ---: | ---: |
+| Baseline compilation in matched wrappers | 50.999 [50.615–51.771] | 0.000 [0.000–0.000] |
+| Baseline compilation in all entry helpers | 41.768 [41.750–42.655] | 66.528 [66.473–68.341] |
+| Baseline compilation in wrappers and entry helpers | 92.767 [92.365–94.426] | 66.528 [66.473–68.341] |
+| Baseline compilation in all functions | 376.685 [373.449–379.524] | 351.411 [349.082–358.756] |
+| Enclosing lazy compilation time | 523.478 [513.747–525.522] | 444.934 [442.875–453.697] |
+
+The paired median reductions were 26.085 ms for the combined wrapper
+and entry-helper baseline compilation, 24.367 ms for application baseline
+compilation, and 71.825 ms for the enclosing lazy compilation intervals.
+
+### Compiler-built comparison
+
+Five additional cold pairs compared the retained editor with the
+compiler rebuild, including its other emission differences. Timings are
+milliseconds as median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 847.0 [824.5–1,061.2] | 800.8 [791.3–858.1] |
+| Cold geometry ready | 852.2 [829.6–1,070.9] | 805.6 [797.0–863.1] |
+| Cold explicit Wasm compile | 33.9 [33.1–35.8] | 34.5 [33.1–37.1] |
+| Cold initialization callback | 693.3 [678.3–702.5] | 647.9 [630.0–684.4] |
+
+Four of five input-readiness pairs improved, with a median paired
+improvement of 43.7 ms. The rebuilt Brotli main Wasm was 2,247,824 bytes.
+Across three cold profile pairs, baseline compilation was
+96.311 → 66.896 ms in the wrappers and entry helpers together and
+385.848 → 351.265 ms across application initialization. All ten ordinary
+and six profiled runs passed.
+
+The raw results and function-level profile summaries are under
+`local/bridge-startup-bypass-study/comparison-isolated/` and
+`local/bridge-startup-bypass-study/comparison-compiler/`.

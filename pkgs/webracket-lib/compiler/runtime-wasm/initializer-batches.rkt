@@ -2,7 +2,8 @@
 
 (provide (struct-out top-level-initializer)
          batch-top-level-initializers
-         initializer-batch-function-forms)
+         initializer-batch-function-forms
+         entry-result-scratch)
 
 (require "entry-support.rkt")
 
