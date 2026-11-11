@@ -9,6 +9,8 @@
 ;; A complete generated top-level form and its private local bindings.
 (struct top-level-initializer (body locals) #:transparent)
 
+(define entry-result-scratch '$entry-result-scratch)
+
 ;; initializer-expression-count : datum? -> exact-nonnegative-integer?
 ;;   Count folded expressions as a cheap estimate of generated code size.
 (define (initializer-expression-count form)
@@ -57,25 +59,66 @@
   (flush!)
   (reverse batches))
 
+;; mentions-name? : datum? symbol? -> boolean?
+;;   Check whether a folded expression mentions the given name.
+(define (mentions-name? form name)
+  (or (eq? form name)
+      (and (pair? form)
+           (or (mentions-name? (car form) name)
+               (mentions-name? (cdr form) name)))))
+
+;; initializer-with-shared-result : datum? (set/c symbol?) -> (values (or/c symbol? #f) datum?)
+;;   Share a definition's temporary when a direct write and its only read are siblings.
+(define (initializer-with-shared-result body result-locals)
+  (match body
+    [`(block (local.set ,tmp ,rhs)
+             (struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target)) ,value))
+     #:when (and (set-member? result-locals tmp) (not (mentions-name? rhs tmp)))
+     (define scratch-read `(local.get ,entry-result-scratch))
+     (define value*
+       (match value
+         [`(local.get ,(== tmp)) scratch-read]
+         [`(call $expect-one-value (local.get ,(== tmp))) `(call $expect-one-value ,scratch-read)]
+         [_ #f]))
+     (if value*
+         (values tmp `(block (local.set ,entry-result-scratch ,rhs)
+                             (struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target)) ,value*)))
+         (values #f body))]
+    [_ (values #f body)]))
+
 ;; initializer-batch-function-forms : (listof (listof top-level-initializer?))
-;;   -> (values (listof datum?) (listof datum?))
+;;   [#:result-locals (set/c symbol?)] -> (values (listof datum?) (listof datum?))
 ;;   Emit private, argument-free helpers and their ordered call sequence.
-(define (initializer-batch-function-forms batches)
+(define (initializer-batch-function-forms batches #:result-locals [result-locals (seteq)])
   (define names
     (for/list ([_ (in-list batches)] [i (in-naturals)])
       (string->symbol (format "$entry-initialize~a" i))))
   (values
    (for/list ([batch (in-list batches)] [name (in-list names)])
-     `(func ,name
-            ,@(append-map
-               (lambda (initializer)
-                 (entry-local-declaration-forms (top-level-initializer-locals initializer)))
-               batch)
-            ,@(append-map
-               (lambda (initializer)
-                 (entry-local-initializer-forms (top-level-initializer-locals initializer)))
-               batch)
-            ,@(map top-level-initializer-body batch)))
+     (define scratch-declared? #f)
+     (define-values (declarations prefills bodies)
+       (for/lists (declarations prefills bodies) ([initializer (in-list batch)])
+         (define locals (top-level-initializer-locals initializer))
+         (define decls  (entry-local-declaration-forms locals))
+         (define inits  (entry-local-initializer-forms locals))
+         (define body   (top-level-initializer-body initializer))
+         (define-values (tmp body*) (initializer-with-shared-result body result-locals))
+         (define decl `(local ,tmp (ref eq)))
+         (define init `(local.set ,tmp (global.get $undefined)))
+         (cond
+           [(and tmp (member decl decls) (member init inits))
+            ;; Every shared use follows a write in its own block, so no prefill is needed.
+            (define decls*
+              (if scratch-declared?
+                  (remove decl decls)
+                  (for/list ([part (in-list decls)])
+                    (if (equal? part decl)
+                        `(local ,entry-result-scratch (ref eq))
+                        part))))
+            (set! scratch-declared? #t)
+            (values decls* (remove init inits) body*)]
+           [else (values decls inits body)])))
+     `(func ,name ,@(append* declarations) ,@(append* prefills) ,@bodies))
    (for/list ([name (in-list names)]) `(call ,name))))
 
 (module+ test

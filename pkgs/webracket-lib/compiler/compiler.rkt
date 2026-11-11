@@ -19065,6 +19065,7 @@
     (define current-module-initializer-labels
       (make-parameter (seteq)))
     (define checked-global-scratch-names (mutable-seteq))
+    (define entry-result-locals (mutable-seteq))
 
     ;; module-initializer-label : TopLevelForm -> (or/c symbol? #f)
     ;;   Find the lifted label of a module bridge's generated initializer binding.
@@ -21385,6 +21386,7 @@
        ; A single target accepts either one ordinary value or a $Values bundle
        ; of length 1. Anything else must raise a value-count error.
        [(list x0)     (define vals (emit-fresh-local 'vals '(ref eq) '(global.get $undefined)))
+                      (set-add! entry-result-locals (LocalVar vals))
                       `(block
                         ,(Expr e vals <stat>)
                         ,(Store! x0 (if (closure-allocation? e)
@@ -21573,7 +21575,8 @@
                     #:unless (and (< i last-index) (equal? body '(nop))))
            (top-level-initializer body locals)))
        (define-values (initializer-functions initializer-calls)
-         (initializer-batch-function-forms (batch-top-level-initializers initializers)))
+         (initializer-batch-function-forms (batch-top-level-initializers initializers)
+                                           #:result-locals entry-result-locals))
        (values (append label-functions initializer-functions)
                modules
                (if (null? initializer-calls)

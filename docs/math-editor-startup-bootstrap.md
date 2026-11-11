@@ -574,3 +574,113 @@ both profile runs passed.
 The raw results and function-level profile summaries are under
 `local/closure-value-check-study/comparison-isolated/` and
 `local/closure-value-check-study/comparison-compiler/`.
+
+## Shared result local in entry initializer helpers
+
+The compiler records the temporary for each single-target top-level
+definition. After partitioning the initializers, the batch emitter reuses
+one local for definitions whose Wasm block directly assigns the temporary
+and reads it in the following boxed store. The assignment and read occur
+in the same block, so each use initializes the non-null reference locally
+and the helper can omit the undefined prefills. The RHS, boxed target, and
+existing value check keep their original instruction order. Zero- and
+multiple-target definitions use their own result locals.
+
+The independent diagnostic rewrite of the retained editor shares 16,420
+result assignments in 139 of 142 entry helpers. It removes 16,281
+declarations and 16,420 prefills while preserving all 104,168 single-value
+and 431 multiple-value checks in the main Wasm. The diagnostic changes
+only the code section and shrinks it by 82,269 bytes, from 21,249,105 to
+21,166,836 bytes for the full module. The comparison retains the original
+initializer batches and Wasm function indices.
+
+The split and monolithic regression runs verify 260 sequential boxed
+definitions across multiple helpers. Each RHS reads the previous boxed
+value and advances a counter exactly once. The runs also check successful
+zero- and two-target definitions, and the errors when an indirect RHS
+returns zero or two values to a single target. The initializer batching and
+bootstrap tests pass. The broader compiler and module-bridge ABI run
+reports the same 11 closure-analysis assertion failures as the retained
+compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+node test/run-known-closure-single-value.mjs "$racket" local/entry-result-scratch-study/test-split split
+node test/run-known-closure-single-value.mjs "$racket" local/entry-result-scratch-study/test-monolithic monolithic
+```
+
+The compiler rebuild has the same scratch-local and value-check counts.
+Its main Wasm is 21,197,044 bytes, with other emission differences
+including reordered function indices. The rebuild uses base revision
+`555f1acef`, compiler input fingerprint
+`c76ef65f749fd472aafe726b7d0795ac56dab3df`, and editor input fingerprint
+`1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained editor and compiler
+rebuild main Wasm SHA-256 hashes are
+`9814d59bd343e557f55c17f19b3a4f397031672948784b5c4b9b936f60fb123a` and
+`19ada7278d35ebb3de49a950be33dd3c7b27ecc58ae98aae588fceb3dd4d3f28`.
+The build, benchmark, and audit commands are in
+`local/entry-result-scratch-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro with pre-encoded Brotli loopback responses. Each
+sample used a fresh browser process, with a priming navigation before warm
+reloads. Pair order alternated. Timings are milliseconds as median
+[minimum–maximum].
+
+| Endpoint | Current editor | Shared result local |
+| --- | ---: | ---: |
+| Cold input ready | 868.4 [849.2–1,101.9] | 838.5 [820.9–848.3] |
+| Cold geometry ready | 873.8 [854.3–1,109.3] | 844.1 [826.0–854.0] |
+| Cold explicit Wasm compile | 33.9 [32.7–35.7] | 33.4 [32.9–35.1] |
+| Cold initialization callback | 718.7 [700.0–753.6] | 687.8 [673.3–699.5] |
+| Cold first typed key to export | 26.3 [25.1–30.3] | 26.9 [25.4–31.7] |
+| Warm input ready | 270.1 [253.6–298.7] | 266.6 [256.5–285.9] |
+| Warm initialization callback | 132.3 [127.8–142.3] | 133.5 [129.6–143.8] |
+
+All seven cold pairs improved input readiness and initialization callback
+time. The median paired improvements were 25.4 ms and 28.7 ms,
+respectively. Warm input readiness improved in three pairs, with a median
+paired change of 2.9 ms slower. The Brotli main Wasm body fell from
+2,235,150 to 2,232,975 bytes. All 28 ordinary and six profiled runs passed
+input, geometry, typed export, and preview checks.
+
+Three separate cold profile pairs each recorded 36,411 baseline
+compilation events during application initialization. Timings are
+milliseconds as median [minimum–maximum].
+
+| Compilation during application initialization | Current editor | Shared result local |
+| --- | ---: | ---: |
+| Baseline compilation in 139 affected helpers | 61.238 [60.388–61.418] | 38.675 [38.129–40.565] |
+| Baseline compilation in all 142 helpers | 65.762 [64.848–65.961] | 43.294 [42.494–45.252] |
+| Baseline compilation in all functions | 404.046 [396.863–406.791] | 387.533 [380.452–398.465] |
+| Enclosing lazy compilation time | 555.828 [536.074–559.911] | 538.167 [530.853–550.346] |
+
+The affected helpers used 36.8% less baseline compilation time by group
+medians. Across the three pairs, the median improvements were 22.259 ms
+in those helpers and 16.411 ms across application initialization.
+
+### Compiler-built comparison
+
+Five cold pairs compared the same retained editor with the compiler
+rebuild. The comparison includes the rebuild's other emission
+differences. Timings are milliseconds as median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 865.4 [843.2–1,121.4] | 845.8 [813.2–873.1] |
+| Cold geometry ready | 871.0 [848.4–1,129.2] | 850.9 [819.2–878.1] |
+| Cold explicit Wasm compile | 33.9 [32.4–37.3] | 33.1 [32.5–35.4] |
+| Cold initialization callback | 714.3 [698.6–782.6] | 694.8 [666.2–715.6] |
+
+Four of five cold input-readiness pairs improved, with a median paired
+improvement of 33.8 ms. The rebuilt Brotli main Wasm was 2,225,303 bytes.
+Across three cold profile pairs, median baseline compilation was
+61.068 → 37.761 ms in the affected helpers and 401.624 → 377.171 ms
+across application initialization. All ten ordinary and six profiled runs
+passed.
+
+The raw results and function-level profile summaries are under
+`local/entry-result-scratch-study/comparison-isolated/` and
+`local/entry-result-scratch-study/comparison-compiler/`.

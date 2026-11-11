@@ -55,6 +55,13 @@ function compileAndRun(stem, source) {
   };
 }
 
+// Force several entry initializer helpers and read the previous boxed result
+// before advancing the counter in each RHS.
+const chainLength = 260;
+const orderedDefinitions = Array.from({ length: chainLength }, (_, i) => {
+  const previous = i === 0 ? "7" : `scratch-result-${i - 1}`;
+  return `(define scratch-result-${i} (advance ${i} ${previous}))`;
+});
 const success = compileAndRun("bindings", [
   "(define (make-two base)",
   "  (let-values ([(single-maker) (lambda (value) (+ base value))]",
@@ -75,9 +82,19 @@ const success = compileAndRun("bindings", [
   "                 ((vector-ref pair 1) 2)",
   "                 (top-case) (top-case 42)",
   "                 from-call calls))",
+  "(define scratch-calls (box 0))",
+  "(define (advance index value)",
+  "  (unless (= (unbox scratch-calls) index)",
+  "    (error 'advance \"unexpected RHS order at ~a\" index))",
+  "  (set-box! scratch-calls (+ index 1))",
+  "  (values (+ value 1)))",
+  ...orderedDefinitions,
+  "(define-values () (values))",
+  `(define-values (last-result result-count) (values scratch-result-${chainLength - 1} (unbox scratch-calls)))`,
+  "(displayln (list last-result result-count))",
   "",
 ].join("\n"));
-const expected = "(42 40 42 40 42 6 1)";
+const expected = `(42 40 42 40 42 6 1)\n(${7 + chainLength} ${chainLength})`;
 assert.equal(success.native.status, 0, success.native.stderr);
 assert.equal(success.native.stdout.trim(), expected);
 assert.equal(success.wasm.status, 0, success.wasm.stderr);
@@ -93,13 +110,39 @@ assert(caseAllocation.test(success.wat), "expected a local case-lambda allocatio
 assert(!closureCheck.test(success.wat), "a local closure allocation retained a single-value check");
 assert(callbackCheck.test(success.wat), "an indirect call lost its single-value check");
 
-const globalStore = /\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$(?<name>[^ ()]+)\)\) (?<check>\(call \$expect-one-value )?\(local\.get \$\$vals\.\d+\)/g;
-const globalChecks = new Map(
-  Array.from(success.wat.matchAll(globalStore), ({ groups }) => [groups.name, Boolean(groups.check)]),
+const globalStore = /\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$(?<name>[^ ()]+)\)\) (?<check>\(call \$expect-one-value )?\(local\.get (?<result>\$[^ ()]+)\)/g;
+const scratch = "$entry-result-scratch";
+const globalStores = new Map(
+  Array.from(success.wat.matchAll(globalStore), ({ groups }) => [groups.name, groups]),
 );
-assert.equal(globalChecks.get("make-two"), false, "top-level lambda allocation");
-assert.equal(globalChecks.get("top-case"), false, "top-level case-lambda allocation");
-assert.equal(globalChecks.get("pair"), true, "top-level call with unknown result count");
+for (const [name, checked] of [["make-two", false], ["top-case", false], ["pair", true]]) {
+  assert.equal(globalStores.get(name)?.result, scratch, `${name} uses the shared result`);
+  assert.equal(Boolean(globalStores.get(name).check), checked, `${name} single-value check`);
+}
+
+const entryHelpers = success.wat.match(/\(func \$entry-initialize\d+ .+?(?=\(func \$)/g) ?? [];
+let helpersWithResults = 0;
+const assignedResults = new Set();
+for (const helper of entryHelpers) {
+  const stores = [...helper.matchAll(globalStore)].map(({ groups }) => groups)
+    .filter(({ name }) => /^scratch-result-\d+$/.test(name));
+  if (stores.length === 0) continue;
+  helpersWithResults += 1;
+  assert.equal(helper.split(`(local ${scratch} (ref eq))`).length - 1, 1, "helper declares one scratch");
+  assert(!helper.includes(`(local.set ${scratch} (global.get $undefined))`), "scratch needs no prefill");
+  for (const { name, result, check } of stores) {
+    assert.equal(result, scratch, `${name} reuses the helper's scratch`);
+    assert(check, `${name} keeps its single-value check`);
+    assert(!assignedResults.has(name), `${name} is stored only once`);
+    assignedResults.add(name);
+  }
+}
+assert(helpersWithResults > 1, "definitions span multiple initializer helpers");
+assert.equal(assignedResults.size, chainLength, "all result definitions are boxed stores");
+assert(entryHelpers.some(helper => /\(call \$expect-zero-values \(local\.get \$\$vals\.\d+\)\)/.test(helper)),
+  "zero-target definition keeps its check and private result");
+assert(entryHelpers.some(helper => /\(call \$expect-n-values \(local\.get \$\$vals\.\d+\) \(i32\.const 2\)\)/.test(helper)),
+  "two-target definition keeps its check and private result");
 
 function checkArityError(stem, count, source) {
   const failure = compileAndRun(stem, [
@@ -123,10 +166,13 @@ for (const [count, values] of [[0, "(values)"], [2, "(values (lambda () 1) (lamb
   ]);
 }
 
-checkArityError("define-values-2", 2, [
-  "(define (produce thunk) (thunk))",
-  "(define-values (value)",
-  "  (produce (lambda () (values (lambda () 1) (lambda () 2)))))",
-]);
+for (const [count, values] of [[0, "(values)"], [2, "(values (lambda () 1) (lambda () 2))"]]) {
+  checkArityError("define-values-" + count, count, [
+    "(define (produce thunk) (thunk))",
+    "(define previous (produce (lambda () (values 1))))",
+    "(define-values (value)",
+    `  (produce (lambda () (if (= previous 1) ${values} 1))))`,
+  ]);
+}
 
-console.log("PASS", lane, "known closure allocations and wrong-number-of-values diagnostics");
+console.log("PASS", lane, "closure allocations, entry initializer result scratch and value-count diagnostics");
