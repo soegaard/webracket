@@ -19060,6 +19060,35 @@
       (make-parameter #f))
     (define current-known-direct-env-arity
       (make-parameter #f))
+    (define current-module-initializer-labels
+      (make-parameter (seteq)))
+
+    ;; module-initializer-label : TopLevelForm -> (or/c symbol? #f)
+    ;;   Find the lifted label of a module bridge's generated initializer binding.
+    (define (module-initializer-label form)
+      (nanopass-case (LANF+closure TopLevelForm) form
+        [(define-values ,s (,x) ,e)
+         (define name (syntax-e (variable-id x)))
+         (and (regexp-match? #rx"^webify-linklet-proc[$][0-9]+$" (symbol->string name))
+              (nanopass-case (LANF+closure Expr) e
+                [(closure ,s ,k ,in ,l ,ar ,ae1 ...) (syntax-e (variable-id l))]
+                [else #f]))]
+        [else #f]))
+
+    ;; used-prologue-locals : datum? (listof datum?) -> (set/c symbol?)
+    ;;   Collect locals touched by the generated body and local initializers.
+    (define (used-prologue-locals body local-initializers)
+      (define used (mutable-seteq))
+      (define (walk form)
+        (when (pair? form)
+          (when (memq (car form) '(local.get local.set local.tee))
+            (set-add! used (cadr form)))
+          (walk (car form))
+          (walk (cdr form))))
+      (walk body)
+      (for-each walk local-initializers)
+      used)
+
     (define (inline-small-closure-arity-label l)
       (hash-ref (current-inline-small-closure-arities)
                 (syntax-e (variable-id l))
@@ -21179,7 +21208,7 @@
                        (FillClosure ce x)])))
                ,e))])
      
-  (ConvertedAbstraction : ConvertedAbstraction (cab) -> * ()
+  (ConvertedAbstraction : ConvertedAbstraction (cab module-initializer?) -> * ()
     [(λ ,s ,ar (formals (,x ...)) ,e)
      ; Note: The arity `ar`  
      ;          +n means precisely n     (nothing special to do)
@@ -21214,9 +21243,22 @@
              [(list v t init) #;(when (eq? init #f) (error 'here "here!"))
                               `(local.set ,(if (symbol? v) v (Var v)) ,init)]))
          (define (Init* xs) (map Init xs))
+         (define local-initializers (Init* (*locals*)))
+         ;; A fixed-arity check makes every formal's array index valid. Keep
+         ;; the original indices and call-site evaluation for all arguments.
+         (define used-locals
+           (and module-initializer?
+                (= ar (length x))
+                (used-prologue-locals σ local-initializers)))
+         (define (needed? name)
+           (or (not used-locals) (set-member? used-locals name)))
+         (define load-free?
+           (and (not known-direct-env-arity)
+                (not (current-inline-small-closure-arity))
+                (needed? '$free)))
          (define (InitArgs* xs)
-           (for/list ([x xs] [i (in-naturals)])
-                `(local.set ,x (array.get $Args (local.get $args) (i32.const ,i)))))
+           (for/list ([x (in-list xs)] [i (in-naturals)] #:when (needed? x))
+             `(local.set ,x (array.get $Args (local.get $args) (i32.const ,i)))))
 
          ; This list (whose head is 'converted-abstraction) will be turned into a
          ; a (func ...) by `define-label`.
@@ -21230,11 +21272,8 @@
                                      '((param $clos (ref $Closure))
                                        (param $args (ref $Args)))])
                                  ,(append
-                                   (if (or known-direct-env-arity
-                                           (current-inline-small-closure-arity))
-                                       '()
-                                       '((local $free (ref $Free))))            ; array of free variables
-                                   (Local* (append x                            ; argument
+                                   (if load-free? '((local $free (ref $Free))) '())
+                                   (Local* (append (if used-locals (filter needed? x) x)
                                                    (reverse (*locals*)))))      ; declarations
                                  ,(append (list
                                            ; ARITY CHECK
@@ -21261,11 +21300,10 @@
                                                                (array.len (local.get $args)))
                                                          (unreachable)))])
                                            )
-                                          (if (or known-direct-env-arity
-                                                  (current-inline-small-closure-arity))
-                                              '()
-                                              '((local.set $free (struct.get $Closure $free (local.get $clos)))))
-                                          (Init* (*locals*))               ; initialization
+                                          (if load-free?
+                                              '((local.set $free (struct.get $Closure $free (local.get $clos))))
+                                              '())
+                                          local-initializers
                                           (InitArgs* x))
                                  ,σ)))
          #;`(func (param ,#'_free) (param ,#'_tc) (param ,@x))              
@@ -21279,7 +21317,8 @@
      ;       knows to insert an arguments-to-list conversion.
      (ConvertedAbstraction 
       (with-output-language (LANF+closure ConvertedAbstraction)
-        `(λ ,s ,ar (formals (,x)) ,e)))]
+        `(λ ,s ,ar (formals (,x)) ,e))
+      #f)]
      ;; ; todo
      ;; (let* ([x (Var x)] [σ (Expr e <value> <return>)])
      ;;   `(converted-abstraction ,ar (,@x) ,e)
@@ -21291,7 +21330,8 @@
      ;       knows to insert an rest-arguments-to-list conversion for xd.
      (ConvertedAbstraction 
       (with-output-language (LANF+closure ConvertedAbstraction)
-        `(λ ,s ,ar (formals (,x0 ,x1 ... ,xd)) ,e)))]
+        `(λ ,s ,ar (formals (,x0 ,x1 ... ,xd)) ,e))
+      #f)]
     ;; (let* ([x0 (Var x0)] [x1 (map Var x1)] [xd (Var xd)] [σ (Expr e <value> <return>)]
     ;;                       [ar (+ 1 (length x1))])
     ;;    (define-values (src line col pos span)
@@ -21359,6 +21399,10 @@
     [,g                             (GeneralTopLevelForm g dd)]
     [(#%expression ,s ,e)           (Expr e dd <stat>)]
     [(define-label ,l ,cab)
+     (define (convert-closure)
+       (ConvertedAbstraction cab
+                             (set-member? (current-module-initializer-labels)
+                                          (syntax-e (variable-id l)))))
      (define (converted->func name type export-name conv)
        (match conv
          [(list 'converted-abstraction formals locals init-locals body-expr)
@@ -21427,14 +21471,14 @@
                   (parameterize ([current-inline-small-closure-arity
                                   inline-small-arity]
                                  [current-known-direct-env-arity #f])
-                    (ConvertedAbstraction cab))])
+                    (convert-closure))])
              (converted->func (Label l) '$ClosureCode (~a (syntax-e (variable-id l))) base-converted))))
      (cond
        [(known0-only-direct-label? l)
        (let* ([known0-converted
                 (parameterize ([current-inline-small-closure-arity #f]
                                [current-known-direct-env-arity 0])
-                  (ConvertedAbstraction cab))]
+                  (convert-closure))]
                [known0-func
                 (converted->func (known0-code-label l)
                                  '$KnownCode0
@@ -21445,7 +21489,7 @@
         (let* ([known1-converted
                 (parameterize ([current-inline-small-closure-arity #f]
                                [current-known-direct-env-arity 1])
-                  (ConvertedAbstraction cab))]
+                  (convert-closure))]
                [known1-func
                 (converted->func (known1-code-label l)
                                  '$KnownCode1
@@ -21456,7 +21500,7 @@
         (let* ([known0-converted
                 (parameterize ([current-inline-small-closure-arity #f]
                                [current-known-direct-env-arity 0])
-                  (ConvertedAbstraction cab))]
+                  (convert-closure))]
                [known0-func
                 (converted->func (known0-code-label l) '$KnownCode0 #f known0-converted)])
           `(func-group ,base-func ,known0-func))]
@@ -21464,7 +21508,7 @@
         (let* ([known1-converted
                 (parameterize ([current-inline-small-closure-arity #f]
                                [current-known-direct-env-arity 1])
-                  (ConvertedAbstraction cab))]
+                  (convert-closure))]
                [known1-func
                 (converted->func (known1-code-label l) '$KnownCode1 #f known1-converted)])
           `(func-group ,base-func ,known1-func))]
@@ -21492,7 +21536,14 @@
        (define-values (dls ts1) (partition define-label? t))
        (define-values (tms ts)  (partition topmodule?    ts1))
 
-       (define label-functions (flatten-func-forms (TopLevelForm* dls dd)))
+       (define initializer-labels
+         (for/seteq ([form (in-list ts)]
+                     #:do [(define label (module-initializer-label form))]
+                     #:when label)
+           label))
+       (define label-functions
+         (parameterize ([current-module-initializer-labels initializer-labels])
+           (flatten-func-forms (TopLevelForm* dls dd))))
        (define modules (TopLevelForm* tms dd))
        (define last-index (sub1 (length ts)))
        (define initializers
@@ -21526,9 +21577,9 @@
     [(#%provide ,rps ...)  
      (void)]                   ; todo : generate provide vars here
     [(define-label ,l ,cab)         
-     `(define-label ,l ,(ConvertedAbstraction cab))
+     `(define-label ,l ,(ConvertedAbstraction cab #f))
      #;`(var [binding ,(Label l) 
-                      ,(ConvertedAbstraction cab)])]
+                      ,(ConvertedAbstraction cab #f)])]
     [,g
      (GeneralTopLevelForm g dd)])
 

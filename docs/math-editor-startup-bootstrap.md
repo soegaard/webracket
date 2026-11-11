@@ -257,3 +257,113 @@ The two changed compiler files have the following SHA-256 hashes.
   separately. Cold input readiness improved by 69 ms on loopback and 70 ms on
   simulated networking. The matched cold profiles attributed most of the
   difference to reduced lazy compilation in the bootstrap.
+
+## Unused loads in module initializers
+
+The compiler identifies the lifted function of each generated module-bridge
+initializer from its top-level closure binding. For a fixed-arity initializer,
+it examines the generated body and local initialization expressions. An
+unused formal or closure environment needs neither a local nor a load. The
+arity guard still checks the full argument count. The remaining loads use the
+original argument indices, and the caller evaluates all arguments in the
+original order. Compiled provider fragment caches are versioned with this
+change so reused provider code receives the same optimization.
+
+The editor candidate removes 8,323 argument-array loads, 222 closure-field
+loads, and their 8,545 locals. A matched control restores precisely those
+loads and locals in the candidate's generated Wasm text before assembly.
+Its host and sidecars have the same bytes as the candidate. The program
+binary comparison finds 222 changed function bodies and 65,226 identical
+bodies. Main Wasm size falls from 21,606,667 to 21,502,983 bytes.
+
+The retained current editor artifact has the same editor source fingerprint
+and runtime and FFI binary contents. Its program differs from the rebuilt
+control in other sections and function bodies. The contemporaneous comparison
+with that artifact measures the two served builds as a whole. The matched
+comparison isolates the compiler change.
+
+The regression runner compares generated adapter and provider/consumer
+programs against native Racket and independent expected results. It checks
+that an ignored formal's argument still runs its side effect, that retained
+loads use the original slots, that the full arity guard is present, and that
+provider initialization and closure capture work in split and monolithic
+output.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+node test/run-module-initializer-prologue.mjs "$racket" \
+  local/module-initializer-prologue/split split
+node test/run-module-initializer-prologue.mjs "$racket" \
+  local/module-initializer-prologue/monolithic monolithic
+```
+
+The 45 module-bridge ABI tests pass. The broader compiler suite reports the
+same 11 closure-analysis assertion failures with this change and with the
+previous compiler at `55abcf69f`.
+
+The benchmark inputs, commands and audit scripts are retained under
+`local/module-init-prologue-study/`. The matched control and candidate main
+Wasm SHA-256 hashes for the final run are
+`6707eda7ad47ae6c58211492c2a8d268796388ee03837b9497a61d61620ef758` and
+`d05ac59270a4b261489d1bae238b824200dd59d567bc4560b6e61e7695b5ee37`.
+The final candidate manifest records WebRacket base revision `55abcf69f`,
+compiler input fingerprint `5255ac0cf3bc390a5b65a953c3721b6f56488695`, and editor
+input fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`.
+
+### Matched startup results
+
+Apple M4 Pro, macOS 26.5, Playwright-managed Chromium 149.0.7827.55.
+The loopback server pre-encoded Brotli responses. Each sample used a fresh
+browser process, with a priming navigation before warm reloads. Five pairs
+per condition alternated run order. Values are milliseconds as median
+[minimum–maximum].
+
+| Condition and endpoint | Control | Optimized |
+| --- | ---: | ---: |
+| Cold input ready | 985.7 [928.6–1,268.8] | 905.2 [882.5–913.9] |
+| Cold geometry ready | 992.1 [933.9–1,276.8] | 910.5 [887.7–918.8] |
+| Cold explicit Wasm compile | 33.6 [33.1–61.8] | 34.4 [32.0–39.4] |
+| Cold initialization callback | 803.3 [779.7–833.6] | 747.3 [737.3–764.1] |
+| Cold first typed key to export | 26.3 [24.9–32.0] | 28.5 [24.3–46.8] |
+| Warm reload input ready | 262.3 [250.7–282.0] | 259.9 [254.4–285.3] |
+| Warm initialization callback | 128.2 [125.7–145.7] | 130.0 [126.2–136.6] |
+| Warm first typed key to export | 27.0 [26.7–34.6] | 26.1 [25.8–27.5] |
+
+All 20 ordinary runs and both profiled runs passed the input, geometry,
+typing and preview checks. The served main Wasm Brotli body fell from
+2,285,779 to 2,250,578 bytes. Profile timings are recorded separately from
+the ordinary samples.
+
+| Baseline compilation in separate cold profiles | Control | Optimized |
+| --- | ---: | ---: |
+| 222 module initializer bodies | 202.528 ms | 153.034 ms |
+| Application initialization, 36,411 events per build | 502.136 ms | 437.268 ms |
+| Application initialization, enclosing lazy compilation time | 654.052 ms | 589.943 ms |
+
+The module body compilation reduction is 49.494 ms, or 24.4%. Input
+readiness improved in all five cold matched pairs. The paired median
+improvement was 84.2 ms, with a 14.7–363.6 ms range. Warm results varied.
+The first matched comparison, retained under `comparison-matched/`,
+measured initializer compilation at 197.913 → 159.167 ms and cold input
+readiness at 951.5 → 894.7 ms. The final comparison repeats the benchmark
+after the legacy module-level code-generation fix and rebuild.
+
+### Archived editor comparison
+
+Three additional cold pairs compared the retained current editor artifact
+against the final optimized build. The input-readiness group medians were
+974.4 [963.4–1,198.3] → 1,007.5 [910.7–1,050.0] ms. Two pairs were faster
+with the candidate, with a paired median improvement of 52.7 ms. The
+initialization callback improved in all three pairs, with medians of
+822.4 [806.5–829.8] → 762.4 [759.0–785.4] ms. Explicit Wasm compile times
+varied in the candidate runs, from 36.2 to 74.2 ms. All six runs passed.
+
+The five initial archive pairs, retained under `comparison-archived/`,
+measured cold input readiness at 1,015.7 → 912.8 ms. The archive
+comparisons include the upstream emission drift described above.
+
+The paired browser receipts are
+`local/module-init-prologue-study/comparison-final-matched/comparison.json` and
+`local/module-init-prologue-study/comparison-final-archived/comparison.json`.
+The first directory also contains `profile-comparison.json` with the
+function-level profile and binary comparisons.
