@@ -62,6 +62,8 @@
                   batch-top-level-initializers
                   initializer-batch-function-forms)
          "private/define-foreign.rkt"
+         (only-in "private/checked-global-scratch.rkt"
+                  reuse-checked-global-scratch)
          (only-in "private/parameters.rkt"
                   current-ffi-foreigns
                   current-ffi-imports-wat
@@ -19062,6 +19064,7 @@
       (make-parameter #f))
     (define current-module-initializer-labels
       (make-parameter (seteq)))
+    (define checked-global-scratch-names (mutable-seteq))
 
     ;; module-initializer-label : TopLevelForm -> (or/c symbol? #f)
     ;;   Find the lifted label of a module bridge's generated initializer binding.
@@ -19168,16 +19171,19 @@
       (define name (console-bridge-symbol-constant-name sym))
       (add-symbol-constant name sym)
       `(global.get ,(string->symbol (~a "$symbol:" name))))
+    ;; CheckedTopReference : variable? -> datum?
+    ;;   Read a boxed binding and report its name if it is undefined.
     (define (CheckedTopReference v)
-      (define val (emit-fresh-local 'top-val '(ref eq)))
+      (define val (LocalVar (emit-fresh-local 'top-val '(ref eq))))
+      (set-add! checked-global-scratch-names val)
       `(block (result (ref eq))
-        (local.set ,(LocalVar val)
+        (local.set ,val
                    (struct.get $Boxed $v
                                (ref.cast (ref $Boxed) (global.get ,(TopVar v)))))
-        (if (ref.eq (local.get ,(LocalVar val)) (global.get $undefined))
+        (if (ref.eq (local.get ,val) (global.get $undefined))
             (then
              (drop (call $raise-unbound-variable-reference ,(top-reference-symbol-expr v)))))
-        (local.get ,(LocalVar val))))
+        (local.get ,val)))
     (define (classify v)
       #;(displayln (list 'clas v))
       #;(when (symbol? v) (error 'classify "got: ~a" v))
@@ -21872,7 +21878,15 @@
                           "=== Tree-Shake Metrics ===\n"
                           (format-metric-table tree-shake-metrics)))))
       "\n")))
-  gen
+  ;; Coalesce after generating the functions so initializer batch boundaries
+  ;; and fresh-name numbering stay fixed. A checked-read block assigns its
+  ;; scratch before the test and consumes the value before the next expression.
+  (if (split-runtime-modules? gen)
+      (struct-copy split-runtime-modules gen
+                   [program (reuse-checked-global-scratch
+                             (split-runtime-modules-program gen)
+                             checked-global-scratch-names)])
+      (reuse-checked-global-scratch gen checked-global-scratch-names))
   )
 
 ;; > (pretty-print (language->s-expression LANF+closure))
