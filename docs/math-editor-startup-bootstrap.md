@@ -1286,3 +1286,118 @@ and six profiled runs passed.
 Browser receipts and profile summaries are under
 `local/linklet-value-store-fusion-study/comparison-isolated/` and
 `local/linklet-value-store-fusion-study/comparison-compiler/`.
+
+## Discarded empty argument arrays in entry helpers
+
+An inlined bridge operation in an entry helper no longer creates the
+empty `$Args` array that its wrapper would have received. The operation
+keeps the original allocation tick before the debug-name update,
+current-procedure update, invocation tick, and bridge operation. The
+probe still counts the logical allocation at the same point for debug
+budgets. Boxed stores and value-count checks keep their original order.
+The separate linklet-initializer bypass retains its allocation, as do
+ordinary calls that pass arguments to a callee.
+
+The isolated rewrite removes 16,101 discarded arrays across 139 of the
+142 entry helpers. It preserves the 4,374 discarded allocations in the
+linklet initializers, every value-count check, and the order of the debug
+probes in each helper. Only those 139 Wasm function bodies change. Main
+Wasm shrinks from 21,730,990 to 21,586,079 bytes. Function indices and
+exports are preserved.
+
+The split and monolithic bridge regression runs verify the standalone
+entry allocation probe, the complete probe sequence, and the retained
+array allocation in linklet initializers. A watchdog probe also compares
+the new output against a control that restores the seven discarded arrays
+in its fixture. Both trap at `label.98` with three argument-array probes
+and two invocation probes. The focused Racket suite passed 21 checks.
+The broader compiler and module-bridge ABI run reported the same 11
+closure-analysis assertion failures as the retained compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+study=local/entry-discarded-args-study
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-split" split
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-monolithic" monolithic
+```
+
+The compiler rebuild matches all 16,101 rewrites and the original probe
+order per entry helper. It retains all 65,223 Wasm export names and kinds.
+Main Wasm is 21,584,999 bytes and includes other emission differences,
+including reordered function indices. Runtime and FFI Wasm bytes match
+the retained build.
+
+The rebuild uses base revision `f6963542f`, compiler input fingerprint
+`2cf8992b3ca4a975aa32ffdb9b6d956c5110b755`, and editor input fingerprint
+`1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained editor and compiler
+rebuild main Wasm SHA-256 hashes are
+`cc9ea7c156a408507ce5bdb0f0db9aa90c78509a34d6330e351aaecc5e0d9bac` and
+`ba510ca9ff0b3e26f0d28d70a9c16dd76181fd58bc6c0f0723678627669586e8`.
+Build, audit, and benchmark commands are in
+`local/entry-discarded-args-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Discarded arrays removed |
+| --- | ---: | ---: |
+| Cold input ready | 767.5 [751.7–1,013.3] | 762.2 [755.2–800.1] |
+| Cold geometry ready | 772.8 [756.7–1,021.6] | 768.4 [760.1–805.9] |
+| Cold explicit Wasm compile | 33.0 [31.9–35.6] | 32.8 [32.6–33.1] |
+| Cold initialization callback | 621.2 [611.0–668.2] | 618.8 [609.2–652.2] |
+| Cold first typed key to export | 25.2 [23.8–29.0] | 27.8 [24.7–41.8] |
+| Warm input ready | 243.8 [238.2–251.2] | 245.7 [235.6–274.4] |
+| Warm initialization callback | 119.4 [115.6–121.7] | 119.4 [115.7–130.3] |
+
+Input readiness improved in four of seven cold pairs and four of seven
+warm pairs. The paired median improvements were 12.3 ms cold and 2.6 ms
+warm. The cold initialization callback improved by a paired median of
+10.8 ms. Main Wasm Brotli bytes grew from 2,276,220 to 2,280,211. All 28
+ordinary and six profiled runs passed input, geometry, typed export, and
+preview checks.
+
+Three separate cold profile pairs recorded 15,936 baseline compilation
+events in each application initialization. Timings are milliseconds as
+median [minimum–maximum].
+
+| Profile endpoint | Current editor | Discarded arrays removed |
+| --- | ---: | ---: |
+| Baseline compilation in 139 affected entry helpers | 60.156 [59.076–60.565] | 57.317 [56.358–57.435] |
+| Baseline compilation in all 142 entry helpers | 64.178 [63.102–64.591] | 61.517 [60.339–61.832] |
+| Baseline compilation in all application initialization functions | 355.206 [351.254–357.638] | 347.323 [343.015–349.859] |
+| Enclosing lazy compilation time in application initialization | 434.270 [429.928–440.885] | 425.203 [421.983–426.603] |
+
+All three pairs improved in the affected helpers, with a median paired
+reduction of 2.839 ms. The paired median reductions were 7.883 ms across
+application baseline compilation and 9.067 ms in enclosing lazy
+compilation time.
+
+### Compiler-built comparison
+
+Five cold pairs compared the retained editor with the compiler rebuild,
+including its other emission differences. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 780.1 [759.1–1,008.1] | 765.5 [748.4–781.4] |
+| Cold geometry ready | 785.5 [764.7–1,015.8] | 771.7 [753.5–786.6] |
+| Cold explicit Wasm compile | 32.7 [32.1–37.5] | 33.0 [32.3–33.3] |
+| Cold initialization callback | 629.1 [615.2–668.1] | 619.5 [607.2–633.2] |
+
+Three of five cold input-readiness pairs improved, with a paired median
+improvement of 14.6 ms. The cold initialization callback improved by a
+paired median of 12.7 ms. The rebuilt Brotli main Wasm was 2,311,470 bytes.
+Across three cold profile pairs, baseline compilation was
+59.219 → 56.839 ms in the affected entry helpers and
+349.050 → 348.112 ms across application initialization. All ten ordinary
+and six profiled runs passed.
+
+Browser receipts and profile summaries are under
+`local/entry-discarded-args-study/comparison-isolated/` and
+`local/entry-discarded-args-study/comparison-compiler/`.

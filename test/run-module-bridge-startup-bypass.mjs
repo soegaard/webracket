@@ -96,15 +96,15 @@ const startup = [...functions.entries()]
   .filter(([name]) => /^\$entry-initialize\d+$/.test(name))
   .map(([, form]) => form);
 
-const allocation =
-  "(drop (block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) (array.new_fixed $Args 0)))";
+const allocationProbe = "(call $debug-allocation-tick (i32.const 5))";
+const linkletAllocation = `(drop (block (result (ref $Args)) ${allocationProbe} (array.new_fixed $Args 0)))`;
 const procedure = "(global.set $debug-current-procedure (global.get $false))";
 const invocation = "(call $debug-invoke-tick)";
 const boxedStore = /^\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$webify-export-(cell|value)\d+\$\d+\)\) /;
 const seen = new Set();
 let retainedNontrivialCall = false;
 
-function readBypass(rhs) {
+function readBypass(rhs, allocation) {
   const [type, allocate, name, reset, tick, operation, trailing] = children(rhs);
   assert.equal(type, "(result (ref eq))");
   assert.equal(allocate, allocation);
@@ -150,7 +150,7 @@ for (const helper of startup) {
       continue;
     }
     assert(rhs.startsWith("(block (result (ref eq)) "), "bridge thunk is bypassed at startup");
-    const bypass = readBypass(rhs);
+    const bypass = readBypass(rhs, allocationProbe);
     const primitive = kind === "cell" ? "$module-variable-make" : "$module-variable-ref";
     if (kind === "value") {
       assert.match(bypass.operation,
@@ -172,11 +172,11 @@ const rootPrimitives = new Set();
 const readScratch = "$linklet-cell-read-scratch";
 for (const root of roots) {
   let readsCell = false;
-  for (const match of root.matchAll(/\(block \(local.set \$\$[^ ()]+ \(call \$expect-one-value \(block \(result \(ref eq\)\) \(drop \(block \(result \(ref \$Args\)\)/g)) {
+  for (const match of root.matchAll(/\(block \(local.set \$\$[^ ()]+ \(call \$expect-one-value \(block \(result \(ref eq\)\) (?:\(drop \(block \(result \(ref \$Args\)\)|\(call \$debug-allocation-tick \(i32.const 5\)\))/g)) {
     const [assignment, extra] = children(root.slice(match.index));
     const [check] = children(assignment);
     const [rhs] = children(check);
-    const bypass = readBypass(rhs);
+    const bypass = readBypass(rhs, linkletAllocation);
     const primitive = /^\(call (\$module-variable-(?:ref\/no-check|make)) /.exec(bypass.operation)?.[1];
     assert(primitive, "the linklet initializer bypasses a checked cell read or constructor");
     assert.equal(check, `(call $expect-one-value ${rhs})`);

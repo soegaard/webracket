@@ -17,9 +17,10 @@
 (define bridge-value-name #rx"^\\$\\$webify-export-value[0-9]+\\$[0-9]+$")
 (define quoted-symbol-name #rx"^\\$symbol:quoted-symbol[0-9]+$")
 (define linklet-cell-read-scratch '$linklet-cell-read-scratch)
+(define startup-args-allocation-tick '(call $debug-allocation-tick (i32.const 5)))
 (define empty-startup-args
-  '(block (result (ref $Args))
-          (call $debug-allocation-tick (i32.const 5))
+  `(block (result (ref $Args))
+          ,startup-args-allocation-tick
           (array.new_fixed $Args 0)))
 
 ;; bridge-binding? : regexp? datum? -> boolean?
@@ -93,10 +94,10 @@
     (match-define (list* 'func name _) function)
     (values name function)))
 
-;; inlined-startup-call : list? -> datum?
-;;   Keep the argument allocation and probe sequence before evaluating the payload.
-(define (inlined-startup-call instructions)
-  `(block (result (ref eq)) (drop ,empty-startup-args) ,@instructions))
+;; inlined-startup-call : datum? list? -> datum?
+;;   Run the argument preparation before the copied debug probes and payload.
+(define (inlined-startup-call prepare-args instructions)
+  `(block (result (ref eq)) ,prepare-args ,@instructions))
 
 ;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
@@ -104,7 +105,7 @@
   (define functions (lifted-function-index lifted-functions))
 
   ;; bypass : datum? -> datum?
-  ;;   Keep the argument allocation and boxed result check around the inlined payload.
+  ;;   Keep the allocation probe and boxed result check around the inlined payload.
   (define (bypass form)
     (match form
       [`(block
@@ -115,10 +116,11 @@
        (define instructions
          (bridge-thunk-instructions (hash-ref functions callee #f)
                                     (λ (locals body) (bridge-thunk-result target locals body))))
-       ;; The fixed array proves arity zero. The non-null dummy closure's
-       ;; environment load cannot trap, and the recognized payload never reads it.
+       ;; The fixed array proves arity zero. The dummy closure's environment
+       ;; load cannot trap. The copied payload consumes neither operand.
        (if instructions
-           `(block (local.set ,entry-result-scratch ,(inlined-startup-call instructions))
+           `(block (local.set ,entry-result-scratch
+                     ,(inlined-startup-call startup-args-allocation-tick instructions))
                    ,store)
            form)]
       [_ form]))
@@ -158,7 +160,7 @@
         [`(call ,callee (global.get $dummy-closure) ,(== empty-startup-args))
          (define instructions
            (bridge-thunk-instructions (hash-ref functions callee #f) linklet-thunk-result))
-         (if instructions (inlined-startup-call instructions) form)]
+         (if instructions (inlined-startup-call `(drop ,empty-startup-args) instructions) form)]
         [(cons first rest)
          (define first* (rewrite first))
          (define rest* (rewrite rest))
