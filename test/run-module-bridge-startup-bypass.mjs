@@ -134,7 +134,7 @@ function verifyWrapper({ label, name, operation }, primitive, scratch) {
       original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, scratch),
       `${label} keeps the primitive operands and checked read`);
   } else {
-    assert.equal(original, `(return ${operation})`, `${label} keeps the alias read`);
+    assert.equal(original, `(return ${operation})`, `${label} keeps the forwarded value`);
   }
 }
 
@@ -212,4 +212,51 @@ for (const root of roots) {
 }
 assert.deepEqual(rootPrimitives, new Set(["$module-variable-ref/no-check", "$module-variable-make"]),
   "fixture exercises both linklet initializer bypasses");
+
+const captureSlot = "(array.get $Free (local.get $free) (i32.const 0))";
+const captureBindings = new Set();
+let retainedCellReader = false;
+for (const root of roots) {
+  for (const match of root.matchAll(/\(block \(local.set \$\$([^ ()]+)\.\d+ \(call \$expect-one-value \(block \(result \(ref eq\)\) \(global.set \$closedapp-clos /g)) {
+    const [assignment, extra] = children(root.slice(match.index));
+    const [check] = children(assignment);
+    const [rhs] = children(check);
+    const [, save, operation] = children(rhs);
+    const label = /\(global.get \$symbol:(label\.\d+)\) \(ref.func \$\1\)/.exec(save)?.[1];
+    const captured = /\(array.new_fixed \$Free 1 \(local.get (\$\$[^ ()]+)\)\)/.exec(save)?.[1];
+    if (!label || !captured) continue;
+
+    const wrapper = functions.get(`$${label}`);
+    const original = children(wrapper).at(-1);
+    if (original === `(return_call $module-variable-ref/no-check ${captureSlot})`) {
+      assert.equal(operation, `(call $${label} (global.get $closedapp-clos) `
+        + `(block (result (ref $Args)) ${allocationProbe} (array.new_fixed $Args 0)))`);
+      retainedCellReader = true;
+    }
+    if (original !== `(return ${captureSlot})`) continue;
+
+    assert.equal(check, `(call $expect-one-value ${rhs})`);
+    assert.equal(extra, undefined);
+    assert.equal(save, "(global.set $closedapp-clos (block (result (ref $Closure)) "
+      + "(call $debug-allocation-tick (i32.const 4)) (struct.new $Closure "
+      + "(i32.const 0) (global.get $false) (ref.i31 (i32.const 0)) (global.get $the-racket-realm) "
+      + `(ref.func $invoke-closure) (global.get $symbol:${label}) (ref.func $${label}) `
+      + "(block (result (ref $Free)) (call $debug-allocation-tick (i32.const 9)) "
+      + `(array.new_fixed $Free 1 (local.get ${captured}))))))`,
+      "the closure and capture allocations still fill the original scratch global");
+    const name = `(global.set $debug-current-procedure-name (global.get $symbol:${label}))`;
+    const liveClosure = "(block (result (ref $Closure)) (global.get $closedapp-clos) "
+      + `${allocationProbe} ${name} ${procedure} ${invocation})`;
+    assert.deepEqual(children(rhs), ["(result (ref eq))", save,
+      `(array.get $Free (struct.get $Closure $free ${liveClosure}) (i32.const 0))`],
+      "the original closure stays live across the probes before reading capture zero");
+    verifyWrapper({ label, name, operation: captureSlot });
+    assert(!roots.some(form => form.includes(`(call $${label} `) || form.includes(`(return_call $${label} `)),
+      `${label} has no direct call from a linklet initializer`);
+    captureBindings.add(match[1]);
+  }
+}
+assert(captureBindings.has("next!") && captureBindings.has("counter"),
+  "the consumer bypasses capture wrappers for its two provider imports");
+assert(retainedCellReader, "a wrapper that also reads a module variable retains its call");
 console.log("PASS", lane, "module-bridge startup and linklet bypasses preserve exports, stores, checks, and probes");

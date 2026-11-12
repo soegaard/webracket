@@ -1729,3 +1729,124 @@ preview checks.
 Browser receipts and profile summaries are under
 `local/linklet-discarded-args-study/comparison-isolated` and
 `local/linklet-discarded-args-study/comparison-compiler`.
+
+## Sole-capture wrappers in linklet initializers
+
+The compiler matches a linklet initializer that allocates a closure with
+one captured local, stores it in `$closedapp-clos`, and calls the matching
+zero-argument wrapper. The wrapper's only work after its debug and arity
+prologue is to return capture slot zero. The initializer can read that
+slot directly and leave the exported wrapper intact.
+
+The initializer keeps the original closure and free-array allocation and
+the store to `$closedapp-clos`. It loads the closure operand before the
+logical argument-allocation tick, then keeps that reference on the Wasm
+stack through the original debug-name and current-procedure updates and
+invocation tick. The capture read uses that reference after the probes.
+The known empty argument list satisfies the wrapper's arity guard, and
+the inlined capture read needs no argument array. The surrounding
+value-count check and store consume the result in their original order.
+
+The isolated rewrite bypasses 5,178 calls in 150 of 222 linklet
+initializers. It keeps every closure allocation and all 29,393
+`$closedapp-clos` stores, 89,745 argument allocation ticks, 96,067
+single-value checks, and 431 multiple-value checks. At each bypass the
+invocation tick and debug writes move to the caller in the original
+order. They also remain in the exported wrapper body. Only the 150
+initializer bodies change. Main Wasm grows from 21,521,882 to 21,600,024
+bytes with the inline copies.
+
+The compiler rebuild matches the rewrite at all 5,178 sites. An
+independent comparison of all 222 root bodies, resolving generated
+names and diagnostic offsets, finds the same instruction sequences
+after the rewrite. All 65,223 export names and kinds and the exact
+wrapper bodies are preserved. Main Wasm grows to 21,599,954 bytes.
+The rebuild also reorders function indices and changes other program
+emission. Runtime and FFI Wasm bytes match the baseline.
+
+The split and monolithic fixtures exercise captures of imported
+bindings and verify their closure and free-array allocation, scratch
+store, original probe order, value check, and wrapper export. The
+fixtures also verify that a wrapper that reads a module variable keeps
+its call. All 27 focused Racket checks passed.
+
+Both builds use editor input fingerprint
+`1f9dca95a52242bdb13142670d63b1b24e367b8c`. The rebuild uses base revision
+`11ccce349` and compiler input fingerprint
+`79ff370df6c0a71385bb6a71ee8cc8a6dd75202a`. Main Wasm SHA-256 hashes
+for the baseline and rebuild are
+`e3a6f212d75b328e4fd5817b4edd4bfeed8fc0b0f63b902361fa98ca5fccba47` and
+`90580b10728a71f749c104f720799abada9186ad0dc22402c0f3bcad4d4a3ba8`.
+Build, audit, and benchmark commands are in
+`local/linklet-capture-forwarding-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro with pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Capture wrappers bypassed | Median paired change (ms) |
+| --- | ---: | ---: | ---: |
+| Cold input ready | 779.4 [764.5–1,087.5] | 758.8 [727.8–770.3] | −36.7 |
+| Cold geometry ready | 785.2 [769.2–1,098.7] | 764.4 [732.7–775.7] | −36.5 |
+| Cold explicit Wasm compile | 33.1 [32.3–35.4] | 32.9 [32.5–39.1] | −0.3 |
+| Cold initialization callback | 626.0 [610.5–657.2] | 607.4 [582.1–611.4] | −28.4 |
+| Warm input ready | 253.1 [246.1–389.3] | 250.2 [242.5–284.6] | −5.5 |
+| Warm initialization callback | 121.8 [119.4–181.4] | 121.6 [116.9–126.1] | −0.6 |
+
+Input readiness improved in all seven cold pairs and four of seven warm
+pairs. Cold initialization improved in all seven pairs. Main Wasm Brotli
+bytes grew from 2,305,410 to 2,308,873. All 28 ordinary and six profiled
+runs passed input, geometry, typed export, and preview checks.
+
+Three separate cold profile pairs recorded 15,936 → 10,758 baseline
+compilation events during application initialization. In every baseline
+trace, 5,176 events uniquely match the bypassed wrappers and two match
+both a wrapper and another Wasm module by index and body size. No
+candidate events match the wrappers. Baseline durations sum V8
+renderer-thread events. The lazy compilation union includes that work.
+
+| Profile endpoint | Current editor | Capture wrappers bypassed | Median paired change (ms) |
+| --- | ---: | ---: | ---: |
+| Baseline compilation in 150 affected linklet initializers | 155.110 [149.691–155.725] | 156.934 [154.376–161.951] | +4.685 |
+| Baseline compilation in uniquely matched wrappers | 15.121 [14.493–15.572] | 0 | −15.121 |
+| Baseline compilation in affected initializers and wrappers | 170.231 [164.184–171.297] | 156.934 [154.376–161.951] | −9.808 |
+| Baseline compilation across application initialization | 352.685 [339.770–360.649] | 342.817 [335.351–355.308] | −4.419 |
+| Enclosing lazy compilation during application initialization | 430.910 [415.453–441.600] | 402.959 [401.772–423.977] | −13.681 |
+
+The affected initializer bodies took longer to compile in all three
+pairs. Their combined compilation with the wrappers fell in every pair
+by 8.280–14.363 ms. Application-wide baseline compilation improved in
+two pairs, and enclosing lazy compilation improved in all three.
+
+### Compiler-built comparison
+
+Five ordinary cold pairs and three separate cold profile pairs compared
+the compiler rebuild with the same retained editor. Timings are
+milliseconds as median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild | Median paired change (ms) |
+| --- | ---: | ---: | ---: |
+| Cold input ready | 767.5 [762.7–1,017.6] | 742.8 [728.5–836.3] | −28.0 |
+| Cold geometry ready | 772.6 [767.9–1,026.2] | 749.2 [734.3–841.7] | −28.1 |
+| Cold explicit Wasm compile | 33.9 [32.9–34.3] | 33.0 [32.5–33.6] | −1.0 |
+| Cold initialization callback | 614.3 [610.5–656.1] | 594.6 [586.1–648.4] | −18.0 |
+| Baseline compilation in 150 affected linklet initializers | 150.963 [149.058–153.405] | 151.429 [148.871–151.864] | +0.466 |
+| Baseline compilation in affected initializers and wrappers | 165.845 [163.372–168.632] | 151.429 [148.871–151.864] | −14.416 |
+| Baseline compilation across application initialization | 343.762 [336.893–348.648] | 329.320 [323.376–331.756] | −14.442 |
+| Enclosing lazy compilation during application initialization | 420.989 [413.472–429.281] | 387.946 [385.418–392.890] | −33.043 |
+
+Cold input readiness improved in four of five pairs. The compile-event
+counts and wrapper attribution match the isolated comparison. Main Wasm
+grew by 78,072 bytes raw and shrank by 12,941 bytes with Brotli. The
+compiler rebuild also reorders functions and changes other emission,
+so the isolated comparison measures the bypass alone. All 16
+compiler-built runs passed input, geometry, typed export, and preview
+checks.
+
+Browser receipts and profile summaries are under
+`local/linklet-capture-forwarding-study/comparison-isolated` and
+`local/linklet-capture-forwarding-study/comparison-compiler`.

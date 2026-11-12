@@ -3,11 +3,13 @@
 ;;; exports and the original debug probes. For example, an entry helper can
 ;;; call $module-variable-make directly and store the resulting cell in its
 ;;; boxed binding. The constructor still checks that its argument is a symbol.
+;;; A linklet initializer can also read the sole capture from a closure
+;;; it just allocated and stored in $closedapp-clos.
 
 #lang racket/base
 
 (provide bypass-bridge-startup-thunks
-         bypass-linklet-cell-thunks)
+         bypass-linklet-startup-thunks)
 
 (require racket/list
          racket/match
@@ -138,9 +140,9 @@
     (match-define (list* 'func name parts) initializer)
     `(func ,name ,@(map bypass parts))))
 
-;; bypass-linklet-cell-thunks : (listof datum?) (set/c symbol?) -> (listof datum?)
-;;   Inline exact bridge cell operations at direct call sites in linklet initializers.
-(define (bypass-linklet-cell-thunks lifted-functions initializer-labels)
+;; bypass-linklet-startup-thunks : (listof datum?) (set/c symbol?) -> (listof datum?)
+;;   Inline exact cell operations and capture returns at linklet startup call sites.
+(define (bypass-linklet-startup-thunks lifted-functions initializer-labels)
   (define roots (for/seteq ([label (in-set initializer-labels)]) ($ label)))
   (define functions (and (not (set-empty? roots)) (lifted-function-index lifted-functions)))
 
@@ -162,10 +164,50 @@
          (when read-result (set! needs-scratch? #t))
          read-result]))
 
+    ;; capture-thunk-result : list? list? -> (or/c datum? #f)
+    ;;   Recognize a wrapper whose sole operation is reading capture zero.
+    (define (capture-thunk-result locals body)
+      (match body
+        [`((return ,(and result '(array.get $Free (local.get $free) (i32.const 0)))))
+         #:when (null? locals)
+         result]
+        [_ #f]))
+
     ;; rewrite : datum? -> datum?
-    ;;   Replace only the call expression and share unchanged subtrees.
+    ;;   Replace proven calls and share unchanged subtrees.
     (define (rewrite form)
       (match form
+        [`(block (result (ref eq))
+            ,(and store
+                  `(global.set $closedapp-clos
+                     (block (result (ref $Closure))
+                       (call $debug-allocation-tick (i32.const 4))
+                       (struct.new $Closure
+                         (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
+                         (global.get $the-racket-realm) (ref.func $invoke-closure)
+                         (global.get ,debug-id) (ref.func ,code)
+                         (block (result (ref $Free))
+                           (call $debug-allocation-tick (i32.const 9))
+                           (array.new_fixed $Free 1 (local.get ,(? symbol?))))))))
+            (call ,callee (global.get $closedapp-clos) ,(== empty-startup-args)))
+         #:when (eq? code callee)
+         (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result)
+           [(list (and set-name `(global.set $debug-current-procedure-name (global.get ,(== debug-id))))
+                  set-procedure tick `(array.get $Free (local.get $free) ,slot))
+            ;; The known empty arguments satisfy arity zero. Keep the closure
+            ;; operand on the stack across the probes, as in the original call.
+            `(block (result (ref eq))
+               ,store
+               (array.get $Free
+                 (struct.get $Closure $free
+                   (block (result (ref $Closure))
+                     (global.get $closedapp-clos)
+                     ,startup-args-allocation-tick
+                     ,set-name
+                     ,set-procedure
+                     ,tick))
+                 ,slot))]
+           [_ form])]
         [`(call ,callee (global.get $dummy-closure) ,(== empty-startup-args))
          (define instructions
            (bridge-thunk-instructions (hash-ref functions callee #f) linklet-thunk-result))

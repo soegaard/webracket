@@ -63,7 +63,7 @@
                   initializer-batch-function-forms)
          (only-in "runtime-wasm/bridge-startup-thunks.rkt"
                   bypass-bridge-startup-thunks
-                  bypass-linklet-cell-thunks)
+                  bypass-linklet-startup-thunks)
          (only-in "runtime-wasm/initializer-definite-assignment.rkt"
                   remove-redundant-initializer-prefills)
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
@@ -21604,7 +21604,7 @@
        (define-values (initializer-functions initializer-calls)
          (initializer-batch-function-forms (batch-top-level-initializers initializers)
                                            #:result-locals entry-result-locals))
-       (values (append (bypass-linklet-cell-thunks label-functions initializer-labels)
+       (values (append (bypass-linklet-startup-thunks label-functions initializer-labels)
                        (bypass-bridge-startup-thunks initializer-functions label-functions))
                modules
                (if (null? initializer-calls)
