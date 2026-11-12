@@ -1173,3 +1173,116 @@ runs passed.
 Browser receipts and profile summaries are under
 `local/linklet-cell-wrapper-study/comparison-isolated/` and
 `local/linklet-cell-wrapper-study/comparison-compiler/`.
+
+## One store for checked single-value linklet bindings
+
+For ordinary single-target `let-values` in lifted linklet initializers,
+code generation checks whether the raw RHS is assigned directly to a
+local and then read back for the single-value check. It folds that check
+into the assignment. The RHS still runs once in its original position,
+and the same check raises on a wrong value count. The assignment stores
+the checked result into the fresh local. The enclosing Wasm block and
+the initialization order stay in place. Recursive, zero-target, and
+multiple-target bindings and boxed stores retain their existing code
+generation. Compiled provider fragments use cache version 12 so cached
+WAT is regenerated.
+
+The isolated rewrite fuses 12,459 pairs across all 222 linklet
+initializers. It preserves all 104,168 single-value checks, 431
+multiple-value checks, and 7,375 undefined-valued stores in those
+initializers. Only the 222 initializer bodies change in the Wasm code
+section. Function indices and exports are preserved. Main Wasm shrinks
+from 21,793,431 to 21,730,820 bytes.
+
+The split and monolithic fixtures verify ordered effects, recursive
+placeholders, and `exn:fail:contract:arity` when a single-target RHS returns
+zero or two values. The bridge fixture verifies that checked cell reads,
+probe order, and exports survive the fusion. The focused Racket suite passed
+27 checks. The broader compiler and module-bridge ABI run reported the
+same 11 closure-analysis assertion failures as the retained compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+study=local/linklet-value-store-fusion-study
+node test/run-module-init-prefills.mjs "$racket" "$study/test-split" split
+node test/run-module-init-prefills.mjs "$racket" "$study/test-monolithic" monolithic
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-bridge-split" split
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-bridge-monolithic" monolithic
+```
+
+The compiler rebuild matches the independent rewrite for every linklet
+binding and retains all 65,223 Wasm export names and kinds. Its main Wasm
+is 21,730,990 bytes and includes other emission differences such as
+reordered function indices. The rebuild uses base revision `f94edbded`,
+compiler input fingerprint `25a4cbb4a3b961a1264cd6b9f675ba6e3a8f2bf8`,
+and editor input fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`.
+
+The retained editor and compiler rebuild main Wasm SHA-256 hashes are
+`70a081726102a128330b65e985d25eb1885daa9a17e735b420881724b95fd42a` and
+`cc9ea7c156a408507ce5bdb0f0db9aa90c78509a34d6330e351aaecc5e0d9bac`.
+Build, audit, and benchmark commands are in
+`local/linklet-value-store-fusion-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Fused store |
+| --- | ---: | ---: |
+| Cold input ready | 801.2 [759.2–1,028.6] | 776.7 [756.9–805.1] |
+| Cold geometry ready | 806.8 [764.5–1,037.6] | 781.6 [762.1–810.2] |
+| Cold explicit Wasm compile | 33.8 [32.7–39.4] | 33.0 [32.7–35.1] |
+| Cold initialization callback | 631.5 [616.8–663.8] | 623.5 [614.7–657.8] |
+| Cold first typed key to export | 26.7 [24.7–36.5] | 24.6 [24.2–29.9] |
+| Warm input ready | 256.5 [240.9–263.5] | 255.2 [237.9–267.1] |
+| Warm initialization callback | 125.7 [117.6–135.5] | 121.3 [116.4–126.9] |
+
+Input readiness improved in six of seven cold pairs and four of seven
+warm pairs. The paired median improvements were 23.6 ms cold and 6.5 ms
+warm. The cold initialization callback improved by a paired median of
+6.2 ms. Main Wasm Brotli bytes fell from 2,288,755 to 2,280,109. All 28
+ordinary and six profiled runs passed input, geometry, typed export, and
+preview checks.
+
+Three separate cold profile pairs recorded 15,936 baseline compilation
+events in each application initialization. Timings are milliseconds as
+median [minimum–maximum].
+
+| Profile endpoint | Current editor | Fused store |
+| --- | ---: | ---: |
+| Baseline compilation in all 222 linklet initializers | 158.583 [155.394–161.433] | 158.959 [155.804–160.763] |
+| Baseline compilation in all application initialization functions | 358.018 [348.519–364.192] | 358.402 [350.645–366.334] |
+| Enclosing lazy compilation time in application initialization | 438.226 [428.444–444.918] | 437.938 [429.532–448.080] |
+
+The paired median changes were 0.376 ms slower in the linklet
+initializers, 2.126 ms slower across application baseline compilation,
+and 1.088 ms slower in enclosing lazy compilation time.
+
+### Compiler-built comparison
+
+Five cold pairs compared the retained editor with the compiler rebuild,
+including its other emission differences. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 815.4 [759.0–1,005.2] | 793.1 [762.0–797.7] |
+| Cold geometry ready | 820.8 [764.1–1,013.7] | 798.9 [767.0–803.5] |
+| Cold explicit Wasm compile | 34.8 [33.1–36.2] | 33.0 [32.9–33.8] |
+| Cold initialization callback | 646.5 [616.0–658.6] | 643.1 [615.4–644.9] |
+
+Four of five cold input-readiness pairs improved, with a median paired
+improvement of 22.6 ms. The paired median improvement in the cold
+initialization callback was 13.4 ms. The rebuilt Brotli main Wasm was
+2,276,220 bytes. Across three cold profile pairs, baseline compilation
+was 159.756 → 159.203 ms in the linklet initializers and
+360.141 → 362.364 ms across application initialization. All ten ordinary
+and six profiled runs passed.
+
+Browser receipts and profile summaries are under
+`local/linklet-value-store-fusion-study/comparison-isolated/` and
+`local/linklet-value-store-fusion-study/comparison-compiler/`.

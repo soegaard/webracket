@@ -72,20 +72,32 @@ assert.equal(success.wasm.status, 0, success.wasm.stderr);
 assert.equal(success.native.stdout.trim(), "((1 2 (2 1)) (3 (3 2 1)))");
 assert.equal(success.wasm.stdout.trim(), success.native.stdout.trim() + "\n#<void>");
 
-const moduleInitializer = /\(global.get \$symbol:webify-linklet-proc\$\d+\) \(ref.i31 \(i32.const \d+\)\) \(global.get \$the-racket-realm\) \(ref.func \$invoke-closure\) \(global.get \$symbol:label\.\d+\) \(ref.func (\$label\.\d+)\)/g;
-const roots = new Set([...success.wat.matchAll(moduleInitializer)].map(match => match[1]));
-const root = success.wat.split(/(?=\(func \$)/).find(form => {
-  const name = /^\(func (\$label\.\d+) /.exec(form)?.[1];
-  return roots.has(name) && form.includes("(local $$ordered.") && form.includes("(local $$mark.");
-});
-assert(root, "the fixture contains a provider module initializer");
-const ordered = /\(local (\$\$ordered\.\d+) \(ref eq\)\)/.exec(root)?.[1];
+function providerInitializer(wat, bindings) {
+  const moduleInitializer = /\(global.get \$symbol:webify-linklet-proc\$\d+\) \(ref.i31 \(i32.const \d+\)\) \(global.get \$the-racket-realm\) \(ref.func \$invoke-closure\) \(global.get \$symbol:label\.\d+\) \(ref.func (\$label\.\d+)\)/g;
+  const roots = new Set([...wat.matchAll(moduleInitializer)].map(match => match[1]));
+  const root = wat.split(/(?=\(func \$)/).find(form => {
+    const name = /^\(func (\$label\.\d+) /.exec(form)?.[1];
+    return roots.has(name) && bindings.every(binding => form.includes(`(local $$${binding}.`));
+  });
+  assert(root, "the fixture contains a provider module initializer");
+  return root;
+}
+
+function checkFusedBinding(root, binding) {
+  const local = new RegExp(`\\(local (\\$\\$${binding}\\.\\d+) \\(ref eq\\)\\)`).exec(root)?.[1];
+  assert(local, `${binding} is a local in the initializer`);
+  assert(root.includes(`(local.set ${local} (call $expect-one-value (`), `${binding} stores the checked RHS`);
+  assert(!root.includes(`(call $expect-one-value (local.get ${local}))`), `${binding} no longer reloads the raw RHS`);
+  return local;
+}
+
+const root = providerInitializer(success.wat, ["ordered", "mark"]);
+const ordered = checkFusedBinding(root, "ordered");
+checkFusedBinding(root, "delayed");
 const mark = /\(local (\$\$mark\.\d+) \(ref eq\)\)/.exec(root)?.[1];
-assert(ordered && mark);
+assert(mark);
 const undefinedValue = "(ref.i31 (i32.const 79))";
 assert(!root.includes(`(local.set ${ordered} ${undefinedValue})`), "omit the definitely assigned prefill");
-assert(root.includes(`(local.set ${ordered} (call `));
-assert(root.includes(`(call $expect-one-value (local.get ${ordered}))`));
 assert(root.includes(`(local.set ${mark} ${undefinedValue})`), "retain the prefill for a read in a sibling block");
 
 const earlyRead = compileAndRun("early-read", `(provide observed)
@@ -102,4 +114,27 @@ assert.equal(earlyRead.wasm.status, 1);
 assert.match(earlyRead.wasm.stdout, /exn:fail:contract .*?contract violation\s+expected: undefined; use before initialization/);
 assert.match(earlyRead.wasm.stderr, /WebAssembly\.Exception/);
 
-console.log("PASS", lane, "module initializer prefills, initialization order, and recursive placeholders");
+for (const count of [0, 2]) {
+  const failure = compileAndRun(`arity-${count}`, `(provide observed later)
+(define calls (box 0))
+(define (produce)
+  (unless (= (unbox calls) 0) (error 'produce "RHS ran twice"))
+  (set-box! calls 1)
+  (displayln "RHS ran")
+  ${count === 0 ? "(values)" : "(values 1 2)"})
+(define observed (produce))
+(define later (error 'later "ran after a failed initializer"))
+`, "(displayln (list observed later))\n");
+
+  const error = new RegExp(`result arity mismatch;\\n[^\\n]+\\n +expected: 1\\n +received: ${count}\\b`);
+  assert.equal(failure.native.status, 1);
+  assert.equal(failure.native.stdout.trim(), "RHS ran");
+  assert.match(failure.native.stderr, error);
+  assert.equal(failure.wasm.status, 1);
+  assert.match(failure.wasm.stdout, /exn:fail:contract:arity/);
+  assert.match(failure.wasm.stdout, error);
+  assert.match(failure.wasm.stderr, /WebAssembly\.Exception/);
+  checkFusedBinding(providerInitializer(failure.wat, ["observed", "produce"]), "observed");
+}
+
+console.log("PASS", lane, "module initializer store fusion, initialization order, value-count errors, and recursive placeholders");

@@ -19071,6 +19071,7 @@
       (make-parameter #f))
     (define current-module-initializer-labels
       (make-parameter (seteq)))
+    (define current-module-initializer? (make-parameter #f))
     (define checked-global-scratch-names (mutable-seteq))
     (define entry-result-locals (mutable-seteq))
 
@@ -20820,11 +20821,20 @@
            (match x*
              ; A single target accepts either one ordinary value or a $Values bundle
              ; of length 1. Anything else must raise a value-count error.
-             [(list x)         `(block
-                                  ,(CExpr ce x <stat>)
-                                  ,@(if (closure-allocation? ce)
-                                        '()
-                                        (list (Store! x `(call $expect-one-value ,(Reference x))))))]
+             [(list x)
+              (define raw-store (CExpr ce x <stat>))
+              (cond
+                [(closure-allocation? ce) `(block ,raw-store)]
+                [else
+                 (define checked-store (Store! x `(call $expect-one-value ,(Reference x))))
+                 (match raw-store
+                   [`(local.set ,name ,rhs)
+                    #:when (and (current-module-initializer?)
+                                (equal? checked-store
+                                        `(local.set ,name (call $expect-one-value (local.get ,name)))))
+                    ;; The fresh lexical binder is unavailable if its RHS or check fails.
+                    `(block (local.set ,name (call $expect-one-value ,rhs)))]
+                   [_ `(block ,raw-store ,checked-store)])])]
              ; multiple values are returned in an $Values array [v0,v1,...].
              ; Reuse x0 for the raw result, then unpack the validated $Values.
              [(list x0 x1 ...)  (define mv (emit-fresh-local 'mv  '(ref null $Values)))
@@ -21246,7 +21256,8 @@
      ; Note: The other cases in the code generator pass the original arity along,
      ;       and rewrites the arguments to (,x ...) so `ar` and `(,x ...)`
      ;       might not match at this point.     
-     (parameterize ([*locals* '()])
+     (parameterize ([*locals* '()]
+                    [current-module-initializer? module-initializer?])
        (let* ([x (map Var x)] [σ (Expr e <value> <return>)])
          (define-values (src line col pos span)
            (values (~a (syntax-source s)) (syntax-line s) (syntax-column s)

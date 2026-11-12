@@ -172,14 +172,14 @@ const rootPrimitives = new Set();
 const readScratch = "$linklet-cell-read-scratch";
 for (const root of roots) {
   let readsCell = false;
-  for (const match of root.matchAll(/\(block \(local.set (\$\$[^ ()]+) \(block \(result \(ref eq\)\) \(drop \(block \(result \(ref \$Args\)\)/g)) {
-    const [, local] = match;
-    const [assignment, check, extra] = children(root.slice(match.index));
-    const [rhs] = children(assignment);
+  for (const match of root.matchAll(/\(block \(local.set \$\$[^ ()]+ \(call \$expect-one-value \(block \(result \(ref eq\)\) \(drop \(block \(result \(ref \$Args\)\)/g)) {
+    const [assignment, extra] = children(root.slice(match.index));
+    const [check] = children(assignment);
+    const [rhs] = children(check);
     const bypass = readBypass(rhs);
     const primitive = /^\(call (\$module-variable-(?:ref\/no-check|make)) /.exec(bypass.operation)?.[1];
     assert(primitive, "the linklet initializer bypasses a checked cell read or constructor");
-    assert.equal(check, `(local.set ${local} (call $expect-one-value (local.get ${local})))`);
+    assert.equal(check, `(call $expect-one-value ${rhs})`);
     assert.equal(extra, undefined);
     verifyWrapper(bypass, primitive, readScratch);
     assert(!roots.some(form => form.includes(`(call $${bypass.label} `)),
