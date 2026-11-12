@@ -63,6 +63,8 @@
                   initializer-batch-function-forms)
          (only-in "runtime-wasm/bridge-startup-thunks.rkt"
                   bypass-bridge-startup-thunks)
+         (only-in "runtime-wasm/initializer-definite-assignment.rkt"
+                  remove-redundant-initializer-prefills)
          "private/define-foreign.rkt"
          (only-in "private/checked-global-scratch.rkt"
                   reuse-checked-global-scratch)
@@ -21253,11 +21255,14 @@
                                [(list v t init) `(local ,(if (symbol? v) v (Var v)) ,t)]   ; emitted local
                                [x               `(local ,x (ref eq))]))                    ; argument
          (define (Local* xs) (map Local xs))
+         (define synthetic-prefills (and module-initializer? (mutable-seteq)))
          (define (Init  x)  
            (match x
-             [(list v t)      (if (equal? t '(ref eq))
-                                  `(local.set ,(if (symbol? v) v (Var v)) ,(Undefined))
-                                  '(nop))]
+             [(list v '(ref eq))
+              (define name (if (symbol? v) v (Var v)))
+              (when synthetic-prefills (set-add! synthetic-prefills name))
+              `(local.set ,name ,(Undefined))]
+             [(list v t)      '(nop)]
              [(list v t #f)   `(local.set ,(if (symbol? v) v (Var v)))] ; #f = no init
              [(list v t init) #;(when (eq? init #f) (error 'here "here!"))
                               `(local.set ,(if (symbol? v) v (Var v)) ,init)]))
@@ -21322,7 +21327,10 @@
                                           (if load-free?
                                               '((local.set $free (struct.get $Closure $free (local.get $clos))))
                                               '())
-                                          local-initializers
+                                          (if synthetic-prefills
+                                              (remove-redundant-initializer-prefills
+                                               local-initializers synthetic-prefills σ)
+                                              local-initializers)
                                           (InitArgs* x))
                                  ,σ)))
          #;`(func (param ,#'_free) (param ,#'_tc) (param ,@x))              

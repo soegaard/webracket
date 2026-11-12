@@ -805,3 +805,130 @@ and six profiled runs passed.
 The raw results and function-level profile summaries are under
 `local/bridge-startup-bypass-study/comparison-isolated/` and
 `local/bridge-startup-bypass-study/comparison-compiler/`.
+
+## Definite assignment in module initializers
+
+The compiler marks synthetic undefined prefills for non-null reference
+locals in lifted module initializers. The analysis walks the remaining
+prologue and folded Wasm body in evaluation order. A write establishes
+assignment after its operands finish. Nested control frames inherit
+assignment facts and discard new facts on exit, matching Wasm's
+non-defaultable local validation. Exception regions use the assignments
+proved before entry. A prefill is removed when every read has a proved
+write. Local declarations, explicit initializers, and recursive-binding
+placeholder stores stay in their original positions.
+
+The isolated rewrite removes 9,979 of 16,374 synthetic prefills across
+156 of the 222 module initializer bodies. It retains the 980 undefined
+stores in the bodies, including recursive-binding placeholders. Only the
+main Wasm code section changes, and function indices and exports are
+preserved. Main Wasm shrinks from 21,759,725 to 21,684,558 bytes.
+
+The compiler rebuild matches the independent proof for every initializer
+when paired by bridge binding. Its main Wasm is 21,684,767 bytes and
+includes other emission differences, including reordered function indices.
+Runtime and FFI Wasm bytes match the retained build.
+
+The split and monolithic fixtures verify ordered effects, a recursive
+closure that reads a binding after initialization, and the existing error
+when a recursive closure reads it before initialization. The fixture also
+checks for a removed prefill and a retained prefill whose write and read
+are in sibling Wasm blocks. The definite-assignment, batching, and
+bootstrap tests pass. The broader compiler and module-bridge ABI run
+reports the same 11 closure-analysis assertion failures as the retained
+compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+node test/run-module-init-prefills.mjs "$racket" local/module-init-prefill-study/test-split split
+node test/run-module-init-prefills.mjs "$racket" local/module-init-prefill-study/test-monolithic monolithic
+```
+
+The compiler rebuild uses base revision `d82e2e202`, compiler input
+fingerprint `21499f6a9b3202dd7a629eb53e884a71f890f78d`, and editor input
+fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained
+editor and compiler rebuild main Wasm SHA-256 hashes are
+`78f946b8308c085f13e7e3562513874d7524028781cc8e2925ead864ffca7fe1` and
+`954da09a12623dc15f340d0ce014e5b872b3619d943d79e2af34934b03156cbc`.
+Build, audit, and benchmark commands are in
+`local/module-init-prefill-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. The cold lane and the first
+five warm observations overlapped a compiler regression test process.
+Timings are milliseconds as median [minimum–maximum].
+
+| Endpoint | Current editor | Prefills removed |
+| --- | ---: | ---: |
+| Cold input ready | 825.9 [794.7–1,075.0] | 834.0 [797.0–934.2] |
+| Cold geometry ready | 831.2 [800.2–1,085.0] | 839.6 [802.4–939.6] |
+| Cold explicit Wasm compile | 33.9 [32.7–38.4] | 35.3 [33.6–46.2] |
+| Cold initialization callback | 662.5 [645.9–714.2] | 667.5 [643.9–691.1] |
+| Warm input ready | 262.3 [257.2–276.4] | 259.3 [251.9–333.8] |
+| Warm initialization callback | 128.9 [123.7–136.5] | 127.9 [122.4–133.8] |
+
+The paired median change in input readiness was 19.4 ms slower cold
+and 1.9 ms faster warm. The main Wasm Brotli body grew from 2,247,824 to
+2,279,191 bytes. All 28 ordinary and six profiled runs passed input,
+geometry, typed export, and preview checks.
+
+Three separate cold profile pairs recorded 20,310 baseline compilation
+events in each application initialization. Timings are milliseconds as
+median [minimum–maximum].
+
+| Compilation during application initialization | Current editor | Prefills removed |
+| --- | ---: | ---: |
+| Baseline compilation in the 156 affected module initializers | 137.910 [137.687–138.670] | 138.746 [138.172–139.632] |
+| Baseline compilation in all 222 module initializers | 138.389 [138.161–139.155] | 139.240 [138.644–140.208] |
+| Baseline compilation in all functions | 356.267 [354.688–356.684] | 361.302 [354.326–361.938] |
+| Enclosing lazy compilation time | 450.892 [447.935–451.742] | 453.099 [443.049–456.174] |
+
+The paired median changes were 0.836 ms slower in the affected initializers
+and 4.618 ms slower across application initialization.
+
+### Cold repeat
+
+Seven more cold pairs used the same isolated artifacts after the compiler
+test process exited. Timings are milliseconds as median
+[minimum–maximum].
+
+| Endpoint | Current editor | Prefills removed |
+| --- | ---: | ---: |
+| Cold input ready | 803.8 [784.5–1,047.9] | 794.8 [771.6–874.2] |
+| Cold geometry ready | 808.6 [789.8–1,056.0] | 799.7 [776.8–879.3] |
+| Cold explicit Wasm compile | 34.9 [33.3–37.5] | 33.4 [33.2–37.1] |
+| Cold initialization callback | 646.9 [638.0–695.0] | 645.6 [625.6–729.8] |
+
+Four of seven pairs improved input readiness. The paired median
+improvement was 11.1 ms, with differences ranging from 253.1 ms faster
+to 86.3 ms slower. The initialization callback improved by a paired
+median of 4.1 ms. All 14 runs passed.
+
+### Compiler-built comparison
+
+Five cold pairs compared the retained editor with the compiler rebuild,
+including its other emission differences. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 811.5 [776.1–1,009.6] | 784.6 [780.0–849.5] |
+| Cold geometry ready | 816.9 [780.9–1,017.2] | 790.4 [785.0–854.7] |
+| Cold explicit Wasm compile | 33.6 [33.5–36.2] | 33.5 [32.7–38.1] |
+| Cold initialization callback | 657.3 [631.0–661.3] | 636.7 [632.8–679.4] |
+
+Three of five cold input-readiness pairs improved, with a median paired
+improvement of 19.1 ms. The rebuilt Brotli main Wasm was 2,292,005 bytes.
+Across three cold profile pairs, baseline compilation was
+140.963 → 135.115 ms in the affected module initializers and
+362.827 → 351.162 ms across application initialization. All ten ordinary
+and six profiled runs passed.
+
+The browser receipts and profile summaries are in
+`local/module-init-prefill-study/comparison-isolated/`,
+`local/module-init-prefill-study/comparison-isolated-cold-repeat/`, and
+`local/module-init-prefill-study/comparison-compiler/`.
