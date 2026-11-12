@@ -133,7 +133,8 @@ for (const helper of startup) {
     const primitive = kind === "cell" ? "$module-variable-make" : "$module-variable-ref";
     assert(operation.startsWith(`(call ${primitive} `));
     if (kind === "value") {
-      assert.match(operation, /\(call \$raise-unbound-variable-reference \(global.get \$symbol:wr-top-level\/webify-export-cell/);
+      assert.match(operation,
+        /\(then \(drop \(call \$raise-private-unbound-variable-reference \(i32\.const \d+\) \(i32\.const \d+\)\)\)\)/);
     }
     assert.equal(trailing, undefined);
     assert(exports.has(label), `${label} remains a Wasm function export`);

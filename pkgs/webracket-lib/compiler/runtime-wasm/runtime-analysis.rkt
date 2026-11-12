@@ -157,14 +157,16 @@
         name))))
   (define program-data-name-set
     (list->eq-set
-     (for/list ([name (in-list (program-constant-data-names
-                                 string-constants
-                                 bytes-constants
-                                 symbol-constants))]
-                #:unless (hash-ref runtime-owned-constant-data-name-set
-                                    name
-                                    #f))
-       name)))
+     (append
+      (filter-map module-data-name top-level-variable-declarations)
+      (for/list ([name (in-list (program-constant-data-names
+                                  string-constants
+                                  bytes-constants
+                                  symbol-constants))]
+                 #:unless (hash-ref runtime-owned-constant-data-name-set
+                                     name
+                                     #f))
+        name))))
   (lambda (form)
     (define func-name (module-func-name form))
     (define global-name (module-global-name form))

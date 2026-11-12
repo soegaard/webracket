@@ -932,3 +932,123 @@ The browser receipts and profile summaries are in
 `local/module-init-prefill-study/comparison-isolated/`,
 `local/module-init-prefill-study/comparison-isolated-cold-repeat/`, and
 `local/module-init-prefill-study/comparison-compiler/`.
+
+## Deferred interning for private undefined-binding diagnostics
+
+Code generation tracks binding-name symbols used by the undefined-reference
+raiser. After bridge startup lowering, it identifies symbols whose generated
+globals are used only as arguments to that raiser. The compiler stores those
+names as exact UTF-8 bytes in one passive data segment. A failing read passes
+its name's byte offset and length to a cold helper. The helper decodes and
+interns the name through the existing symbol table, then tail-calls the
+original raiser with the canonical symbol. This preserves the exception type,
+message, and identifier. Shared names, including console bridge symbols,
+continue to use eager interning.
+
+The isolated rewrite packs 7,997 names into 182,187 bytes and redirects
+36,416 error sites. It removes the corresponding eager initializers, symbol
+globals, and individual data segments. Main Wasm shrinks from 21,684,767 to
+21,552,472 bytes. The isolated comparison preserves existing bootstrap
+chunk boundaries. A compiler rebuild can repartition those chunks after
+the eager instructions disappear.
+
+The split and monolithic regressions verify the exact diagnostic message
+and `exn:fail:contract:variable` identifier for an undefined Unicode
+binding. A checked read of a bound `unsafe-undefined` value still succeeds.
+The console bridge fixture retains eager interning of its shared symbol,
+and the module bridge fixture keeps the startup bypass, value checks,
+boxed stores, and debug probe order. The focused Racket suite passed 81
+checks. The broader compiler and module-bridge ABI run reports the same
+11 closure-analysis assertion failures as the retained compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+study=local/lazy-undefined-diagnostics-study
+node test/run-checked-global-scratch.mjs "$racket" "$study/test-scratch-split" split
+node test/run-checked-global-scratch.mjs "$racket" "$study/test-scratch-monolithic" monolithic
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-bridge-split" split
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-bridge-monolithic" monolithic
+```
+
+The compiler rebuild matches all 36,416 binding name and call-site counts
+from the independent rewrite. Its main Wasm is 21,551,387 bytes. The
+rebuild emits six fewer bootstrap functions and one new private helper,
+and includes other emission differences such as reordered function
+indices. Runtime and FFI Wasm bytes match the retained build.
+
+The compiler rebuild uses base revision `6be8fdcb8`, compiler input
+fingerprint `25cbe238d1a3e0652b507a6fb07b949d4bf103a8`, and editor input
+fingerprint `1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained
+editor and compiler rebuild main Wasm SHA-256 hashes are
+`954da09a12623dc15f340d0ce014e5b872b3619d943d79e2af34934b03156cbc` and
+`f56edf1392be29c48eecfe7b9ecd05735e7a602378a4e5f3a59f312107fbfb75`.
+Build, audit, and benchmark commands are in
+`local/lazy-undefined-diagnostics-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Deferred interning |
+| --- | ---: | ---: |
+| Cold input ready | 820.3 [802.4–1,024.2] | 806.0 [775.7–832.1] |
+| Cold geometry ready | 825.9 [808.0–1,033.1] | 811.8 [781.6–838.6] |
+| Cold explicit Wasm compile | 34.2 [32.8–37.8] | 32.7 [32.0–33.9] |
+| Cold initialization callback | 662.0 [647.7–680.3] | 653.9 [629.5–672.3] |
+| Cold first typed key to export | 27.3 [25.9–43.1] | 28.6 [25.4–32.7] |
+| Warm input ready | 263.6 [247.7–280.1] | 262.3 [246.1–302.2] |
+| Warm initialization callback | 128.3 [123.5–136.8] | 127.4 [117.7–129.2] |
+
+Six of seven cold input-readiness pairs improved, with a paired median
+improvement of 6.9 ms. The cold initialization callback improved by a
+paired median of 7.3 ms. Warm input readiness improved in two pairs and
+was 7.0 ms slower at the paired median. The main Wasm Brotli body grew
+from 2,292,005 to 2,292,984 bytes. All 28 ordinary and six profiled runs
+passed input, geometry, typed export, and preview checks.
+
+Three separate cold profile pairs measured compilation during the
+initialization callback. Timings are milliseconds as median
+[minimum–maximum].
+
+| Profile endpoint | Current editor | Deferred interning |
+| --- | ---: | ---: |
+| Baseline compilation in seven original diagnostic chunks | 7.282 [7.216–7.501] | 1.037 [1.020–1.046] |
+| Baseline compilation in all bootstrap functions | 80.010 [78.150–81.838] | 72.668 [72.617–77.562] |
+| Elapsed time from entry to application initialization | 129.577 [124.818–133.308] | 116.695 [116.070–127.090] |
+| Baseline compilation in the full callback | 437.633 [424.236–440.466] | 428.870 [420.974–429.778] |
+| Enclosing lazy compilation time in the full callback | 545.512 [529.034–549.763] | 530.814 [521.926–535.490] |
+
+The paired median reductions were 6.262 ms in the original diagnostic
+chunks, 5.533 ms across bootstrap function compilation, and 8.763 ms in
+the full callback baseline compilation. The private error helper had zero
+compilation events during successful startup.
+
+### Compiler-built comparison
+
+Five cold pairs compared the retained editor with the compiler rebuild,
+including its other emission differences. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Compiler rebuild |
+| --- | ---: | ---: |
+| Cold input ready | 810.3 [801.0–1,009.1] | 808.4 [802.0–814.0] |
+| Cold geometry ready | 815.4 [806.5–1,016.5] | 814.1 [807.8–819.6] |
+| Cold explicit Wasm compile | 33.6 [32.9–36.2] | 33.8 [33.1–35.8] |
+| Cold initialization callback | 658.2 [656.8–666.8] | 652.0 [649.3–655.2] |
+
+Three of five cold input-readiness pairs improved, with a median paired
+improvement of 7.6 ms. The initialization callback improved in all five
+pairs, by a paired median of 6.7 ms. The rebuilt Brotli main Wasm was
+2,284,369 bytes. Across three cold profile pairs, baseline compilation
+was 79.880 → 75.398 ms in bootstrap functions and 450.249 → 435.790 ms
+in the full initialization callback. The number of compiled bootstrap
+functions fell from 81 to 75. All ten ordinary and six profiled runs
+passed.
+
+The browser receipts and profile summaries are under
+`local/lazy-undefined-diagnostics-study/comparison-isolated/` and
+`local/lazy-undefined-diagnostics-study/comparison-compiler/`.

@@ -65,6 +65,8 @@
                   bypass-bridge-startup-thunks)
          (only-in "runtime-wasm/initializer-definite-assignment.rkt"
                   remove-redundant-initializer-prefills)
+         (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
+                  defer-private-undefined-diagnostics)
          "private/define-foreign.rkt"
          (only-in "private/checked-global-scratch.rkt"
                   reuse-checked-global-scratch)
@@ -19179,10 +19181,13 @@
     (define (global-variable? v)
       ; a global (wasm) varible is unboxed
       (non-literal-constant? (syntax-e (variable-id v))))
+    (define diagnostic-symbols (make-hasheq))
+    ;; top-reference-symbol-expr : variable? -> datum?
+    ;;   Record the original binding symbol for undefined-reference diagnostics.
     (define (top-reference-symbol-expr v)
       (define sym (syntax-e (variable-id v)))
       (define name (console-bridge-symbol-constant-name sym))
-      (add-symbol-constant name sym)
+      (hash-set! diagnostic-symbols name sym)
       `(global.get ,(string->symbol (~a "$symbol:" name))))
     ;; CheckedTopReference : variable? -> datum?
     ;;   Read a boxed binding and report its name if it is undefined.
@@ -21794,6 +21799,14 @@
   ;; Retain any locals emitted outside that path for the enclosing entry.
   (define entry-locals (*locals*))
 
+  (define-values (diagnostic-forms eager-symbol-constants diagnostic-data diagnostic-helpers)
+    (time-gen "private-undefined-diagnostics"
+      (λ ()
+        (defer-private-undefined-diagnostics (list dls tms entry-body)
+                                             diagnostic-symbols symbol-constants))))
+  (match-define (list dls* tms* entry-body*) diagnostic-forms)
+  (when (pair? diagnostic-helpers) (record-used-primitive! 'string->symbol))
+
   (define primitives-also-declared-as-variables-at-top-level
     (time-gen "top-level-prim-vars"
       (λ ()
@@ -21821,14 +21834,14 @@
                         (and (current-pass-timings?) '())])
           (define mod
             (generate-runtime
-             dls                              ; lifted procedures and initializer helpers
-             tms                              ; top modules
-             entry-body                       ; expressions and general top-level forms
+             (append dls* diagnostic-helpers) ; lifted procedures and initializer helpers
+             tms*                             ; top modules
+             entry-body*                      ; expressions and general top-level forms
              result                           ; variable that holds the result (in $entry)
              ; program specific
              (id-set->list top-vars)          ; top level variables (list of variables)
              console-bridge-bindings          ; top-level bindings exposed through globalThis.WR
-             top-level-variable-declarations  ; wasm code for declaring top-level variables
+             (append top-level-variable-declarations diagnostic-data)
              entry-locals                     ; variables that are local to $entry
              ; general
              primitives                       ; primitives (list of symbols)
@@ -21839,7 +21852,7 @@
               symbol<?)
              string-constants                 ; (list (list name string) ...)
              bytes-constants                  ; (list (list name bytes) ...)
-             symbol-constants                 ; (list (list name symbol) ...)
+             eager-symbol-constants           ; (list (list name symbol) ...)
              ))
           (values mod
                   (current-runtime-timing-rows)
