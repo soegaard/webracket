@@ -100,7 +100,8 @@ const allocationProbe = "(call $debug-allocation-tick (i32.const 5))";
 const linkletAllocation = `(drop (block (result (ref $Args)) ${allocationProbe} (array.new_fixed $Args 0)))`;
 const procedure = "(global.set $debug-current-procedure (global.get $false))";
 const invocation = "(call $debug-invoke-tick)";
-const boxedStore = /^\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$webify-export-(cell|value)\d+\$\d+\)\) /;
+const boxedStore = /^\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$([^ ()]+)\)\) /;
+const aliasRead = /^\(struct\.get \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(global\.get \$\$webify-export-value\d+\$\d+\)\)\)$/;
 const seen = new Set();
 let retainedNontrivialCall = false;
 
@@ -123,10 +124,14 @@ function verifyWrapper({ label, name, operation }, primitive, scratch) {
   assert(wrapper.includes(`${name} ${procedure} ${invocation}`));
   assert(wrapper.includes("(call $raise-arity-mismatch/proc "));
   const original = children(wrapper).at(-1);
-  assert(original.startsWith(`(return_call ${primitive} `));
-  assert.equal(operation,
-    original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, scratch),
-    `${label} keeps the primitive operands and checked read`);
+  if (primitive) {
+    assert(original.startsWith(`(return_call ${primitive} `));
+    assert.equal(operation,
+      original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, scratch),
+      `${label} keeps the primitive operands and checked read`);
+  } else {
+    assert.equal(original, `(return ${operation})`, `${label} keeps the alias read`);
+  }
 }
 
 for (const helper of startup) {
@@ -135,14 +140,16 @@ for (const helper of startup) {
     const [assignment, store, extra] = children(block);
     const target = boxedStore.exec(store ?? "");
     if (!target) continue;
-    const [, kind] = target;
+    const kind = /^webify-export-(cell|value)\d+\$\d+$/.exec(target[1])?.[1];
+    const [rhs] = children(assignment ?? "");
+    if (!kind && !aliasRead.test(children(rhs ?? "").at(-1) ?? "")) continue;
     assert.equal(extra, undefined, "bridge definition keeps the write followed by its boxed store");
-    assert.equal(store.slice(target[0].length),
-      "(call $expect-one-value (local.get $entry-result-scratch)))");
+    const storeValue = store.slice(target[0].length);
+    const checkedValue = "(call $expect-one-value (local.get $entry-result-scratch)))";
     assert(assignment.startsWith("(local.set $entry-result-scratch "));
-    const [rhs] = children(assignment);
     const calledLabel = /^\(call \$(label\.\d+) /.exec(rhs)?.[1];
     if (calledLabel) {
+      assert.equal(storeValue, checkedValue);
       const wrapper = functions.get(`$${calledLabel}`);
       assert.match(wrapper, /\(return_call_ref \$ProcedureInvoker /, "only the nontrivial bridge call remains");
       assert(exports.has(calledLabel));
@@ -151,18 +158,21 @@ for (const helper of startup) {
     }
     assert(rhs.startsWith("(block (result (ref eq)) "), "bridge thunk is bypassed at startup");
     const bypass = readBypass(rhs, allocationProbe);
-    const primitive = kind === "cell" ? "$module-variable-make" : "$module-variable-ref";
+    const primitive = kind === "cell" ? "$module-variable-make"
+      : kind === "value" ? "$module-variable-ref"
+      : undefined;
     if (kind === "value") {
       assert.match(bypass.operation,
         /\(then \(drop \(call \$raise-private-unbound-variable-reference \(i32\.const \d+\) \(i32\.const \d+\)\)\)\)/);
     }
     verifyWrapper(bypass, primitive, "$entry-result-scratch");
+    assert.equal(storeValue, kind === "cell" ? "(local.get $entry-result-scratch))" : checkedValue);
     assert(!startup.some(form => form.includes(`(call $${bypass.label} `)),
       `${bypass.label} has no internal startup call`);
-    seen.add(kind);
+    seen.add(kind ?? "alias");
   }
 }
-assert.deepEqual(seen, new Set(["cell", "value"]), "fixture exercises both cell creation and checked reads");
+assert.deepEqual(seen, new Set(["cell", "value", "alias"]), "fixture exercises cell creation, checked reads, and aliases");
 assert(retainedNontrivialCall, "fixture retains a module-initializer wrapper with other work");
 
 const linkletRoot = /\(global.get \$symbol:webify-linklet-proc\$\d+\) \(ref.i31 \(i32.const \d+\)\) \(global.get \$the-racket-realm\) \(ref.func \$invoke-closure\) \(global.get \$symbol:label\.\d+\) \(ref.func (\$label\.\d+)\)/g;

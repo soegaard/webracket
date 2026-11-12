@@ -105,24 +105,31 @@
   (define functions (lifted-function-index lifted-functions))
 
   ;; bypass : datum? -> datum?
-  ;;   Keep the allocation probe and boxed result check around the inlined payload.
+  ;;   Keep the allocation probe and store, and check results that may be value bundles.
   (define (bypass form)
     (match form
       [`(block
          (local.set ,(== entry-result-scratch)
            (call ,callee (global.get $dummy-closure) ,(== empty-startup-args)))
-         ,(and store `(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target))
+         ,(and store `(struct.set $Boxed $v ,(and box `(ref.cast (ref $Boxed) (global.get ,target)))
                                   (call $expect-one-value (local.get ,(== entry-result-scratch))))))
        (define instructions
          (bridge-thunk-instructions (hash-ref functions callee #f)
                                     (λ (locals body) (bridge-thunk-result target locals body))))
        ;; The fixed array proves arity zero. The dummy closure's environment
        ;; load cannot trap. The copied payload consumes neither operand.
-       (if instructions
-           `(block (local.set ,entry-result-scratch
-                     ,(inlined-startup-call startup-args-allocation-tick instructions))
-                   ,store)
-           form)]
+       (cond
+         [instructions
+          (define result-store
+            (match (last instructions)
+              [`(call $module-variable-make ,_)
+               ;; The primitive validates its argument and returns a $ModuleVariable struct.
+               `(struct.set $Boxed $v ,box (local.get ,entry-result-scratch))]
+              [_ store]))
+          `(block (local.set ,entry-result-scratch
+                    ,(inlined-startup-call startup-args-allocation-tick instructions))
+                  ,result-store)]
+         [else form])]
       [_ form]))
 
   (for/list ([initializer (in-list initializers)])

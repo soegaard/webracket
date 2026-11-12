@@ -1401,3 +1401,118 @@ and six profiled runs passed.
 Browser receipts and profile summaries are under
 `local/entry-discarded-args-study/comparison-isolated/` and
 `local/entry-discarded-args-study/comparison-compiler/`.
+
+## Single-value checks after entry cell creation
+
+An entry helper can store the result of a proven `$module-variable-make`
+call directly into its boxed binding. The primitive still validates the
+symbol argument and returns a `$ModuleVariable` struct on success. The
+single-value check would return that struct unchanged. The helper keeps
+the original allocation and invocation probes, constructor call, result
+assignment, and boxed store in order. Reads, aliases, and linklet
+initializer calls retain their result checks.
+
+The isolated rewrite removes 8,101 single-value checks across 119 of
+142 entry helpers. Main Wasm shrinks from 21,584,999 to 21,560,696 bytes.
+Only the affected helper bodies change. Function indices, exports, the
+87,949 single-value checks outside entry helpers, and all 431 multiple-
+value checks are preserved. The rewritten helpers keep every boxed store
+and the same allocation and invocation probe order.
+
+The split and monolithic fixtures check the direct constructor stores,
+retained read and alias checks, original primitive operands, probe order,
+and exports. A separate negative probe supplies the fixnum `17` at an
+optimized constructor site and compares with a control that restores the
+result check. Both report the same `module-variable-make` contract error
+with expected `symbol?` and given `17`. The focused Racket suite passed 21
+checks. The broader compiler and module-bridge ABI run reported the same
+11 closure-analysis assertion failures as the retained compiler.
+
+```sh
+racket='/Applications/Racket v9.3.0.2/bin/racket'
+study=local/entry-cell-value-check-study
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-split" split
+node test/run-module-bridge-startup-bypass.mjs "$racket" "$study/test-monolithic" monolithic
+```
+
+The compiler rebuild matches the isolated rewrite at all 8,101 sites and
+retains all 65,223 Wasm export names and kinds. Main Wasm is 21,563,630
+bytes and includes other emission differences, including reordered
+function indices. Runtime and FFI Wasm bytes match the retained build.
+
+The rebuild uses base revision `efabc7706`, compiler input fingerprint
+`370ca5e2c28389ad7e9d0f649f7ae0adad6b44a2`, and editor input fingerprint
+`1f9dca95a52242bdb13142670d63b1b24e367b8c`. The retained editor and compiler
+rebuild main Wasm SHA-256 hashes are
+`ba510ca9ff0b3e26f0d28d70a9c16dd76181fd58bc6c0f0723678627669586e8` and
+`104ab1973bc970ee54ba5e1940b5ceaa2bcb41884d4cb2a17b6b9eb124eb921f`.
+Build, audit, and benchmark commands are in
+`local/entry-cell-value-check-study/reproduce.txt`.
+
+### Isolated comparison
+
+Playwright-managed Chromium 149.0.7827.55 ran seven cold and seven warm
+pairs on the Apple M4 Pro using pre-encoded Brotli loopback responses.
+Each sample used a fresh browser process, with a priming navigation
+before warm reloads. Pair order alternated. Timings are milliseconds as
+median [minimum–maximum].
+
+| Endpoint | Current editor | Constructor checks removed |
+| --- | ---: | ---: |
+| Cold input ready | 778.5 [745.9–1,057.6] | 769.2 [746.9–807.9] |
+| Cold geometry ready | 783.6 [751.3–1,066.9] | 774.2 [751.8–813.7] |
+| Cold explicit Wasm compile | 32.9 [32.3–35.0] | 32.9 [32.4–35.9] |
+| Cold initialization callback | 629.9 [606.2–688.0] | 617.9 [604.9–647.0] |
+| Cold first typed key to export | 27.2 [24.0–30.5] | 26.3 [23.9–29.5] |
+| Warm input ready | 248.2 [234.8–327.1] | 240.4 [233.7–252.0] |
+| Warm initialization callback | 122.5 [113.6–125.5] | 119.0 [114.4–123.0] |
+
+Input readiness improved in five of seven cold pairs and six of seven
+warm pairs. The paired median improvements were 4.4 ms cold and 8.4 ms
+warm. The cold initialization callback improved by a paired median of
+8.5 ms. Main Wasm Brotli bytes grew from 2,311,470 to 2,311,766. All 28
+ordinary and six profiled runs passed input, geometry, typed export, and
+preview checks.
+
+Three separate cold profile pairs recorded 15,936 baseline compilation
+events in each application initialization. Timings are milliseconds as
+median [minimum–maximum].
+
+| Profile endpoint | Current editor | Constructor checks removed |
+| --- | ---: | ---: |
+| Baseline compilation in 119 affected entry helpers | 48.400 [48.290–49.184] | 45.651 [45.379–46.259] |
+| Baseline compilation in all 142 entry helpers | 60.860 [60.550–61.673] | 58.242 [57.672–58.801] |
+| Baseline compilation in all application initialization functions | 346.785 [341.036–347.138] | 347.040 [341.339–348.171] |
+| Enclosing lazy compilation time in application initialization | 421.844 [414.431–424.736] | 425.890 [417.638–430.929] |
+
+The affected helpers compiled faster in all three pairs, with a median
+paired reduction of 2.911 ms. Across application initialization, baseline
+compilation was 0.303 ms slower at the paired median and enclosing lazy
+compilation was 4.046 ms slower.
+
+### Compiler-built comparison
+
+Five ordinary cold pairs and three separate cold profile pairs compared
+the compiler rebuild with the same retained editor. Timings are
+milliseconds as median [minimum–maximum]. The last column shows the
+median of the differences within pairs.
+
+| Endpoint | Current editor | Compiler rebuild | Paired change |
+| --- | ---: | ---: | ---: |
+| Cold input ready | 773.2 [747.0–984.6] | 762.6 [754.8–771.1] | −2.6 |
+| Cold geometry ready | 778.1 [752.9–992.5] | 767.8 [759.7–777.2] | −1.5 |
+| Cold explicit Wasm compile | 32.6 [32.4–35.9] | 32.3 [31.5–32.6] | −1.1 |
+| Cold initialization callback | 626.1 [604.4–626.9] | 620.4 [612.3–630.5] | +3.6 |
+| Baseline compilation in 119 affected entry helpers | 48.714 [48.100–49.738] | 46.597 [45.024–47.110] | −2.628 |
+| Baseline compilation in all 142 entry helpers | 61.283 [60.381–62.481] | 59.313 [57.485–60.035] | −2.446 |
+| Baseline compilation in all application initialization functions | 349.014 [341.223–357.406] | 351.309 [340.427–356.973] | −0.433 |
+
+The affected helpers compiled faster in each profile pair. The rebuild
+includes other emission changes, so the isolated comparison measures the
+effect of removing these checks alone. Main Wasm shrank by 21,369 bytes
+raw and 27,390 bytes with Brotli. All 16 compiler-built comparison runs
+passed input, geometry, typed export, and preview checks.
+
+The browser receipts and profile summaries are under
+`local/entry-cell-value-check-study/comparison-isolated` and
+`local/entry-cell-value-check-study/comparison-compiler`.
