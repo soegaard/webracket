@@ -96,10 +96,10 @@
     (match-define (list* 'func name _) function)
     (values name function)))
 
-;; inlined-startup-call : datum? list? -> datum?
-;;   Run the argument preparation before the copied debug probes and payload.
-(define (inlined-startup-call prepare-args instructions)
-  `(block (result (ref eq)) ,prepare-args ,@instructions))
+;; inlined-startup-call : list? -> datum?
+;;   Count the logical argument allocation before the copied debug probes and payload.
+(define (inlined-startup-call instructions)
+  `(block (result (ref eq)) ,startup-args-allocation-tick ,@instructions))
 
 ;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
@@ -129,7 +129,7 @@
                `(struct.set $Boxed $v ,box (local.get ,entry-result-scratch))]
               [_ store]))
           `(block (local.set ,entry-result-scratch
-                    ,(inlined-startup-call startup-args-allocation-tick instructions))
+                    ,(inlined-startup-call instructions))
                   ,result-store)]
          [else form])]
       [_ form]))
@@ -169,7 +169,7 @@
         [`(call ,callee (global.get $dummy-closure) ,(== empty-startup-args))
          (define instructions
            (bridge-thunk-instructions (hash-ref functions callee #f) linklet-thunk-result))
-         (if instructions (inlined-startup-call `(drop ,empty-startup-args) instructions) form)]
+         (if instructions (inlined-startup-call instructions) form)]
         [(cons first rest)
          (define first* (rewrite first))
          (define rest* (rewrite rest))
