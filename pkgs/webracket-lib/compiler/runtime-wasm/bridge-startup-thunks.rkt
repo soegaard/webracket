@@ -1,28 +1,38 @@
+;;; Inline proven calls to module-bridge wrappers during program startup.
+;;; Entry helpers and linklet initializers run the original bridge operations
+;;; and debug probes directly while the wrappers retain their Wasm exports.
+
 #lang racket/base
 
-(provide bypass-bridge-startup-thunks)
+(provide bypass-bridge-startup-thunks
+         bypass-linklet-cell-thunks)
 
-(require racket/match
+(require racket/list
+         racket/match
+         racket/set
          (only-in "initializer-batches.rkt" entry-result-scratch)
-         (only-in "../private/wasm-utils.rkt" Undefined))
+         (only-in "../private/wasm-utils.rkt" $ Undefined))
 
 (define bridge-cell-name  #rx"^\\$\\$webify-export-cell[0-9]+\\$[0-9]+$")
 (define bridge-value-name #rx"^\\$\\$webify-export-value[0-9]+\\$[0-9]+$")
+(define quoted-symbol-name #rx"^\\$symbol:quoted-symbol[0-9]+$")
+(define linklet-cell-read-scratch '$linklet-cell-read-scratch)
+(define empty-startup-args
+  '(block (result (ref $Args))
+          (call $debug-allocation-tick (i32.const 5))
+          (array.new_fixed $Args 0)))
 
 ;; bridge-binding? : regexp? datum? -> boolean?
 ;;   Recognize a generated bridge global of the requested kind.
 (define (bridge-binding? pattern name)
   (and (symbol? name) (regexp-match? pattern (symbol->string name))))
 
-;; bridge-thunk-result : symbol? list? list? -> (or/c datum? #f)
-;;   Lower the exact bridge payload to an expression that leaves a result on the stack.
-(define (bridge-thunk-result target locals body)
+;; checked-cell-read-result : symbol? symbol? list? list? -> (or/c datum? #f)
+;;   Copy a checked cell read into the caller's scratch and keep its runtime primitive.
+(define (checked-cell-read-result primitive scratch locals body)
   (match body
-    [`((return_call $module-variable-make ,(and name `(global.get ,_))))
-     #:when (and (null? locals) (bridge-binding? bridge-cell-name target))
-     `(call $module-variable-make ,name)]
     [`((local.set ,prefill-tmp ,(== (Undefined)))
-       (return_call $module-variable-ref
+       (return_call ,(== primitive)
          (block (result (ref eq))
            (local.set ,tmp ,(and read-cell
                                  `(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get ,cell)))))
@@ -31,23 +41,33 @@
            (local.get ,read-tmp))))
      #:when (and (equal? locals `((local ,tmp (ref eq))))
                  (eq? tmp prefill-tmp) (eq? tmp check-tmp) (eq? tmp read-tmp)
-                 (bridge-binding? bridge-value-name target)
                  (bridge-binding? bridge-cell-name cell))
-     ;; The enclosing assignment stores its result only after this read finishes.
-     `(call $module-variable-ref
+     `(call ,primitive
         (block (result (ref eq))
-          (local.set ,entry-result-scratch ,read-cell)
-          (if (ref.eq (local.get ,entry-result-scratch) (global.get $undefined)) ,fail)
-          (local.get ,entry-result-scratch)))]
+          (local.set ,scratch ,read-cell)
+          (if (ref.eq (local.get ,scratch) (global.get $undefined)) ,fail)
+          (local.get ,scratch)))]
+    [_ #f]))
+
+;; bridge-thunk-result : symbol? list? list? -> (or/c datum? #f)
+;;   Lower the exact entry-helper bridge payload to an expression with a result.
+(define (bridge-thunk-result target locals body)
+  (match body
+    [`((return_call $module-variable-make ,(and name `(global.get ,_))))
+     #:when (and (null? locals) (bridge-binding? bridge-cell-name target))
+     `(call $module-variable-make ,name)]
     [`((return ,(and value
                     `(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get ,source))))))
      #:when (and (null? locals) (bridge-binding? bridge-value-name source))
      value]
-    [_ #f]))
+    [_
+     ;; The enclosing assignment stores its result only after this read finishes.
+     (and (bridge-binding? bridge-value-name target)
+          (checked-cell-read-result '$module-variable-ref entry-result-scratch locals body))]))
 
-;; bridge-thunk-instructions : symbol? datum? -> (or/c list? #f)
+;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) -> (or/c list? #f)
 ;;   Recognize the exported nullary entry point and retain its debug instructions.
-(define (bridge-thunk-instructions target thunk)
+(define (bridge-thunk-instructions thunk lower-result)
   (match thunk
     [`(func ,name (export ,(? string? exported-name)) (type $ClosureCode)
             (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
@@ -62,17 +82,26 @@
             ,body ...)
      #:when (and (eq? name (string->symbol (string-append "$" exported-name)))
                  (eq? debug-id (string->symbol (string-append "$symbol:" exported-name))))
-     (define result (bridge-thunk-result target locals body))
+     (define result (lower-result locals body))
      (and result (list set-name set-procedure tick result))]
     [_ #f]))
+
+;; lifted-function-index : (listof datum?) -> hash?
+;;   Index the original lifted Wasm functions by their names.
+(define (lifted-function-index lifted-functions)
+  (for/hasheq ([function (in-list lifted-functions)])
+    (match-define (list* 'func name _) function)
+    (values name function)))
+
+;; inlined-startup-call : list? -> datum?
+;;   Keep the argument allocation and probe sequence before evaluating the payload.
+(define (inlined-startup-call instructions)
+  `(block (result (ref eq)) (drop ,empty-startup-args) ,@instructions))
 
 ;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
 (define (bypass-bridge-startup-thunks initializers lifted-functions)
-  (define functions
-    (for/hasheq ([function (in-list lifted-functions)])
-      (match-define (list* 'func name _) function)
-      (values name function)))
+  (define functions (lifted-function-index lifted-functions))
 
   ;; bypass : datum? -> datum?
   ;;   Keep the argument allocation and boxed result check around the inlined payload.
@@ -80,18 +109,16 @@
     (match form
       [`(block
          (local.set ,(== entry-result-scratch)
-           (call ,callee (global.get $dummy-closure)
-                 ,(and args '(block (result (ref $Args))
-                               (call $debug-allocation-tick (i32.const 5))
-                               (array.new_fixed $Args 0)))))
+           (call ,callee (global.get $dummy-closure) ,(== empty-startup-args)))
          ,(and store `(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target))
                                   (call $expect-one-value (local.get ,(== entry-result-scratch))))))
-       (define instructions (bridge-thunk-instructions target (hash-ref functions callee #f)))
+       (define instructions
+         (bridge-thunk-instructions (hash-ref functions callee #f)
+                                    (λ (locals body) (bridge-thunk-result target locals body))))
        ;; The fixed array proves arity zero. The non-null dummy closure's
        ;; environment load cannot trap, and the recognized payload never reads it.
        (if instructions
-           `(block (local.set ,entry-result-scratch
-                     (block (result (ref eq)) (drop ,args) ,@instructions))
+           `(block (local.set ,entry-result-scratch ,(inlined-startup-call instructions))
                    ,store)
            form)]
       [_ form]))
@@ -99,3 +126,55 @@
   (for/list ([initializer (in-list initializers)])
     (match-define (list* 'func name parts) initializer)
     `(func ,name ,@(map bypass parts))))
+
+;; bypass-linklet-cell-thunks : (listof datum?) (set/c symbol?) -> (listof datum?)
+;;   Inline exact bridge cell operations at direct call sites in linklet initializers.
+(define (bypass-linklet-cell-thunks lifted-functions initializer-labels)
+  (define roots (for/seteq ([label (in-set initializer-labels)]) ($ label)))
+  (define functions (and (not (set-empty? roots)) (lifted-function-index lifted-functions)))
+
+  ;; rewrite-initializer : symbol? list? -> datum?
+  ;;   Rewrite calls without changing their enclosing stores or value-count checks.
+  (define (rewrite-initializer name parts)
+    (define needs-scratch? #f)
+
+    ;; linklet-thunk-result : list? list? -> (or/c datum? #f)
+    ;;   Recognize a quoted-symbol constructor or a checked read of a generated cell.
+    (define (linklet-thunk-result locals body)
+      (match body
+        [`((return_call $module-variable-make (global.get ,symbol-name)))
+         #:when (and (null? locals) (bridge-binding? quoted-symbol-name symbol-name))
+         `(call $module-variable-make (global.get ,symbol-name))]
+        [_
+         (define read-result
+           (checked-cell-read-result '$module-variable-ref/no-check linklet-cell-read-scratch locals body))
+         (when read-result (set! needs-scratch? #t))
+         read-result]))
+
+    ;; rewrite : datum? -> datum?
+    ;;   Replace only the call expression and share unchanged subtrees.
+    (define (rewrite form)
+      (match form
+        [`(call ,callee (global.get $dummy-closure) ,(== empty-startup-args))
+         (define instructions
+           (bridge-thunk-instructions (hash-ref functions callee #f) linklet-thunk-result))
+         (if instructions (inlined-startup-call instructions) form)]
+        [(cons first rest)
+         (define first* (rewrite first))
+         (define rest* (rewrite rest))
+         (if (and (eq? first first*) (eq? rest rest*)) form (cons first* rest*))]
+        [_ form]))
+
+    (define parts* (rewrite parts))
+    (cond
+      [needs-scratch?
+       (define-values (decls body)
+         (splitf-at parts* (λ (part) (memq (car part) '(export type param result local)))))
+       `(func ,name ,@decls (local ,linklet-cell-read-scratch (ref eq)) ,@body)]
+      [else `(func ,name ,@parts*)]))
+
+  (if functions
+      (for/list ([function (in-list lifted-functions)])
+        (match-define (list* 'func name parts) function)
+        (if (set-member? roots name) (rewrite-initializer name parts) function))
+      lifted-functions))

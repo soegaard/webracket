@@ -44,7 +44,8 @@ writeFileSync(provider, `#lang webracket/base
 `);
 writeFileSync(consumer, `#lang webracket/base
 (require "provider.rkt")
-(define result (list (unbox counter) (next!) (next!) (unbox counter)))
+(define result (list (unbox counter) (next!) (next!) (unbox counter)
+                     (regexp-match? #rx"ab" "abc")))
 (displayln result)
 `);
 
@@ -59,7 +60,7 @@ assert.equal(compiled.status, 0, compiled.stderr);
 const native = run("native", racket, [consumer]);
 const wasm = run("node", process.execPath, [path.join(outputDir, "main.js")]);
 assert.equal(native.status, 0, native.stderr);
-assert.equal(native.stdout.trim(), "(40 41 42 42)");
+assert.equal(native.stdout.trim(), "(40 41 42 42 #t)");
 assert.equal(wasm.status, 0, wasm.stderr);
 assert.equal(wasm.stdout.trim(), native.stdout.trim() + "\n#<void>");
 
@@ -75,6 +76,7 @@ function children(form) {
     } else if (match[0] === ")") {
       depth -= 1;
       if (depth === 1) result.push(form.slice(start, match.index + 1));
+      if (depth === 0) break;
     }
   }
   return result;
@@ -102,6 +104,31 @@ const boxedStore = /^\(struct\.set \$Boxed \$v \(ref\.cast \(ref \$Boxed\) \(glo
 const seen = new Set();
 let retainedNontrivialCall = false;
 
+function readBypass(rhs) {
+  const [type, allocate, name, reset, tick, operation, trailing] = children(rhs);
+  assert.equal(type, "(result (ref eq))");
+  assert.equal(allocate, allocation);
+  const label = /^\(global.set \$debug-current-procedure-name \(global.get \$symbol:(label\.\d+)\)\)$/.exec(name)?.[1];
+  assert(label, "invocation keeps the original wrapper's debug label");
+  assert.equal(reset, procedure);
+  assert.equal(tick, invocation);
+  assert.equal(trailing, undefined);
+  return { label, name, operation };
+}
+
+function verifyWrapper({ label, name, operation }, primitive, scratch) {
+  assert(exports.has(label), `${label} remains a Wasm function export`);
+  const wrapper = functions.get(`$${label}`);
+  assert(wrapper?.startsWith(`(func $${label} (export "${label}") (type $ClosureCode) `));
+  assert(wrapper.includes(`${name} ${procedure} ${invocation}`));
+  assert(wrapper.includes("(call $raise-arity-mismatch/proc "));
+  const original = children(wrapper).at(-1);
+  assert(original.startsWith(`(return_call ${primitive} `));
+  assert.equal(operation,
+    original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, scratch),
+    `${label} keeps the primitive operands and checked read`);
+}
+
 for (const helper of startup) {
   for (const block of children(helper)) {
     if (!block.startsWith("(block ")) continue;
@@ -123,34 +150,52 @@ for (const helper of startup) {
       continue;
     }
     assert(rhs.startsWith("(block (result (ref eq)) "), "bridge thunk is bypassed at startup");
-    const [type, allocate, name, reset, tick, operation, trailing] = children(rhs);
-    assert.equal(type, "(result (ref eq))");
-    assert.equal(allocate, allocation);
-    const label = /^\(global.set \$debug-current-procedure-name \(global.get \$symbol:(label\.\d+)\)\)$/.exec(name)?.[1];
-    assert(label, "startup invocation keeps the original wrapper's debug label");
-    assert.equal(reset, procedure);
-    assert.equal(tick, invocation);
+    const bypass = readBypass(rhs);
     const primitive = kind === "cell" ? "$module-variable-make" : "$module-variable-ref";
-    assert(operation.startsWith(`(call ${primitive} `));
     if (kind === "value") {
-      assert.match(operation,
+      assert.match(bypass.operation,
         /\(then \(drop \(call \$raise-private-unbound-variable-reference \(i32\.const \d+\) \(i32\.const \d+\)\)\)\)/);
     }
-    assert.equal(trailing, undefined);
-    assert(exports.has(label), `${label} remains a Wasm function export`);
-    const wrapper = functions.get(`$${label}`);
-    assert(wrapper?.startsWith(`(func $${label} (export "${label}") (type $ClosureCode) `));
-    assert(wrapper.includes(`${name} ${procedure} ${invocation}`));
-    assert(wrapper.includes("(call $raise-arity-mismatch/proc "));
-    const original = children(wrapper).at(-1);
-    assert(original.startsWith(`(return_call ${primitive} `));
-    assert.equal(operation,
-      original.replace("(return_call ", "(call ").replace(/\$\$top-val\.\d+/g, "$entry-result-scratch"),
-      `${label} keeps the primitive operands and checked read`);
-    assert(!startup.some(form => form.includes(`(call $${label} `)), `${label} has no internal startup call`);
+    verifyWrapper(bypass, primitive, "$entry-result-scratch");
+    assert(!startup.some(form => form.includes(`(call $${bypass.label} `)),
+      `${bypass.label} has no internal startup call`);
     seen.add(kind);
   }
 }
 assert.deepEqual(seen, new Set(["cell", "value"]), "fixture exercises both cell creation and checked reads");
 assert(retainedNontrivialCall, "fixture retains a module-initializer wrapper with other work");
-console.log("PASS", lane, "module-bridge startup bypass preserves exports, stores, and probes");
+
+const linkletRoot = /\(global.get \$symbol:webify-linklet-proc\$\d+\) \(ref.i31 \(i32.const \d+\)\) \(global.get \$the-racket-realm\) \(ref.func \$invoke-closure\) \(global.get \$symbol:label\.\d+\) \(ref.func (\$label\.\d+)\)/g;
+const roots = [...new Set([...wat.matchAll(linkletRoot)].map(match => match[1]))]
+  .map(label => functions.get(label));
+const rootPrimitives = new Set();
+const readScratch = "$linklet-cell-read-scratch";
+for (const root of roots) {
+  let readsCell = false;
+  for (const match of root.matchAll(/\(block \(local.set (\$\$[^ ()]+) \(block \(result \(ref eq\)\) \(drop \(block \(result \(ref \$Args\)\)/g)) {
+    const [, local] = match;
+    const [assignment, check, extra] = children(root.slice(match.index));
+    const [rhs] = children(assignment);
+    const bypass = readBypass(rhs);
+    const primitive = /^\(call (\$module-variable-(?:ref\/no-check|make)) /.exec(bypass.operation)?.[1];
+    assert(primitive, "the linklet initializer bypasses a checked cell read or constructor");
+    assert.equal(check, `(local.set ${local} (call $expect-one-value (local.get ${local})))`);
+    assert.equal(extra, undefined);
+    verifyWrapper(bypass, primitive, readScratch);
+    assert(!roots.some(form => form.includes(`(call $${bypass.label} `)),
+      `${bypass.label} has no direct call from a linklet initializer`);
+    if (primitive === "$module-variable-ref/no-check") {
+      assert(bypass.operation.includes(`(if (ref.eq (local.get ${readScratch}) (global.get $undefined))`));
+      assert.match(bypass.operation,
+        /\(then \(drop \(call \$raise-private-unbound-variable-reference \(i32\.const \d+\) \(i32\.const \d+\)\)\)\)/);
+      readsCell = true;
+    }
+    rootPrimitives.add(primitive);
+  }
+  if (readsCell) {
+    assert.equal(children(root).filter(form => form === `(local ${readScratch} (ref eq))`).length, 1);
+  }
+}
+assert.deepEqual(rootPrimitives, new Set(["$module-variable-ref/no-check", "$module-variable-make"]),
+  "fixture exercises both linklet initializer bypasses");
+console.log("PASS", lane, "module-bridge startup and linklet bypasses preserve exports, stores, checks, and probes");
