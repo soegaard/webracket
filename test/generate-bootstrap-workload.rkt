@@ -1,3 +1,7 @@
+;;; Generate a scalable startup workload to compare retaining closures with
+;;; invoking them. For example, call mode with three closures sums their results
+;;; to 6, while retain mode leaves the same three closures uncalled.
+
 #lang racket/base
 
 (require racket/cmdline

@@ -1,6 +1,8 @@
 ;;; Inline proven calls to module-bridge wrappers during program startup.
-;;; Entry helpers and linklet initializers run the original bridge operations
-;;; and debug probes directly while the wrappers retain their Wasm exports.
+;;; This saves wrapper compilation and call setup while keeping their Wasm
+;;; exports and the original debug probes. For example, an entry helper can
+;;; call $module-variable-make directly and store the resulting cell in its
+;;; boxed binding. The constructor still checks that its argument is a symbol.
 
 #lang racket/base
 

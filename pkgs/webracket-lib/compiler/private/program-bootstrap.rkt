@@ -1,3 +1,9 @@
+;;; Split the final program's bootstrap into ordered, zero-local helpers.
+;;; Bounding each Wasm function reduces the browser's work on a single large
+;;; body during startup, after the driver has combined the program fragments.
+;;; For example, two global writes that exceed a batch budget become two
+;;; helper calls. The second write can still read the first global.
+
 #lang racket/base
 
 (provide batch-program-bootstrap)

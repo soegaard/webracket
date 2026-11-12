@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// Check that each generated function shares one local for checked global reads
+// and that deferring private diagnostic symbols preserves the error. One fixture
+// reads an initialized global and then reports the exact name of `mañána/β?`
+// when its binding is still undefined.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

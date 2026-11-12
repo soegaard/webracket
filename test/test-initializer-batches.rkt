@@ -1,3 +1,7 @@
+;;; Exercise top-level initialization across several generated helpers to catch
+;;; reordered or repeated work. The first 300 definitions each advance the same
+;;; counter and check that the previous definition already ran.
+
 #lang webracket/base
 
 (require (for-syntax racket/base))

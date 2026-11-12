@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// Run the generated bootstrap workload in native Racket and a chosen Wasm
+// runtime layout to verify initialization and instance isolation. For example,
+// two imports of the split loader must each produce the same ordered results
+// from fresh provider state.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

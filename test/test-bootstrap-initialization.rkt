@@ -1,3 +1,7 @@
+;;; Check that generated bootstrap code prepares constants and provider exports
+;;; before application code reads them. The test interns "bootstrap-token" and
+;;; checks that it is the same symbol as the one stored in a constant vector.
+
 #lang webracket/base
 
 (require (only-in racket/math nan?))

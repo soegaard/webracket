@@ -1,3 +1,8 @@
+;;; Store private undefined-binding names as UTF-8 and intern them on error.
+;;; This avoids eager symbol initialization for names used only in diagnostics.
+;;; For example, if a private binding named missing is read too early, the
+;;; error helper decodes and interns missing before raising the original error.
+
 #lang racket/base
 
 (provide defer-private-undefined-diagnostics)

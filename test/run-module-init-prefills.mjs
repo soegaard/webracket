@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// Verify that linklet initializers remove redundant prefills and combine result
+// checks with their stores while preserving evaluation order and errors. For
+// example, `ordered` needs no prefill, and a closure that reads `future` before
+// its assignment still raises an undefined-binding error.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

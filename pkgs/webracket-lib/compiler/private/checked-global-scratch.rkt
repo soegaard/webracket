@@ -1,3 +1,9 @@
+;;; Reuse one temporary per Wasm function for checked global reads.
+;;; Each read writes its temporary and consumes it within one block, so
+;;; separate declarations and entry prefills add code without storing a live
+;;; value. For example, successive reads of a and b use the same local, with
+;;; the second read still reporting b if its binding is undefined.
+
 #lang racket/base
 
 (provide reuse-checked-global-scratch)

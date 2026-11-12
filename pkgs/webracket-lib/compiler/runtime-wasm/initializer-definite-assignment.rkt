@@ -1,3 +1,9 @@
+;;; Drop synthetic undefined writes in module initializer prologues.
+;;; Non-null Wasm locals need a proven write before each read. Finding that
+;;; write in the body lets the compiler omit the redundant prologue store.
+;;; For example, a body that sets $tmp and then reads it in the same block
+;;; can omit its prefill. A read before the set still requires the prefill.
+
 #lang racket/base
 
 (provide remove-redundant-initializer-prefills)

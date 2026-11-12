@@ -1,5 +1,11 @@
 # Math editor startup and the generated WebRacket bootstrap
 
+This study tracks how WebRacket's generated Wasm affects editor startup.
+It uses matched builds and browser traces to identify the work Chromium
+does before the first edit. For example, splitting the same ordered global
+writes into smaller bootstrap helpers changes the function bodies Chromium
+compiles while preserving the order in which the globals are initialized.
+
 The November 11 editor study observed a 2,058,886-byte `$entry-bootstrap` with zero
 locals. Chromium spent 159 ms baseline-compiling that function in the retained
 profile. Across startup it recorded 37,290 main-thread baseline compilation
@@ -1516,3 +1522,92 @@ passed input, geometry, typed export, and preview checks.
 The browser receipts and profile summaries are under
 `local/entry-cell-value-check-study/comparison-isolated` and
 `local/entry-cell-value-check-study/comparison-compiler`.
+
+## Initialization profile after entry cell check removal
+
+Three fresh cold profiles in Chromium 149.0.7827.55 used the
+manifest-verified compiler build with the code committed in `0a7a9bb1d`.
+All three passed input, geometry, typed export, and preview checks.
+The application window starts at the first `$entry-initialize0` compile
+event and ends when the program initialization callback returns. Baseline
+compile times sum renderer-thread V8 events. The lazy-compile union includes
+baseline compilation and its enclosing work. The explicit
+`WebAssembly.compile()` call finished earlier, with a median of 33.2 ms.
+
+The callback took a median of 708.5 ms, including 432.2 ms of baseline
+compilation and 523.6 ms within lazy-compile intervals. The portion before
+the application window accounted for 77.7 ms of baseline compilation.
+The bootstrap dispatcher and its chunks accounted for 74.5 ms of that.
+
+| Function group in the application window | Compile events per run | Baseline median (ms) | Range (ms) |
+| --- | ---: | ---: | ---: |
+| Lifted linklet initializer bodies | 222 | 159.040 | 159.018–160.980 |
+| Other lifted closure bodies | 12,972 | 110.506 | 109.525–111.524 |
+| Entry initializer helpers | 142 | 59.978 | 59.731–60.036 |
+| Other lifted functions | 2,142 | 20.576 | 20.364–20.846 |
+| Runtime and FFI sidecars | 456 | 3.424 | 3.334–3.514 |
+| Ambiguous module matches | 2 | 0.013 | 0.013–0.013 |
+| Entire application window | 15,936 | 353.425 | 352.187–356.823 |
+
+The first three groups account for about 93% of application baseline
+compilation. No baseline events were unmatched. Each root maps to its
+source module through the bridge manifest. Descendants are attributed
+when the generated closure references identify a unique owner.
+
+| Heaviest individual function | Module | Wasm body bytes | Baseline median (ms) |
+| --- | --- | ---: | ---: |
+| `$label.183494` | `core/editor-state.rktl` | 69,458 | 13.562 |
+| `$label.142345` | `api/direct-math-field` | 57,720 | 11.871 |
+| `$label.148606` | `browser/geometry` | 64,462 | 11.585 |
+| `$label.193016` | `browser/element` | 61,425 | 10.584 |
+| `$label.195507` | `regexp` | 46,786 | 7.663 |
+| `$label.132519` | `api/direct-field-menu` | 43,029 | 6.752 |
+
+Including attributable descendants, the largest source totals were
+`api/direct-math-field` (17.3 ms), `regexp` (16.3 ms),
+`core/editor-state.rktl` (15.0 ms), `browser/geometry` (12.7 ms), and
+`browser/element` (12.6 ms).
+
+The preceding editor's three profile traces had the same 15,936
+application compile events. Their entry helper median was 61.3 ms and
+their application total was 349.0 ms. These are different trace sets.
+The paired benchmark above measures the change attributable to the
+constructor-check removal.
+
+### Next candidates
+
+- Remove the 4,374 discarded empty argument arrays in 116 linklet
+  initializers, using the same transformation as for the entry helpers.
+  Keep the allocation probe in place before the debug updates, invocation
+  probe, and cell operation. Keep the checked loads and value checks.
+  The same single-value proof used in entry helpers also applies to the
+  188 inlined cell constructors in these linklet initializers.
+- Reuse a single zero-length argument array at the remaining 7,735
+  proven direct nullary calls from linklet initializers. Their callees
+  only use the array to check arity. Keep the arity check, allocation
+  probe, closure operand, and callee effects. Of these calls, 916 use
+  the dummy closure and 6,819 use a closure with captured values.
+- Benchmark bypassing the 5,178 exact wrappers that return their first
+  captured value. Compiling those wrappers cost 14.7 ms in these traces.
+  Require a proven closure shape at each call site and keep the original
+  closure, debug updates, probes, surrounding checks, and exports. A
+  matched comparison can measure the trade-off with larger callers.
+- Reuse same-type compiler temporaries with disjoint lifetimes in the
+  largest linklet initializers. A static interval allocation on the 222
+  roots suggests 22,483 local declarations could use 12,323 slots. Start
+  with compiler-generated closure and binding temporaries. Preserve Wasm
+  definite assignment, recursive placeholders, and reference lifetimes.
+  The slot estimate needs validation and a matched performance test.
+- Investigate deferring debug-label interning. The bootstrap includes
+  66,937 debug-label initializations. Fifty chunks dominated by those
+  initializations took 52.3 ms of baseline compilation. Deferral would
+  require checking every reader of the name and keeping the same label
+  available to probes, errors, and FFI diagnostics at the point of use.
+  The 65 syntax-literal provider roots used only 0.46 ms in these traces.
+
+The run receipt, full attribution, preceding-build attribution, and
+reproduction commands are under `local/editor-init-profile-after-cell-checks/`.
+The local slot estimate is in `linklet-local-reuse-estimate.json` in that
+directory, with its calculation in `estimate-linklet-local-reuse.py`.
+The direct-call classification and timings are in
+`root-nullary-shapes.json` and `attribution-with-shapes.json`.

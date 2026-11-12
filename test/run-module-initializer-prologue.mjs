@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// Inspect generated module initializer prologues to verify that unused loads
+// disappear while arity checks and caller evaluation order are preserved. In the
+// synthetic fixture, both explicit arguments log their evaluation and the
+// initializer loads only the argument at index 2.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

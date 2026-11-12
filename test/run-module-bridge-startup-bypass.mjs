@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+// Check that startup calls can bypass module-bridge wrappers while preserving
+// exports, debug probe order, and boxed results. For example, entry helpers
+// store a `module-variable-make` result directly and keep its wrapper exported.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

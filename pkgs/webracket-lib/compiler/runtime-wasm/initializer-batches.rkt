@@ -1,3 +1,9 @@
+;;; Emit ordered batches of top-level definitions and expressions as private
+;;; Wasm entry helpers. Smaller functions bound browser compilation work, and
+;;; eligible boxed stores share one result temporary within each helper.
+;;; For example, if the definition of b reads a, a's definition and boxed
+;;; store still run first, even when a and b fall into different batches.
+
 #lang racket
 
 (provide (struct-out top-level-initializer)

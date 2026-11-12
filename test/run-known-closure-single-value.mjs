@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 
+// Verify that known closure allocations skip redundant value checks and entry
+// helpers share a result local while preserving checks and evaluation order.
+// For example, a local `lambda` needs no result check, while the result of an
+// indirect call still needs one.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

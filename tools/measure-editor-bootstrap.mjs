@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Compare two verified math-editor demo builds in managed Chromium. The
-// editor's tracer and Brotli server supply the browser and delivery policy.
+// Compare two verified math-editor demo builds in managed Chromium. Using
+// the same tracer and Brotli server isolates differences in the served builds.
+// For example, --lanes cold,profile --samples 3 runs three cold startup
+// comparisons and collects separate traces for Wasm compilation attribution.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
