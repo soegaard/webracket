@@ -24409,7 +24409,23 @@
         [_ #f]))
     (sexp-any? local-closure-shell-allocation? mod))
 
+  ;; module-program-function-bodies : list? -> (listof list?)
+  ;;   Select generated labels, initializer batches, and entry code for structural checks.
+  (define (module-program-function-bodies mod)
+    (for/list ([form (in-list (cdr mod))]
+               #:when (match form
+                        [`(func ,(? symbol? name) ,_ ...)
+                         (regexp-match?
+                          #rx"^\\$(entry|entry-initialize[0-9]+|label\\.[0-9]+(\\..*)?)$"
+                          (symbol->string name))]
+                        [_ #f]))
+      (cddr form)))
+
+  ;; module-has-local-closure-allocation? : list? -> boolean?
+  ;;   Detect local closure allocations in program functions, excluding runtime definitions.
   (define (module-has-local-closure-allocation? mod)
+    ;; local-closure-allocation? : any/c -> boolean?
+    ;;   Recognize the closure layouts used by the allocation checks.
     (define (local-closure-allocation? x)
       (match x
         [(list 'local.set _
@@ -24425,7 +24441,7 @@
                (list 'struct.new '$Closure3 _ ...))
          #t]
         [_ #f]))
-    (sexp-any? local-closure-allocation? mod))
+    (sexp-any? local-closure-allocation? (module-program-function-bodies mod)))
 
   (define (module-count-local-closure-shell-allocations mod)
     (define (undefined-slot? x)
@@ -24799,6 +24815,96 @@
     (check-true  (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod))))
   
+(module+ test
+  (define-runtime-path closure-allocation-scope-repro
+    "../../../test/repro-closure-allocation-scope.rkt")
+
+  ;; compile-allocation-scope-test : syntax? -> list?
+  ;;   Compile a structural test with the closure analysis and ordinary allocation forms.
+  (define (compile-allocation-scope-test source)
+    (parameterize ([current-enable-cc-analysis? #t]
+                   [current-enable-simplify? #f]
+                   [current-debug-allocations? #f]
+                   [current-frontend-cache-enabled? #f]
+                   [current-pass-dump-dir #f])
+      (comp source)))
+
+  (test-case "local closure allocation scope: original known1 repro"
+    (define source
+      (call-with-input-file closure-allocation-scope-repro
+        (lambda (in) (read-syntax closure-allocation-scope-repro in))))
+    (define mod (compile-allocation-scope-test source))
+    (check-true (module-has-known1-label-call? mod))
+    (check-false (module-has-local-closure-allocation? mod)))
+
+  (test-case "local closure allocation scope: literal with runtime helpers"
+    (check-false (module-has-local-closure-allocation?
+                  (compile-allocation-scope-test #'1))))
+
+  (define escaping-closure-module
+    (compile-allocation-scope-test
+     #'(let ([x 1])
+         (let ([f (lambda () x)])
+           (list f)))))
+
+  (test-case "local closure allocation scope: escaping closure in initializer"
+    (check-true (module-has-local-closure-allocation? escaping-closure-module)))
+
+  ;; Use a real generated initializer body for the ownership checks below.
+  ;; Only its enclosing function name changes, keeping allocation recognition fixed.
+  (define escaping-closure-initializer-body
+    (for/first ([form (in-list (cdr escaping-closure-module))]
+                #:when (match form
+                         [`(func ,(? symbol? name) ,_ ...)
+                          (regexp-match? #rx"^\\$entry-initialize[0-9]+$" (symbol->string name))]
+                         [_ #f]))
+      (cddr form)))
+  (check-not-false escaping-closure-initializer-body)
+
+  (for ([name (in-list '($entry $entry-initialize12 $label.100
+                        $label.100.known0 $label.100.known1))])
+    (test-case (format "local closure allocation scope: program function ~a" name)
+      (check-true
+       (module-has-local-closure-allocation?
+        `(module (func ,name ,@escaping-closure-initializer-body))))))
+
+  (for ([name (in-list '($runtime-helper $entry-bootstrap $entry-uncaught-exception
+                        $entry-initialize-helper $label-helper))])
+    (test-case (format "local closure allocation scope: runtime function ~a" name)
+      (check-false
+       (module-has-local-closure-allocation?
+        `(module (func ,name ,@escaping-closure-initializer-body))))))
+
+  (for ([source
+         (in-list
+          (list #'(lambda (x)
+                    (let ([f (lambda () x)]) (list f)))
+                #'(lambda (x y)
+                    (let ([f (lambda () (list x y))]) (list f)))
+                #'(lambda (x y z)
+                    (let ([f (lambda () (list x y z))]) (list f)))
+                #'(lambda (x y z w)
+                    (let ([f (lambda () (list x y z w))]) (list f)))
+                #'(let ([f (lambda (x)
+                             (let ([g (lambda () x)]) (list g)))])
+                    (f 1))
+                #'(let ([x 1])
+                    (let ([f (lambda (y)
+                               (let ([g (lambda () (list x y))]) (list g)))])
+                      (f 2)))))]
+        [label (in-list '(one-capture two-captures three-captures four-captures known0 known1))])
+    (test-case (format "local closure allocation scope: lifted ~a" label)
+      (define mod (compile-allocation-scope-test source))
+      ;; Isolate lifted bodies so runtime helpers or initializers cannot supply the match.
+      (define lifted-functions
+        (filter (lambda (form)
+                  (match form
+                    [`(func ,(? symbol? name) ,_ ...)
+                     (regexp-match? #rx"^\\$label\\." (symbol->string name))]
+                    [_ #f]))
+                (cdr mod)))
+      (check-true (module-has-local-closure-allocation? `(module ,@lifted-functions))))))
+
 (define (comp-- stx)
   (reset-counter!)
   (define p0  (parse (unexpand (topexpand stx))))
