@@ -4666,8 +4666,41 @@
   (letv ((T κ) (simplify-LFE/pass1 T (make-empty-constant-env)))
     T))
 
+;; Resolve primitive bindings lazily so compilation without simplification
+;; does not create another namespace. Reuse canonical identifiers across runs.
+(define simplify-primitive-namespace        (delay (make-webracket-namespace)))
+(define simplify-primitive-identifier-cache (make-hasheq))
+
+;; simplify-primitive-identifier : symbol? -> (or/c identifier? #f)
+;;   Find the binding exported by WebRacket for a primitive name.
+(define (simplify-primitive-identifier sym)
+  (hash-ref! simplify-primitive-identifier-cache sym
+             (lambda ()
+               (parameterize ([current-namespace (force simplify-primitive-namespace)])
+                 (define id (namespace-symbol->identifier sym))
+                 (and (identifier-binding id) id)))))
+
 (define-pass simplify-LFE/pass1 : LFE (T κ) -> LFE (κ)
   (definitions
+    ;; Cache by syntax identity within this pass. Provider ownership can change
+    ;; between compilations, and input syntax must not be retained across runs.
+    (define primitive-reference-cache (make-hasheq))
+    ;; primitive-reference-symbol : LFE Expr -> (or/c symbol? #f)
+    ;;   Recognize a primitive reference by its binding before alpha renaming.
+    (define (primitive-reference-symbol e)
+      (and (variable? e)
+           (let ([id (variable-id e)])
+             (hash-ref! primitive-reference-cache id
+                        (lambda ()
+                          (define sym (syntax-e id))
+                          (and (compiler-primitive? sym)
+                               ;; Lexical and unresolved/top-level bindings do
+                               ;; not establish the primitive's behavior.
+                               (pair? (identifier-binding id))
+                               (let ([primitive-id (simplify-primitive-identifier sym)])
+                                 (and primitive-id
+                                      (free-identifier=? id primitive-id)
+                                      sym))))))))
     (define blocked-constant-binding '#:blocked)
     (define simplify-profile-stats
       (current-simplify-profile-stats))
@@ -5033,8 +5066,9 @@
         [(begin ,s ,e0 ,e1 ...)
          (andmap pure-expression? (cons e0 e1))]
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (primitive-has-property? (syntax-e (variable-id e0)) 'pure)
+         (define sym (primitive-reference-symbol e0))
+         (and sym
+              (primitive-has-property? sym 'pure)
               (andmap pure-expression? e1))]
         [else
          #f]))
@@ -5065,8 +5099,7 @@
               (andmap obviously-single-valued-expression? e*)
               (andmap obviously-single-valued-expression? (cons e0 e1)))]
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (single-valued-primitive? e0)
+         (and (single-valued-primitive? (primitive-reference-symbol e0))
               (andmap obviously-single-valued-expression? e1))]
         [else
          #f]))
@@ -5080,9 +5113,8 @@
     ;;   Recognize expressions that obviously produce exactly one numeric value.
     (define (obviously-number-valued-expression? e)
       (define (numeric-primitive? e0)
-        (and (variable? e0)
-             (memq (syntax-e (variable-id e0))
-                   '(+ - * / add1 sub1 abs))))
+        (memq (primitive-reference-symbol e0)
+              '(+ - * / add1 sub1 abs)))
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (number? (datum-value d))]
@@ -5112,9 +5144,8 @@
     ;;   Recognize expressions that obviously produce exactly one exact integer value.
     (define (obviously-exact-integer-valued-expression? e)
       (define (exact-integer-primitive? e0)
-        (and (variable? e0)
-             (memq (syntax-e (variable-id e0))
-                   '(bitwise-and bitwise-ior bitwise-xor add1 sub1))))
+        (memq (primitive-reference-symbol e0)
+              '(bitwise-and bitwise-ior bitwise-xor add1 sub1)))
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (exact-integer? (datum-value d))]
@@ -5282,8 +5313,7 @@
     (define (primitive-application-arguments e sym)
       (nanopass-case (LFE Expr) e
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (eq? sym (syntax-e (variable-id e0)))
+         (and (eq? sym (primitive-reference-symbol e0))
               e1)]
         [else
          #f]))
@@ -5618,9 +5648,10 @@
       (define v (quoted-constant-value e))
       (and (exact-nonnegative-integer? v) v))
     ;; PrimitiveVar : symbol? -> variable?
-    ;;   Build a variable reference to primitive `sym`.
+    ;;   Build a reference with the primitive's binding, even inside a shadowing scope.
     (define (PrimitiveVar sym)
-      (variable (datum->syntax #f sym)))
+      (variable (or (simplify-primitive-identifier sym)
+                    (error 'simplify-LFE "missing primitive binding: ~a" sym))))
     ;; same-variable-expression? : LFE Expr LFE Expr -> boolean?
     ;;   Check whether both expressions are the same variable reference.
     (define (same-variable-expression? e1 e2)
@@ -5731,8 +5762,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-char-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (memq (syntax-e (variable-id e0))
+         (and (memq (primitive-reference-symbol e0)
                     '(string-ref integer->char char-upcase char-downcase
                                  char-foldcase char-titlecase))
               (andmap obviously-single-valued-expression? e1))]
@@ -5762,8 +5792,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-string-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (memq (syntax-e (variable-id e0))
+         (and (memq (primitive-reference-symbol e0)
                     '(string string-append string-append-immutable
                              string-copy string->immutable-string))
               (andmap obviously-single-valued-expression? e1))]
@@ -5793,8 +5822,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-symbol-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (variable? e0)
-              (memq (syntax-e (variable-id e0))
+         (and (memq (primitive-reference-symbol e0)
                     '(string->symbol))
               (andmap obviously-single-valued-expression? e1))]
         [else
@@ -5903,9 +5931,7 @@
     ;; the-not-primitive? : LFE Expr -> boolean?
     ;;   Recognize the primitive `not`.
     (define (the-not-primitive? e)
-      (and (variable? e)
-           (primitive? (variable-id e))
-           (eq? 'not (syntax-e (variable-id e)))))
+      (eq? 'not (primitive-reference-symbol e)))
     ;; set!-rhs-begin : syntax? variable? LFE Expr -> (or/c LFE Expr #f)
     ;;   If `e` is `(begin ... e0)`, rewrite `(set! x e)` as `(begin ... (set! x e0))`.
     ;;   Used for the rule:
@@ -6151,7 +6177,7 @@
                 #f])
              (nanopass-case (LFE Expr) e0
                [,x0
-                (and (compiler-primitive? (variable-id x0))
+                (and (primitive-reference-symbol x0)
                      (Quote s #t))]
                [else
                 #f]))]
@@ -7086,9 +7112,7 @@
        (define e*
          (nanopass-case (LFE Expr) e
            [(app ,s0 ,e0 ,e1 ...)
-            (if (and (variable? e0)
-                     (compiler-primitive? (variable-id e0))
-                     (eq? 'values (syntax-e (variable-id e0)))
+            (if (and (eq? 'values (primitive-reference-symbol e0))
                      (= 1 (length e1)))
                 (car e1)
                 e)]
@@ -7242,15 +7266,16 @@
     [(app ,s ,e0 ,e1 ...)
      (letv ((e0 κ) (Expr e0 κ))
        (letv ((e1 κ) (Expr* e1 κ))
+         (define primitive-sym (primitive-reference-symbol e0))
          (define folded
-           (and (variable? e0)
-                (foldable? e0)
+           (and primitive-sym
+                (foldable? primitive-sym)
                 (andmap constant-expression? e1)
                 (fold-primitive-application s e0 (quoted-values e1))))
          (define partially-folded
            (and (not folded)
-                (variable? e0)
-                (partial-foldable? e0)
+                primitive-sym
+                (partial-foldable? primitive-sym)
                 (partial-fold-primitive-application s e0 e1)))
          (when folded
            (simplify-profile-note! 'primitive-constant-fold
