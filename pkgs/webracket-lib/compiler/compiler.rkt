@@ -12993,7 +12993,10 @@
     (Abstraction : Abstraction (AB) -> * ()
       [(λ ,s ,f ,e)
        (define ρ* (env-shadow* (current-lambda-env) (formals->variables f)))
-       (parameterize ([current-lambda-env ρ*])
+       ;; A body starts in value context, even when its abstraction is a callee.
+       (parameterize ([current-lambda-env ρ*]
+                      [current-use-context 'value]
+                      [current-call-site #f])
          (Expr e))])
     (CaseAbstraction : CaseAbstraction (CAB) -> * ()
       [(case-lambda ,s ,ab* ...)
