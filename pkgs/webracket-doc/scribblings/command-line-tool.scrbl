@@ -338,6 +338,15 @@ Experimental compiler options:
         Exhausting the budget traps; zero disables counting.
         A positive budget in a build without instrumentation raises an error
         asking for this flag. Use the same option when prewarming a split runtime.}
+  @item{@(flag "--debug-procedures"): Emit procedure debug IDs and invocation probes,
+        disabled by default and independent of @(flag "--debug-allocations").
+        In an instrumented build, @tt{(webracket-debug-invoke-budget! n)}
+        resets the invocation counter and enables counting with a positive budget.
+        Exhausting the budget logs the current procedure and traps; zero disables counting.
+        A positive budget without instrumentation raises an error asking for this flag.
+        Ordinary procedure names and arity checks are available in both modes.
+        Callback debug-ID lookup returns @racket[#f] when no debug ID is present.
+        Use the same option when prewarming a split runtime.}
   @item{@(flag "--frontend-cache"): Cache serialized post-unexpand frontend syntax in the project provider cache. This is experimental and opt-in.}
   @item{@(flag "--no-frontend-cache"): Disable frontend syntax caching (default).}
   @item{@(flag "--module-bridge-elide-public-cells"): Expose safe module-bridge public exports as plain values.}

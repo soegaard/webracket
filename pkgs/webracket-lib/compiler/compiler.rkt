@@ -78,6 +78,7 @@
                   current-browser?
                   current-enable-cc-analysis?
                   current-debug-allocations?
+                  current-debug-procedures?
                   current-console-bridge?
                   current-console-bridge-root-export-bindings
                   current-console-bridge-root-source-path
@@ -19699,10 +19700,22 @@
     ;; label-debug-id-expr : variable? -> any/c
     ;;   Return the runtime symbol used as a generated closure/function debug id.
     (define (label-debug-id-expr l)
-      (define debug-id (syntax-e (variable-id l)))
-      (define $debug-id (string->symbol (~a "$symbol:" debug-id)))
-      (add-symbol-constant debug-id debug-id)
-      `(global.get ,$debug-id))
+      (cond
+        [(current-debug-procedures?)
+         (define debug-id (syntax-e (variable-id l)))
+         (define $debug-id (string->symbol (~a "$symbol:" debug-id)))
+         (add-symbol-constant debug-id debug-id)
+         `(global.get ,$debug-id)]
+        [else '(global.get $false)]))
+
+    ;; procedure-entry-probes : variable? datum? -> (listof datum?)
+    ;;   Track generated procedure entries only in an instrumented build.
+    (define (procedure-entry-probes l procedure)
+      (if (current-debug-procedures?)
+          `((global.set $debug-current-procedure-name ,(label-debug-id-expr l))
+            (global.set $debug-current-procedure ,procedure)
+            (call $debug-invoke-tick))
+          '()))
 
     ;; watched-label102683? : variable? -> boolean?
     ;;   Recognize the current expander frontier wrapper for focused probes.
@@ -19712,7 +19725,7 @@
     ;; watched-label-entry-probe : variable? -> (listof any/c)
     ;;   Emit raw-argument diagnostics only for the focused expander frontier.
     (define (watched-label-entry-probe l)
-      (if (watched-label102683? l)
+      (if (and (current-debug-procedures?) (watched-label102683? l))
           '((call $debug-watch-label102683 (local.get $args)))
           '()))
 
@@ -21796,9 +21809,7 @@
                  ,@formals
                  (result (ref eq))
                  ,@locals
-                 (global.set $debug-current-procedure-name ,(label-debug-id-expr l))
-                 (global.set $debug-current-procedure (global.get $false))
-                 (call $debug-invoke-tick)
+                 ,@(procedure-entry-probes l '(global.get $false))
                  ,@(watched-label-entry-probe l)
                  ,@init-locals
                  ,body-expr)]
@@ -21840,9 +21851,7 @@
               (param $clos (ref $Closure))
               (param $args (ref $Args))
               (result (ref eq))
-              (global.set $debug-current-procedure-name ,(label-debug-id-expr l))
-              (global.set $debug-current-procedure (local.get $clos))
-              (call $debug-invoke-tick)
+              ,@(procedure-entry-probes l '(local.get $clos))
               ,@(watched-label-entry-probe l)
               (return_call ,(known1-code-label l) ,env0 (local.get $args))))
      (define base-func

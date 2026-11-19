@@ -24,7 +24,7 @@
          unsafe-ffi-runtime-only-helper-forms)
 
 (require "../core-helper.rkt"
-         (only-in "../../private/parameters.rkt" current-debug-allocations?)
+         (only-in "../../private/parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "../../private/wasm-utils.rkt"
                   $
                   Var
@@ -79,6 +79,8 @@
      "The callback attempted to return a WebRacket value with no JavaScript equivalent (i.e. without a FASL encoding): ")
     (debug-allocation:disabled
      "allocation instrumentation is disabled; recompile with --debug-allocations")
+    (debug-procedure:disabled
+     "procedure instrumentation is disabled; recompile with --debug-procedures")
     (unsafe-ffi-primitive:expected "registered unsafe FFI primitive symbol?")
     (external?                    "external?")
     (string-or-symbol?         "(or/c string? symbol?)")
@@ -540,13 +542,24 @@
                (global.get $void))
 
          ;; webracket-debug-invoke-budget! : exact-nonnegative-integer? -> void?
-         ;;   Enable a probe-only invocation watchdog and reset its counter.
+         ;;   Set the invocation budget in an instrumented build; zero disables it.
          (func $webracket-debug-invoke-budget! (type $Prim1)
                (param $budget-fx (ref eq)) ;; exact nonnegative fixnum budget
                (result (ref eq))
                (if (i32.eqz (ref.test (ref i31) (local.get $budget-fx)))
                    (then (call $raise-check-fixnum (local.get $budget-fx))
                          (unreachable)))
+               ,@(if (current-debug-procedures?)
+                     '()
+                     '((if (i32.gt_u
+                            (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $budget-fx)))
+                                       (i32.const 1))
+                            (i32.const 0))
+                           (then (drop (call $raise-arguments-error
+                                             (global.get $symbol:webracket-debug-invoke-budget!)
+                                             (global.get $string:debug-procedure:disabled)
+                                             (array.new_fixed $Args 0)))
+                                 (unreachable)))))
                (global.set $debug-invoke-budget
                            (i32.shr_u
                             (i31.get_u (ref.cast (ref i31) (local.get $budget-fx)))

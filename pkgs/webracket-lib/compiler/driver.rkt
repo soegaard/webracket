@@ -35,7 +35,8 @@
 ;;; DEPENDENCIES
 ;;;
 
-(require (only-in syntax/modread    with-module-reading-parameterization)
+(require "runtime-wasm/packed-constants.rkt"
+         (only-in syntax/modread    with-module-reading-parameterization)
          (only-in racket/path       file-name-from-path
                                     find-relative-path
                                     normalize-path
@@ -133,6 +134,7 @@
                                     current-browser?
                                     current-enable-cc-analysis?
                                     current-debug-allocations?
+                                    current-debug-procedures?
                                     current-console-bridge?
                                     current-console-bridge-root-export-bindings
                                     current-console-bridge-root-source-path
@@ -1723,6 +1725,7 @@
 ;;   any/c #:browser? boolean? #:enable-cc-analysis? boolean?
 ;;   #:enable-simplify? boolean? #:split-runtime-reference? boolean?
 ;;   #:debug-allocations? boolean?
+;;   #:debug-procedures? boolean?
 ;;   #:split-runtime-ffi-in-core? boolean? #:split-runtime-ffi-module? boolean?
 ;;   #:letrec-strategy symbol?
 ;;   #:provider-owned-primitive-aliases (listof symbol?) -> any/c
@@ -1733,6 +1736,7 @@
          #:enable-cc-analysis? [enable-cc-analysis? #f]
          #:enable-simplify? [enable-simplify? #f]
          #:debug-allocations? [debug-allocations? #f]
+         #:debug-procedures? [debug-procedures? #f]
          #:split-runtime-reference? [split-runtime-reference? #f]
          #:split-runtime-ffi-in-core? [split-runtime-ffi-in-core? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
@@ -1746,6 +1750,7 @@
     (enable-cc-analysis? ,enable-cc-analysis?)
     (enable-simplify? ,enable-simplify?)
     (debug-allocations? ,debug-allocations?)
+    (debug-procedures? ,debug-procedures?)
     (split-runtime-reference? ,split-runtime-reference?)
     (split-runtime-ffi-in-core? ,split-runtime-ffi-in-core?)
     (split-runtime-ffi-module? ,split-runtime-ffi-module?)
@@ -1906,7 +1911,8 @@
     (module-bridge-provider-compiled-fragment-datum-cache-path cache-key))
   (define cache-datum
     (compiled-provider-fragment-cache-datum compiled-provider-wat))
-  (write-wat-to-file wat-path (cached-datum->value cache-datum) #:pretty? #f)
+  (write-wat-to-file wat-path (cached-datum->value cache-datum) #:pretty? #f
+                     #:pack-constants? #f)
   (write-compiled-provider-fragment-datum-cache! datum-path cache-datum)
   (write-cache-fingerprint!
    (module-bridge-provider-compiled-fragment-datum-cache-fingerprint-path
@@ -5221,6 +5227,7 @@
          #:enable-cc-analysis? enable-cc-analysis?
          #:enable-simplify?  enable-simplify?
          #:debug-allocations? [debug-allocations? #f]
+         #:debug-procedures? [debug-procedures? #f]
          #:frontend-cache?   [frontend-cache? #f]
          #:module-bridge-elide-public-cells? [module-bridge-elide-public-cells? #f]
          #:tree-shake?       tree-shake?        ; remove dead code from the wat-file
@@ -5287,6 +5294,7 @@
   (current-browser? browser?)
   (current-enable-cc-analysis? enable-cc-analysis?)
   (current-debug-allocations? debug-allocations?)
+  (current-debug-procedures? debug-procedures?)
   (current-console-bridge? console-bridge?)
   (current-tree-shake? tree-shake?)
   (current-frontend-cache-enabled? frontend-cache?)
@@ -5594,6 +5602,7 @@
             (enable-cc-analysis? ,enable-cc-analysis?)
             (enable-simplify? ,enable-simplify?)
             (debug-allocations? ,debug-allocations?)
+            (debug-procedures? ,debug-procedures?)
             (tree-shake? ,tree-shake?)
             (split-runtime? ,split-runtime?)
             (split-runtime-core-url ,split-runtime-core-url)
@@ -5833,6 +5842,7 @@
                    [current-letrec-strategy letrec-strategy]
                    [current-enable-simplify? enable-simplify?]
                    [current-debug-allocations? debug-allocations?]
+                   [current-debug-procedures? debug-procedures?]
                    [current-frontend-cache-enabled? effective-frontend-cache?]
                    [current-module-bridge-elide-public-cells?
                     module-bridge-elide-public-cells?]
@@ -5911,6 +5921,7 @@
        #:enable-cc-analysis? enable-cc-analysis?
        #:enable-simplify? enable-simplify?
        #:debug-allocations? debug-allocations?
+       #:debug-procedures? debug-procedures?
        #:split-runtime-reference? #t
        #:split-runtime-ffi-in-core? provider-runtime-ffi-in-core?
        #:split-runtime-ffi-module? provider-fragment-split-runtime-ffi-module?
@@ -6078,7 +6089,8 @@
               #:core-cache-key
               (make-split-runtime-core-only-cache-key
                (runtime-source-fingerprint)
-               #:debug-allocations? debug-allocations?)))))
+               #:debug-allocations? debug-allocations?
+               #:debug-procedures? debug-procedures?)))))
   (define program-wat
     (batch-program-bootstrap
      (if split-runtime?
@@ -8794,7 +8806,11 @@
 ;;; WRITE WAT TO FILE
 ;;;
 
-(define (write-wat-to-file out-filename wat #:pretty? [pretty? #t])
+;; write-wat-to-file : path-string? list? [#:pretty? boolean?] [#:pack-constants? boolean?] -> void?
+;;   Serialize a final module with packed constants; provider fragments remain unpacked.
+(define (write-wat-to-file out-filename wat #:pretty? [pretty? #t]
+                           #:pack-constants? [pack? #t])
+  (define output-wat (if pack? (pack-constant-data wat) wat))
   (with-output-to-file out-filename
     (λ ()
       (displayln ";; This file was generated by `webracket`.")
@@ -8808,7 +8824,7 @@
              (lambda ()
                (define result
                  (with-handlers ([exn:fail? (lambda (exn) exn)])
-                   (pretty-write wat out)
+                   (pretty-write output-wat out)
                    #t))
                (with-handlers ([exn:fail? void])
                  (close-output-port out))
@@ -8819,7 +8835,7 @@
               (channel-get result-channel))
             (when (exn:fail? result)
               (raise result)))
-          (write-compact-wat wat (current-output-port))))
+          (write-compact-wat output-wat (current-output-port))))
     #:exists 'replace))
 
 ;;;

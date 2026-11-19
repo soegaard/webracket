@@ -1479,6 +1479,19 @@ zero disables counting. The trap itself does not log the counters. Query
 A positive budget in an ordinary build raises an error requiring
 `--debug-allocations`, instead of silently leaving the watchdog inactive.
 
+Procedure instrumentation is independently disabled by default. Both the compiler
+and this diagnostic builder accept `--debug-procedures` to retain generated
+procedure debug IDs and invocation probes. This enables a positive
+`webracket-debug-invoke-budget!`; without the flag, a positive budget raises an
+error requesting it. Zero disables the watchdog in either mode. Normal procedure
+names and arity checks remain available. Use the same procedure option when
+prewarming a split runtime; caches distinguish both instrumentation settings.
+
+The compiler packs string, byte-string, and symbol-name bytes into shared passive
+data segments in both modes. Packing occurs after module ownership analysis and
+preserves constant object identity and symbol interning. `--strip-wasm-names`
+continues to affect only the custom name section.
+
 The current counted paths are:
 
 ```text

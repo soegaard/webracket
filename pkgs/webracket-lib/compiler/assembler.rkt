@@ -13,6 +13,7 @@
          "private/fasl.rkt"
          "private/get-env-path.rkt"
          "private/wat-identifiers.rkt"
+         "runtime-wasm/packed-constants.rkt"
          racket/runtime-path
          (for-syntax compiler/cm-accomplice
                      racket/runtime-path))
@@ -4104,7 +4105,7 @@ const wasmModule
   (when write-wat?
     (with-output-to-file out.wat
       (λ ()
-        (wat-pretty-write x))
+        (wat-pretty-write (pack-constant-data x)))
       #:exists 'replace))
   ; 2. Compile the program wat file into a program wasm file.
   (define wasm-tools

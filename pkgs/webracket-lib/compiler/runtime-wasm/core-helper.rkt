@@ -1,6 +1,6 @@
 #lang racket
 
-(require (only-in "../private/parameters.rkt" current-debug-allocations?))
+(require (only-in "../private/parameters.rkt" current-debug-allocations? current-debug-procedures?))
 
 (provide (struct-out core-runtime-helper)
          make-core-runtime-helper-index
@@ -31,6 +31,22 @@
      (if (and (eq? first first*) (eq? rest rest*)) form (cons first* rest*))]
     [_ form]))
 
+;; omit-procedure-probes : datum? -> datum?
+;;   Remove procedure tracking and budget-guarded diagnostics from quoted helpers.
+(define (omit-procedure-probes form)
+  (match form
+    [(cons (or `(global.set ,(or '$debug-current-procedure '$debug-current-procedure-name) ,_)
+               '(call $debug-invoke-tick)
+               `(call $debug-watch-label102683 ,_)
+               `(if (i32.gt_u (global.get $debug-invoke-budget) (i32.const 0)) (then ,_ ...)))
+           rest)
+     (omit-procedure-probes rest)]
+    [(cons first rest)
+     (define first* (omit-procedure-probes first))
+     (define rest*  (omit-procedure-probes rest))
+     (if (and (eq? first first*) (eq? rest rest*)) form (cons first* rest*))]
+    [_ form]))
+
 ;; function-forms->runtime-helpers : symbol? (listof datum?) -> (listof core-runtime-helper?)
 ;;   Register quoted WAT function forms as core runtime helpers.
 (define (function-forms->runtime-helpers who forms)
@@ -42,12 +58,19 @@
            (cadr form)))
     (unless (symbol? name)
       (error who "expected a function form, got: ~s" form))
-    ;; Prepare both variants once. Select at render time so successive compiles
+    ;; Prepare variants once. Select at render time so successive compiles
     ;; in a server process can use different instrumentation modes.
     (define plain-form (omit-allocation-probes form))
+    (define allocation-only-form (omit-procedure-probes form))
+    (define uninstrumented-form (omit-procedure-probes plain-form))
     (core-runtime-helper name
                          (symbol->string name)
-                         (lambda () (if (current-debug-allocations?) form plain-form)))))
+                         (lambda ()
+                           (cond
+                             [(current-debug-procedures?)
+                              (if (current-debug-allocations?) form plain-form)]
+                             [else
+                              (if (current-debug-allocations?) allocation-only-form uninstrumented-form)])))))
 
 ;; make-core-runtime-helper-index : (listof core-runtime-helper?) -> hasheq?
 ;;   Build an index from Wasm function names to registered core helpers.

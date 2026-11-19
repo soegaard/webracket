@@ -50,6 +50,7 @@
    enable-cc-analysis?                    ; enable the new closure-conversion analysis
    enable-simplify?                       ; enable the early simplify pass
    debug-allocations?                     ; emit allocation budget probes (default: disabled)
+   debug-procedures?                     ; emit procedure debug probes (default: disabled)
    frontend-cache?                        ; cache post-unexpand frontend syntax
    module-bridge-elide-public-cells?      ; expose safe public bridge exports as plain values
    tree-shake?                            ; remove unused runtime primitives
@@ -109,6 +110,7 @@
     (enable-cc-analysis? . ,(webracket-compile-config-enable-cc-analysis? cfg))
     (enable-simplify? . ,(webracket-compile-config-enable-simplify? cfg))
     (debug-allocations? . ,(webracket-compile-config-debug-allocations? cfg))
+    (debug-procedures? . ,(webracket-compile-config-debug-procedures? cfg))
     (frontend-cache? . ,(webracket-compile-config-frontend-cache? cfg))
     (module-bridge-elide-public-cells? . ,(webracket-compile-config-module-bridge-elide-public-cells? cfg))
     (tree-shake? . ,(webracket-compile-config-tree-shake? cfg))
@@ -175,6 +177,7 @@
    (ref 'enable-cc-analysis?)
    (ref 'enable-simplify?)
    (ref/default 'debug-allocations? #f)
+   (ref/default 'debug-procedures? #f)
    (ref/default 'frontend-cache? #f)
    (ref 'module-bridge-elide-public-cells?)
    (ref 'tree-shake?)
@@ -380,6 +383,7 @@
   (define enable-cc-analysis? #f)
   (define enable-simplify? #f)
   (define debug-allocations? #f)
+  (define debug-procedures? #f)
   (define frontend-cache? #f)
   (define module-bridge-elide-public-cells? #f)
   (define tree-shake? #t)
@@ -688,6 +692,8 @@
                             (set! enable-simplify? #t)]
      [("--debug-allocations") "Emit allocation budget probes (disabled by default)"
                               (set! debug-allocations? #t)]
+     [("--debug-procedures") "Emit procedure debug IDs and invocation probes (disabled by default)"
+                             (set! debug-procedures? #t)]
      [("--frontend-cache")
       "Cache post-unexpand frontend syntax in the project provider cache"
       (set! frontend-cache? #t)]
@@ -878,6 +884,7 @@
        enable-cc-analysis?
        enable-simplify?
        debug-allocations?
+       debug-procedures?
        frontend-cache?
        module-bridge-elide-public-cells?
        tree-shake?
@@ -949,6 +956,7 @@
                        #:enable-cc-analysis? (webracket-compile-config-enable-cc-analysis? cfg)
                        #:enable-simplify? (webracket-compile-config-enable-simplify? cfg)
                        #:debug-allocations? (webracket-compile-config-debug-allocations? cfg)
+                       #:debug-procedures? (webracket-compile-config-debug-procedures? cfg)
                        #:frontend-cache? (webracket-compile-config-frontend-cache? cfg)
                        #:module-bridge-elide-public-cells?
                        (webracket-compile-config-module-bridge-elide-public-cells? cfg)
@@ -1093,6 +1101,21 @@
       (datum->compile-config
        (filter (lambda (entry) (not (eq? (car entry) 'debug-allocations?)))
                (compile-config->datum debug))))))
+
+  (test-case "procedure instrumentation defaults off and survives server serialization"
+    (for* ([procedures? '(#f #t)] [allocations? '(#f #t)])
+      (define cfg
+        (parse-compile-config
+         (append (if procedures? '("--debug-procedures") '())
+                 (if allocations? '("--debug-allocations") '()) '("source.rkt"))))
+      (check-equal? (webracket-compile-config-debug-procedures? cfg) procedures?)
+      (check-equal? (webracket-compile-config-debug-allocations? cfg) allocations?)
+      (check-equal? (datum->compile-config (compile-config->datum cfg)) cfg)
+      (check-false
+       (webracket-compile-config-debug-procedures?
+        (datum->compile-config
+         (filter (lambda (entry) (not (eq? (car entry) 'debug-procedures?)))
+                 (compile-config->datum cfg)))))))
 
   (test-case "explicit no-split-runtime keeps monolithic mode"
     (define cfg (parse-compile-config '("--no-split-runtime" "source.rkt")))

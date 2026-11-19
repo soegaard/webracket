@@ -92,19 +92,27 @@
   (match thunk
     [`(func ,name (export ,(? string? exported-name)) (type $ClosureCode)
             (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
-            (local $free (ref $Free)) ,locals ...
-            ,(and set-name `(global.set $debug-current-procedure-name (global.get ,debug-id)))
-            ,(and set-procedure '(global.set $debug-current-procedure (global.get $false)))
-            ,(and tick '(call $debug-invoke-tick))
-            (if (i32.eqz (i32.eq (array.len (local.get $args)) (i32.const 0)))
-                (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
-                      (unreachable)))
-            (local.set $free (struct.get $Closure $free (local.get $clos)))
-            ,body ...)
-     #:when (and (eq? name (string->symbol (string-append "$" exported-name)))
-                 (eq? debug-id (string->symbol (string-append "$symbol:" exported-name))))
-     (define result (lower-result locals body))
-     (and result (list set-name set-procedure tick result))]
+            (local $free (ref $Free)) ,parts ...)
+     #:when (eq? name (string->symbol (string-append "$" exported-name)))
+     (define-values (locals instructions)
+       (splitf-at parts (lambda (part) (match part [`(local ,_ ,_) #t] [_ #f]))))
+     (define-values (probes payload)
+       (match instructions
+         [(list* `(global.set $debug-current-procedure-name (global.get ,debug-id))
+                 '(global.set $debug-current-procedure (global.get $false))
+                 '(call $debug-invoke-tick) rest)
+          #:when (eq? debug-id (string->symbol (string-append "$symbol:" exported-name)))
+          (values (take instructions 3) rest)]
+         [_ (values '() instructions)]))
+     (match payload
+       [`((if (i32.eqz (i32.eq (array.len (local.get $args)) (i32.const 0)))
+              (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
+                    (unreachable)))
+          (local.set $free (struct.get $Closure $free (local.get $clos)))
+          ,body ...)
+        (define result (lower-result locals body))
+        (and result (append probes (list result)))]
+       [_ #f])]
     [_ #f]))
 
 ;; lifted-function-index : (listof datum?) -> hash?
@@ -206,8 +214,11 @@
             (call ,callee (global.get $closedapp-clos) ,(? empty-startup-args? args)))
          #:when (eq? code callee)
          (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result)
-           [(list (and set-name `(global.set $debug-current-procedure-name (global.get ,(== debug-id))))
-                  set-procedure tick `(array.get $Free (local.get $free) ,slot))
+           [(list probes ... `(array.get $Free (local.get $free) ,slot))
+            #:when (if (null? probes)
+                       (eq? debug-id '$false)
+                       (equal? (car probes)
+                               `(global.set $debug-current-procedure-name (global.get ,debug-id))))
             ;; The known empty arguments satisfy arity zero. Keep the closure
             ;; operand on the stack across the probes, as in the original call.
             `(block (result (ref eq))
@@ -217,9 +228,7 @@
                    (block (result (ref $Closure))
                      (global.get $closedapp-clos)
                      ,@(startup-args-probes args)
-                     ,set-name
-                     ,set-procedure
-                     ,tick))
+                     ,@probes))
                  ,slot))]
            [_ form])]
         [`(call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args))
@@ -328,3 +337,52 @@
     (check-equal?
      (bypass-linklet-startup-thunks (list wrong-arity constructor) (seteq 'label.0))
      (list wrong-arity constructor))))
+
+(module+ test
+  ;; without-procedure-probes : datum? -> datum?
+  ;;   Model the generated uninstrumented prologue and closure debug field.
+  (define (without-procedure-probes form)
+    (match form
+      [(cons (or `(global.set $debug-current-procedure-name ,_)
+                 `(global.set $debug-current-procedure ,_)
+                 '(call $debug-invoke-tick)) rest)
+       (without-procedure-probes rest)]
+      [`(global.get ,(? (lambda (name)
+                         (and (symbol? name)
+                              (regexp-match? #rx"^\\$symbol:label[.]" (symbol->string name))))))
+       '(global.get $false)]
+      [(cons first rest) (cons (without-procedure-probes first) (without-procedure-probes rest))]
+      [_ form]))
+  (for ([allocation? '(#f #t)])
+    (define args
+      (if allocation?
+          `(block (result (ref $Args)) ,startup-args-allocation-tick (array.new_fixed $Args 0))
+          '(array.new_fixed $Args 0)))
+    (define constructor
+      (without-procedure-probes
+       (thunk 'label.1 '() '(return_call $module-variable-make (global.get $symbol:quoted-symbol1)))))
+    (define capture
+      (without-procedure-probes
+       (thunk 'label.2 '() '(return (array.get $Free (local.get $free) (i32.const 0))))))
+    (define store
+      '(global.set $closedapp-clos
+         (struct.new $Closure (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
+           (global.get $the-racket-realm) (ref.func $invoke-closure)
+           (global.get $false) (ref.func $label.2)
+           (array.new_fixed $Free 1 (local.get $captured)))))
+    (define root
+      `(func $label.0
+         (call $label.1 (global.get $dummy-closure) ,args)
+         (block (result (ref eq)) ,store (call $label.2 (global.get $closedapp-clos) ,args))))
+    (define rewritten
+      (bypass-linklet-startup-thunks (list root constructor capture) (seteq 'label.0)))
+    (check-equal?
+     (first rewritten)
+     `(func $label.0
+        (block (result (ref eq)) ,@(startup-args-probes args)
+          (call $module-variable-make (global.get $symbol:quoted-symbol1)))
+        (block (result (ref eq)) ,store
+          (array.get $Free
+            (struct.get $Closure $free
+              (block (result (ref $Closure)) (global.get $closedapp-clos) ,@(startup-args-probes args)))
+            (i32.const 0)))))))

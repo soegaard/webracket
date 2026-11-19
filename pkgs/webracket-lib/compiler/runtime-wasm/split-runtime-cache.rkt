@@ -192,12 +192,14 @@
 ;; split-runtime-request-cache-fingerprint :
 ;;   #:browser? boolean? #:runtime-source-fingerprint any/c
 ;;   [#:debug-allocations? boolean?]
+;;   [#:debug-procedures? boolean?]
 ;;   #:active-ffi-foreigns list? #:active-ffi-imports-wat list?
 ;;   #:active-ffi-funcs-wat list? -> list?
 ;;   Fingerprint the stable split-runtime build request without a generated module.
 (define (split-runtime-request-cache-fingerprint
          #:browser? browser?
          #:debug-allocations? [debug-allocations? #f]
+         #:debug-procedures? [debug-procedures? #f]
          #:runtime-source-fingerprint runtime-source-fingerprint
          #:active-ffi-foreigns active-ffi-foreigns
          #:active-ffi-imports-wat active-ffi-imports-wat
@@ -206,6 +208,7 @@
     1
     ,(if browser? 'browser 'node)
     (debug-allocations? ,debug-allocations?)
+    (debug-procedures? ,debug-procedures?)
     ,runtime-source-fingerprint
     ,(sort (map foreign-racket-name active-ffi-foreigns) symbol<?)
     ,(equal-hash-code active-ffi-imports-wat)
@@ -238,10 +241,12 @@
 ;; make-split-runtime-core-only-cache-key : any/c [#:debug-allocations? boolean?] -> list?
 ;;   Build the stable cache key for the core-helper-only split-runtime module.
 (define (make-split-runtime-core-only-cache-key runtime-source-fingerprint
-                                                #:debug-allocations? [debug-allocations? #f])
+                                                #:debug-allocations? [debug-allocations? #f]
+                                                #:debug-procedures? [debug-procedures? #f])
   `(split-runtime-core-only-cache
     1
     (debug-allocations? ,debug-allocations?)
+    (debug-procedures? ,debug-procedures?)
     ,runtime-source-fingerprint))
 
 (module+ test
@@ -305,7 +310,7 @@
      #:active-ffi-funcs-wat '()))
 
   (check-match sample-request
-    `(split-runtime-request-cache 1 node (debug-allocations? #f) ,_ () ,_ ,_))
+    `(split-runtime-request-cache 1 node (debug-allocations? #f) (debug-procedures? #f) ,_ () ,_ ,_))
   (check-not-equal?
    (split-runtime-core-cache-key-fingerprint
     (make-split-runtime-core-cache-key #t sample-request))
@@ -330,7 +335,7 @@
                 `(split-runtime-core-cache 2 tree-shake ,sample-request))
   (check-equal?
    (make-split-runtime-core-only-cache-key sample-runtime-source-fingerprint)
-   `(split-runtime-core-only-cache 1 (debug-allocations? #f) ,sample-runtime-source-fingerprint))
+   `(split-runtime-core-only-cache 1 (debug-allocations? #f) (debug-procedures? #f) ,sample-runtime-source-fingerprint))
   (check-equal?
    (split-runtime-core-cache-wasm-path "/tmp/cache" "abc")
    (build-path "/tmp/cache" split-runtime-core-cache-directory "abc.wasm"))

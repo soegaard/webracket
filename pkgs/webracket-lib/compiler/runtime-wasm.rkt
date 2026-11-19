@@ -11,6 +11,7 @@
          (only-in "private/parameters.rkt"
                   current-browser?
                   current-debug-allocations?
+                  current-debug-procedures?
                   current-runtime-cache-dir
                   current-tree-shake?
                   current-split-runtime?
@@ -2161,6 +2162,7 @@
               (split-runtime-request-cache-fingerprint
                #:browser? (current-browser?)
                #:debug-allocations? (current-debug-allocations?)
+               #:debug-procedures? (current-debug-procedures?)
                #:runtime-source-fingerprint (runtime-source-fingerprint)
                #:active-ffi-foreigns stable-runtime-active-ffi-foreigns
                #:active-ffi-imports-wat stable-runtime-active-ffi-imports-wat

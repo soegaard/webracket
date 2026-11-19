@@ -18,8 +18,10 @@
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-console-bridge?
                   current-debug-allocations?
+                  current-debug-procedures?
                   current-runtime-primitive-report-path)
          "../pkgs/webracket-lib/compiler/private/wat-identifiers.rkt"
+         "../pkgs/webracket-lib/compiler/runtime-wasm/packed-constants.rkt"
          "../pkgs/webracket-lib/compiler/webify/module-diagnostics.rkt"
          "test-module-support.rkt")
 
@@ -41,6 +43,7 @@
 (define compile-enable-cc-analysis? (make-parameter #f))
 (define compile-enable-simplify?    (make-parameter #f))
 (define compile-debug-allocations? (make-parameter #f))
+(define compile-debug-procedures? (make-parameter #f))
 (define compile-console-bridge?     (make-parameter #t))
 (define compile-label-map-forms?    (make-parameter #f))
 (define compile-label-map-form-labels (make-parameter '()))
@@ -2591,6 +2594,9 @@
  [("--debug-allocations")
   "Emit allocation probes for the exported allocation-budget diagnostics"
   (compile-debug-allocations? #t)]
+ [("--debug-procedures")
+  "Emit procedure debug IDs and invocation probes"
+  (compile-debug-procedures? #t)]
  [("--no-console-bridge")
   "Do not expose first-slice exports through the generated wr-* console bridge"
   (compile-console-bridge? #f)]
@@ -2741,6 +2747,8 @@
                                     (compile-enable-simplify?)]
                                    [current-debug-allocations?
                                     (compile-debug-allocations?)]
+                                   [current-debug-procedures?
+                                    (compile-debug-procedures?)]
                                    [current-console-bridge?
                                     (compile-console-bridge?)]
                                    [current-console-bridge-top-binding-names
@@ -2749,7 +2757,7 @@
                                     (write-primitive-report-path)])
                       (label-map-include-form? (compile-label-map-forms?))
                       (label-map-form-labels (compile-label-map-form-labels))
-                      (define wat (wat-string (comp bridged-webified)))
+                      (define wat (wat-string (pack-constant-data (comp bridged-webified))))
                       (compile-result wat
                                       (and (write-map-path)
                                            (label-map->sexp))))))))))
