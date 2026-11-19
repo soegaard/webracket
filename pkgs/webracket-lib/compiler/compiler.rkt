@@ -8442,37 +8442,87 @@
 ;;; QUOTATIONS
 ;;;
 
-;;; Atomic values that are allowed as quotations in WebAssembly are unchanged.
-;;; Other values are collected.
-;;; A quotation  '(foo bar) becomes   _quote44
-;;; and      (define _quote42 (string->symbol "foo"))
-;;;          (define _quote43 (string->symbol "bar"))
-;;;          (define _quote44 (list _quote42 _quote42))
-;;; are lifted to the beginning of the top-level.
-;;; Optimization:
-;;;    Since symbols are interned, multiple quotations of the same symbol
-;;;    will reference the same _quote variable.
+;;; Values supported directly by code generation remain quotations.
+;;; Other literal objects are constructed once at the beginning of the top-level.
+;;; Literals that need provider-defined constructors are cached on first use.
+;;; References to the same object share a generated binding, including nested
+;;; objects. Definitions are emitted after their dependencies.
 
 (define-pass convert-quotations : LFE (T) -> LFE ()
   (definitions
     (define h #'cq)
-    (define quotation-defines '())  ; in reverse order    
-    (define symbols-ht (make-hasheq))
+    (define quotation-defines '())  ; in reverse order
+    (define quotation-vars (make-hasheq))
+    (define deferred-quotations (make-hasheq))
+    (define used-names (make-hash))
+    (define next-quotation-id 0)
+    ;; reserve-input-names! : any/c -> void?
+    ;;   Reserve variable spellings in unparsed IR, leaving quoted data opaque.
+    (define (reserve-input-names! v)
+      (cond
+        [(variable? v)
+         (hash-set! used-names (symbol->string (syntax-e (variable-id v))) #t)]
+        [(pair? v)
+         (reserve-input-names! (car v))
+         (reserve-input-names! (cdr v))]
+        [else (void)]))
+    ;; fresh-quotation-variable : syntax? -> variable?
+    ;;   Choose a fresh binding whose printed Wasm name also avoids user names.
+    (define (fresh-quotation-variable s)
+      (define name (format "_quote~a" next-quotation-id))
+      (set! next-quotation-id (add1 next-quotation-id))
+      (cond
+        [(hash-has-key? used-names name)
+         (fresh-quotation-variable s)]
+        [else
+         (hash-set! used-names name #t)
+         (variable (datum->syntax s (string->uninterned-symbol name) s))]))
+    ;; add-quotation! : LFE GeneralTopLevelForm -> void?
+    ;;   Collect one literal initializer in dependency order.
     (define (add-quotation! define-form)
       (set! quotation-defines (cons define-form quotation-defines)))
-    #;(define (quoted-symbol! s sym)
-      (match (hash-ref symbols-ht sym #f)
-        [#f (let ([id (new-var #'_quote)] [str (symbol->string sym)])
-              (with-output-language (LFE GeneralTopLevelForm)
-                (hash-set! symbols-ht sym id)
-                (add-quotation!
-                 `(define-values ,h (,id)
-                    (app ,h ,(var:string->symbol)
-                         ,(datum->construction-expr s str)))))
-              id)]
-        [id id]))
-    (define (datum->construction-expr s v)
-      (define (loop v) (datum->construction-expr s v))
+    ;; datum->expression : syntax? any/c -> LFE Expr
+    ;;   Reference a literal's shared initializer, or emit a direct quotation.
+    (define (datum->expression s v)
+      (cond
+        [(hash-ref quotation-vars v #f) => values]
+        [else
+         (define deferred? (or (regexp? v) (byte-regexp? v)))
+         ;; loop : any/c -> LFE Expr
+         ;;   Reference a child and propagate its constructor dependencies.
+         (define (loop child)
+           (define e (datum->expression s child))
+           (when (hash-ref deferred-quotations child #f)
+             (set! deferred? #t))
+           e)
+         (define e (datum->construction-expr s v loop))
+         (nanopass-case (LFE Expr) e
+           [(quote ,s ,d) e]
+           [else
+            (define id (fresh-quotation-variable s))
+            (define reference
+              (cond
+                [deferred?
+                 ;; Constructed literal objects are truthy, so #f marks an
+                 ;; empty cache. Keep provider calls after provider startup.
+                 (define getter (fresh-quotation-variable s))
+                 (hash-set! deferred-quotations v #t)
+                 (with-output-language (LFE GeneralTopLevelForm)
+                   (add-quotation! `(define-values ,s (,id) (quote ,s ,(datum s #f))))
+                   (add-quotation!
+                    `(define-values ,s (,getter)
+                       (λ ,s (formals ())
+                         (if ,s ,id ,id (begin ,s (set! ,s ,id ,e) ,id))))))
+                 (with-output-language (LFE Expr) `(app ,s ,getter))]
+                [else
+                 (with-output-language (LFE GeneralTopLevelForm)
+                   (add-quotation! `(define-values ,s (,id) ,e)))
+                 id]))
+            (hash-set! quotation-vars v reference)
+            reference])]))
+    ;; datum->construction-expr : syntax? any/c (any/c -> LFE Expr) -> LFE Expr
+    ;;   Construct a literal using shared references for its nested objects.
+    (define (datum->construction-expr s v loop)
       (with-output-language (LFE Expr)
         (match v
           ; this should match the definition of wr-datum?
@@ -8536,7 +8586,7 @@
           [else            (error 'datum->construction-expr "got: ~a" v)]))))
   (Expr : Expr (e) -> Expr ()
     [(quote ,s ,d)
-     (datum->construction-expr s (datum-value d))]
+     (datum->expression s (datum-value d))]
     [(quote-syntax ,s ,d)
      (let* ([src   (syntax-source s)]
             [src   (if (path? src)   (path->string src)   src)] ; no paths yet ...
@@ -8559,6 +8609,9 @@
              ))])
   (TopLevelForm    : TopLevelForm    (t)  -> TopLevelForm    ())
 
+  (reserve-input-names! (unparse-LFE T))
+  (for ([sym (in-set (current-imported-top-level-globals))])
+    (hash-set! used-names (symbol->string sym) #t))
   (let ([T (TopLevelForm T)]
         [quotations (reverse quotation-defines)])
     `(topbegin ,h ,quotations ... ,T)))
