@@ -6036,10 +6036,14 @@
                '()
                (list (Quote s acc))))
          (define e*^ (append prefix middle suffix))
-         (if (null? (cdr e*^))
-             (and (valued? (car e*^))
-                  (car e*^))
-             (primitive-application s x e*^))]))
+         (cond
+           [(null? e*^)
+            (Quote s ident)]
+           [(null? (cdr e*^))
+            (and (valued? (car e*^))
+                 (car e*^))]
+           [else
+            (primitive-application s x e*^)])]))
     ;; fold-left-associative-exact-integer-runs : syntax? variable? (listof LFE Expr)
     ;;                                          (exact-integer? exact-integer? -> exact-integer?)
     ;;                                          (exact-integer? exact-integer? -> exact-integer?)
@@ -7243,7 +7247,8 @@
                 (andmap constant-expression? e1)
                 (fold-primitive-application s e0 (quoted-values e1))))
          (define partially-folded
-           (and (variable? e0)
+           (and (not folded)
+                (variable? e0)
                 (partial-foldable? e0)
                 (partial-fold-primitive-application s e0 e1)))
          (when folded
