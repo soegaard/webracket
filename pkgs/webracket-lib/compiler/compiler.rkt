@@ -5024,7 +5024,8 @@
         [(quote-syntax ,s ,d)
          #t]
         [(top ,s ,x)
-         #t]
+         ;; A namespace lookup can raise even when its value is discarded.
+         #f]
         [(if ,s ,e0 ,e1 ,e2)
          (and (pure-expression? e0)
               (pure-expression? e1)
@@ -11965,18 +11966,23 @@
          (displayln (list 'anormalize-Expr "got" E))
          (error 'anormalize-Expr "internal error")])))
 
-  ; Expr/name : syntax Expr (AExpr -> Expr) -> Expr
+  ;; Expr/name : (or/c syntax? #f) LFE3 Expr (LANF AExpr -> LANF Expr) -> LANF Expr
+  ;;   Name complex expressions and potentially failing reads in evaluation order.
   (define (Expr/name s e k)
-    ;(displayln (list 'anormalize-Expr/name e)) (newline)
-    ; Transform e, then name it (unless it is an atomic expression),
-    ; then call k with the name or the atomic expression
+    ;; bind-before-continuation : LANF CExpr -> LANF Expr
+    ;;   Emit a binding that runs before the continuation's code.
+    (define (bind-before-continuation e)
+      (define t (new-var))
+      (with-output-language (LANF Expr)
+        `(let-values ,(make-h s) ([(,t) ,e]) ,(k t))))
     (Expr e (λ (e)
               (nanopass-case (LANF Expr) e
-                [,ae   (k ae)]               ; ad 3) don't name atomic expressions
-                [else  (let ([t (new-var)])
-                         (with-output-language (LANF Expr)
-                           `(let-values ,(make-h s) ([(,t) ,e])
-                              ,(k t))))]))))
+                [(top ,s0 ,x) (bind-before-continuation e)]
+                [,x (if (top-symbol-needs-defined-check? x)
+                        (bind-before-continuation e)
+                        (k x))]
+                [,ae (k ae)]
+                [else (bind-before-continuation e)]))))
 
   (define (Expr*/names es k)
     (cond
@@ -20001,18 +20007,23 @@
 
   (CExpr2 : CExpr (ce dd cd) -> * ()
     ;; All Complex Expressions are translated to statements
-    [,ae                     (match dd
-                               ;; Effect-position atomics are usually dropped, but
-                               ;; risky top-level reads must still run so they can raise.
-                               ['<effect>  (if (and (variable? ae)
-                                                     (top-variable? ae)
-                                                     (top-symbol-needs-defined-check? ae))
-                                                `(drop ,(AExpr2 ae <value>))
-                                                `(nop))]
-                               ['<value>   (match cd ; ClosureAllocation needs the dest
-                                             ['<return> `(return ,(AExpr2 ae dd))]
-                                             [_                   (AExpr2 ae dd)])]
-                               [x          (Store! x (AExpr2 ae <value>))])]
+    [,ae
+     (match dd
+       ['<effect>
+        ;; Explicit namespace lookups and guarded top-level variables can raise.
+        (define read-required?
+          (nanopass-case (LANF+closure AExpr) ae
+            [(top ,s ,x) #t]
+            [,x (and (top-variable? x) (top-symbol-needs-defined-check? x))]
+            [else #f]))
+        (if read-required?
+            `(drop ,(AExpr2 ae <value>))
+            `(nop))]
+       ['<value>
+        (match cd ; ClosureAllocation needs the dest
+          ['<return> `(return ,(AExpr2 ae dd))]
+          [_         (AExpr2 ae dd)])]
+       [x (Store! x (AExpr2 ae <value>))])]
 
     [(if ,s ,ae0 ,e1 ,e2)     `(if ,@(if (eq? dd <value>) '((result (ref eq))) '())
                                    (ref.eq ,(AExpr2 ae0 <expr>) (global.get $false))
