@@ -132,6 +132,7 @@
                                     current-ffi-funcs-wat
                                     current-browser?
                                     current-enable-cc-analysis?
+                                    current-debug-allocations?
                                     current-console-bridge?
                                     current-console-bridge-root-export-bindings
                                     current-console-bridge-root-source-path
@@ -1721,6 +1722,7 @@
 ;; module-bridge-provider-compiled-fragment-cache-key :
 ;;   any/c #:browser? boolean? #:enable-cc-analysis? boolean?
 ;;   #:enable-simplify? boolean? #:split-runtime-reference? boolean?
+;;   #:debug-allocations? boolean?
 ;;   #:split-runtime-ffi-in-core? boolean? #:split-runtime-ffi-module? boolean?
 ;;   #:letrec-strategy symbol?
 ;;   #:provider-owned-primitive-aliases (listof symbol?) -> any/c
@@ -1730,6 +1732,7 @@
          #:browser? [browser? #f]
          #:enable-cc-analysis? [enable-cc-analysis? #f]
          #:enable-simplify? [enable-simplify? #f]
+         #:debug-allocations? [debug-allocations? #f]
          #:split-runtime-reference? [split-runtime-reference? #f]
          #:split-runtime-ffi-in-core? [split-runtime-ffi-in-core? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
@@ -1742,6 +1745,7 @@
     (browser? ,browser?)
     (enable-cc-analysis? ,enable-cc-analysis?)
     (enable-simplify? ,enable-simplify?)
+    (debug-allocations? ,debug-allocations?)
     (split-runtime-reference? ,split-runtime-reference?)
     (split-runtime-ffi-in-core? ,split-runtime-ffi-in-core?)
     (split-runtime-ffi-module? ,split-runtime-ffi-module?)
@@ -3126,7 +3130,27 @@
        compile-provider-stub))
     (check-eq? compiled-cache-status* 'hit)
     (check-equal? compiled-cache-path* compiled-cache-path)
-    (check-equal? compile-count 1))
+    (check-equal? compile-count 1)
+    (define instrumented-cache-key
+      (module-bridge-provider-compiled-fragment-cache-key
+       fingerprint
+       #:debug-allocations? #t
+       #:provider-owned-primitive-aliases '(regexp? read)))
+    (check-not-equal? compiled-cache-key instrumented-cache-key)
+    (check-false (module-bridge-provider-compiled-fragment-wat-cache-current?
+                  instrumented-cache-key))
+    (define-values (debug-status debug-path)
+      (ensure-module-bridge-provider-compiled-fragment-wat-cache!
+       instrumented-cache-key compile-provider-stub))
+    (check-eq? debug-status 'write)
+    (check-not-equal? compiled-cache-path debug-path)
+    (check-equal? compile-count 2)
+    (define-values (plain-status plain-path)
+      (ensure-module-bridge-provider-compiled-fragment-wat-cache!
+       compiled-cache-key compile-provider-stub))
+    (check-eq? plain-status 'hit)
+    (check-equal? plain-path compiled-cache-path)
+    (check-equal? compile-count 2))
   (delete-directory/files sample-provider-fragment-cache-root)
   (check-exn exn:fail?
              (lambda ()
@@ -5196,6 +5220,7 @@
          ;; Optimization
          #:enable-cc-analysis? enable-cc-analysis?
          #:enable-simplify?  enable-simplify?
+         #:debug-allocations? [debug-allocations? #f]
          #:frontend-cache?   [frontend-cache? #f]
          #:module-bridge-elide-public-cells? [module-bridge-elide-public-cells? #f]
          #:tree-shake?       tree-shake?        ; remove dead code from the wat-file
@@ -5261,6 +5286,7 @@
 
   (current-browser? browser?)
   (current-enable-cc-analysis? enable-cc-analysis?)
+  (current-debug-allocations? debug-allocations?)
   (current-console-bridge? console-bridge?)
   (current-tree-shake? tree-shake?)
   (current-frontend-cache-enabled? frontend-cache?)
@@ -5567,6 +5593,7 @@
             (letrec-strategy ,letrec-strategy)
             (enable-cc-analysis? ,enable-cc-analysis?)
             (enable-simplify? ,enable-simplify?)
+            (debug-allocations? ,debug-allocations?)
             (tree-shake? ,tree-shake?)
             (split-runtime? ,split-runtime?)
             (split-runtime-core-url ,split-runtime-core-url)
@@ -5805,6 +5832,7 @@
                    [current-enable-cc-analysis? enable-cc-analysis?]
                    [current-letrec-strategy letrec-strategy]
                    [current-enable-simplify? enable-simplify?]
+                   [current-debug-allocations? debug-allocations?]
                    [current-frontend-cache-enabled? effective-frontend-cache?]
                    [current-module-bridge-elide-public-cells?
                     module-bridge-elide-public-cells?]
@@ -5882,6 +5910,7 @@
        #:browser? browser?
        #:enable-cc-analysis? enable-cc-analysis?
        #:enable-simplify? enable-simplify?
+       #:debug-allocations? debug-allocations?
        #:split-runtime-reference? #t
        #:split-runtime-ffi-in-core? provider-runtime-ffi-in-core?
        #:split-runtime-ffi-module? provider-fragment-split-runtime-ffi-module?
@@ -6048,7 +6077,8 @@
               #:require-all? #f
               #:core-cache-key
               (make-split-runtime-core-only-cache-key
-               (runtime-source-fingerprint))))))
+               (runtime-source-fingerprint)
+               #:debug-allocations? debug-allocations?)))))
   (define program-wat
     (batch-program-bootstrap
      (if split-runtime?

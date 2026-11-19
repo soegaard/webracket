@@ -332,6 +332,12 @@ Experimental compiler options:
   @item{@(flag "--simplify-profile"): Print simplify-LFE rule and shape diagnostics.}
   @item{@(flag "--enable-cc-analysis"): Enable the new closure-conversion analysis.}
   @item{@(flag "--enable-simplify"): Run the early simplify-LFE pass.}
+  @item{@(flag "--debug-allocations"): Emit allocation instrumentation, disabled by default.
+        In an instrumented build, @tt{(webracket-debug-allocation-budget! n)}
+        resets the allocation counters and enables counting with a positive budget.
+        Exhausting the budget traps; zero disables counting.
+        A positive budget in a build without instrumentation raises an error
+        asking for this flag. Use the same option when prewarming a split runtime.}
   @item{@(flag "--frontend-cache"): Cache serialized post-unexpand frontend syntax in the project provider cache. This is experimental and opt-in.}
   @item{@(flag "--no-frontend-cache"): Disable frontend syntax caching (default).}
   @item{@(flag "--module-bridge-elide-public-cells"): Expose safe module-bridge public exports as plain values.}

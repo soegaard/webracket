@@ -77,6 +77,7 @@
                   current-ffi-funcs-wat
                   current-browser?
                   current-enable-cc-analysis?
+                  current-debug-allocations?
                   current-console-bridge?
                   current-console-bridge-root-export-bindings
                   current-console-bridge-root-source-path
@@ -1252,6 +1253,15 @@
   (define arity (primitive-arity sym))
   (or (not arity) (arity-accepts? arity n)))
 
+;; with-debug-allocation-tick : exact-nonnegative-integer? any/c any/c -> any/c
+;;   Add a budget probe before an allocation only in instrumented builds.
+(define (with-debug-allocation-tick kind result-type expr)
+  (if (current-debug-allocations?)
+      `(block (result ,result-type)
+              (call $debug-allocation-tick (i32.const ,kind))
+              ,expr)
+      expr))
+
 ;; primitive-direct-call-args : symbol? (listof any/c) -> (listof any/c)
 ;;   Pad finite optional-arity primitive calls with `$missing` so direct Wasm
 ;;   calls match the runtime entry point's fixed maximum arity.
@@ -1264,12 +1274,12 @@
     (let loop ([aes aes])
       (if (null? aes)
           '(global.get $null)
-          `(block (result (ref eq))
-                  (call $debug-allocation-tick (i32.const 0))
-                  (struct.new $Pair
-                              (i32.const 0)
-                              ,(first aes)
-                              ,(loop (rest aes)))))))
+          (with-debug-allocation-tick
+           0 '(ref eq)
+           `(struct.new $Pair
+                        (i32.const 0)
+                        ,(first aes)
+                        ,(loop (rest aes)))))))
   (cond
     [(and spec
           (eq? (primitive-inline-spec-kind spec) 'optional-rest))
@@ -19646,15 +19656,8 @@
           [else (void)]))
       (walk wat))
 
-    ;; with-debug-allocation-tick : exact-nonnegative-integer? any/c any/c -> any/c
-    ;;   Wrap generated allocation forms so probe budgets can stop runaway code.
-    (define (with-debug-allocation-tick kind result-type expr)
-      `(block (result ,result-type)
-              (call $debug-allocation-tick (i32.const ,kind))
-              ,expr))
-
     ;; generated-args-array : natural? (listof any/c) -> any/c
-    ;;   Allocate an instrumented generated $Args array.
+    ;;   Allocate a generated $Args array, optionally with a budget probe.
     (define (generated-args-array n args)
       (with-debug-allocation-tick
        5
@@ -19662,7 +19665,7 @@
        `(array.new_fixed $Args ,n ,@args)))
 
     ;; generated-values-array : natural? (listof any/c) -> any/c
-    ;;   Allocate an instrumented generated $Values array.
+    ;;   Allocate a generated $Values array, optionally with a budget probe.
     (define (generated-values-array n values)
       (with-debug-allocation-tick
        8
@@ -19670,7 +19673,7 @@
        `(array.new_fixed $Values ,n ,@values)))
 
     ;; generated-free-array : natural? (listof any/c) -> any/c
-    ;;   Allocate an instrumented generated $Free array.
+    ;;   Allocate a generated $Free array, optionally with a budget probe.
     (define (generated-free-array n values)
       (with-debug-allocation-tick
        9
@@ -19678,7 +19681,7 @@
        `(array.new_fixed $Free ,n ,@values)))
 
     ;; generated-closure : symbol? (listof any/c) -> any/c
-    ;;   Allocate an instrumented generated closure-like structure.
+    ;;   Allocate a generated closure-like structure, optionally with a budget probe.
     (define (generated-closure closure-type fields)
       (with-debug-allocation-tick
        4
@@ -19686,7 +19689,7 @@
        `(struct.new ,closure-type ,@fields)))
 
     ;; generated-case-closure : (listof any/c) -> any/c
-    ;;   Allocate an instrumented generated case-closure structure.
+    ;;   Allocate a generated case-closure structure, optionally with a budget probe.
     (define (generated-case-closure fields)
       (with-debug-allocation-tick
        4
@@ -20294,12 +20297,12 @@
        (let loop ([aes aes])
          (if (null? aes)
              `(global.get $null)
-             `(block (result (ref eq))
-                     (call $debug-allocation-tick (i32.const 0))
-                     (struct.new $Pair
-                                 (i32.const 0)
-                                 ,(first aes)
-                                 ,(loop (rest aes)))))))
+             (with-debug-allocation-tick
+              0 '(ref eq)
+              `(struct.new $Pair
+                           (i32.const 0)
+                           ,(first aes)
+                           ,(loop (rest aes)))))))
      
      ;; Inlines a call to a primitive with
      ;;   at least `min` arguments.
@@ -20317,13 +20320,11 @@
 
      (define (build-rest-args/args aes)
       (define n (length aes))
-      (if (zero? n)
-          '(block (result (ref $Args))
-                  (call $debug-allocation-tick (i32.const 5))
-                  (array.new $Args (global.get $null) (i32.const 0)))
-          `(block (result (ref $Args))
-                  (call $debug-allocation-tick (i32.const 5))
-                  (array.new_fixed $Args ,n ,@aes))))
+      (with-debug-allocation-tick
+       5 '(ref $Args)
+       (if (zero? n)
+           '(array.new $Args (global.get $null) (i32.const 0))
+           `(array.new_fixed $Args ,n ,@aes))))
 
      ;; Inlines a call to a primitive with
      ;;   at least `min` arguments.

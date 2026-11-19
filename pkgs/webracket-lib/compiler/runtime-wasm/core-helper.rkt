@@ -1,5 +1,7 @@
 #lang racket
 
+(require (only-in "../private/parameters.rkt" current-debug-allocations?))
+
 (provide (struct-out core-runtime-helper)
          make-core-runtime-helper-index
          core-runtime-helper-ref
@@ -17,6 +19,18 @@
 ;; WAT-expression indentation where possible.
 (struct core-runtime-helper (name export-name make-form) #:transparent)
 
+;; omit-allocation-probes : datum? -> datum?
+;;   Remove standalone constant-kind allocation ticks, sharing unchanged WAT.
+(define (omit-allocation-probes form)
+  (match form
+    [(cons `(call $debug-allocation-tick (i32.const ,(? exact-nonnegative-integer?))) rest)
+     (omit-allocation-probes rest)]
+    [(cons first rest)
+     (define first* (omit-allocation-probes first))
+     (define rest*  (omit-allocation-probes rest))
+     (if (and (eq? first first*) (eq? rest rest*)) form (cons first* rest*))]
+    [_ form]))
+
 ;; function-forms->runtime-helpers : symbol? (listof datum?) -> (listof core-runtime-helper?)
 ;;   Register quoted WAT function forms as core runtime helpers.
 (define (function-forms->runtime-helpers who forms)
@@ -28,9 +42,12 @@
            (cadr form)))
     (unless (symbol? name)
       (error who "expected a function form, got: ~s" form))
+    ;; Prepare both variants once. Select at render time so successive compiles
+    ;; in a server process can use different instrumentation modes.
+    (define plain-form (omit-allocation-probes form))
     (core-runtime-helper name
                          (symbol->string name)
-                         (lambda () form))))
+                         (lambda () (if (current-debug-allocations?) form plain-form)))))
 
 ;; make-core-runtime-helper-index : (listof core-runtime-helper?) -> hasheq?
 ;;   Build an index from Wasm function names to registered core helpers.

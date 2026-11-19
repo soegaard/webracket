@@ -49,6 +49,7 @@
    exec-path-from-shell?                   ; fall back to login-shell PATH/MANPATH when a compiler tool is absent
    enable-cc-analysis?                    ; enable the new closure-conversion analysis
    enable-simplify?                       ; enable the early simplify pass
+   debug-allocations?                     ; emit allocation budget probes (default: disabled)
    frontend-cache?                        ; cache post-unexpand frontend syntax
    module-bridge-elide-public-cells?      ; expose safe public bridge exports as plain values
    tree-shake?                            ; remove unused runtime primitives
@@ -107,6 +108,7 @@
     (exec-path-from-shell? . ,(webracket-compile-config-exec-path-from-shell? cfg))
     (enable-cc-analysis? . ,(webracket-compile-config-enable-cc-analysis? cfg))
     (enable-simplify? . ,(webracket-compile-config-enable-simplify? cfg))
+    (debug-allocations? . ,(webracket-compile-config-debug-allocations? cfg))
     (frontend-cache? . ,(webracket-compile-config-frontend-cache? cfg))
     (module-bridge-elide-public-cells? . ,(webracket-compile-config-module-bridge-elide-public-cells? cfg))
     (tree-shake? . ,(webracket-compile-config-tree-shake? cfg))
@@ -172,6 +174,7 @@
    (ref/default 'exec-path-from-shell? #t)
    (ref 'enable-cc-analysis?)
    (ref 'enable-simplify?)
+   (ref/default 'debug-allocations? #f)
    (ref/default 'frontend-cache? #f)
    (ref 'module-bridge-elide-public-cells?)
    (ref 'tree-shake?)
@@ -376,6 +379,7 @@
   (define list-provider-slices? #f)
   (define enable-cc-analysis? #f)
   (define enable-simplify? #f)
+  (define debug-allocations? #f)
   (define frontend-cache? #f)
   (define module-bridge-elide-public-cells? #f)
   (define tree-shake? #t)
@@ -682,6 +686,8 @@
                                (set! enable-cc-analysis? #t)]
      [("--enable-simplify") "Run the early simplify-LFE pass"
                             (set! enable-simplify? #t)]
+     [("--debug-allocations") "Emit allocation budget probes (disabled by default)"
+                              (set! debug-allocations? #t)]
      [("--frontend-cache")
       "Cache post-unexpand frontend syntax in the project provider cache"
       (set! frontend-cache? #t)]
@@ -871,6 +877,7 @@
        exec-path-from-shell?
        enable-cc-analysis?
        enable-simplify?
+       debug-allocations?
        frontend-cache?
        module-bridge-elide-public-cells?
        tree-shake?
@@ -941,6 +948,7 @@
                        #:letrec-strategy (webracket-compile-config-letrec-strategy cfg)
                        #:enable-cc-analysis? (webracket-compile-config-enable-cc-analysis? cfg)
                        #:enable-simplify? (webracket-compile-config-enable-simplify? cfg)
+                       #:debug-allocations? (webracket-compile-config-debug-allocations? cfg)
                        #:frontend-cache? (webracket-compile-config-frontend-cache? cfg)
                        #:module-bridge-elide-public-cells?
                        (webracket-compile-config-module-bridge-elide-public-cells? cfg)
@@ -1072,6 +1080,19 @@
   (test-case "compile mode is split-runtime by default"
     (define cfg (parse-compile-config '("source.rkt")))
     (check-split-runtime-defaults cfg))
+
+  (test-case "allocation instrumentation is opt-in and survives server serialization"
+    (define plain (parse-compile-config '("source.rkt")))
+    (define debug (parse-compile-config '("--debug-allocations" "source.rkt")))
+    (check-false (webracket-compile-config-debug-allocations? plain))
+    (check-true (webracket-compile-config-debug-allocations? debug))
+    (for ([cfg (in-list (list plain debug))])
+      (check-equal? (datum->compile-config (compile-config->datum cfg)) cfg))
+    (check-false
+     (webracket-compile-config-debug-allocations?
+      (datum->compile-config
+       (filter (lambda (entry) (not (eq? (car entry) 'debug-allocations?)))
+               (compile-config->datum debug))))))
 
   (test-case "explicit no-split-runtime keeps monolithic mode"
     (define cfg (parse-compile-config '("--no-split-runtime" "source.rkt")))

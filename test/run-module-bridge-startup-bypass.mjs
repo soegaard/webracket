@@ -55,7 +55,7 @@ writeFileSync(consumer, `#lang webracket/base
 
 const compiled = run("compile", racket, [
   path.join(repo, "webracket.rkt"), "--node", "--webracket-module-bridge",
-  "--no-stdlib", runtimeFlags.get(lane), "--dest", outputDir, "--wat-file", watFile,
+  "--no-stdlib", "--debug-allocations", runtimeFlags.get(lane), "--dest", outputDir, "--wat-file", watFile,
   "--provider-cache-dir", path.join(outputDir, "cache", "provider"),
   "--runtime-provider-cache-dir", path.join(outputDir, "cache", "runtime"), consumer,
 ]);

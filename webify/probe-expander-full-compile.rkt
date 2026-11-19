@@ -17,6 +17,7 @@
                   primitives)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-console-bridge?
+                  current-debug-allocations?
                   current-runtime-primitive-report-path)
          "../pkgs/webracket-lib/compiler/private/wat-identifiers.rkt"
          "../pkgs/webracket-lib/compiler/webify/module-diagnostics.rkt"
@@ -39,6 +40,7 @@
 (define compile-letrec-strategy (make-parameter #f))
 (define compile-enable-cc-analysis? (make-parameter #f))
 (define compile-enable-simplify?    (make-parameter #f))
+(define compile-debug-allocations? (make-parameter #f))
 (define compile-console-bridge?     (make-parameter #t))
 (define compile-label-map-forms?    (make-parameter #f))
 (define compile-label-map-form-labels (make-parameter '()))
@@ -2586,6 +2588,9 @@
  [("--enable-simplify")
   "Enable the early simplify-LFE pass during WebRacket compilation"
   (compile-enable-simplify? #t)]
+ [("--debug-allocations")
+  "Emit allocation probes for the exported allocation-budget diagnostics"
+  (compile-debug-allocations? #t)]
  [("--no-console-bridge")
   "Do not expose first-slice exports through the generated wr-* console bridge"
   (compile-console-bridge? #f)]
@@ -2734,6 +2739,8 @@
                                     (compile-enable-cc-analysis?)]
                                    [current-enable-simplify?
                                     (compile-enable-simplify?)]
+                                   [current-debug-allocations?
+                                    (compile-debug-allocations?)]
                                    [current-console-bridge?
                                     (compile-console-bridge?)]
                                    [current-console-bridge-top-binding-names

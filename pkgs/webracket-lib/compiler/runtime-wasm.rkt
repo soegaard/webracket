@@ -10,6 +10,7 @@
                   primitive->description)
          (only-in "private/parameters.rkt"
                   current-browser?
+                  current-debug-allocations?
                   current-runtime-cache-dir
                   current-tree-shake?
                   current-split-runtime?
@@ -2159,6 +2160,7 @@
             (lambda ()
               (split-runtime-request-cache-fingerprint
                #:browser? (current-browser?)
+               #:debug-allocations? (current-debug-allocations?)
                #:runtime-source-fingerprint (runtime-source-fingerprint)
                #:active-ffi-foreigns stable-runtime-active-ffi-foreigns
                #:active-ffi-imports-wat stable-runtime-active-ffi-imports-wat

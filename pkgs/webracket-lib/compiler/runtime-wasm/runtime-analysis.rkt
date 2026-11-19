@@ -28,6 +28,7 @@
 
 (require (only-in "../private/parameters.rkt"
                   current-browser?
+                  current-debug-allocations?
                   current-runtime-cache-dir
                   current-runtime-primitive-report-path
                   current-split-runtime?
@@ -270,12 +271,14 @@
 
 ;; stable-runtime-analysis-cache-fingerprint :
 ;;   list? #:browser? boolean? #:runtime-source-fingerprint any/c
+;;         [#:debug-allocations? boolean?]
 ;;         #:active-ffi-foreigns list? #:active-ffi-imports-wat list?
 ;;         #:active-ffi-funcs-wat list? -> list?
 ;;   Build the cache fingerprint for stable runtime analysis.
 (define (stable-runtime-analysis-cache-fingerprint
          runtime-module
          #:browser? browser?
+         #:debug-allocations? [debug-allocations? #f]
          #:runtime-source-fingerprint runtime-source-fingerprint
          #:active-ffi-foreigns active-ffi-foreigns
          #:active-ffi-imports-wat active-ffi-imports-wat
@@ -283,6 +286,7 @@
   `(stable-runtime-analysis-cache
     2
     ,(if browser? 'browser 'node)
+    (debug-allocations? ,debug-allocations?)
     ,runtime-source-fingerprint
     ,(stable-runtime-module-signature runtime-module)
     ,(sort (map foreign-racket-name active-ffi-foreigns) symbol<?)
@@ -371,6 +375,7 @@
            (stable-runtime-analysis-cache-fingerprint
             stable-runtime-module
             #:browser? browser?
+            #:debug-allocations? (current-debug-allocations?)
             #:runtime-source-fingerprint runtime-source-fingerprint
             #:active-ffi-foreigns active-ffi-foreigns
             #:active-ffi-imports-wat active-ffi-imports-wat
@@ -503,6 +508,7 @@
        (stable-runtime-analysis-cache-fingerprint
         stable-runtime-module
         #:browser? (current-browser?)
+        #:debug-allocations? (current-debug-allocations?)
         #:runtime-source-fingerprint runtime-source-cache-fingerprint
         #:active-ffi-foreigns stable-runtime-active-ffi-foreigns
         #:active-ffi-imports-wat stable-runtime-active-ffi-imports-wat
@@ -1291,7 +1297,17 @@
      #:active-ffi-imports-wat '()
      #:active-ffi-funcs-wat '()))
   (check-match cache-fingerprint-a
-    `(stable-runtime-analysis-cache 2 node ,_ ,_ ,_ ,_ ,_))
+    `(stable-runtime-analysis-cache 2 node (debug-allocations? #f) ,_ ,_ ,_ ,_ ,_))
+  (check-not-equal?
+   cache-fingerprint-a
+   (stable-runtime-analysis-cache-fingerprint
+    '(module (func $same (i32.const 1)))
+    #:browser? #f
+    #:debug-allocations? #t
+    #:runtime-source-fingerprint '(source a)
+    #:active-ffi-foreigns '()
+    #:active-ffi-imports-wat '()
+    #:active-ffi-funcs-wat '()))
   (check-equal? cache-fingerprint-same-shape cache-fingerprint-a)
   (check-not-equal? cache-fingerprint-different-shape cache-fingerprint-a)
   (check-not-equal? cache-fingerprint-different-source cache-fingerprint-a)
@@ -1332,7 +1348,7 @@
      #:active-ffi-imports-wat '((func $other/imported))
      #:active-ffi-funcs-wat '((func $ffi))))
   (check-match split-request-fingerprint-a
-    `(split-runtime-request-cache 1 node ,_ ,_ ,_ ,_))
+    `(split-runtime-request-cache 1 node (debug-allocations? #f) ,_ ,_ ,_ ,_))
   (check-equal? split-request-fingerprint-same split-request-fingerprint-a)
   (check-not-equal? split-request-fingerprint-different-host
                     split-request-fingerprint-a)

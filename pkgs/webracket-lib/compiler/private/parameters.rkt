@@ -6,6 +6,7 @@
          current-ffi-funcs-wat
          current-browser?
          current-enable-cc-analysis?
+         current-debug-allocations?
          current-console-bridge?
          current-console-bridge-root-export-bindings
          current-console-bridge-root-source-path
@@ -45,6 +46,7 @@
 (define current-browser?        (make-parameter #f))  ; boolean? browser mode flag
 (define current-enable-cc-analysis?
   (make-parameter #f))                                 ; boolean? enable new closure-conversion analysis
+(define current-debug-allocations? (make-parameter #f)) ; boolean? emit allocation budget probes (opt-in)
 (define current-console-bridge? (make-parameter #f))  ; boolean? install browser console bridge
 (define current-console-bridge-root-export-bindings
   (make-parameter #f))                                 ; (or/c #f (listof hash?)) authoritative root export bridge metadata

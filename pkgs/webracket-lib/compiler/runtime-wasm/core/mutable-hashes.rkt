@@ -12,7 +12,8 @@
          mutable-hash-core-runtime-helpers
          mutable-hash-runtime-only-helpers)
 
-(require "../core-helper.rkt")
+(require "../core-helper.rkt"
+         (only-in "../../private/parameters.rkt" current-debug-allocations?))
 
 ;; mutable-hash-constructor-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for empty mutable hash constructors.
@@ -851,7 +852,9 @@
               (param $key (ref eq))   ;; key
               (param $val (ref eq))   ;; value
               (result     (ref eq))   ;; return void (an immediate)
-              (call $debug-allocation-tick (i32.const 3))
+              ,@(if (current-debug-allocations?)
+                    '((call $debug-allocation-tick (i32.const 3)))
+                    '())
 
               ;; Check type: must be (ref $Hash)
               (if (i32.eqz (ref.test (ref $Hash) (local.get $ht)))

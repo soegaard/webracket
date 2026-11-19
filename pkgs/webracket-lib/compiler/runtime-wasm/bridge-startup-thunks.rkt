@@ -22,10 +22,26 @@
 (define quoted-symbol-name #rx"^\\$symbol:quoted-symbol[0-9]+$")
 (define linklet-cell-read-scratch '$linklet-cell-read-scratch)
 (define startup-args-allocation-tick '(call $debug-allocation-tick (i32.const 5)))
-(define empty-startup-args
-  `(block (result (ref $Args))
-          ,startup-args-allocation-tick
-          (array.new_fixed $Args 0)))
+;; allocation-without-probe : datum? -> datum?
+;;   Recognize allocation operands with or without an optional debug wrapper.
+(define (allocation-without-probe form)
+  (match form
+    [`(block (result ,_) (call $debug-allocation-tick (i32.const ,_)) ,allocation)
+     allocation]
+    [_ form]))
+
+;; empty-startup-args? : datum? -> boolean?
+;;   Prove arity zero in either instrumentation mode.
+(define (empty-startup-args? form)
+  (or (equal? form '(array.new_fixed $Args 0))
+      (equal? form `(block (result (ref $Args))
+                           ,startup-args-allocation-tick
+                           (array.new_fixed $Args 0)))))
+
+;; startup-args-probes : datum? -> (listof datum?)
+;;   Retain the logical argument-allocation event only when the original had one.
+(define (startup-args-probes args)
+  (if (equal? args '(array.new_fixed $Args 0)) '() (list startup-args-allocation-tick)))
 
 ;; bridge-binding? : regexp? datum? -> boolean?
 ;;   Recognize a generated bridge global of the requested kind.
@@ -98,10 +114,10 @@
     (match-define (list* 'func name _) function)
     (values name function)))
 
-;; inlined-startup-call : list? -> datum?
-;;   Count the logical argument allocation before the copied debug probes and payload.
-(define (inlined-startup-call instructions)
-  `(block (result (ref eq)) ,startup-args-allocation-tick ,@instructions))
+;; inlined-startup-call : list? datum? -> datum?
+;;   Preserve any allocation probe before the copied debug instructions and payload.
+(define (inlined-startup-call instructions args)
+  `(block (result (ref eq)) ,@(startup-args-probes args) ,@instructions))
 
 ;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
@@ -114,7 +130,7 @@
     (match form
       [`(block
          (local.set ,(== entry-result-scratch)
-           (call ,callee (global.get $dummy-closure) ,(== empty-startup-args)))
+           (call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args)))
          ,(and store `(struct.set $Boxed $v ,(and box `(ref.cast (ref $Boxed) (global.get ,target)))
                                   (call $expect-one-value (local.get ,(== entry-result-scratch))))))
        (define instructions
@@ -131,7 +147,7 @@
                `(struct.set $Boxed $v ,box (local.get ,entry-result-scratch))]
               [_ store]))
           `(block (local.set ,entry-result-scratch
-                    ,(inlined-startup-call instructions))
+                    ,(inlined-startup-call instructions args))
                   ,result-store)]
          [else form])]
       [_ form]))
@@ -180,16 +196,14 @@
         [`(block (result (ref eq))
             ,(and store
                   `(global.set $closedapp-clos
-                     (block (result (ref $Closure))
-                       (call $debug-allocation-tick (i32.const 4))
-                       (struct.new $Closure
+                     ,(app allocation-without-probe
+                       `(struct.new $Closure
                          (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
                          (global.get $the-racket-realm) (ref.func $invoke-closure)
                          (global.get ,debug-id) (ref.func ,code)
-                         (block (result (ref $Free))
-                           (call $debug-allocation-tick (i32.const 9))
-                           (array.new_fixed $Free 1 (local.get ,(? symbol?))))))))
-            (call ,callee (global.get $closedapp-clos) ,(== empty-startup-args)))
+                         ,(app allocation-without-probe
+                           `(array.new_fixed $Free 1 (local.get ,(? symbol?))))))))
+            (call ,callee (global.get $closedapp-clos) ,(? empty-startup-args? args)))
          #:when (eq? code callee)
          (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result)
            [(list (and set-name `(global.set $debug-current-procedure-name (global.get ,(== debug-id))))
@@ -202,16 +216,16 @@
                  (struct.get $Closure $free
                    (block (result (ref $Closure))
                      (global.get $closedapp-clos)
-                     ,startup-args-allocation-tick
+                     ,@(startup-args-probes args)
                      ,set-name
                      ,set-procedure
                      ,tick))
                  ,slot))]
            [_ form])]
-        [`(call ,callee (global.get $dummy-closure) ,(== empty-startup-args))
+        [`(call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args))
          (define instructions
            (bridge-thunk-instructions (hash-ref functions callee #f) linklet-thunk-result))
-         (if instructions (inlined-startup-call instructions) form)]
+         (if instructions (inlined-startup-call instructions args) form)]
         [(cons first rest)
          (define first* (rewrite first))
          (define rest* (rewrite rest))
@@ -231,3 +245,86 @@
         (match-define (list* 'func name parts) function)
         (if (set-member? roots name) (rewrite-initializer name parts) function))
       lifted-functions))
+
+(module+ test
+  (require rackunit)
+
+  ;; thunk : symbol? list? datum? -> datum?
+  ;;   Build a nullary exported startup wrapper with its invocation diagnostics.
+  (define (thunk label locals result)
+    `(func ,($ label) (export ,(symbol->string label)) (type $ClosureCode)
+       (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
+       (local $free (ref $Free)) ,@locals
+       (global.set $debug-current-procedure-name (global.get ,($ (string->symbol (format "symbol:~a" label)))))
+       (global.set $debug-current-procedure (global.get $false))
+       (call $debug-invoke-tick)
+       (if (i32.eqz (i32.eq (array.len (local.get $args)) (i32.const 0)))
+           (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
+                 (unreachable)))
+       (local.set $free (struct.get $Closure $free (local.get $clos)))
+       ,result))
+
+  (for ([debug? (in-list '(#f #t))])
+    ;; allocation : symbol? exact-nonnegative-integer? datum? -> datum?
+    ;;   Supply the original allocation operand for either compilation mode.
+    (define (allocation type kind expression)
+      (if debug?
+          `(block (result (ref ,type)) (call $debug-allocation-tick (i32.const ,kind)) ,expression)
+          expression))
+    (define args (allocation '$Args 5 '(array.new_fixed $Args 0)))
+    (define probes (if debug? (list startup-args-allocation-tick) '()))
+    (define constructor
+      (thunk 'label.1 '() '(return_call $module-variable-make (global.get $symbol:quoted-symbol1))))
+    (define constructor-body
+      `(block (result (ref eq)) ,@probes
+         (global.set $debug-current-procedure-name (global.get $symbol:label.1))
+         (global.set $debug-current-procedure (global.get $false))
+         (call $debug-invoke-tick)
+         (call $module-variable-make (global.get $symbol:quoted-symbol1))))
+    (define box '(ref.cast (ref $Boxed) (global.get $$webify-export-cell1$1)))
+    (define initialize
+      `(func $entry-initialize1
+         (block (local.set ,entry-result-scratch (call $label.1 (global.get $dummy-closure) ,args))
+                (struct.set $Boxed $v ,box (call $expect-one-value (local.get ,entry-result-scratch))))))
+    (check-equal?
+     (bypass-bridge-startup-thunks (list initialize) (list constructor))
+     `((func $entry-initialize1
+         (block (local.set ,entry-result-scratch ,constructor-body)
+                (struct.set $Boxed $v ,box (local.get ,entry-result-scratch))))))
+
+    (define capture (thunk 'label.2 '() '(return (array.get $Free (local.get $free) (i32.const 0)))))
+    (define store
+      `(global.set $closedapp-clos
+         ,(allocation '$Closure 4
+            `(struct.new $Closure
+               (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
+               (global.get $the-racket-realm) (ref.func $invoke-closure)
+               (global.get $symbol:label.2) (ref.func $label.2)
+               ,(allocation '$Free 9 '(array.new_fixed $Free 1 (local.get $captured)))))))
+    (define root
+      `(func $label.0
+         (call $label.1 (global.get $dummy-closure) ,args)
+         (block (result (ref eq)) ,store (call $label.2 (global.get $closedapp-clos) ,args))))
+    (define functions (list root constructor capture))
+    (check-equal?
+     (bypass-linklet-startup-thunks functions (seteq 'label.0))
+     `((func $label.0
+         ,constructor-body
+         (block (result (ref eq)) ,store
+           (array.get $Free
+             (struct.get $Closure $free
+               (block (result (ref $Closure)) (global.get $closedapp-clos) ,@probes
+                 (global.set $debug-current-procedure-name (global.get $symbol:label.2))
+                 (global.set $debug-current-procedure (global.get $false))
+                 (call $debug-invoke-tick)))
+             (i32.const 0))))
+       ,constructor ,capture))
+    (check-equal? (bypass-linklet-startup-thunks functions (seteq)) functions)
+    ;; A nonempty argument vector must retain the call and its arity check.
+    (define wrong-arity
+      `(func $label.0
+         (call $label.1 (global.get $dummy-closure)
+               ,(allocation '$Args 5 '(array.new_fixed $Args 1 (global.get $false))))))
+    (check-equal?
+     (bypass-linklet-startup-thunks (list wrong-arity constructor) (seteq 'label.0))
+     (list wrong-arity constructor))))

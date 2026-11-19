@@ -1454,29 +1454,41 @@ therefore remains helper-level instrumentation unless Webify grows a
 linklet/export-layer way to expose selected local definitions without rewriting
 the expander source body.
 
-WebRacket now has two probe-only debug primitives:
+Allocation instrumentation is disabled by default. Compile with
+`--debug-allocations` before using a positive allocation budget. The diagnostic
+builder accepts the same flag:
+
+```sh
+racket webify/probe-expander-full-compile.rkt --debug-allocations
+```
+
+Use the same flag when prewarming a split runtime. Instrumented and ordinary
+builds use separate runtime and compiled-provider cache entries.
+
+WebRacket has two probe-only debug primitives:
 
 ```racket
 (webracket-debug-allocation-budget! n)
 (webracket-debug-allocation-counters)
 ```
 
-When a positive budget is installed, selected hot allocation paths count down
-and deliberately trap when the budget is exhausted after logging:
-
-```text
-allocation-budget-exhausted
-((pairs <n>) (vectors <n>) (structs <n>) (hash-sets <n>))
-```
+In an instrumented build, installing a budget resets the counters. A positive
+budget counts selected allocation events and deliberately traps when exhausted;
+zero disables counting. The trap itself does not log the counters. Query
+`webracket-debug-allocation-counters` before exhaustion to inspect them.
+A positive budget in an ordinary build raises an error requiring
+`--debug-allocations`, instead of silently leaving the watchdog inactive.
 
 The current counted paths are:
 
 ```text
-runtime $cons
 compiler-generated rest-list pair allocation
+compiler-generated closures and argument, value, and free-variable arrays
 runtime make-vector/checked
 runtime struct-constructor/no-guard
+runtime make-struct-constructor
 runtime hash-set and hash-set!
+runtime make-string/checked and make-bytes
 ```
 
 The healthy setup path remains small:
