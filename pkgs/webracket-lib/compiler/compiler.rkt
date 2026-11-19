@@ -496,6 +496,17 @@
              detail)))
 
 (define letrec-initialization-set-key 'webracket:letrec-initialization-set?)
+(define letrec-placeholder-key        'webracket:letrec-placeholder?)
+(define original-variable-name-key    'webracket:original-variable-name)
+
+;; variable-error-name : variable? -> symbol?
+;;   Recover the source name of a variable for initialization errors.
+(define (variable-error-name x)
+  (define id         (variable-id x))
+  (define error-name (syntax-property id 'undefined-error-name))
+  (or (and (symbol? error-name) error-name)
+      (syntax-property id original-variable-name-key)
+      (syntax-e id)))
 
 (define (record-top-symbol-needing-defined-check! x)
   (define sym (syntax-e (variable-id x)))
@@ -8890,13 +8901,18 @@
 
 (define counter 0)
 (define joiner ".")
+;; new-var : [any/c] -> variable?
+;;   Generate a fresh variable (default prefix: "t"), preserving its diagnostic name.
 (define (new-var [prefix "t"])
   (set! counter (+ counter 1))
   (define pre (cond
                 [(syntax?   prefix) (syntax-e prefix)]
                 [(variable? prefix) (syntax-e (variable-id prefix))]
                 [else prefix]))
-  (variable (datum->syntax #'here (string->symbol (~a pre joiner counter)))))
+  (define id (datum->syntax #'here (string->symbol (~a pre joiner counter))))
+  (variable (if (variable? prefix)
+                (syntax-property id original-variable-name-key (variable-error-name prefix))
+                id)))
 (define (reset-counter! [joiner ""])
   (set! counter 0))
 (define-syntax (with-fresh* stx)
@@ -10163,9 +10179,12 @@
     
     (define (fresh-variable-like x)
       (new-var x))    
+    ;; Unsafe-Undefined : -> LFE2+ Expr
+    ;;   Mark compiler-created placeholders for initialization tracking.
     (define (Unsafe-Undefined)
+      (define s (syntax-property h letrec-placeholder-key #t))
       (with-output-language (LFE2+ Expr)
-        `(quote ,h ,(datum h datum:unsafe-undefined))))    
+        `(quote ,s ,(datum s datum:unsafe-undefined))))
     (define (Zero)
       (with-output-language (LFE2+ Expr)
         `(quote ,h ,(datum h 0))))
@@ -11345,6 +11364,45 @@
   ;; Note that only clauses with mutable variables need this extra let-values expression.
   (definitions
     (define h #'ac)
+    (define current-initialization-flags
+      (make-parameter (make-immutable-free-id-table)))
+    ;; initialization-flag : variable? -> (or/c variable? #f)
+    ;;   Find the readiness box associated with a compiler-created placeholder.
+    (define (initialization-flag x)
+      (free-id-table-ref (current-initialization-flags) (variable-id x) #f))
+    ;; placeholder-rhs? : LFE2+ Expr -> boolean?
+    ;;   Recognize explicit lowering metadata, not an ordinary unsafe-undefined value.
+    (define (placeholder-rhs? e)
+      (nanopass-case (LFE2+ Expr) e
+        [(quote ,s ,d) (and (syntax? s) (syntax-property s letrec-placeholder-key) #t)]
+        [else #f]))
+    ;; Literal : any/c -> LFE2+ Expr
+    ;;   Construct an atomic quotation for generated initialization checks.
+    (define (Literal v)
+      (with-output-language (LFE2+ Expr) `(quote ,h ,(datum h v))))
+    ;; InitializationError : variable? boolean? -> LFE2+ Expr
+    ;;   Raise a variable error with the original binding name and operation.
+    (define (InitializationError x assignment?)
+      (define name (variable-error-name x))
+      (define message
+        (if assignment?
+            (format "~a: assignment disallowed;\n cannot assign before initialization" name)
+            (format "~a: undefined;\n cannot use before initialization" name)))
+      (with-output-language (LFE2+ Expr)
+        `(app ,h ,(var:raise)
+              (app ,h ,(var:exn:fail:contract:variable)
+                   ,(Literal message)
+                   (app ,h ,(var:current-continuation-marks))
+                   ,(Literal name)))))
+    ;; GuardInitialized : variable? LFE2+ Expr boolean? -> LFE2+ Expr
+    ;;   Check a placeholder's readiness before performing a read or assignment.
+    (define (GuardInitialized x e assignment?)
+      (define flag (initialization-flag x))
+      (cond
+        [flag
+         (with-output-language (LFE2+ Expr)
+           `(if ,h ,(Unboxed flag) ,e ,(InitializationError x assignment?)))]
+        [else e]))
     (define (mutable?   x) (set-in? x ms))
     (define (immutable? x) (not (mutable? x)))    
     (define (formal-variables F)
@@ -11395,17 +11453,48 @@
                           `(λ ,s ,f ,lb))])
   (Expr : Expr (E) -> Expr ()
     ; variable reference, set! and all binding forms must be rewritten
-    [,x                       (if (set-in? x ms) (Unboxed x) x)]
-    [(set! ,s ,x ,[e])        `(app ,h ,(if (letrec-initialization-set? s)
-                                            (var:initialize-boxed!)
-                                            (var:set-boxed!))
-                                      ,x ,e)]
+    [,x                       (if (set-in? x ms)
+                                  (GuardInitialized x (Unboxed x) #f)
+                                  x)]
+    [(set! ,s ,x ,[e])
+     (define flag (initialization-flag x))
+     (cond
+       [(letrec-initialization-set? s)
+        (define initialize `(app ,s ,(var:initialize-boxed!) ,x ,e))
+        (if flag
+            `(begin ,s ,initialize (app ,s ,(var:set-boxed!) ,flag ,(Literal #t)))
+            initialize)]
+       [flag
+        ;; Evaluate and check the RHS arity before checking assignment readiness.
+        (define t (new-var x))
+        `(let-values ,s ([(,t) ,e])
+           ,(GuardInitialized x `(app ,s ,(var:set-boxed!) ,x ,t) #t))]
+       [else `(app ,s ,(var:set-boxed!) ,x ,e)])]
     [,ab                      (Abstraction ab)]
     [(case-lambda ,s ,ab ...) (let ([ab (map Abstraction ab)])
                                 `(case-lambda ,s ,ab ...))]
-    [(let-values    ,s ([(,x ...) ,[e*]] ...) ,[e0])
-     (let ([e* (for/list ([e e*] [xs x]) (RHS xs e))])
-       `(let-values ,s ([(,x ...) ,e*] ...) ,e0))]
+    [(let-values ,s ([(,x ...) ,e*] ...) ,e0)
+     (define bindings
+       (for/list ([xs (in-list x)]
+                  [rhs (in-list e*)]
+                  #:when (placeholder-rhs? rhs))
+         (cons (car xs) (new-var "letrec-ready"))))
+     (define flags (map cdr bindings))
+     (define rhss
+       (for/list ([xs (in-list x)] [rhs (in-list e*)])
+         (RHS xs (Expr rhs))))
+     (define body
+       (parameterize ([current-initialization-flags
+                       (for/fold ([env (current-initialization-flags)])
+                                 ([binding (in-list bindings)])
+                         (free-id-table-set env (variable-id (car binding)) (cdr binding)))])
+         (Expr e0)))
+     ;; Readiness boxes are separate from values and are shared by captured reads.
+     (define result `(let-values ,s ([(,x ...) ,rhss] ...) ,body))
+     (if (null? flags)
+         result
+         `(let-values ,s ([(,flags) ,(map (lambda (_flag) (Boxed (Literal #f))) flags)] ...)
+            ,result))]
     [(letrec-values ,s ([(,x ...) ,[e*]] ...) ,[e0])
      (let ([e* (for/list ([e e*] [xs x]) (RHS xs e))])
        `(letrec-values ,s ([(,x ...) ,e*] ...) ,e0))])
