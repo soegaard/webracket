@@ -4685,6 +4685,9 @@
     ;; Cache by syntax identity within this pass. Provider ownership can change
     ;; between compilations, and input syntax must not be retained across runs.
     (define primitive-reference-cache (make-hasheq))
+    ;; Recursive references can raise before initialization, including inside
+    ;; functions called by an initializer. Keep these reads throughout the pass.
+    (define recursive-binding-ids (make-free-id-table))
     ;; primitive-reference-symbol : LFE Expr -> (or/c symbol? #f)
     ;;   Recognize a primitive reference by its binding before alpha renaming.
     (define (primitive-reference-symbol e)
@@ -5046,8 +5049,52 @@
       (when simplify-profile-enabled?
         (void))
       fv)
+    ;; discardable-primitive-call? : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
+    ;;   Recognize calls that cannot fail or invoke user code once arguments are valid.
+    (define (discardable-primitive-call? sym argc)
+      ;; This is deliberately an audited set, not a test for the `pure` property.
+      ;; Selectors, arithmetic, and equal? can fail or invoke user-defined code.
+      (case sym
+        [(eq? eqv?) (= argc 2)]
+        [(not boolean? pair? null? number? real? rational? integer? exact-integer?
+              char? string? bytes? symbol? keyword? vector? box? procedure?
+              void? eof-object?)
+         (= argc 1)]
+        [(values void) #t]
+        [else #f]))
+    ;; discardable-expression? : LFE Expr -> boolean?
+    ;;   Prove that discarding evaluation preserves effects, errors, and termination.
+    (define (discardable-expression? e)
+      (nanopass-case (LFE Expr) e
+        [,x
+         (or (and (primitive-reference-symbol x) #t)
+             (and (lexical-bound-variable? x)
+                  (not (free-id-table-ref recursive-binding-ids (variable-id x) #f))))]
+        [(quote ,s ,d)        #t]
+        [(quote-syntax ,s ,d) #t]
+        [(top ,s ,x)         #f]
+        [(if ,s ,e0 ,e1 ,e2)
+         (and (discardable-expression? e0)
+              ;; An if test must produce exactly one value even when the
+              ;; conditional's result is discarded.
+              (obviously-single-valued-expression? e0)
+              (discardable-expression? e1)
+              (discardable-expression? e2))]
+        [(begin ,s ,e0 ,e1 ...)
+         (andmap discardable-expression? (cons e0 e1))]
+        [(begin0 ,s ,e0 ,e1 ...)
+         (andmap discardable-expression? (cons e0 e1))]
+        [(app ,s ,e0 ,e1 ...)
+         (and (discardable-primitive-call? (primitive-reference-symbol e0) (length e1))
+              ;; Each operand is a single-value context, even for values/void.
+              (andmap (lambda (e)
+                        (and (discardable-expression? e)
+                             (obviously-single-valued-expression? e)))
+                      e1))]
+        [else #f]))
     ;; pure-expression? : LFE Expr -> boolean?
-    ;;   Recognize obviously effect-free expressions for dead-code pruning.
+    ;;   Estimate primitive-metadata purity for profiling.
+    ;; Purity does not establish discardability; deletion uses the proof above.
     (define (pure-expression? e)
       (nanopass-case (LFE Expr) e
         [,x
@@ -5211,20 +5258,20 @@
         [else
          #f]))
     ;; live-begin-expressions : (listof LFE Expr) -> (listof LFE Expr)
-    ;;   Drop pure non-final expressions from a begin sequence.
+    ;;   Drop non-final expressions proven safe to discard from a begin sequence.
     (define (live-begin-expressions es)
       (match es
         [(list e)
          (list e)]
         [(cons e0 e1)
          (define rest (live-begin-expressions e1))
-         (if (pure-expression? e0)
+         (if (discardable-expression? e0)
              rest
              (cons e0 rest))]))
     ;; live-begin0-tail-expressions : (listof LFE Expr) -> (listof LFE Expr)
-    ;;   Drop pure trailing expressions from a begin0 tail.
+    ;;   Drop expressions proven safe to discard from a begin0 tail.
     (define (live-begin0-tail-expressions es)
-      (filter-not pure-expression? es))
+      (filter-not discardable-expression? es))
     ;; constant-truthiness : LFE Expr -> (or/c #t #f 'unknown)
     ;;   Determine the truthiness of a quoted constant expression.
     (define (constant-truthiness e)
@@ -7122,7 +7169,7 @@
          (define κ-out
            (κ-pop* κ-body (list x)))
          (define body-free-vars
-           (and (pure-expression? e*)
+           (and (discardable-expression? e*)
                 (obviously-single-valued-expression? e*)
                 (body-free-variable-ids/profiled (list e0))))
          (cond
@@ -7136,7 +7183,7 @@
                      (simplify-profile-inc! 'let-unused-pure-membership-checks))
                    #t)
                  (not (set-in? x body-free-vars))
-                 (pure-expression? e*)
+                 (discardable-expression? e*)
                  (obviously-single-valued-expression? e*))
              (simplify-profile-note! 'let-unused-pure
                                      `(let-values ,s ([(,x) ,e]) ,e0)
@@ -7168,7 +7215,7 @@
            (for/fold ([clauses '()]) ([xs (in-list x*)]
                                       [rhs (in-list e*)])
              (if (and (= (length xs) 1)
-                      (pure-expression? rhs)
+                      (discardable-expression? rhs)
                       (obviously-single-valued-expression? rhs)
                       (begin
                         (when simplify-profile-enabled?
@@ -7194,6 +7241,8 @@
     [(letrec-values ,s ([(,x* ...) ,e*] ...) ,e0 ,e1 ...)
      (define xs (bindings->variables x*))
      (define κ-rec (κ-block* κ xs))
+     (for ([x (in-list xs)])
+       (free-id-table-set! recursive-binding-ids (variable-id x) #t))
       (letv ((e* κ-rhs) (Expr* e* κ-rec))
         (letv ((body κ-body-end) (Expr* (cons e0 e1) κ-rhs))
          (define κ-out
