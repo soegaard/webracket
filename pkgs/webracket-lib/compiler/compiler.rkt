@@ -6879,7 +6879,9 @@
         [(list '+ _)
          ; (+ c1 ... x ... c2 ...) => (+ c x ...)
          ; (+ ... 0 ...) => (+ ...)
-         (or (fold-exact-integer-subset s x e* + 0 obviously-number-valued-expression?)
+         ;; Regrouping requires exact operands; being number-valued is insufficient.
+         (or (and (andmap obviously-exact-integer-valued-expression? e*)
+                  (fold-exact-integer-subset s x e* + 0 obviously-number-valued-expression?))
              (drop-identity-arguments s x e* quoted-zero? 0 obviously-number-valued-expression?))]
         [(list '* (list e0))
          ; (* x) => x
@@ -6889,7 +6891,8 @@
          ; (* c1 ... x ... c2 ...) => (* c x ...)
          ; (* ... 1 ...) => (* ...)
          (or (annihilate-on-exact-zero s e* obviously-number-valued-expression?)
-             (fold-exact-integer-subset s x e* * 1 obviously-number-valued-expression?)
+             (and (andmap obviously-exact-integer-valued-expression? e*)
+                  (fold-exact-integer-subset s x e* * 1 obviously-number-valued-expression?))
              (drop-identity-arguments s x e* quoted-one? 1 obviously-number-valued-expression?))]
         [(list 'bitwise-ior _)
          ; (bitwise-ior x) => x
@@ -6923,16 +6926,19 @@
          (or (and (= (length e*) 2)
                   (quoted-zero? (second e*))
                   (keep-valued obviously-number-valued-expression? (first e*)))
-             (fold-left-associative-exact-integer-runs s x e* - + 0
-                                                       obviously-number-valued-expression?))]
+             ;; Even adjacent constants cannot be regrouped after an inexact result.
+             (and (andmap obviously-exact-integer-valued-expression? e*)
+                  (fold-left-associative-exact-integer-runs s x e* - + 0
+                                                          obviously-number-valued-expression?)))]
         [(list '/ _)
          ; (/ x 1) => x
          ; (/ c1 c2 ... x ... c3 c4 ...) => (/ c x ... c)
          (or (and (= (length e*) 2)
                   (quoted-one? (second e*))
                   (keep-valued obviously-number-valued-expression? (first e*)))
-             (fold-left-associative-exact-integer-runs s x e* / * 1
-                                                       obviously-number-valued-expression?))]
+             (and (andmap obviously-exact-integer-valued-expression? e*)
+                  (fold-left-associative-exact-integer-runs s x e* / * 1
+                                                          obviously-number-valued-expression?)))]
         [_ #f]))
     ;; constant-binding : variable? LFE Expr -> (or/c (cons/c variable? LFE Expr) #f)
     ;;   Return a constant binding for a single-variable clause when possible.
