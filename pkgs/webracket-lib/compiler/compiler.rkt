@@ -1179,6 +1179,20 @@
      (and (primitive? v)
           (primitive-has-property? v 'partial-foldable))]))
 
+;; discardable-primitive-call? : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
+;;   Recognize calls that cannot fail or invoke user code once arguments are valid.
+(define (discardable-primitive-call? sym argc)
+  ;; This is deliberately an audited set, not a test for the `pure` property.
+  ;; Selectors, arithmetic, and equal? can fail or invoke user-defined code.
+  (case sym
+    [(eq? eqv?) (= argc 2)]
+    [(not boolean? pair? null? number? real? rational? integer? exact-integer?
+          char? string? bytes? symbol? keyword? vector? box? procedure?
+          void? eof-object?)
+     (= argc 1)]
+    [(values void) #t]
+    [else #f]))
+
 ;; single-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Prove that `v` names a built-in primitive returning exactly one value.
 (define (single-valued-primitive? v)
@@ -5056,19 +5070,6 @@
       (when simplify-profile-enabled?
         (void))
       fv)
-    ;; discardable-primitive-call? : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
-    ;;   Recognize calls that cannot fail or invoke user code once arguments are valid.
-    (define (discardable-primitive-call? sym argc)
-      ;; This is deliberately an audited set, not a test for the `pure` property.
-      ;; Selectors, arithmetic, and equal? can fail or invoke user-defined code.
-      (case sym
-        [(eq? eqv?) (= argc 2)]
-        [(not boolean? pair? null? number? real? rational? integer? exact-integer?
-              char? string? bytes? symbol? keyword? vector? box? procedure?
-              void? eof-object?)
-         (= argc 1)]
-        [(values void) #t]
-        [else #f]))
     ;; discardable-expression? : LFE Expr -> boolean?
     ;;   Prove that discarding evaluation preserves effects, errors, and termination.
     (define (discardable-expression? e)
@@ -9849,7 +9850,7 @@
   (self-recursive?          ; cached copy of the binding's self-recursive status
    default-kind             ; SCC-local clause kind before body-driven adjustment
    fallback-kind            ; non-unreferenced kind to use once the body needs it
-   dead-pure-singleton?)    ; drop-safe when this is the only binding in its SCC
+   dead-pure-singleton?)    ; unused initializer is safe and returns the required value count
   #:transparent)
 
 ;; Terms:
@@ -10253,6 +10254,56 @@
       (set-empty? (set-intersection (set-union lhs-set
                                                (current-letrec-ambient-lhs-set))
                                     (referenced-vars e))))
+
+    ;; discardable-primitive-symbol : LFE2+ Expr -> (or/c symbol? #f)
+    ;;   Recognize ordinary primitive references after lexical alpha-renaming.
+    (define (discardable-primitive-symbol e)
+      (and (variable? e)
+           (not (lexical-bound-variable? e))
+           (compiler-primitive? (variable-id e))
+           (not (ffi-primitive? (variable-id e)))
+           (not (special-primitive? e))
+           (syntax-e (variable-id e))))
+
+    ;; discardable-result-count : LFE2+ Expr id-set? -> (or/c exact-nonnegative-integer? #f)
+    ;;   Prove safe evaluation and its exact result count, or return #f when unknown.
+    (define (discardable-result-count e uninitialized)
+      ;; Zero is a known result count. Only #f denotes an unsuccessful proof.
+      ;; Expr : LFE2+ Expr -> (or/c exact-nonnegative-integer? #f)
+      ;;   Check an expression using the enclosing uninitialized-binding set.
+      (define (Expr e)
+        (nanopass-case (LFE2+ Expr) e
+          [(quote ,s ,d)        1]
+          [(quote-syntax ,s ,d) 1]
+          [(λ ,s ,f ,e0)       1]
+          [(case-lambda ,s ,ab ...) 1]
+          [,x
+           (and (or (discardable-primitive-symbol x)
+                    ;; Retain references whose lexical origin is no longer known
+                    ;; after alpha-renaming, including potentially unready globals.
+                    (and (lexical-bound-variable? x)
+                         (not (set-in? x uninitialized))))
+                1)]
+          [(top ,s ,x) #f]
+          [(if ,s ,e0 ,e1 ,e2)
+           (and (equal? (Expr e0) 1)
+                (let ([n1 (Expr e1)] [n2 (Expr e2)])
+                  (and n1 (equal? n1 n2) n1)))]
+          [(begin ,s ,e0 ,e1 ...)
+           ;; Discarded prefixes may return any number of values.
+           (for/and ([e (in-list (cons e0 e1))]) (Expr e))]
+          [(begin0 ,s ,e0 ,e1 ...)
+           (define n0 (Expr e0))
+           (and n0 (andmap Expr e1) n0)]
+          [(app ,s ,e0 ,e1 ...)
+           (define sym (discardable-primitive-symbol e0))
+           (and sym
+                (discardable-primitive-call? sym (length e1))
+                ;; Every argument must return one value, even for values/void.
+                (andmap (lambda (e) (equal? (Expr e) 1)) e1)
+                (if (eq? sym 'values) (length e1) 1))]
+          [else #f]))
+      (Expr e))
     
     (define (effect-free-simple-kind e lhs-set)
       (define (join-simple-kinds k1 k2)
@@ -11191,6 +11242,7 @@
       (Lower-waddell/classified s classified e0))
     (define (Lower-scc s x e e0)
       (define lhs-set (binding-vars-set x))
+      (define uninitialized (set-union lhs-set (current-letrec-ambient-lhs-set)))
       (define referenced (all-referenced-vars e0 e))
       (define assigned (or (current-assigned-analysis)
                            (all-assigned-vars e0 e)))
@@ -11243,10 +11295,10 @@
                                                         assigned)]
                       [kind kind]))
                   (define dead-pure-singleton?
-                    (or (eq? (effect-free-simple-kind rhs lhs-set) 'pure)
-                        (eq? (simple-values-kind xs rhs lhs-set assigned) 'pure)
-                        (and (split-lambda-values-clause xs rhs assigned) #t)
-                        (lambda-clause? xs rhs)))
+                    ;; Purity alone does not rule out errors or assignment-only uses.
+                    (and (all-unassigned-bindings? xs assigned)
+                         (equal? (discardable-result-count rhs uninitialized)
+                                 (length xs))))
                   (hash-set! ht xs
                              (letrec-scc-binding-facts
                               (letrec-scc-binding-self-recursive? binding)
@@ -11266,7 +11318,7 @@
                               (cons xs unreferenced-xss-rev)
                               unreferenced-xss-rev)
                           (and dead-when-unused?
-                               (memq default-kind '(simple-pure lambda))))))
+                               dead-pure-singleton?))))
               (values binding+facts-rev
                       ht
                       default-classified+refs-rev
