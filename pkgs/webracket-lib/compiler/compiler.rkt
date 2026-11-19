@@ -1103,6 +1103,7 @@
 (define primitives-set (mutable-seteq))
 
 (define primitive-arity-cache (make-hasheq))
+(define primitive-single-value-cache (make-hasheq))
 (define primitive-info-cache #f)
 (define primitive-value-cache (make-hasheq))
 (define-runtime-path primitives-module-path "../../webracket/primitives.rkt")
@@ -1178,19 +1179,25 @@
      (and (primitive? v)
           (primitive-has-property? v 'partial-foldable))]))
 
-;; single-valued-primitive? : (or/c syntax? variable? symbol?) -> boolean?
-;;   Check whether `v` names a primitive not marked as multi-valued.
+;; single-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
+;;   Prove that `v` names a built-in primitive returning exactly one value.
 (define (single-valued-primitive? v)
-  (cond
-    [(syntax? v)
-     (and (primitive? v)
-          (not (primitive-has-property? (syntax-e v) 'multi)))]
-    [(variable? v)
-     (and (primitive? v)
-          (not (primitive-has-property? (syntax-e (variable-id v)) 'multi)))]
-    [else
-     (and (primitive? v)
-          (not (primitive-has-property? v 'multi)))]))
+  (define sym (primitive-symbol v))
+  (and (primitive? v)
+       (not (ffi-primitive? sym))
+       (not (primitive-has-property? sym 'multi))
+       (hash-ref!
+        primitive-single-value-cache sym
+        (lambda ()
+          ;; Missing `multi` metadata is not proof: apply and other callback
+          ;; wrappers use the database's generic `ordered` classification.
+          ;; Only trust reflected built-ins, not bootstrap wrapper descriptions.
+          (define desc
+            (with-handlers ([exn:fail? (lambda (_) #f)])
+              (primitive->description sym)))
+          (and desc
+               (primitive-description-primitive? desc)
+               (equal? (primitive-description-result-arity desc) 1))))))
 
 ;; primitive-value/ref : symbol? -> any/c
 ;;   Look up the host Racket binding for primitive `sym`.
@@ -7043,9 +7050,11 @@
      (Expr rewritten κ)]
 
     ;   (if (if e0 #f #f) e1 e2) => (begin e0 e2)
+    ;   Moving a test into begin must preserve its single-value requirement.
     [(if ,s (if ,s0 ,e0 ,e3 ,e4) ,e1 ,e2)
      (guard (and (false-constant-expression? e3)
-                 (false-constant-expression? e4)))
+                 (false-constant-expression? e4)
+                 (obviously-single-valued-expression? e0)))
      (define rewritten (Begin s (list e0 e2)))
      (simplify-profile-note! 'if-nested `(if ,s (if ,s0 ,e0 ,e3 ,e4) ,e1 ,e2) rewritten)
      (Expr rewritten κ)]
@@ -7083,7 +7092,8 @@
     ;   (if (if e0 e3 e4) e1 e2) => (begin e0 e1)   where e3 and e4 are truthy constants
     [(if ,s (if ,s0 ,e0 ,e3 ,e4) ,e1 ,e2)
      (guard (and (truthy-constant-expression? e3)
-                 (truthy-constant-expression? e4)))
+                 (truthy-constant-expression? e4)
+                 (obviously-single-valued-expression? e0)))
      (define rewritten (Begin s (list e0 e1)))
      (simplify-profile-note! 'if-nested `(if ,s (if ,s0 ,e0 ,e3 ,e4) ,e1 ,e2) rewritten)
      (Expr rewritten κ)]
@@ -7130,7 +7140,9 @@
         [else
           (letv ((e1 κ1) (Expr e1 κ))
             (letv ((e2 κ2) (Expr e2 κ))
-              (values (if (same-expression? e1 e2)
+              ;; Identical branches do not make the test's arity check redundant.
+              (values (if (and (same-expression? e1 e2)
+                               (obviously-single-valued-expression? e0))
                           (Begin s (list e0 e1))
                           `(if ,s ,e0 ,e1 ,e2))
                       (κ-intersect κ1 κ2))))]))]
