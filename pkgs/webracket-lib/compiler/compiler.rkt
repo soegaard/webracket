@@ -10282,7 +10282,29 @@
                (not (lhs-free? rhs ordered-lhs-set)))
           'complex
           kind))
+    ;; remap-references : LFE2+ Expr free-id-table? -> LFE2+ Expr
+    ;;   Redirect references to remapped bindings throughout an expression.
+    (define-pass remap-references : LFE2+ (e replacements) -> LFE2+ ()
+      (definitions
+        ;; remap-variable : variable? -> variable?
+        ;;   Look up a replacement by binding identity after alpha-renaming.
+        (define (remap-variable x)
+          (free-id-table-ref replacements (variable-id x) x)))
+      ;; Binding sites, quoted data, and source syntax are copied unchanged.
+      ;; Alpha-renaming gives shadowed bindings distinct identifiers.
+      (Expr : Expr (E) -> Expr ()
+        [,x                       (remap-variable x)]
+        [(set! ,s ,x ,[e])        `(set! ,s ,(remap-variable x) ,e)]
+        [(top ,s ,x)              `(top ,s ,(remap-variable x))])
+      (VariableReferenceId : VariableReferenceId (VRX) -> VariableReferenceId ()
+        [(non-top ,s ,x)          `(non-top ,s ,(remap-variable x))]
+        [(top ,s ,x)              `(top ,s ,(remap-variable x))])
+      (Expr e))
+    ;; direct-remapped-lambda-clauses : (listof variable?) list? LFE2+ Expr -> (or/c list? #f)
+    ;;   Remap directly returned lambda bindings and their references together.
     (define (direct-remapped-lambda-clauses outer-xs lambda-clauses e0)
+      ;; returned-vars : LFE2+ Expr -> (or/c (listof variable?) #f)
+      ;;   Recognize a variable or a matching number of variables returned by values.
       (define (returned-vars e)
         (cond
           [(variable? e)
@@ -10311,11 +10333,18 @@
                (and (for/and ([returned-var (in-list returned)]
                               [nested-var   (in-list nested-vars)])
                       (variable=? returned-var nested-var))
-                    (for/list ([outer-x (in-list outer-xs)]
-                               [clause   (in-list lambda-clauses)])
-                      (match clause
-                        [(list 'lambda (list _nested-x) nested-rhs)
-                         (list 'lambda (list outer-x) nested-rhs)])))))))
+                    (let ([replacements
+                           ;; Build the whole mapping first for mutual recursion.
+                           (for/fold ([replacements (make-immutable-free-id-table)])
+                                     ([nested-x (in-list nested-vars)]
+                                      [outer-x  (in-list outer-xs)])
+                             (free-id-table-set replacements (variable-id nested-x) outer-x))])
+                      (for/list ([outer-x (in-list outer-xs)]
+                                 [clause  (in-list lambda-clauses)])
+                        (match clause
+                          [(list 'lambda (list _nested-x) nested-rhs)
+                           (list 'lambda (list outer-x)
+                                 (remap-references nested-rhs replacements))]))))))))
     (define (assimilate-let-values-clause xs rhs lhs-set referenced assigned)
       (and (all-unassigned-bindings? xs assigned)
            (nanopass-case (LFE2+ Expr) rhs

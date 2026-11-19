@@ -91,6 +91,80 @@
                                            (cons (f) 2))])
                                x)
                              '(1 . 2))))
+              ;; The minimal repro used to leave g free after remapping it to f.
+              (list "letrec remap: self recursion (minimal repro)"
+                    (equal? (letrec ([f (letrec ([g (lambda (n)
+                                                     (if (= n 0) 'done (g (- n 1))))])
+                                         g)])
+                              (f 2))
+                            'done))
+              (list "letrec remap: mutual recursion"
+                    (equal? (letrec-values ([(even-proc odd-proc)
+                                            (letrec ([even-inner
+                                                      (lambda (n)
+                                                        (if (= n 0)
+                                                            #t
+                                                            (odd-inner (- n 1))))]
+                                                     [odd-inner
+                                                      (lambda (n)
+                                                        (if (= n 0)
+                                                            #f
+                                                            (even-inner (- n 1))))])
+                                              (values even-inner odd-inner))])
+                              (list (even-proc 4) (odd-proc 4)
+                                    (even-proc 5) (odd-proc 5)))
+                            '(#t #f #f #t)))
+              (list "letrec remap: nested lambda capture"
+                    (equal? (letrec ([f (letrec ([g (lambda (n)
+                                                     (lambda ()
+                                                       (if (= n 0)
+                                                           'done
+                                                           ((g (- n 1))))))])
+                                         g)])
+                              ((f 2)))
+                            'done))
+              (list "letrec remap: shadowed formal and quoted name"
+                    (equal? (letrec ([f (letrec ([g (lambda (n)
+                                                     (if (= n 0)
+                                                         ((lambda (g) (list g 'g)) 'shadowed)
+                                                         (g (- n 1))))])
+                                         g)])
+                              (f 2))
+                            '(shadowed g)))
+              (list "letrec remap: shadowed mutable local"
+                    (equal? (letrec ([f (letrec ([g (lambda (n)
+                                                     (if (= n 0)
+                                                         (let ([g 7])
+                                                           (set! g (+ g 1))
+                                                           g)
+                                                         (g (- n 1))))])
+                                         g)])
+                              (f 2))
+                            8))
+              (list "letrec remap: shadowed outer name"
+                    (equal? (letrec ([f (letrec ([g (lambda (n)
+                                                     (let ([f 'shadowed])
+                                                       (if (= n 0)
+                                                           f
+                                                           (g (- n 1)))))])
+                                         g)])
+                              (f 2))
+                            'shadowed))
+              (list "letrec remap: nonrecursive let-values"
+                    (equal? (letrec ([f (let ([g (lambda (n) (+ n 1))])
+                                         g)])
+                              (list (f 2) (object-name f) (procedure-arity f)))
+                            '(3 g 1)))
+              (list "letrec remap: case-lambda recursion and procedure identity"
+                    (equal? (letrec ([f (letrec ([g (case-lambda
+                                                     [() g]
+                                                     [(n) (if (= n 0)
+                                                              'done
+                                                              (g (- n 1)))])])
+                                         g)])
+                              (list (eq? (f) f) (f 2)
+                                    (object-name f) (procedure-arity f)))
+                            '(#t done g (0 1))))
               (list "letrec constructor and self reference"
                     (equal? (letrec ([x (cons (lambda () x) '())])
                               (and (pair? x)
