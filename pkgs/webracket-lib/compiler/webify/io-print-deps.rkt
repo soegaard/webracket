@@ -10,7 +10,6 @@
          "io-print-provider.rkt")
 
 (provide io-print-source-root
-         upstream-io-source-root
          io-print-source-files
          io-print-first-helper-slice
          io-print-file->path
@@ -25,7 +24,6 @@
          io-print-local-require-closure)
 
 (define-runtime-path io-print-source-root "../../../../racket-src/io")
-(define-runtime-path upstream-io-source-root "../../racket/racket/src/io")
 
 (define io-print-source-files
   '("print/main.rkt"))

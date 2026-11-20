@@ -46,7 +46,7 @@ fallback.
 The guard script:
 
 ```sh
-../racket/racket/bin/racket webify/io-format-deps.rkt
+racket pkgs/webracket-lib/compiler/webify/io-format-deps.rkt
 ```
 
 checks this source-level boundary.
@@ -127,9 +127,10 @@ webify/test-io-format-composition.rkt   ; module-variable provider fixture
 webify/test-io-format-extraction.rkt    ; source/extracted provider smoke
 ```
 
-`printf-web.rkt` intentionally keeps the upstream `do-printf` body and changes
-only the require surface. It is not part of the byte-for-byte upstream sync
-guard.
+`printf-web.rkt` keeps the vendored `do-printf` body, adapts the require surface,
+and renders error arguments with a local loop to avoid a host-provider cycle.
+The local adaptation checks compare it with the vendored `printf.rkt`, with
+separate behavior checks for the argument-rendering helper.
 
 The WebRacket stdlib no longer carries its own hand-written implementation of
 the format family. When the staged original-Racket-derived `io/format` provider
@@ -267,3 +268,8 @@ webify/test-io-format-plan.rkt
 They check that the format sources remain regexp-free, that the direct
 dependency slice is what we expect, and that regexp enters this area only as the
 printing hook.
+
+These tests use the vendored sources inside WebRacket and an installed Racket;
+they do not require another source checkout. Compare vendored files with the
+chosen upstream revision when importing or updating them, rather than as part
+of the normal regression suite.

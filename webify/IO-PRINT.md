@@ -48,11 +48,16 @@ racket-src/io/print/vector.rkt
 racket-src/io/print/write-with-max.rkt
 ```
 
-These files are copied from upstream Racket. The guard is:
+These files are copied from upstream Racket. Their local availability and
+provider ownership are checked with:
 
 ```sh
-../racket/racket/bin/racket webify/test-io-print-provider.rkt
+racket webify/test-io-print-provider.rkt
 ```
+
+These checks use the vendored sources and an installed Racket. Compare files
+with the chosen upstream revision when importing or updating them; the normal
+regression suite does not require another source checkout.
 
 `main-web.rkt` is WebRacket-local adapter glue. It is intentionally not
 byte-for-byte upstream source; it gives the module bridge a cell-only provider
@@ -109,7 +114,7 @@ Current blockers:
 The dependency reporter is:
 
 ```sh
-../racket/racket/bin/racket webify/io-print-deps.rkt
+racket pkgs/webracket-lib/compiler/webify/io-print-deps.rkt
 ```
 
 It currently shows the print helper closure as present while the heavier port,
@@ -140,5 +145,5 @@ Instead:
 The first cell-only smoke is:
 
 ```sh
-../racket/racket/bin/racket webify/test-io-print-extraction.rkt
+racket webify/test-io-print-extraction.rkt
 ```

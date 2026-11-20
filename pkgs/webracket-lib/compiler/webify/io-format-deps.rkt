@@ -14,7 +14,6 @@
          racket/string)
 
 (provide io-source-root
-         upstream-io-source-root
          io-format-staged-source-files
          io-format-source-files
          io-format-file->path
@@ -41,7 +40,6 @@
          io-format-summaries)
 
 (define-runtime-path io-source-root "../../../../racket-src/io")
-(define-runtime-path upstream-io-source-root "../../racket/racket/src/io")
 
 (define (simplified-complete-path path)
   (simplify-path (path->complete-path path) #f))

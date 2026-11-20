@@ -1,20 +1,9 @@
 #lang racket/base
 
-(require racket/file
-         racket/list
+(require racket/list
          racket/match
          rackunit
          "../pkgs/webracket-lib/compiler/webify/io-format-deps.rkt")
-
-(test-case "staged io/format files are copied from upstream"
-  (for ([file (in-list io-format-staged-source-files)])
-    (define staged (io-format-file->path file))
-    (define upstream (build-path upstream-io-source-root file))
-    (check-true (file-exists? staged) file)
-    (check-true (file-exists? upstream) file)
-    (check-equal? (file->bytes staged)
-                  (file->bytes upstream)
-                  file)))
 
 (test-case "io/format parser sources do not use regexp"
   (for ([summary (in-list (io-format-summaries))])
