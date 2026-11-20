@@ -39,8 +39,8 @@
 
 ;; run-temp-webracket/shared-provider-cache : string? (listof string?)
 ;;                                       -> (values exact-integer? string?)
-;;   Isolate expander/read tests from the default cache while sharing one warm
-;;   cache inside this test file.
+;;   Share an isolated project cache; use the default shared runtime cache for
+;;   provider dependencies. The fingerprint test below isolates both caches.
 (define (run-temp-webracket/shared-provider-cache source args)
   (run-temp-webracket
    source
@@ -60,6 +60,7 @@
          (list "-v" "-r" "--no-stdlib" "--no-io-format-provider"
                "--expander-read-provider"
                "--provider-cache-dir" (path->string cache-dir)
+               "--runtime-provider-cache-dir" (path->string cache-dir)
                "--clear-provider-cache")))
       (check-equal? first-status 0 first-output)
       (check-regexp-match #rx"provider-cache: expander/read lowered forms miss"
@@ -78,7 +79,8 @@
          source
          (list "-v" "-r" "--no-stdlib" "--no-io-format-provider"
                "--expander-read-provider"
-               "--provider-cache-dir" (path->string cache-dir))))
+               "--provider-cache-dir" (path->string cache-dir)
+               "--runtime-provider-cache-dir" (path->string cache-dir))))
       (check-equal? second-status 0 second-output)
       (check-regexp-match #rx"provider-cache: expander/read lowered forms hit"
                           second-output))
@@ -96,7 +98,7 @@
       "(js-log (eof-object? (webify-expander-read in)))\n")
      (list "-r" "--no-stdlib" "--no-io-format-provider" "--expander-read-provider")))
   (check-equal? status 0 output)
-  (check-regexp-match #rx"car: 1" output)
+  (check-regexp-match #rx"(?m:^\\(1 2\\)$)" output)
   (check-regexp-match #rx"(?m:^42$)" output)
   (check-regexp-match #rx"(?m:^true$)" output))
 
@@ -114,7 +116,7 @@
       "  (js-log pos))\n")
      (list "-r" "--no-stdlib" "--no-io-format-provider" "--expander-read-provider")))
   (check-equal? status 0 output)
-  (check-regexp-match #rx"car: Symbol\\(quote\\)" output)
+  (check-regexp-match #rx"(?m:^\\(quote sym\\)$)" output)
   (check-regexp-match #rx"(?m:^3$)" output)
   (check-regexp-match #rx"(?m:^λ$)" output)
   (check-regexp-match #rx"(?m:^1$)" output))

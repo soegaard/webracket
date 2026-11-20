@@ -64,19 +64,23 @@
   (check-true (string-contains? report "whole staged regexp/ tree") report)
   (check-true (string-contains? report "expander/read\tdefault: disabled\tstatus: staged") report)
   (check-true (string-contains? report "io/print\tdefault: disabled\tstatus: staged") report)
-  (check-true (string-contains? report "cell-only smokes pass") report))
+  (check-true (string-contains? report "public aliases are available on demand") report))
 
-(test-case "io/print provider slice composes private cells only"
+(test-case "io/print provider slice exposes public aliases only on request"
   (define forms (provider-slice-forms 'io/print))
   (check-not-false
    (for/or ([form (in-list forms)])
      (and (pair? form)
           (eq? (car form) 'define)
           (eq? (cadr form) 'webify-io-print-export-cell$display))))
-  (check-exn
-   #rx"io/print public aliases are not ready"
-   (lambda ()
-     (provider-slice-forms 'io/print #:public-aliases? #t))))
+  (define public-forms (provider-slice-forms 'io/print #:public-aliases? #t))
+  (for ([name '(display displayln newline print println write writeln)])
+    (define alias
+      `(define ,name
+         (module-variable-ref
+          ,(string->symbol (format "webify-io-print-export-cell$~a" name)))))
+    (check-false (member alias forms))
+    (check-not-false (member alias public-forms))))
 
 (test-case "io/print provider slice private cells run through driver forms"
   (define provider-forms (provider-slice-forms 'io/print))
@@ -126,10 +130,11 @@
          "(js-log (regexp-match? #rx\"a\" \"cat\"))\n"
          (list "-v" "-r" "--no-stdlib" "--no-io-format-provider"
                "--provider-cache-dir" (path->string cache-dir)
+               "--runtime-provider-cache-dir" (path->string cache-dir)
                "--clear-provider-cache"
                "--force-provider-cache-refresh")))
       (check-equal? status 0 output)
-      (check-regexp-match #rx"provider-cache: cache directory:" output)
+      (check-regexp-match #rx"provider-cache: provider cache directory:" output)
       (check-regexp-match #rx"provider-cache: regexp lowered forms miss" output)
       (check-regexp-match #rx"provider-cache: regexp demod miss" output)
       (check-regexp-match #rx"(?m:^true$)" output))
@@ -152,7 +157,7 @@
      (list "-r" "--stdlib")))
   (check-equal? status 0 output)
   (check-regexp-match #rx"(?m:^io ok \\(1 2\\) ff 10 101 Z$)" output)
-  (check-true (string-contains? output "fmt ok \"vv\" (err)\nnext")
+  (check-true (string-contains? output "fmt ok \"vv\" '(err)\nnext")
               output)
   (check-regexp-match #rx"(?m:^print 'quoted '\\(a b\\)$)" output)
   (check-regexp-match #rx"(?m:^plain quoted \\(a b\\)$)" output))
@@ -181,7 +186,7 @@
      (list "-r" "--no-stdlib")))
   (check-equal? status 0 output)
   (check-regexp-match #rx"(?m:^no-stdlib ff 10 101 Z$)" output)
-  (check-regexp-match #rx"(?m:^fmt ok \\(err\\)$)" output))
+  (check-regexp-match #rx"(?m:^fmt ok '\\(err\\)$)" output))
 
 (test-case "format provider routes ~v through the print handler"
   (define-values (status output)
@@ -235,8 +240,8 @@
   (check-equal? status 0 output)
   (check-equal? (regexp-match* #rx"(?m:^(true|false)$)" output)
                 '("true" "true" "false" "true" "true"))
-  (check-regexp-match #rx"cdr: \\{ tag: 'pair', car: 'a'" output)
-  (check-regexp-match #rx"car: \\{ tag: 'pair', car: 1, cdr: 2 \\}" output)
+  (check-regexp-match #rx"(?m:^\\(\"a\" \"a\"\\)$)" output)
+  (check-regexp-match #rx"(?m:^\\(\\(1 \\. 2\\)\\)$)" output)
   (check-regexp-match #rx"(?m:^cot$)" output)
   (check-regexp-match #rx"(?m:^bonono$)" output))
 

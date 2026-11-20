@@ -3,6 +3,8 @@
 (require racket/file
          racket/list
          rackunit
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-provider-owned-primitive-aliases)
          "../pkgs/webracket-lib/compiler/webify/regexp-provider.rkt"
          "test-module-support.rkt")
 
@@ -54,7 +56,11 @@
         (define-values (public-webified _public-exports _public-exports-info)
           (run-first-slice-top-level datum))
         (check-false (contains-symbol? public-webified 'unsafe-struct))
-        (define public-wat (wat-string (comp public-webified)))
+        ;; Match the driver's configuration when compiling provider public aliases.
+        (define public-wat
+          (parameterize ([current-provider-owned-primitive-aliases
+                          webify-regexp-export-symbols])
+            (wat-string (comp public-webified))))
         (check-true (positive? (string-length public-wat))))
       (lambda ()
         (with-handlers ([exn:fail:filesystem? void])

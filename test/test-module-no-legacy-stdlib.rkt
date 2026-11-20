@@ -338,7 +338,7 @@
     (assert-stdlib-mode! "input-mode" "module" output)
     (assert-stdlib-mode! "legacy-stdlib-mode" "skipped-module-input" output)
     (assert-stdlib-mode! "io-format-provider-mode" "skipped-module-input" output)
-    (assert-stdlib-mode! "regexp-provider-top-level-mode" "enabled-module-demand" output)
+    (assert-stdlib-mode! "regexp-provider-top-level-mode" "satisfied-module-bridge" output)
     (assert-generated-output! dest-dir))
 
    (test-case

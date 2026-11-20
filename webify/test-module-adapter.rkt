@@ -1,33 +1,22 @@
 #lang racket/base
 
-(require racket/string
+(require racket/list
+         racket/string
          racket/match
          racket/file
          rackunit
          "../pkgs/webracket-lib/compiler/webify/first-slice.rkt"
+         "module-eval-test-support.rkt"
          "test-module-support.rkt")
 
 (test-case "first-slice adapter builds top-level syntax"
   (define-values (stx exports exports-info)
     (run-first-slice-top-level '(linklet () (x)
                                   (define-values (x) (+ 1 2)))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id
-         ("lambda" ("instance-variable-reference" "x1")
-           ("define" "x" 3)
-           ("module-variable-define!" "x1" "x" ("quote" "consistent"))))
-       ("define" ,cell-id ("module-variable-make" ("quote" "x")))
-       (,proc-call-id ("#%variable-reference") ,cell-arg-id)
-       ("define" "x" ("module-variable-ref" ,cell-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$0")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell-id "webify-export-cell0$0")
-     (check-equal? cell-arg-id cell-id)
-     (check-equal? cell-ref-id cell-id)]
-    [other
-     (fail-check (format "unexpected top-level shape: ~s" other))])
+  (check-equal? (eval-module-datum stx
+                                  '(list x (module-variable-ref webify-export-cell0$0)))
+                '(3 3))
+  (check-false (check-duplicates (module-top-level-ids stx)))
   (check-equal? exports '(x))
   (check-equal? (known-literal-value (hash-ref exports-info 'x)) 3))
 
@@ -65,12 +54,10 @@
      expr
      exports
      #:define-export-aliases? #f))
-  (check-not-false
-   (member '("define" "webify-export-cell0$0" ("module-variable-make" ("quote" "xor")))
-           (normalize-symbols datum)))
-  (check-false
-   (member '("define" "xor" ("module-variable-ref" "webify-export-cell0$0"))
-           (normalize-symbols datum))))
+  (check-not-false (memq 'webify-export-cell0$0 (module-top-level-ids datum)))
+  (check-false (memq 'xor (module-top-level-ids datum)))
+  (check-true (eval-module-datum datum
+                                '((module-variable-ref webify-export-cell0$0) #t #f))))
 
 (test-case "first-slice adapter can filter top-level export aliases"
   (define-values (expr _importss exports _new-import-keys _imports-abis _exports-info)
@@ -91,18 +78,18 @@
      #:compiler-query        (lambda (v) #f)
      #:get-import-knowns     (lambda (key) (values #f #f #f))
      #:import-keys           #f))
-  (define normalized
-    (normalize-symbols
-     (first-slice->top-level-datum
-      expr
-      exports
-      #:define-export-aliases? (lambda (export) (eq? export 'keep)))))
-  (check-not-false
-   (member '("define" "keep" ("module-variable-ref" "webify-export-cell0$0"))
-           normalized))
-  (check-false
-   (member '("define" "skip" ("module-variable-ref" "webify-export-cell1$0"))
-           normalized)))
+  (define datum
+    (first-slice->top-level-datum
+     expr
+     exports
+     #:define-export-aliases? (lambda (export) (eq? export 'keep))))
+  (check-not-false (memq 'keep (module-top-level-ids datum)))
+  (check-false (memq 'skip (module-top-level-ids datum)))
+  (check-equal? (eval-module-datum datum
+                                  '(list keep
+                                     (module-variable-ref webify-export-cell0$0)
+                                     (module-variable-ref webify-export-cell1$0)))
+                '(1 1 2)))
 
 (test-case "closure-captured exports stay out of late materialization candidates"
   (define plan
@@ -140,33 +127,19 @@
   (check-equal? exports '())
   (check-equal? exports-info '#hasheq())
   (define wat (wat-string (comp stx)))
-  (check-false (string-contains? wat "$module-variable-make"))
-  (check-false (string-contains? wat "$module-variable-ref")))
+  (check-equal? (module-top-level-ids stx) '(webify-linklet-proc$0))
+  (check-true (void? (eval-module-datum stx '(void)))))
 
 (test-case "first-slice adapter exposes multiple exports in order"
   (define-values (stx exports exports-info)
     (run-first-slice-top-level '(linklet () (x y)
                                   (define-values (x) 1)
                                   (define-values (y) 2))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id ,_)
-       ("define" ,cell0-id ("module-variable-make" ("quote" "x")))
-       ("define" ,cell1-id ("module-variable-make" ("quote" "y")))
-       (,proc-call-id ("#%variable-reference") ,cell0-arg-id ,cell1-arg-id)
-       ("define" "x" ("module-variable-ref" ,cell0-ref-id))
-       ("define" "y" ("module-variable-ref" ,cell1-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$0")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell0-id "webify-export-cell0$0")
-     (check-equal? cell1-id "webify-export-cell1$0")
-     (check-equal? cell0-arg-id cell0-id)
-     (check-equal? cell1-arg-id cell1-id)
-     (check-equal? cell0-ref-id cell0-id)
-     (check-equal? cell1-ref-id cell1-id)]
-    [other
-     (fail-check (format "unexpected multi-export shape: ~s" other))])
+  (check-equal? (eval-module-datum stx
+                                  '(list x y
+                                     (module-variable-ref webify-export-cell0$0)
+                                     (module-variable-ref webify-export-cell1$0)))
+                '(1 2 1 2))
   (check-equal? exports '(x y))
   (check-equal? (known-literal-value (hash-ref exports-info 'x)) 1)
   (check-equal? (known-literal-value (hash-ref exports-info 'y)) 2))
@@ -176,20 +149,9 @@
     (run-first-slice-top-level '(linklet () (x)
                                   (define-values (x) 1)
                                   (set! x 2))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id ,_)
-       ("define" ,cell-id ("module-variable-make" ("quote" "x")))
-       (,proc-call-id ("#%variable-reference") ,cell-arg-id)
-       ("define" "x" ("module-variable-ref" ,cell-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$0")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell-id "webify-export-cell0$0")
-     (check-equal? cell-arg-id cell-id)
-     (check-equal? cell-ref-id cell-id)]
-    [other
-     (fail-check (format "unexpected mutated-export shape: ~s" other))])
+  (check-equal? (eval-module-datum stx
+                                  '(list x (module-variable-ref webify-export-cell0$0)))
+                '(2 2))
   (check-equal? exports '(x))
   (check-false (hash-ref exports-info 'x #f)))
 
@@ -198,20 +160,10 @@
     (run-first-slice-top-level '(linklet () (f)
                                   (define-values (f)
                                     (lambda (x) (+ x 1))))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id ,_)
-       ("define" ,cell-id ("module-variable-make" ("quote" "f")))
-       (,proc-call-id ("#%variable-reference") ,cell-arg-id)
-       ("define" "f" ("module-variable-ref" ,cell-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$0")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell-id "webify-export-cell0$0")
-     (check-equal? cell-arg-id cell-id)
-     (check-equal? cell-ref-id cell-id)]
-    [other
-     (fail-check (format "unexpected callable-export shape: ~s" other))])
+  (check-equal? (eval-module-datum stx
+                                  '(list (f 41)
+                                     ((module-variable-ref webify-export-cell0$0) 41)))
+                '(42 42))
   (check-equal? exports '(f))
   (check-true (known-procedure/can-inline? (hash-ref exports-info 'f)))
   (define wat (wat-string (comp stx)))
@@ -222,20 +174,9 @@
   (define-values (stx exports _exports-info)
     (run-first-slice-top-level '(linklet () (webify-linklet-proc)
                                   (define-values (webify-linklet-proc) 1))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id ,_)
-       ("define" ,cell-id ("module-variable-make" ("quote" "webify-linklet-proc")))
-       (,proc-call-id ("#%variable-reference") ,cell-arg-id)
-       ("define" "webify-linklet-proc" ("module-variable-ref" ,cell-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$0")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell-id "webify-export-cell0$0")
-     (check-equal? cell-arg-id cell-id)
-     (check-equal? cell-ref-id cell-id)]
-    [other
-     (fail-check (format "unexpected collision shape: ~s" other))])
+  (check-equal? (eval-module-datum stx 'webify-linklet-proc) 1)
+  (check-not-false (memq 'webify-linklet-proc$0 (module-top-level-ids stx)))
+  (check-false (check-duplicates (module-top-level-ids stx)))
   (check-equal? exports '(webify-linklet-proc)))
 
 (test-case "first-slice adapter increments helper names on deterministic collisions"
@@ -243,26 +184,12 @@
     (run-first-slice-top-level '(linklet () (webify-linklet-proc$0 webify-export-cell0$0)
                                   (define-values (webify-linklet-proc$0) 1)
                                   (define-values (webify-export-cell0$0) 2))))
-  (match (normalize-symbols (syntax->datum stx))
-    [`("begin"
-       ("define" ,proc-id ,_)
-       ("define" ,cell0-id ("module-variable-make" ("quote" "webify-linklet-proc$0")))
-       ("define" ,cell1-id ("module-variable-make" ("quote" "webify-export-cell0$0")))
-       (,proc-call-id ("#%variable-reference") ,cell0-arg-id ,cell1-arg-id)
-       ("define" "webify-linklet-proc$0" ("module-variable-ref" ,cell0-ref-id))
-       ("define" "webify-export-cell0$0" ("module-variable-ref" ,cell1-ref-id))
-       ("void"))
-     (check-equal? proc-id "webify-linklet-proc$1")
-     (check-equal? proc-call-id proc-id)
-     (check-equal? cell0-id "webify-export-cell0$1")
-     (check-equal? cell1-id "webify-export-cell1$0")
-     (check-equal? cell0-arg-id cell0-id)
-     (check-equal? cell1-arg-id cell1-id)
-     (check-equal? cell0-ref-id cell0-id)
-     (check-equal? cell1-ref-id cell1-id)]
-    [other
-     (fail-check (format "unexpected deterministic-collision shape: ~s" other))])
-  (check-equal? exports '(webify-linklet-proc$0 webify-export-cell0$0)))
+  (check-equal? (eval-module-datum stx
+                                  '(list webify-linklet-proc$0 webify-export-cell0$0))
+                '(1 2))
+  (check-not-false (memq 'webify-linklet-proc$1 (module-top-level-ids stx)))
+  (check-false (check-duplicates (module-top-level-ids stx)))
+  (check-equal? exports '(webify-export-cell0$0 webify-linklet-proc$0)))
 
 (test-case "first-slice adapter exposes helper ids for sequential composition"
   (check-equal? (first-slice-top-level-helper-ids '(x))
@@ -287,39 +214,23 @@
   (define first-export-cell-id
     (hash-ref (first-slice-top-level-export-cell-ids first-exports) 'x))
   (define import-args
-    (first-slice-import-cell-args '((ext-x))
-                                  (list (hasheq 'ext-x first-export-cell-id))))
+    (first-slice-import-cell-args '((x))
+                                  (list (hasheq 'x first-export-cell-id))))
   (define-values (second-stx importss exports exports-info)
     (run-first-slice-top-level/imports
-     '(linklet (([ext-x x])) (y)
+     '(linklet (([x ext-x])) (y)
         (define-values (y) x))
      import-args
-     #:reserved (append first-exports first-helper-ids)))
+     #:reserved (append first-exports first-helper-ids
+                        (hash-values (first-slice-top-level-export-value-ids first-exports)))))
   (define combined
     `(begin
        ,@(begin-body (syntax->datum first-stx))
        ,@(begin-body (syntax->datum second-stx))
        (void)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected imported-wrapper composition shape: ~s" other))])
-  (check-equal? importss '((ext-x)))
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
+  (check-equal? importss '((x)))
   (check-equal? exports '(y))
   (check-true (known-constant? (hash-ref exports-info 'y)))
   (define wat (wat-string (comp (datum->syntax #f combined))))
@@ -335,17 +246,11 @@
      '(reverse-cell)
      '(y)
      #:importss '((1/reverse))))
-  (match (normalize-symbols datum)
-    [`("begin"
-       ("define" "webify-linklet-proc$0"
-         ("lambda" ("instance-variable-reference" "reverse1" "y2")
-           ("define" "1/reverse" ("module-variable-ref" "reverse1"))
-           ("define" "y" ("1/reverse" ("quote" ("a" "b"))))
-           ("module-variable-define!" "y2" "y" ("quote" "constant"))))
-       . ,_)
-     (void)]
-    [other
-     (fail-check (format "unexpected local import binding shape: ~s" other))]))
+  (check-equal?
+   (eval-module-datum datum 'y
+                      #:before '((define reverse-cell (module-variable-make 'reverse))
+                                 (module-variable-define! reverse-cell reverse 'constant)))
+   '(b a)))
 
 (test-case "first-slice import cell resolver preserves grouped order"
   (check-equal? (first-slice-import-cell-args
@@ -395,20 +300,20 @@
    #rx"explicit import cell count does not match linklet imports"
    (lambda ()
      (run-first-slice-top-level/imports
-      '(linklet (([ext-x x])) (y)
+      '(linklet (([x ext-x])) (y)
          (define-values (y) x))
       '()))))
 
 (test-case "first-slice import cell resolver rejects group count mismatch"
   (check-exn
-   #rx"import cell environment count does not match import groups"
+   #rx"import argument environment count does not match import groups"
    (lambda ()
      (first-slice-import-cell-args '((a) (b))
                                    (list (hasheq 'a 'a-cell))))))
 
 (test-case "first-slice import cell resolver rejects missing import cell"
   (check-exn
-   #rx"missing import cell"
+   #rx"missing import argument"
    (lambda ()
      (first-slice-import-cell-args '((a b))
                                    (list (hasheq 'a 'a-cell))))))
@@ -465,6 +370,7 @@
         (write-datum-program! source-path (syntax->datum stx))
         (define-values (status output)
           (run-webracket (list "--no-stdlib"
+                               "--no-split-runtime"
                                "--dest" (path->string dest-dir)
                                (path->string source-path))
                          source-dir))
@@ -474,7 +380,7 @@
         (check-true (string-contains? wat "(type $ModuleVariable "))
         (check-true (string-contains? wat "(call $module-variable-make"))
         (check-true (string-contains? wat "(call $module-variable-ref"))
-        (check-true (string-contains? wat "(call $module-variable-set!")))
+        (check-true (string-contains? wat "(call $module-variable-define!")))
       (lambda ()
         (for ([dir (in-list (list source-dir dest-dir))])
           (with-handlers ([exn:fail:filesystem? void])
@@ -513,7 +419,7 @@
   (check-exn
    #rx"module prompts are not supported|imported linklets are not supported"
    (lambda ()
-     (run-first-slice-top-level '(linklet (([ext-a a])) (x)
+     (run-first-slice-top-level '(linklet (([a ext-a])) (x)
                                    (define-values (x) a))))))
 
 

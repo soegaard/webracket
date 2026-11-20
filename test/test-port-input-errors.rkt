@@ -468,13 +468,15 @@
          (lambda () (peek-string too-large-port-index 0 (open-input-string "abc")))
          "peek-string"
          "requested length is too large for WebRacket")))
- (list "custom input-port peek backends are catchable unsupported errors"
+ (list "custom input-port byte buffer peeks preserve the delegate position"
+       (let ([in (proxy-input)]
+             [dst (make-bytes 4 95)])
+         (and
+          (= (peek-bytes! dst 1 in 1 3) 2)
+          (bytes=? dst #"_bc_")
+          (= (read-byte in) 97))))
+ (list "remaining custom input-port peek backends are catchable unsupported errors"
        (and
-        (catch-unsupported/contains?
-         (lambda ()
-           (peek-bytes! (make-bytes 2 0) 0 (proxy-input) 0 2))
-         "peek-bytes!"
-         "only string-backed ports are supported by WebRacket")
         (catch-unsupported/contains?
          (lambda ()
            (peek-string! (make-string 2 #\_) 0 (proxy-input) 0 2))

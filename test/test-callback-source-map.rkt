@@ -99,6 +99,7 @@
         (run-command repo-root
                      (find-executable-path "racket")
                      (path->string webracket-rkt)
+                     "--label-map-forms"
                      "--ffi"
                      standard-ffi
                      (path->string src-path)))

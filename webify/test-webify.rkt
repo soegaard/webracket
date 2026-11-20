@@ -87,7 +87,7 @@
 
 (test-case "imported value copied to export"
   (define-values (webified importss exports import-keys imports-abis exports-info)
-    (run-webify '(linklet (([ext-a a])) (x)
+    (run-webify '(linklet (([a ext-a])) (x)
                    (define-values (x) a))))
   (check-equal? (normalize-symbols webified)
                 '("lambda" ("instance-variable-reference" "a1" "x2")
@@ -101,7 +101,7 @@
                       ("void")))
                    ("define" "x" ("variable-ref/no-check" "x2"))
                    ("void")))
-  (check-equal? importss '((ext-a)))
+  (check-equal? importss '((a)))
   (check-equal? exports '(x))
   (check-false import-keys)
   (check-equal? imports-abis '((#f)))
@@ -109,7 +109,7 @@
 
 (test-case "imported set! updates import cell"
   (define-values (webified importss exports import-keys imports-abis exports-info)
-    (run-webify '(linklet (([ext-x x])) (y)
+    (run-webify '(linklet (([x ext-x])) (y)
                    (set! x (+ x 1))
                    (define-values (y) x))))
   (check-equal? (normalize-symbols webified)
@@ -131,7 +131,7 @@
                       ("void")))
                    ("define" "y" ("variable-ref/no-check" "y2"))
                    ("void")))
-  (check-equal? importss '((ext-x)))
+  (check-equal? importss '((x)))
   (check-equal? exports '(y))
   (check-false import-keys)
   (check-equal? imports-abis '((#f)))
@@ -192,7 +192,7 @@
   (check-false (contains-symbol? webified 'unsafe-struct*-ref))
   (check-false (contains-symbol? webified 'unsafe-struct*-set!))
   (check-equal? importss '())
-  (check-equal? exports '(struct:posn make-posn posn? posn-x posn-y set-posn-y!))
+  (check-equal? exports '(make-posn posn-x posn-y posn? set-posn-y! struct:posn))
   (check-false import-keys)
   (check-equal? imports-abis '())
   (check-true (known-constant? (hash-ref exports-info 'posn-x)))

@@ -1,8 +1,10 @@
 #lang racket/base
 
-(require racket/string
+(require racket/list
+         racket/string
          racket/match
          rackunit
+         "module-eval-test-support.rkt"
          "test-module-support.rkt")
 
 (test-case "module instance records generated export cells"
@@ -17,8 +19,11 @@
                 'webify-export-cell1$0)
   (check-equal? (webify-module-instances-export-cell-id (hasheq 'a instance) 'a 'y)
                 'webify-export-cell1$0)
-  (check-equal? (webify-module-instance-reserved-ids instance)
-                '(x y webify-linklet-proc$0 webify-export-cell0$0 webify-export-cell1$0)))
+  (check-equal? (sort (webify-module-instance-reserved-ids instance) symbol<?)
+                (sort '(x y webify-linklet-proc$0
+                        webify-export-cell0$0 webify-export-cell1$0
+                        webify-export-value0$0 webify-export-value1$0)
+                      symbol<?)))
 
 (test-case "module instance builds renamed import cell environments"
   (define instance (make-webify-module-instance 'a '(x y)))
@@ -59,25 +64,12 @@
        ,@(begin-body first-datum)
        ,@(begin-body second-datum)
        (void)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected module-instance composition shape: ~s" other))])
+  (check-equal? (eval-module-datum combined
+                                  '(list x y
+                                     (module-variable-ref webify-export-cell0$0)
+                                     (module-variable-ref webify-export-cell0$1)))
+                '(10 10 10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-equal? (webify-module-instance-name second-instance) 'b)
   (check-equal? (webify-module-instance-export-cell-id second-instance 'y)
                 'webify-export-cell0$1)

@@ -63,8 +63,8 @@
         (regexp-match? (regexp-quote needle) name))))
 
 (define-syntax-rule (test-case name body ...)
-  (wr-rackunit-test-case name
-    (when (selected-test? name)
+  (when (selected-test? name)
+    (wr-rackunit-test-case name
       body ...)))
 
 ;; sorted-symbols : (listof symbol?) -> (listof symbol?)
@@ -806,7 +806,7 @@
         #:exists 'truncate/replace)
       (define-values (status output)
         (run-webracket/base
-         (list "-v" "-r" "--stdlib"
+         (list "-v" "-r" "--stdlib" "--timings"
                "--dest" (path->string dest-dir)
                (path->string source-path))
          source-dir))
@@ -998,7 +998,7 @@
       (with-handlers ([exn:fail:filesystem? void])
         (delete-directory/files source-dir)))))
 
-(test-case "#lang webracket/base bridge preserves real collection requires for provider discovery"
+(test-case "#lang webracket/base bridge routes collection requires for provider discovery"
   (define source-dir (make-temporary-file "webracket-base-provider-route-src-~a" 'directory))
   (define main-path  (build-path source-dir "main.rkt"))
   (dynamic-wind
@@ -1008,18 +1008,18 @@
         (lambda (out)
           (display "#lang webracket/base\n(require (only-in racket/list first))\n(provide answer)\n(define answer first)\n" out))
         #:exists 'truncate/replace)
-      (define-values (root reports)
+      (define-values (root reports _local-source-paths)
         (call-with-webracket-collection-path
          (lambda ()
            (webracket/base-file->local-module-reports main-path))))
       (check-equal? root 'main)
       (check-equal? (map webify-module-report-name reports) '(main))
       (check-not-false
-       (member 'racket/list
+       (member 'webracket/list
                (webify-module-report-required-provider-names (car reports))))
       (define list-report
         (webify-module-report
-         'racket/list
+         'webracket/list
          '(#f)
          '(0)
          '()
@@ -1034,11 +1034,11 @@
          reports
          #:extra-reports (list webify-module-protocol-report)
          #:fetch-provider (lambda (name)
-                            (check-equal? name 'racket/list)
+                            (check-equal? name 'webracket/list)
                             list-report)
          #:module-protocol-dependency webify-module-protocol-dependency))
       (check-equal? (webify-module-registry-plan registry '(main))
-                    '(main:syntax-literals module-protocol racket/list main)))
+                    '(main:syntax-literals module-protocol webracket/list main)))
     (lambda ()
       (with-handlers ([exn:fail:filesystem? void])
         (delete-directory/files source-dir)))))
@@ -1071,14 +1071,14 @@
       (define (reports path)
         (call-with-webracket-collection-path
          (lambda ()
-           (define-values (_root reports) (webracket/base-file->local-module-reports path))
+           (define-values (_root reports _local-source-paths) (webracket/base-file->local-module-reports path))
            reports)))
       (check-equal? (webracket/base-external-provider-names (reports plain-path)) '())
       (check-false (webracket/base-reports-demand-external-providers? (reports plain-path)))
       (check-equal? (webracket/base-external-provider-names (reports local-path)) '())
       (check-false (webracket/base-reports-demand-external-providers? (reports local-path)))
       (check-equal? (webracket/base-external-provider-names (reports list-path))
-                    '(racket/list))
+                    '(webracket/list))
       (check-true (webracket/base-reports-demand-external-providers? (reports list-path))))
     (lambda ()
       (with-handlers ([exn:fail:filesystem? void])
@@ -1122,7 +1122,7 @@
       (define reports
         (call-with-webracket-collection-path
          (lambda ()
-           (define-values (_root reports)
+           (define-values (_root reports _local-source-paths)
              (webracket/base-file->local-module-reports source-path))
            reports)))
       (check-false (memq 'racket/private/base
@@ -1141,13 +1141,13 @@
         (lambda (out)
           (display "#lang webracket/base\n(require (only-in racket/list first))\n(provide answer)\n(define answer first)\n" out))
         #:exists 'truncate/replace)
-      (define-values (root reports)
+      (define-values (root reports _local-source-paths)
         (call-with-webracket-collection-path
          (lambda ()
            (webracket/base-file->local-module-reports main-path))))
       (define list-report
         (webify-module-report
-         'racket/list
+         'webracket/list
          '(#f)
          '(0)
          '()
@@ -1164,7 +1164,7 @@
          #:fetch-provider
          (lambda (name)
            (case name
-             [(racket/list) list-report]
+             [(webracket/list) list-report]
              [(webracket/contract) (synthetic-provider-report name '(contract))]
              [(webracket/private/format) (synthetic-provider-report name '(format))]
              [(webracket/private/kw) (synthetic-provider-report name '(keyword-apply))]
@@ -1177,7 +1177,7 @@
       (check-equal? (last plan) 'main)
       (for ([name (in-list '(main:syntax-literals
                              module-protocol
-                             racket/list))])
+                             webracket/list))])
         (check-not-false (memq name plan)
                          (symbol->string name)))
       (check-equal?
@@ -1189,7 +1189,7 @@
                                            '(.get-syntax-literal!))
              (webify-module-export-demand 'module-protocol
                                            '(.set-transformer!))
-             (webify-module-export-demand 'racket/list '(first)))))
+             (webify-module-export-demand 'webracket/list '(first)))))
     (lambda ()
       (with-handlers ([exn:fail:filesystem? void])
         (delete-directory/files source-dir)))))
@@ -1216,7 +1216,7 @@
      (check-equal? (webify-module-registry-plan
                     (webracket/base-local-module-graph-registry graph)
                     '(racket/list))
-                   '(module-protocol racket/list)))))
+                   '(racket/list:syntax-literals module-protocol racket/list)))))
 
 (test-case "#lang webracket/base provider discovery rejects providers outside the trial allowlist"
   (define source-dir (make-temporary-file "webracket-base-provider-reject-src-~a" 'directory))
@@ -1228,7 +1228,7 @@
         (lambda (out)
           (display "#lang webracket/base\n(require (only-in racket/tcp tcp-listen))\n(provide answer)\n(define answer tcp-listen)\n" out))
         #:exists 'truncate/replace)
-      (define-values (root reports)
+      (define-values (root reports _local-source-paths)
         (call-with-webracket-collection-path
          (lambda ()
            (webracket/base-file->local-module-reports main-path))))
@@ -1271,9 +1271,10 @@
         (check-equal? (length entries) 1)
         (match (call-with-input-file (caar entries) read)
           [(list (list 'installed-provider-report-cache
-                       9
+                       10
                        'racket/list
                        _racket-version
+                       _collection-paths
                        _provider-source
                        (list 'provider-report-extractor _ _ ...))
                  _payload)
@@ -1343,7 +1344,7 @@
     (check-true (webify-provider-trial-module-allowed? name)
                 (symbol->string name)))
   (check-false (webify-provider-trial-module-allowed? 'racket/promise))
-  (check-false (webify-provider-trial-module-allowed? 'racket/private/promise))
+  (check-true (webify-provider-trial-module-allowed? 'racket/private/promise))
   (check-true (webify-provider-trial-module-allowed? 'racket/private/for))
   (check-true (webify-provider-trial-module-allowed? 'racket/private/sort))
   (check-false (webify-provider-trial-module-allowed? 'racket/private/set))
@@ -1377,8 +1378,16 @@
       (racket/format . webracket/private/format)
       (racket/generator . webracket/generator)
       (racket/hash . webracket/hash)
+      (racket/list . webracket/list)
+      (racket/string . webracket/string)
+      (racket/private/map . webracket/private/map)
       (racket/mpair . webracket/mpair)
       (racket/port . webracket/port)
+      (racket/private/kw . webracket/private/kw)
+      (racket/private/promise . webracket/promise)
+      (racket/private/sort . webracket/private/sort)
+      (racket/private/share-search . webracket/private/share-search)
+      (racket/private/so-search . webracket/private/so-search)
       (racket/promise . webracket/promise)
       (racket/set . webracket/set)
       (racket/stream . webracket/stream)
@@ -1389,9 +1398,8 @@
     (check-equal? (webracket/base-provider-substitute (car entry))
                   (cdr entry)))
   (for ([name (in-list '(racket/vector racket/match racket/math racket/function
-                         racket/class racket/dict racket/list racket/pretty
-                         racket/sequence racket/string
-                         racket/private/for racket/private/kw))])
+                         racket/class racket/dict racket/pretty
+                         racket/sequence racket/private/for))])
     (check-equal? (webracket/base-provider-substitute name) name)))
 
 (test-case "webracket/full dashboard counts substituted providers as allowlisted"
@@ -1462,7 +1470,7 @@
         (define reports
           (call-with-webracket-collection-path
            (lambda ()
-             (define-values (_root reports)
+             (define-values (_root reports _local-source-paths)
                (webracket/base-file->local-module-reports source-path))
              reports)))
         (check-equal? (sorted-symbols (webracket/base-external-provider-names reports))
@@ -1498,7 +1506,7 @@
             "(define answer (list local-answer vector-member identity))\n")
            out))
         #:exists 'truncate/replace)
-      (define-values (root reports)
+      (define-values (root reports _local-source-paths)
         (call-with-webracket-collection-path
          (lambda ()
            (webracket/base-file->local-module-reports main-path))))
@@ -1578,7 +1586,7 @@
             "(provide answer)\n")
            out))
         #:exists 'truncate/replace)
-      (define-values (root reports)
+      (define-values (root reports _local-source-paths)
         (call-with-webracket-collection-path
          (lambda ()
            (webracket/base-file->local-module-reports main-path))))

@@ -4,6 +4,7 @@
          racket/file
          racket/list
          racket/match
+         racket/path
          "module-audit.rkt"
          "../pkgs/webracket-lib/compiler/webify/module-input.rkt"
          "../pkgs/webracket-lib/compiler/webify/module-extractor-spike.rkt")
@@ -64,8 +65,13 @@
         (define x 10))))
   (check-true (webify-module-extractor-spike? report))
   (check-equal? (webify-module-extractor-spike-name report) 'a)
-  (check-equal? (webify-module-extractor-spike-directory-keys report)
-                '(#f configure-runtime))
+  (check-equal?
+   (for/list ([key (in-list (webify-module-extractor-spike-directory-keys report))])
+     (cond
+       [(not key) '()]
+       [(symbol? key) (list key)]
+       [else key]))
+   '(() (configure-runtime)))
   (check-not-false
    (andmap (lambda (key)
              (member key (webify-module-extractor-spike-bundle-keys report)))
@@ -76,9 +82,9 @@
   (define phase0-entry (webify-module-bundle-entry-ref report 0))
   (define decl-entry (webify-module-bundle-entry-ref report 'decl))
   (define data-entry (webify-module-bundle-entry-ref report 'data))
-  (check-equal? (webify-module-bundle-entry-kind phase0-entry) 'linklet)
-  (check-equal? (webify-module-bundle-entry-kind decl-entry) 'linklet)
-  (check-equal? (webify-module-bundle-entry-kind data-entry) 'linklet)
+  (for ([entry (in-list (list phase0-entry decl-entry data-entry))])
+    (check-not-false (memq (webify-module-bundle-entry-kind entry)
+                           '(linklet faslable-linklet))))
   (check-equal? (webify-module-bundle-entry-imports phase0-entry)
                 (webify-module-extractor-spike-phase0-imports report))
   (check-equal? (webify-module-bundle-entry-exports phase0-entry)
@@ -122,8 +128,10 @@
      (check-equal? (caddr (webify-module-extractor-spike-phase0-linklet-datum report))
                    '(x))
      (check-not-false
-      (member "machine-independent compilation exposes a decompilable phase-0 linklet datum"
-              (webify-module-extractor-spike-notes report)))]
+      (for/or ([note (in-list (webify-module-extractor-spike-notes report))])
+        (member note
+                '("machine-independent compilation exposes a decompilable phase-0 linklet datum"
+                  "machine-independent compiled expression parses to faslable-correlated linklets"))))]
     [else
      (check-false (webify-module-extractor-spike-phase0-linklet-datum report))
      (check-false (webify-module-bundle-entry-datum phase0-entry))
@@ -855,17 +863,16 @@
                      (.set-transformer! module-protocol .set-transformer!)
                      (first racket/list first)
                      (sqr racket/math sqr)))
-     (check-exn
-      (lambda (exn)
-        (and (regexp-match? #rx"ambiguous inferred import dependency" (exn-message exn))
-             (regexp-match? #rx"importer: 'a" (exn-message exn))
-             (regexp-match? #rx"reachable-provider" (exn-message exn))))
-      (lambda ()
-        (webify-source-module->resolved-linklet-input
-         module-datum
-         #:dependency-exports '((racket/list (first))
-                                (racket/math (first sqr)))
-         #:module-protocol-dependency 'module-protocol)))]
+     ;; Compiled import metadata identifies the provider even when another
+     ;; supplied export table advertises the same name.
+     (define overlapping-input
+       (webify-source-module->resolved-linklet-input
+        module-datum
+        #:dependency-exports '((racket/list (first))
+                               (racket/math (first sqr)))
+        #:module-protocol-dependency 'module-protocol))
+     (check-equal? (webify-module-linklet-input-imports overlapping-input)
+                   (webify-module-linklet-input-imports input))]
     [else
      (check-equal? (webify-module-import-map-required-module-candidates import-map)
                    '())
@@ -948,12 +955,8 @@
                                  chaperone-struct-unsafe-undefined)))
         #:module-protocol-dependency 'module-protocol))
      (check-equal? (drop (webify-module-linklet-input-imports normalized-input) 2)
-                   (append
-                    (for/list ([binding (in-list string-join-group)])
-                      (list (car binding) 'racket/string 'string-join))
-                    '((unsafe-undefined
-                       racket/unsafe/undefined
-                       unsafe-undefined))))
+                   (for/list ([binding (in-list string-join-group)])
+                     (list (car binding) 'racket/string 'string-join)))
      (define explicit-dependencies
        (for/list ([binding (in-list string-join-group)])
          (list (car binding) 'racket/string)))
@@ -971,12 +974,8 @@
         #:dependencies explicit-dependencies
         #:module-protocol-dependency 'module-protocol))
      (check-equal? (drop (webify-module-linklet-input-imports input) 2)
-                   (append
-                    (for/list ([binding (in-list string-join-group)])
-                      (list (car binding) 'racket/string (cadr binding)))
-                    '((unsafe-undefined
-                       racket/unsafe/undefined
-                       unsafe-undefined))))]
+                   (for/list ([binding (in-list string-join-group)])
+                     (list (car binding) 'racket/string (cadr binding))))]
     [else
      (check-equal? (webify-module-import-map-required-module-candidates import-map)
                    '())
@@ -1952,7 +1951,8 @@
           (display "#lang racket/base\n(provide public-x)\n(define public-x 41)\n" out))
         #:exists 'truncate/replace)
       (define metadata (webify-module-path->module-export-metadata provider-path))
-      (check-equal? (car metadata) (string->symbol (path->string provider-path)))
+      (check-equal? (car metadata)
+                    (string->symbol (path->string (path-replace-extension provider-path #""))))
       (define bindings
         (webify-normalize-module-export-metadata
          (webify-resolve-module-export-provider-paths (cadr metadata))))
@@ -1976,13 +1976,15 @@
         (lambda (out)
           (display "#lang racket/base\n(require \"provider.rkt\")\n(provide y)\n(define y public-x)\n" out))
         #:exists 'truncate/replace)
-      (define provider-key (string->symbol (path->string provider-path)))
+      (define provider-key
+        (string->symbol (path->string (path-replace-extension provider-path #""))))
       (define provider-report (webify-module-path->extractor-spike provider-path))
       (define consumer-report (webify-module-path->extractor-spike consumer-path))
       (define import-map (webify-module-extractor-spike-import-map consumer-report))
       (check-not-false
        (member (list 0 provider-key)
-               (webify-module-import-map-required-module-candidates import-map)))
+               (webify-module-import-map-required-module-candidates import-map))
+       (format "~s" (webify-module-import-map-required-module-candidates import-map)))
       (define input
         (webify-module-extractor-spike->resolved-linklet-input/providers
          consumer-report

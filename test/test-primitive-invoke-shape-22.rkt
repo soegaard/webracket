@@ -16,7 +16,9 @@
               "pkgs"
               "webracket-lib"
               "compiler"
-              "runtime-wasm.rkt"))
+              "runtime-wasm"
+              "core"
+              "procedures.rkt"))
 
 ;; source-contains? : regexp? -> boolean?
 ;;   Check whether the runtime source contains the expected typed primitive declaration.

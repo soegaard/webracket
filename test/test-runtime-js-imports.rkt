@@ -41,6 +41,10 @@
       "const hasDOM = false;\n"
       "const hasPerformance = false;\n"
       "const websocket = {};\n"
+      "const file_system = {};\n"
+      "const streams = {};\n"
+      "const web_midi = {};\n"
+      "const device_orientation = {};\n"
       "const audio = {};\n"
       "function make_callback(_id) { return null; }\n"
       imports-js

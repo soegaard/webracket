@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require rackunit
+         "module-eval-test-support.rkt"
          "../pkgs/webracket-lib/compiler/webify/known.rkt"
          "../pkgs/webracket-lib/compiler/webify/lower.rkt"
          "../pkgs/webracket-lib/compiler/webify/simple.rkt"
@@ -84,8 +85,7 @@
   (check-eq? (assert-schemify-module-variable-free lowered) lowered))
 
 (test-case "module variable reference predicates lower to cell metadata"
-  (check-equal?
-   (normalize-symbols
+  (define lowered
     (lower-module-variable-ops
      '(list
        (variable-reference-constant?
@@ -96,11 +96,17 @@
         (make-instance-variable-reference instance-variable-reference cell))
        (variable-reference-from-unsafe?
         (module-variable-reference instance-variable-reference cell)))))
-   '("list"
-     ("if" ("module-variable-constance" "cell") #t #f)
-     ("if" ("module-variable-constance" "cell") #t #f)
-     #f
-     #f)))
+  (for ([constance (in-list '(constant #f))])
+    (check-equal?
+     (eval-module-datum '(void) lowered
+                        #:before `((define cell (module-variable-make 'x))
+                                   (module-variable-define! cell 42 ',constance)))
+     (list (and constance #t) (and constance #t) #f #f)))
+  (for ([constance (in-list '(constant mutable))])
+    (check-equal?
+     (eval-module-datum '(void) lowered
+                        #:before `((define cell ',constance)))
+     (list (eq? constance 'constant) (eq? constance 'constant) #f #f))))
 
 (test-case "make-parameter lowers to mutable closure subset"
   (define p
@@ -373,7 +379,7 @@
   (check-equal?
    (normalize-symbols
     (lower-module-variable-ops
-     (run-webify '(linklet (([ext-a a])) (x)
+     (run-webify '(linklet (([a ext-a])) (x)
                     (define-values (x) a)))))
    '("lambda" ("instance-variable-reference" "a1" "x2")
      ("define" "effect3"
@@ -390,7 +396,7 @@
 (test-case "first-slice helper erases singleton metadata prompt"
   (define lowered
     (lower-module-first-slice
-     (run-webify '(linklet (([ext-a a])) (x)
+     (run-webify '(linklet (([a ext-a])) (x)
                     (define-values (x) a)))))
   (check-equal? (normalize-symbols lowered)
                 '("lambda" ("instance-variable-reference" "a1" "x2")

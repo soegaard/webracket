@@ -632,7 +632,7 @@
                            "racket/class"
                            "js/standard"
                            "default io/format provider"
-                           "class/full checkpoint"))])
+                           "full-class-coverage"))])
     (check-not-false (regexp-match? (regexp (regexp-quote needle)) doc) needle)))
 
 (module+ main

@@ -1,11 +1,13 @@
 #lang racket/base
 
-(require racket/string
+(require racket/list
+         racket/string
          racket/match
          racket/file
          racket/path
          rackunit
-         "test-module-support.rkt")
+         "test-module-support.rkt"
+         "module-eval-test-support.rkt")
 
 (test-case "module registry stores named linklets"
   (define registry (make-webify-module-registry))
@@ -17,16 +19,16 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (check-equal? (webify-module-registry-names registry) '(a b))
   (define b-entry (webify-module-registry-ref registry 'b))
   (check-equal? (webify-module-registry-entry-name b-entry) 'b)
   (check-equal? (webify-module-registry-entry-importss b-entry)
-                '(((ext-x x))))
+                '(((x ext-x))))
   (check-equal? (webify-module-registry-entry-imports b-entry)
-                '((ext-x a x)))
+                '((x a x)))
   (check-equal? (webify-module-registry-entry-exports b-entry)
                 '(y)))
 
@@ -50,30 +52,13 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (define-values (combined fragments instances exports-infos)
     (compose-module-registry registry '(a b)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected registry-composer shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-equal? (length fragments) 2)
   (check-equal? (sort (hash-keys instances) symbol<?) '(a b))
   (check-true (known-constant? (hash-ref (hash-ref exports-infos 'b) 'y)))
@@ -91,15 +76,15 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (webify-module-registry-add!
    registry
    'c
-   '(linklet (([ext-y y])) (z)
+   '(linklet (([y ext-y])) (z)
       (define-values (z) y))
-   #:imports '((ext-y b y)))
+   #:imports '((y b y)))
   (check-equal? (webify-module-registry-plan registry '(c))
                 '(a b c))
   (check-equal? (webify-module-registry-plan registry '(b c))
@@ -115,30 +100,13 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (define-values (combined fragments instances exports-infos)
     (compose-module-registry/roots registry '(b)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected planned-registry shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-equal? (length fragments) 2)
   (check-equal? (sort (hash-keys instances) symbol<?) '(a b))
   (check-true (known-constant? (hash-ref (hash-ref exports-infos 'b) 'y)))
@@ -156,15 +124,15 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (webify-module-registry-add!
    registry
    'c
-   '(linklet (([ext-y y])) (z)
+   '(linklet (([y ext-y])) (z)
       (define-values (z) y))
-   #:imports '((ext-y b y)))
+   #:imports '((y b y)))
   (define-values (combined fragments instances exports-infos)
     (compose-module-registry/roots+observations registry '(c) '((c z) (a x))))
   (define normalized (normalize-symbols combined))
@@ -188,9 +156,9 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (define composition (compose-module-registry/roots/composition registry '(b)))
   (check-true (webify-module-composition? composition))
   (check-equal? (length (webify-module-composition-fragments composition)) 2)
@@ -253,9 +221,9 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (check-exn
    #rx"registry import dependency must appear earlier in the composition order"
    (lambda ()
@@ -273,9 +241,9 @@
      (webify-module-registry-add!
       registry
       'b
-      '(linklet (([ext-x x])) (y)
+      '(linklet (([x ext-x])) (y)
          (define-values (y) x))
-      #:imports '((ext-x a x) (ext-x c x))))))
+      #:imports '((x a x) (x c x))))))
 
 (test-case "module registry rejects import metadata that mismatches linklet imports"
   (define registry (make-webify-module-registry))
@@ -285,7 +253,7 @@
      (webify-module-registry-add!
       registry
       'b
-      '(linklet (([ext-x x])) (y)
+      '(linklet (([x ext-x])) (y)
          (define-values (y) x)))))
   (check-exn
    #rx"registry imports reference names not imported by the linklet"
@@ -295,7 +263,7 @@
       'c
       '(linklet () (y)
          (define-values (y) 1))
-      #:imports '((ext-x a x))))))
+      #:imports '((x a x))))))
 
 (test-case "module registry rejects malformed linklet metadata"
   (define registry (make-webify-module-registry))
@@ -333,9 +301,9 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x missing x)))
+   #:imports '((x missing x)))
   (check-exn
    #rx"unknown module registry entry"
    (lambda ()
@@ -346,15 +314,15 @@
   (webify-module-registry-add!
    registry
    'a
-   '(linklet (([ext-y y])) (x)
+   '(linklet (([y ext-y])) (x)
       (define-values (x) y))
-   #:imports '((ext-y b y)))
+   #:imports '((y b y)))
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) x))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   (check-exn
    #rx"cyclic module registry dependencies are not supported"
    (lambda ()
@@ -385,9 +353,9 @@
         (webify-module-registry-add!
          registry
          'b
-         '(linklet (([ext-x x])) (y)
+         '(linklet (([x ext-x])) (y)
             (define-values (y) x))
-         #:imports '((ext-x a x)))
+         #:imports '((x a x)))
         (define-values (combined _fragments _instances _exports-infos)
           (compose-module-registry registry '(a b) #:tail '((js-log y))))
         (write-datum-program! source-path combined)
@@ -422,9 +390,9 @@
         (webify-module-registry-add!
          registry
          'b
-         '(linklet (([ext-x x])) (y)
+         '(linklet (([x ext-x])) (y)
             (define-values (y) x))
-         #:imports '((ext-x a x)))
+         #:imports '((x a x)))
         (define-values (combined _fragments _instances _exports-infos)
           (compose-module-registry/roots+observations registry '(b) '((b y))))
         (write-datum-program! source-path combined)
@@ -459,9 +427,9 @@
         (webify-module-registry-add!
          registry
          'b
-         '(linklet (([ext-x x])) (y)
+         '(linklet (([x ext-x])) (y)
             (define-values (y) (+ x 1)))
-         #:imports '((ext-x a x)))
+         #:imports '((x a x)))
         (define composition
           (compose-module-registry/roots/composition registry '(b)))
         (define x-cell (webify-module-composition-export-cell-id composition 'a 'x))
@@ -504,10 +472,10 @@
         (webify-module-registry-add!
          registry
          'b
-         '(linklet (([ext-x x])) (y)
+         '(linklet (([x ext-x])) (y)
             (set! x (+ x 1))
             (define-values (y) x))
-         #:imports '((ext-x a x)))
+         #:imports '((x a x)))
         (check-equal? (webify-module-registry-plan registry '(b)) '(a b))
         (define-values (combined fragments instances _exports-infos)
           (compose-module-registry/roots+observations registry '(b) '((b y))))

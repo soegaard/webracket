@@ -9,11 +9,19 @@
 (define-runtime-path repo-root "..")
 (define primitives-db-path
   (build-path repo-root "pkgs" "webracket-lib" "compiler" "private" "primitives-db.rkt"))
-(define runtime-wasm-path  (build-path repo-root "pkgs" "webracket-lib" "compiler" "runtime-wasm.rkt"))
+(define runtime-core-dir   (build-path repo-root "pkgs" "webracket-lib" "compiler" "runtime-wasm" "core"))
 (define compiler-path      (build-path repo-root "pkgs" "webracket-lib" "compiler" "compiler.rkt"))
 
 (define primitives-db-source (file->string primitives-db-path))
-(define runtime-wasm-source  (file->string runtime-wasm-path))
+(define runtime-core-source
+  (string-join
+   (for/list ([path (in-list (sort (find-files (lambda (path)
+                                               (regexp-match? #rx"[.]rkt$" (path->string path)))
+                                             runtime-core-dir)
+                                  string<?
+                                  #:key path->string))])
+     (file->string path))
+   "\n"))
 (define compiler-source      (file->string compiler-path))
 
 (define optional-direct-wrapper-expectations
@@ -62,14 +70,14 @@
    compiler-source))
 
 ;; runtime-direct-wrapper-type : symbol? -> (or/c string? #f)
-;;   Read the direct `(func $name (type $Prim..))` wrapper type from runtime-wasm.rkt.
+;;   Read the direct `(func $name (type $Prim..))` wrapper type from the core modules.
 (define (runtime-direct-wrapper-type name)
   (define match
     (regexp-match
      (pregexp
       (format "\\(func[[:space:]]+\\$~a[[:space:]]+\\(type[[:space:]]+(\\$Prim[0-9]+)\\)"
               (regexp-quote (symbol->string name))))
-     runtime-wasm-source))
+     runtime-core-source))
   (and match (cadr match)))
 
 ;; runtime-generated-hash-key/value-wrapper-uses-prim12? : -> boolean?
@@ -77,7 +85,7 @@
 (define (runtime-generated-hash-key/value-wrapper-uses-prim12?)
   (regexp-match?
    #px"\\[prim[[:space:]]+'\\(\\$hash-keys[[:space:]]+\\$hash-values\\)\\].*?`\\(func[[:space:]]+,prim[[:space:]]+\\(type[[:space:]]+\\$Prim12\\)"
-   runtime-wasm-source))
+   runtime-core-source))
 
 (test-case "hash-keys/hash-values optional primitive shapes stay consistent"
   (for ([name (in-list '(hash-keys hash-values))])

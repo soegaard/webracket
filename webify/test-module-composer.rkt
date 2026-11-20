@@ -1,11 +1,13 @@
 #lang racket/base
 
-(require racket/string
+(require racket/list
+         racket/string
          racket/match
          racket/file
          racket/path
          rackunit
-         "test-module-support.rkt")
+         "test-module-support.rkt"
+         "module-eval-test-support.rkt")
 
 (test-case "first-slice adapter composes sequential slices with reserved helpers"
   (define first-datum
@@ -15,7 +17,8 @@
                                    '(x)))
   (define first-reserved
     (append '(x)
-            (first-slice-top-level-helper-ids '(x))))
+            (first-slice-top-level-helper-ids '(x))
+            (hash-values (first-slice-top-level-export-value-ids '(x)))))
   (define second-datum
     (first-slice->top-level-datum '(lambda (instance-variable-reference y1)
                                      (define y 20)
@@ -27,22 +30,8 @@
        ,@(begin-body first-datum)
        ,@(begin-body second-datum)
        (void)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1" ("#%variable-reference") "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected composed shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 20))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (define wat (wat-string (comp (datum->syntax #f combined))))
   (check-true (string-contains? wat "$module-variable-make"))
   (check-true (string-contains? wat "$module-variable-ref")))
@@ -71,31 +60,15 @@
         (void))
      (list first-export-cell-id)
      '(y)
-     #:reserved (append '(x) first-helper-ids)))
+     #:reserved (append '(x) first-helper-ids
+                        (hash-values (first-slice-top-level-export-value-ids '(x))))))
   (define combined
     `(begin
        ,@(begin-body first-datum)
        ,@(begin-body second-datum)
        (void)))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected explicit-import composition shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (define wat (wat-string (comp (datum->syntax #f combined))))
   (check-true (string-contains? wat "$module-variable-ref/no-check"))
   (check-true (string-contains? wat "$module-variable-define!")))
@@ -110,20 +83,10 @@
           (define-values (x) (module-variable-ref/no-check again)))
        '(((again a x)))))
      #:tail '((void))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected same-module import composition shape: ~s" other))]))
+  (check-not-false
+   (member '(webify-linklet-proc$0 (#%variable-reference)
+                                  webify-export-cell0$0 webify-export-cell0$0)
+           (begin-body combined))))
 
 (test-case "linklet composer wraps primitive imports as constant cells"
   (define-values (combined _fragments _instances _exports-infos)
@@ -135,22 +98,15 @@
           (define-values (x) (kons 1 null)))
        '(((kons #%kernel cons)))))
      #:tail '((void))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0"
-        ("#%variable-reference")
-        ("let" (("cell" ("module-variable-make" ("quote" "cons"))))
-          ("module-variable-define!" "cell" "cons" ("quote" "constant"))
-          "cell")
-        "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected primitive-import composition shape: ~s" other))]))
+  (check-equal? (eval-module-datum combined 'x) '(1))
+  (check-not-false
+   (member '(webify-linklet-proc$0
+             (#%variable-reference)
+             (let ([cell (module-variable-make 'cons)])
+               (module-variable-define! cell cons 'constant)
+               cell)
+             webify-export-cell0$0)
+           (begin-body combined))))
 
 (test-case "linklet composer adapts compiled directory-list.N primitive imports"
   (for* ([import-name (in-list '(directory-list.1 directory-list.12))]
@@ -164,26 +120,12 @@
             (define-values (x) ,import-name))
          `(((,import-name #%kernel ,export-name)))))
        #:tail '((void))))
-    (match (normalize-symbols combined)
-      [`("begin"
-         ("define" "webify-linklet-proc$0" ,_)
-         ("define" "webify-export-cell0$0" ,_)
-         ("webify-linklet-proc$0"
-          ("#%variable-reference")
-          ("let" (("cell" ("module-variable-make"
-                           ("quote" "webracket-directory-list-build-first"))))
-            ("module-variable-define!"
-             "cell"
-             "webracket-directory-list-build-first"
-             ("quote" "constant"))
-            "cell")
-          "webify-export-cell0$0")
-         ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-         ("void")
-         ("void"))
-       (void)]
-      [other
-       (fail-check (format "unexpected directory-list.1 primitive-import shape: ~s" other))])))
+    (check-true
+     (eval-module-datum
+      combined
+      '(eq? x webracket-directory-list-build-first)
+      #:before '((define webracket-directory-list-build-first
+                   (lambda args 'directory-list-adapter)))))))
 
 (test-case "linklet composer can override primitive import cells"
   (define-values (combined _fragments _instances _exports-infos)
@@ -197,20 +139,17 @@
             (define-values (x) r))
          '(((r #%kernel read)))))
        #:tail '((void)))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0"
-        ("#%variable-reference")
-        "webify-expander-read-export-cell$webify-expander-read"
-        "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected primitive-import override shape: ~s" other))]))
+  (check-true
+   (eval-module-datum
+    combined
+    '(eq? x test-read)
+    #:before '((define test-read (lambda () 'provided-reader))
+               (define webify-expander-read-export-cell$webify-expander-read
+                 (module-variable-make 'read))
+               (module-variable-define!
+                webify-expander-read-export-cell$webify-expander-read
+                test-read
+                'constant)))))
 
 (test-case "module composer splices adapted fragments"
   (define-values (first-datum first-instance)
@@ -232,22 +171,8 @@
     (webify-compose-module-fragments
      (list (webify-module-fragment first-datum first-instance)
            (webify-module-fragment second-datum second-instance))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1" ("#%variable-reference") "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected composed-fragment shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 20))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-true (string-contains? (wat-string (comp (datum->syntax #f combined)))
                                 "$module-variable-ref"))
   (check-true (string-contains?
@@ -281,28 +206,11 @@
               (void)))
           (define y (module-variable-ref/no-check y1))
           (void))
-       '((ext-x))
-       '(((ext-x a x)))
+       '((x))
+       '(((x a x)))
        '(y)))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected lowered-composer shape: ~s" other))])
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-equal? (length fragments) 2)
   (check-equal? (sort (hash-keys instances) symbol<?) '(a b))
   (check-equal? (webify-module-instance-export-cell-id (hash-ref instances 'b) 'y)
@@ -322,28 +230,11 @@
        '())
       (webify-linklet-slice-spec
        'b
-       '(linklet (([ext-x x])) (y)
+       '(linklet (([x ext-x])) (y)
           (define-values (y) x))
-       '(((ext-x a x)))))))
-  (match (normalize-symbols combined)
-    [`("begin"
-       ("define" "webify-linklet-proc$0" ,_)
-       ("define" "webify-export-cell0$0" ,_)
-       ("webify-linklet-proc$0" ("#%variable-reference") "webify-export-cell0$0")
-       ("define" "x" ("module-variable-ref" "webify-export-cell0$0"))
-       ("void")
-       ("define" "webify-linklet-proc$1" ,_)
-       ("define" "webify-export-cell0$1" ,_)
-       ("webify-linklet-proc$1"
-        ("#%variable-reference")
-        "webify-export-cell0$0"
-        "webify-export-cell0$1")
-       ("define" "y" ("module-variable-ref" "webify-export-cell0$1"))
-       ("void")
-       ("void"))
-     (void)]
-    [other
-     (fail-check (format "unexpected linklet-composer shape: ~s" other))])
+       '(((x a x)))))))
+  (check-equal? (eval-module-datum combined '(list x y)) '(10 10))
+  (check-false (check-duplicates (module-top-level-ids combined)))
   (check-equal? (length fragments) 2)
   (check-equal? (sort (hash-keys instances) symbol<?) '(a b))
   (check-true (known-constant? (hash-ref (hash-ref exports-infos 'b) 'y)))
@@ -361,8 +252,8 @@
         'b
         '(lambda (instance-variable-reference imported-x y1)
            (void))
-        '((ext-x))
-        '(((ext-x missing x)))
+        '((x))
+        '(((x missing x)))
         '(y)))))))
 
 (test-case "module composer rejects duplicate instance names"
@@ -397,7 +288,7 @@
         '(lambda (instance-variable-reference x1)
            (void))
         '()
-        '(((ext-x a x)))
+        '(((x a x)))
         '(x)))))))
 
 (test-case "module composer rejects import sources on import-free linklets"
@@ -410,7 +301,7 @@
         'a
         '(linklet () (x)
            (define-values (x) 1))
-        '(((ext-x a x)))))))))
+        '(((x a x)))))))))
 
 (test-case "module composer rejects linklet import source group mismatches"
   (check-exn
@@ -425,7 +316,7 @@
         '())
        (webify-linklet-slice-spec
         'b
-        '(linklet (([ext-x x])) (y)
+        '(linklet (([x ext-x])) (y)
            (define-values (y) x))
         '()))))))
 
@@ -446,14 +337,15 @@
         (define first-export-cell-id
           (hash-ref (first-slice-top-level-export-cell-ids first-exports) 'x))
         (define import-args
-          (first-slice-import-cell-args '((ext-x))
-                                        (list (hasheq 'ext-x first-export-cell-id))))
+          (first-slice-import-cell-args '((x))
+                                        (list (hasheq 'x first-export-cell-id))))
         (define-values (second-stx _importss _exports _exports-info)
           (run-first-slice-top-level/imports
-           '(linklet (([ext-x x])) (y)
+           '(linklet (([x ext-x])) (y)
               (define-values (y) x))
            import-args
-           #:reserved (append first-exports first-helper-ids)))
+           #:reserved (append first-exports first-helper-ids
+                        (hash-values (first-slice-top-level-export-value-ids first-exports)))))
         (define combined
           (webify-compose-module-fragments
            (list
@@ -465,7 +357,8 @@
              (make-webify-module-instance
               'b
               '(y)
-              #:reserved (append first-exports first-helper-ids))))
+              #:reserved (append first-exports first-helper-ids
+                        (hash-values (first-slice-top-level-export-value-ids first-exports))))))
            #:tail '((js-log y))))
         (write-datum-program! source-path combined)
         (define-values (status output)
@@ -500,9 +393,9 @@
              '())
             (webify-linklet-slice-spec
              'b
-             '(linklet (([ext-x x])) (y)
+             '(linklet (([x ext-x])) (y)
                 (define-values (y) x))
-             '(((ext-x a x)))))
+             '(((x a x)))))
            #:tail '((js-log y))))
         (write-datum-program! source-path combined)
         (define-values (status output)
@@ -537,10 +430,10 @@
              '())
             (webify-linklet-slice-spec
              'b
-             '(linklet (([ext-x x])) (y)
+             '(linklet (([x ext-x])) (y)
                 (set! x (+ x 1))
                 (define-values (y) x))
-             '(((ext-x a x)))))
+             '(((x a x)))))
            #:tail '((js-log y))))
         (define wat (wat-string (comp (datum->syntax #f combined))))
         (check-true (string-contains? wat "$module-variable-set!"))
@@ -907,7 +800,7 @@
              '(linklet () (make-guarded-point guarded-point-ref)
                 (define-values (struct:guarded-point make-guarded-point guarded-point?
                                                      guarded-point-ref guarded-point-set!)
-                  (make-struct-type 'guarded-point #f 2 0 #f null #f #f #f
+                  (make-struct-type 'guarded-point #f 2 0 #f null #f #f null
                                     (lambda (x y name)
                                       (values (+ x 1) (+ y 2))))))
              '())
@@ -959,7 +852,7 @@
              '(linklet () (make-bad-guarded)
                 (define-values (struct:bad-guarded make-bad-guarded bad-guarded?
                                                    bad-guarded-ref bad-guarded-set!)
-                  (make-struct-type 'bad-guarded #f 2 0 #f null #f #f #f
+                  (make-struct-type 'bad-guarded #f 2 0 #f null #f #f null
                                     (lambda (x y name)
                                       (values x)))))
              '())
@@ -981,7 +874,9 @@
                                (path->string source-path))
                          source-dir))
         (check-not-equal? status 0 output)
-        (check-regexp-match #rx"expect-n-values|raise-wrong-number-of-values-received" output))
+        (check-regexp-match #rx"result arity mismatch" output)
+        (check-regexp-match #rx"expected: 2" output)
+        (check-regexp-match #rx"received: 1" output))
       (lambda ()
         (for ([dir (in-list (list source-dir dest-dir))])
           (with-handlers ([exn:fail:filesystem? void])
@@ -1295,7 +1190,7 @@
                                (path->string source-path))
                          source-dir))
         (check-not-equal? status 0 output)
-        (check-regexp-match #rx"contract violation|raise-argument-error|RuntimeError" output))
+        (check-regexp-match #rx"unsupported simple prefab auto value" output))
       (lambda ()
         (for ([dir (in-list (list source-dir dest-dir))])
           (with-handlers ([exn:fail:filesystem? void])
@@ -1376,7 +1271,7 @@
                                (path->string source-path))
                          source-dir))
         (check-not-equal? status 0 output)
-        (check-regexp-match #rx"contract violation|raise-argument-error|RuntimeError" output))
+        (check-regexp-match #rx"cannot modify value of immutable field" output))
       (lambda ()
         (for ([dir (in-list (list source-dir dest-dir))])
           (with-handlers ([exn:fail:filesystem? void])

@@ -20,6 +20,12 @@
      (define (eprintf fmt v)
        (format fmt v))))
 
+;; report-export-names : webify-module-report? -> (listof symbol?)
+;;   Read public names from plain and renamed compiled exports.
+(define (report-export-names report)
+  (for/list ([binding (in-list (webify-module-report-phase0-exports report))])
+    (if (symbol? binding) binding (cadr binding))))
+
 ;; compose-inputs/no-aliases : (listof input?) symbol? -> composition?
 ;;   Compose extracted inputs without public aliases, avoiding `format` collision.
 (define (compose-inputs/no-aliases inputs root)
@@ -45,7 +51,7 @@
 (test-case "synthetic provider source extracts to registry-ready linklet input"
   (define report (webify-compile-module-report synthetic-provider-module))
   (check-true (webify-module-report-manifest-ready? report))
-  (check-equal? (webify-module-report-phase0-exports report)
+  (check-equal? (report-export-names report)
                 '(eprintf printf fprintf format))
   (define input
     (webify-module-report->resolved-linklet-input/providers
@@ -56,18 +62,17 @@
                 'synthetic-format-provider)
   (check-equal?
    (webify-module-linklet-input-imports input)
-   `((.get-syntax-literal! ,webify-io-format-module-protocol-name .get-syntax-literal!)
+   `((.get-syntax-literal! synthetic-format-provider:syntax-literals .get-syntax-literal!)
      (.set-transformer! ,webify-io-format-module-protocol-name .set-transformer!))))
 
 (test-case "synthetic extracted provider runs through module-variable cells"
-  (define provider-input
-    (webify-module-report->resolved-linklet-input/providers
-     (webify-compile-module-report synthetic-provider-module)
-     '()
+  (define provider-inputs
+    (webify-source-modules->resolved-linklet-inputs
+     (list synthetic-provider-module)
      #:module-protocol-dependency webify-io-format-module-protocol-name))
   (define composition
     (compose-inputs/no-aliases
-     (list (webify-io-format-module-protocol-input) provider-input)
+     (cons (webify-io-format-module-protocol-input) provider-inputs)
      'synthetic-format-provider))
   (define format-cell
     (webify-module-composition-export-cell-id
@@ -104,9 +109,9 @@
 
 (test-case "staged io/format main-web extraction classifies current blockers"
   (define report
-    (webify-module-path->report (string->path "racket-src/io/format/main-web.rkt")))
+    (webify-module-path->report io-format-provider-module))
   (check-true (webify-module-report-manifest-ready? report))
-  (check-equal? (webify-module-report-phase0-exports report)
+  (check-equal? (report-export-names report)
                 '(format simple-format general-format eprintf printf fprintf check))
   (check-not-false
    (ormap (lambda (name)
@@ -119,8 +124,8 @@
           (list webify-io-format-adapter-name
                 'racket-src/io/format/printf-adapter)))
   (check-not-false
-   (member "compiled module import metadata still includes module protocol plumbing"
-           (webify-module-report-notes report))))
+   (member '(.set-transformer!)
+           (webify-module-report-phase0-imports report))))
 
 (test-case "staged io/format provider graph resolves into registry-ready inputs"
   (define inputs (webify-io-format-inputs))
@@ -214,8 +219,8 @@
                        #:timeout-seconds 120
                        #:memory-mb 1024))
       (check-equal? status 0 output)
-      (check-regexp-match #rx"(?m:^A=hello S=hi T=~ X=ff O=10 B=101 C=Z$)" output)
-      (check-true (string-contains? output "V=vv E=(err) N=\nP=\nQ")
+      (check-regexp-match #rx"(?m:^A=hello S=\"hi\" T=~ X=ff O=10 B=101 C=Z$)" output)
+      (check-true (string-contains? output "V=\"vv\" E='(err) N=\nP=\nQ")
                   output)
       (check-regexp-match #rx"(?m:^leftright$)" output))
     (lambda ()

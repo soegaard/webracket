@@ -17,6 +17,7 @@
 
 ;; run-first-slice : any/c -> values
 ;;   Webify and lower a hand-written linklet with stable test defaults.
+;;   Renamed imports use the decompiler's (local-name external-name) order.
 (define (run-first-slice lk)
   (webify-linklet-first-slice
    lk
@@ -91,7 +92,7 @@
 
 (test-case "first-slice wrapper erases singleton metadata prompt for imported value"
   (define-values (webified importss exports import-keys imports-abis exports-info)
-    (run-first-slice '(linklet (([ext-a a])) (x)
+    (run-first-slice '(linklet (([a ext-a])) (x)
                        (define-values (x) a))))
   (check-equal? (normalize-symbols webified)
                 '("lambda" ("instance-variable-reference" "a1" "x2")
@@ -104,7 +105,7 @@
                      ("void")))
                   ("define" "x" ("module-variable-ref/no-check" "x2"))
                   ("void")))
-  (check-equal? importss '((ext-a)))
+  (check-equal? importss '((a)))
   (check-equal? exports '(x))
   (check-false import-keys)
   (check-equal? imports-abis '((#f)))

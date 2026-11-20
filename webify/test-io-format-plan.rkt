@@ -67,7 +67,7 @@
   (check-false (member "format/printf.rkt"
                        (io-format-local-closure-report-missing report)))
   (check-not-false (member "print/custom-write.rkt"
-                           (io-format-local-closure-report-missing report)))
+                           (io-format-local-closure-report-present report)))
   (check-not-false
    (for/or ([path (in-list (io-format-local-closure-report-external report))])
      (regexp-match? #rx"/racket-src/common/check[.]rkt$" path))))

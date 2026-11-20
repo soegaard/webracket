@@ -17,9 +17,9 @@
   (webify-module-registry-add!
    registry
    'b
-   '(linklet (([ext-x x])) (y)
+   '(linklet (([x ext-x])) (y)
       (define-values (y) (+ x 1)))
-   #:imports '((ext-x a x)))
+   #:imports '((x a x)))
   registry)
 
 (test-case "module loader instantiates roots once and exposes export cells"

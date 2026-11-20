@@ -188,6 +188,7 @@
   (run/collect racket-path
                (list (path->string (build-path repo-root "webracket.rkt"))
                      "--browser"
+                     "--no-split-runtime"
                      "--dest" (path->string dest-dir)
                      "--timings"
                      "--provider-cache-dir" (path->string cache-dir)

@@ -879,7 +879,7 @@
      #:module-name 'main))
   (check-equal? class-keyword-method-imports
                 '((struct:keyword-method/arity-error
-                   webracket/private/kw
+                   racket/private/kw
                    struct:keyword-method/arity-error)))
   (define-values (keyword-new-prop-imports keyword-new-prop-outcomes)
     (webify-resolve-module-linklet-imports/outcomes

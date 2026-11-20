@@ -160,7 +160,7 @@
   (define-values (status output)
     (run-temp-webracket
      (string-append
-      "(js-log (error-message->adjusted-string \"add1\" 'realm \"problem\" 'other))\n"
+      "(js-log (error-message->adjusted-string 'add1 'realm \"problem\" 'other))\n"
       "(js-log (symbol? primitive-realm))\n"
       "(with-handlers ([exn:fail? (lambda (e) (js-log \"caught\"))])\n"
       "  (raise-argument-error* 'map 'racket/primitive \"list?\" 0 42))\n")

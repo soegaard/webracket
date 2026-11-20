@@ -132,22 +132,32 @@
   (check-equal? (webify-module-provider-cache-count cache) 1)
   (check-equal? (webify-module-provider-cache-names cache) '(racket/list)))
 
-(test-case "provider trial manifest lists initial discovery-only cases"
+(test-case "provider trial manifest lists current discovery-only cases"
   (check-equal? (map webify-provider-trial-module webify-provider-trials)
-                '(racket/list racket/string racket/bool))
-  (check-equal? (webify-provider-trial-exports
-                 (webify-provider-trial-ref 'racket/list))
-                '(first rest filter-map append-map))
+                '(racket/list racket/string racket/bool racket/vector
+                  racket/function racket/bytes racket/hash racket/dict
+                  racket/format racket/pretty data/queue racket/logging))
+  (define list-exports
+    (webify-provider-trial-exports (webify-provider-trial-ref 'racket/list)))
+  (for ([name '(first rest filter-map append-map)])
+    (check-not-false (memq name list-exports)))
   (check-true (webify-provider-trial-module-allowed? 'racket/list))
-  (check-false (webify-provider-trial-module-allowed? 'racket/math)))
+  (check-true (webify-provider-trial-module-allowed? 'racket/math)))
+
+;; list-cluster-source : list?
+;;   Keep the four-export fixture independent of the growing provider trial manifest.
+(define list-cluster-source
+  '(module use-list racket/base
+     (require (only-in racket/list first rest filter-map append-map))
+     (provide answer)
+     (define answer (list first rest filter-map append-map))))
 
 (test-case "real racket/list provider discovery stays extraction-only"
-  (define trial (webify-provider-trial-ref 'racket/list))
   (define start-ms (current-inexact-milliseconds))
   (define importer-report
-    (webify-compile-module-report (webify-provider-trial-source trial)))
+    (webify-compile-module-report list-cluster-source))
   (define provider-report
-    (webify-module-path->report (webify-provider-trial-module trial)))
+    (webify-module-path->report 'racket/list))
   (define demands
     (webify-module-report-import-export-demands
      importer-report
@@ -155,19 +165,18 @@
      #:module-protocol-dependency webify-module-protocol-dependency))
   (define elapsed-ms (- (current-inexact-milliseconds) start-ms))
   (check-true (< elapsed-ms 10000.0))
-  (check-equal?
-   (car demands)
-   (webify-module-export-demand 'module-protocol
-                                '(.get-syntax-literal! .set-transformer!)))
+  (check-true
+   (demand-member? 'module-protocol '(.set-transformer!) demands))
+  (check-true
+   (demand-member? 'use-list:syntax-literals '(.get-syntax-literal!) demands))
   (check-true
    (demand-member? 'racket/list
                    '(first rest filter-map append-map)
                    demands)))
 
 (test-case "real and fake racket/list cluster demands agree"
-  (define trial (webify-provider-trial-ref 'racket/list))
   (define importer-report
-    (webify-compile-module-report (webify-provider-trial-source trial)))
+    (webify-compile-module-report list-cluster-source))
   (define fake-list-report
     (webify-module-report
      'racket/list

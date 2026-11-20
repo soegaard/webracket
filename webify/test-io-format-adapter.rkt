@@ -21,7 +21,7 @@
 (test-case "adapted do-printf handles dot and error directives"
   (check-equal? (printf-result "dot=~.a err=~e"
                                (list "abcdef" '(bad value)))
-                "dot=abcdef err=(bad value)"))
+                "dot=abcdef err='(bad value)"))
 
 (test-case "adapted do-printf keeps Racket format validation"
   (check-exn #rx"format string requires 2 arguments, given 1"

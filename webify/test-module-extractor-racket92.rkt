@@ -9,8 +9,15 @@
          "../pkgs/webracket-lib/compiler/webify/module-registry.rkt"
          "probe-installed-module-deps.rkt")
 
+;; export-name-member? : string? (listof (or/c symbol? (list/c symbol? symbol?))) -> any/c
+;;   Search external export names, including renamed compiled bindings.
 (define (export-name-member? name exports)
-  (member name (map symbol->string exports)))
+  (member name
+          (for/list ([binding (in-list exports)])
+            (symbol->string
+             (match binding
+               [(? symbol? name) name]
+               [`(,(? symbol?) ,(? symbol? name)) name])))))
 
 (define (import-triple->printed triple)
   (for/list ([part (in-list triple)])
@@ -54,7 +61,11 @@
   (check-not-false
    (export-name-member? "reverse" (webify-module-report-phase0-exports report)))
   (check-true
-   (andmap symbol? (webify-module-report-phase0-exports report))))
+   (for/and ([binding (in-list (webify-module-report-phase0-exports report))])
+     (match binding
+       [(? symbol?) #t]
+       [`(,(? symbol?) ,(? symbol?)) #t]
+       [_ #f]))))
 
 (test-case "Racket 9.2 source use resolves racket/string internal exports"
   (define use-report

@@ -238,15 +238,20 @@
                             (erased:procedure-arity-includes/c 2)))])
     (check-true (erased:contract? ctc))))
 
-(test-case "webracket/contract exports match racket/contract"
+(test-case "webracket/contract covers racket/contract and provider compatibility helpers"
   (define-values (racket-values racket-syntax)
     (module->exports 'racket/contract))
   (define-values (webracket-values webracket-syntax)
     (module->exports
      (make-resolved-module-path
       (simplify-path (build-path repo-root "pkgs" "webracket" "contract.rkt")))))
-  (check-equal? (phase-0-export-names webracket-values webracket-syntax)
-                (phase-0-export-names racket-values racket-syntax)))
+  (define racket-names (phase-0-export-names racket-values racket-syntax))
+  (define webracket-names (phase-0-export-names webracket-values webracket-syntax))
+  ;; The erased provider also serves private contract and source-location
+  ;; imports, so its public surface deliberately extends racket/contract.
+  (for ([name (in-list (append racket-names
+                               '(apply-contract build--> source-location?)))])
+    (check-not-false (memq name webracket-names) (symbol->string name))))
 
 (test-case "syntax-only contract helpers erase to inert contracts"
   (define dependent (erased:->i ([x integer?]) [result integer?]))
