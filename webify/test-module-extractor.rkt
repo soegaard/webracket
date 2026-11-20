@@ -75,7 +75,7 @@
 ;;   Supply the trial provider and the contract support imported by its expansion.
 (define (trial-provider-reports module)
   (define providers
-    (if (eq? module 'racket/dict)
+    (if (memq module '(racket/dict racket/format))
         (list module 'racket/contract/private/guts)
         (list module)))
   (map webify-module-path->report providers))
@@ -119,6 +119,20 @@
             module (expanded-value-provider-exports module exports #:bindings-per-export 2))
            (webify-module-export-demand
             'racket/contract/private/guts '(contract-continuation-mark-key)))]
+    [(eq? module 'racket/format)
+     ;; Shared format/c values use a factory and blame record; ~r's inline
+     ;; function contract imports only its factory.
+     (define-values (numeric-exports marked-exports)
+       (partition (lambda (name) (eq? name '~r)) exports))
+     (define provider-exports
+       (append (expanded-value-provider-exports module marked-exports #:bindings-per-export 2)
+               (expanded-value-provider-exports module numeric-exports)))
+     (append
+      (list (webify-module-export-demand module provider-exports))
+      (if (null? marked-exports)
+          '()
+          (list (webify-module-export-demand
+                 'racket/contract/private/guts '(contract-continuation-mark-key)))))]
     [else (list (webify-module-export-demand module exports))]))
 
 ;; answer-list-direct-references? : linklet-datum? (listof symbol?) -> boolean?
@@ -439,6 +453,101 @@
   (check-false
    (trial-demands-match? expected (append expected support) #:exact? #t)))
 
+(test-case "racket/format trial fixture preserves all five public procedures"
+  (define trial (webify-provider-trial-ref 'racket/format))
+  (define names '(~a ~s ~v ~e ~r))
+  (check-equal? (webify-provider-trial-exports trial) names)
+  (parameterize ([current-namespace (make-base-namespace)])
+    (eval (webify-provider-trial-source trial))
+    (define answer (dynamic-require ''use-format 'answer))
+    (check-equal? (map object-name answer) names)
+    (match-define (list display-format write-format print-format error-format real-format) answer)
+    (check-equal? (display-format "a" 1 #:separator ":") "a:1")
+    (check-equal? (write-format "x") "\"x\"")
+    (check-equal? (print-format '(a b)) "'(a b)")
+    (check-equal? (error-format '(a b)) "'(a b)")
+    (check-equal? (real-format 12.5 #:precision '(= 2)) "12.50")))
+
+(for ([name '(~a ~s ~v ~e ~r)])
+  (test-case (format "racket/format demand expectation repro resolves ~a independently" name)
+    (define importer-report
+      (webify-compile-module-report
+       `(module use-format-binding-repro racket/base
+          (require (only-in racket/format ,name))
+          (provide answer)
+          (define answer ,name))))
+    (define provider-report (webify-module-path->report 'racket/format))
+    ;; demands : (listof webify-module-report?) -> (listof webify-module-export-demand?)
+    ;;   Resolve each contract expansion with the supplied provider inventory.
+    (define (demands reports)
+      (webify-module-report-import-export-demands
+       importer-report reports
+       #:module-protocol-dependency webify-module-protocol-dependency))
+    (unless (eq? name '~r)
+      (check-exn
+       #px"(?s:missing-after-reflection.*contract-continuation-mark-key)"
+       (lambda () (demands (list provider-report)))))
+    (define actual (demands (trial-provider-reports 'racket/format)))
+    (when (eq? name '~r)
+      (check-equal? actual (demands (list provider-report)))
+      (check-false
+       (for/or ([demand (in-list actual)])
+         (eq? (webify-module-export-demand-module demand) 'racket/contract/private/guts))))
+    (check-true
+     (trial-demands-match? (trial-expected-demands 'racket/format (list name))
+                           actual #:exact? #t)
+     (format "actual demands for ~a: ~s" name actual))))
+
+(test-case "racket/format expectations require all nine generated bindings and the contract mark key"
+  (define names    '(~a ~s ~v ~e ~r))
+  (define expected (trial-expected-demands 'racket/format names))
+  (define helpers  (webify-module-export-demand-exports (car expected)))
+  (define support  (cdr expected))
+  (define others   (expanded-value-provider-exports 'racket/format '(~.a) #:bindings-per-export 2))
+  (check-equal? (length (remove-duplicates helpers)) 9)
+  (check-true
+   (demand-member? 'racket/contract/private/guts '(contract-continuation-mark-key)
+                   expected #:exact? #t))
+  (for ([other (in-list others)])
+    (check-false (member other helpers)))
+  (check-true
+   (trial-demands-match?
+    expected
+    (append support (list (webify-module-export-demand 'racket/format (reverse helpers))))
+    #:exact? #t))
+  (for ([helper (in-list helpers)])
+    (define remaining (remove helper helpers))
+    (check-false
+     (trial-demands-match?
+      expected (cons (webify-module-export-demand 'racket/format remaining) support)
+      #:exact? #t)
+     (format "missing binding ~a" helper))
+    (for ([other (in-list others)])
+      (check-false
+       (trial-demands-match?
+        expected (cons (webify-module-export-demand 'racket/format (cons other remaining)) support)
+        #:exact? #t)
+       (format "unrelated binding ~a replacing ~a" other helper))))
+  (for ([bindings (in-list
+                  (list names
+                        (cons (car others) helpers)
+                        (cons (cadr helpers) (cdr helpers))
+                        (cons (string->symbol (string-append (symbol->string (car helpers)) ".1"))
+                              (cdr helpers))))])
+    (check-false
+     (trial-demands-match?
+      expected (cons (webify-module-export-demand 'racket/format bindings) support)
+      #:exact? #t)))
+  (check-false (trial-demands-match? expected (list (car expected)) #:exact? #t))
+  (check-false
+   (trial-demands-match?
+    expected
+    (list (car expected)
+          (webify-module-export-demand 'wrong-provider '(contract-continuation-mark-key)))
+    #:exact? #t))
+  (check-false
+   (trial-demands-match? expected (append expected support) #:exact? #t)))
+
 ;; list-cluster-source : list?
 ;;   Keep the four-export fixture independent of the growing provider trial manifest.
 (define list-cluster-source
@@ -620,7 +729,9 @@
        (format "expected direct primitive references in: ~s" linklet)))
     (check-true
      (trial-demands-match? expected demands
-                           #:exact? (or (eq? module 'racket/hash) (eq? module 'racket/dict)))
+                           #:exact? (case module
+                                      [(racket/hash racket/dict racket/format) #t]
+                                      [else #f]))
      (format "expected demands: ~s\nactual demands: ~s" expected demands))))
 
 (test-case "provider trial reports primitive demands and cache counts"
