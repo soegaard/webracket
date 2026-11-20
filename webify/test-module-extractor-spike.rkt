@@ -145,35 +145,92 @@
       (member "host Racket does not provide decompile-linklet"
               (webify-module-extractor-spike-notes report)))]))
 
-(test-case "extractor spike reports direct and nested file submodules"
+;; call-with-submodule-source : (path? -> any/c) -> any/c
+;;   Supply a source file with distinct root, nested, and sibling exports.
+(define (call-with-submodule-source proc)
   (define source
     (make-temporary-file "webracket-submodule-provider-~a.rkt"))
-  (call-with-output-file source
-    #:exists 'truncate
-    (lambda (out)
-      (write
-       '(module root racket/base
-          (module direct racket/base
-            (provide x)
-            (define x 10)
-            (module nested racket/base
-              (provide y)
-              (define y 20))))
-       out)))
-  (define direct-report
-    (webify-module-path->extractor-spike
-     `(submod ,source direct)))
-  (define nested-report
-    (webify-module-path->extractor-spike
-     `(submod ,source direct nested)))
-  (check-equal? (webify-module-extractor-spike-name direct-report)
-                (string->symbol (format "~a/direct" source)))
-  (check-equal? (webify-module-extractor-spike-name nested-report)
-                (string->symbol (format "~a/direct/nested" source)))
-  (check-not-false
-   (member 'x (webify-module-extractor-spike-phase0-exports direct-report)))
-  (check-not-false
-   (member 'y (webify-module-extractor-spike-phase0-exports nested-report))))
+  (dynamic-wind
+    void
+    (lambda ()
+      (call-with-output-file source
+        #:exists 'truncate
+        (lambda (out)
+          (write
+           '(module root racket/base
+              (provide root-value)
+              (define root-value 1)
+              (module direct racket/base
+                (provide x)
+                (define x 10)
+                (module nested racket/base
+                  (provide y)
+                  (define y 20)
+                  (module leaf racket/base
+                    (provide z)
+                    (define z 30))))
+              (module other racket/base
+                (module nested racket/base
+                  (provide other-y)
+                  (define other-y 40))))
+           out)))
+      (proc source))
+    (lambda () (delete-file source))))
+
+(test-case "extractor spike reports direct and nested file submodules"
+  (call-with-submodule-source
+   (lambda (source)
+     ;; Registry dependency names omit the source file's .rkt extension.
+     (define root-name (path-replace-extension source #""))
+     (define direct-report
+       (webify-module-path->extractor-spike
+        `(submod ,source direct)))
+     (define nested-report
+       (webify-module-path->extractor-spike
+        `(submod ,source direct nested)))
+     (check-equal? (webify-module-extractor-spike-name direct-report)
+                   (string->symbol (format "~a/direct" root-name)))
+     (check-equal? (webify-module-extractor-spike-name nested-report)
+                   (string->symbol (format "~a/direct/nested" root-name)))
+     (check-equal? (webify-module-extractor-spike-phase0-exports direct-report) '(x))
+     (check-equal? (webify-module-extractor-spike-phase0-exports nested-report) '(y)))))
+
+(test-case "extractor spike keeps the root separate from file submodules"
+  (call-with-submodule-source
+   (lambda (source)
+     (define report (webify-module-path->extractor-spike source))
+     (check-equal? (webify-module-extractor-spike-phase0-exports report)
+                   '(root-value)))))
+
+(test-case "extractor spike selects complete paths for deep and sibling submodules"
+  (call-with-submodule-source
+   (lambda (source)
+     (define root-name (path-replace-extension source #""))
+     (define leaf-report
+       (webify-module-path->extractor-spike `(submod ,source direct nested leaf)))
+     (define sibling-report
+       (webify-module-path->extractor-spike `(submod ,source other nested)))
+     (check-equal? (webify-module-extractor-spike-name leaf-report)
+                   (string->symbol (format "~a/direct/nested/leaf" root-name)))
+     (check-equal? (webify-module-extractor-spike-phase0-exports leaf-report) '(z))
+     (check-equal? (webify-module-extractor-spike-name sibling-report)
+                   (string->symbol (format "~a/other/nested" root-name)))
+     (check-equal? (webify-module-extractor-spike-phase0-exports sibling-report)
+                   '(other-y)))))
+
+(test-case "extractor spike rejects missing direct and nested file submodules"
+  (call-with-submodule-source
+   (lambda (source)
+     (for ([path (in-list '((missing) (direct missing) (other nested missing)))])
+       (check-exn
+        (lambda (exn)
+          (and (exn:fail:contract? exn)
+               (regexp-match? #rx"parsed directory has no requested submodule"
+                              (exn-message exn))
+               (regexp-match? (regexp (regexp-quote (format "~s" path)))
+                              (exn-message exn))))
+        (lambda ()
+          (webify-module-path->extractor-spike `(submod ,source ,@path))))))))
 
 (test-case "extractor spike rejects non-module data"
   (check-exn

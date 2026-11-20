@@ -3984,8 +3984,8 @@
                      #:unless (assoc (car row) base))
             row)))
 
-;; parsed-directory-select-bundle : symbol? hash? (listof symbol?) -> hash?
-;;   Select the main parsed zo bundle for a top-level module or nested submodule path.
+;; parsed-directory-select-bundle : symbol? hash? (listof symbol?) -> webify-zo-linklet-bundle?
+;;   Select a parsed zo bundle by its complete submodule path.
 (define (parsed-directory-select-bundle who directory-hash submodule-path)
   (match submodule-path
     ['()
@@ -3997,25 +3997,25 @@
                               "parsed directory has no main linklet bundle"
                               "directory keys" (hash-keys directory-hash)))
      bundle]
-    [(cons submodule more)
-     (define subdirectory
+    [(cons submodule _)
+     ;; Parsed zo directories map full paths to bundles, unlike the nested
+     ;; live directories handled by linklet-directory-select-bundle.
+     (define bundle
        (hash-ref directory-hash
-                 submodule
+                 submodule-path
                  (lambda ()
                    (raise-arguments-error who
                                           "parsed directory has no requested submodule"
                                           "submodule" submodule
                                           "submodule path" submodule-path
                                           "directory keys" (hash-keys directory-hash)))))
-     (unless (webify-zo-linklet-directory? subdirectory)
+     (unless (webify-zo-linklet-bundle? bundle)
        (raise-arguments-error who
-                              "parsed submodule entry is not a parsed linklet directory"
+                              "parsed submodule entry is not a parsed linklet bundle"
                               "submodule" submodule
-                              "entry" subdirectory))
-     (parsed-directory-select-bundle
-      who
-      (webify-zo-linklet-directory->hash subdirectory)
-      more)]))
+                              "submodule path" submodule-path
+                              "entry" bundle))
+     bundle]))
 
 ;; compiled-module->extractor-spike : symbol? any/c -> webify-module-extractor-spike?
 ;;   Convert one machine-independent compiled module to an extractor report.
@@ -4915,7 +4915,48 @@
   #:demand-slice? demand-slice?))
 
 (module+ test
-  (require rackunit)
+  (require rackunit
+           (only-in compiler/zo-parse linkl-bundle))
+
+  (test-case "parsed directory selects a full path without intermediate entries"
+    (define bundle (linkl-bundle (hasheq 'name 'leaf)))
+    (check-eq?
+     (parsed-directory-select-bundle
+      'test (hash '(outer inner leaf) bundle) '(outer inner leaf))
+     bundle))
+
+  (test-case "parsed directory preserves the legacy main bundle key"
+    (define bundle (linkl-bundle (hasheq 'name 'root)))
+    (check-eq? (parsed-directory-select-bundle 'test (hasheq #f bundle) '())
+               bundle))
+
+  (test-case "parsed directory rejects a missing main bundle"
+    (check-exn #rx"parsed directory has no main linklet bundle"
+               (lambda () (parsed-directory-select-bundle 'test (hash) '()))))
+
+  (test-case "parsed directory rejects a malformed submodule bundle"
+    (check-exn
+     #rx"parsed submodule entry is not a parsed linklet bundle"
+     (lambda ()
+       (parsed-directory-select-bundle 'test (hash '(direct) 'invalid) '(direct)))))
+
+  (test-case "compiled directories still resolve hierarchical submodules"
+    (define root-bundle   (hash->linklet-bundle (hasheq 'name 'root)))
+    (define direct-bundle (hash->linklet-bundle (hasheq 'name 'direct)))
+    (define nested-bundle (hash->linklet-bundle (hasheq 'name 'nested)))
+    (define directory
+      (hash->linklet-directory
+       (hasheq #f root-bundle
+               'direct
+               (hash->linklet-directory
+                (hasheq #f direct-bundle
+                        'nested (hash->linklet-directory
+                                 (hasheq #f nested-bundle)))))))
+    (check-eq? (linklet-directory-select-bundle 'test directory '()) root-bundle)
+    (check-eq? (linklet-directory-select-bundle 'test directory '(direct))
+               direct-bundle)
+    (check-eq? (linklet-directory-select-bundle 'test directory '(direct nested))
+               nested-bundle))
 
   (define (phase0-importss linklet)
     (match linklet
