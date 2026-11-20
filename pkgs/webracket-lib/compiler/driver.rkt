@@ -240,6 +240,7 @@
                   datum->webify-module-linklet-manifest
                   webify-module-linklet-input
                   webify-module-linklet-input-imports
+                  webify-module-linklet-input-initializations
                   webify-module-linklet-input-linklet
                   webify-module-linklet-input-name
                   webify-module-linklet-inputs->registry
@@ -1719,7 +1720,7 @@
 
 ;; module-bridge-provider-compiled-fragment-cache-version : exact-positive-integer?
 ;;   Bump when compiled provider-fragment WAT cache semantics change.
-(define module-bridge-provider-compiled-fragment-cache-version 12)
+(define module-bridge-provider-compiled-fragment-cache-version 13)
 
 ;; module-bridge-provider-compiled-fragment-cache-key :
 ;;   any/c #:browser? boolean? #:enable-cc-analysis? boolean?
@@ -3533,7 +3534,10 @@
   `(input
     ,(webify-module-linklet-input-name input)
     ,(cache-readable-datum (webify-module-linklet-input-linklet input))
-    (imports ,(webify-module-linklet-input-imports input))))
+    (imports ,(webify-module-linklet-input-imports input))
+    ,@(if (null? (webify-module-linklet-input-initializations input))
+          '()
+          `((initializations ,(webify-module-linklet-input-initializations input))))))
 
 ;; module-linklet-manifest->cache-datum : (listof input?) (listof symbol?) -> datum?
 ;;   Serialize cached discovered inputs using the manifest handoff format.

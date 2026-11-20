@@ -169,6 +169,13 @@
   (define predicate-names (input-names predicate-inputs))
   (define set-types-predicate-names (input-names set-types-predicate-inputs))
   (define set-types-require-names (input-names set-types-require-inputs))
+  ;; Regression: requiring racket/set without using an export still carries
+  ;; an initialization edge, independently of value-import dependencies.
+  (define require-root
+    (findf (lambda (input) (eq? (webify-module-linklet-input-name input) 'use-set-require-only))
+           require-inputs))
+  (check-not-false
+   (memq 'racket/set (webify-module-linklet-input-initializations require-root)))
   (for ([name (in-list '(module-protocol
                          racket/private/set
                          racket/private/set-types
@@ -220,7 +227,16 @@
   (check-not-false more-scheme-input)
   (check-equal? (webify-module-linklet-input-name more-scheme-input)
                 'racket/private/more-scheme)
-  (check-equal?
-   (match (webify-module-linklet-input-linklet more-scheme-input)
-     [`(linklet ,_imports ,exports . ,_body) exports])
-   '(hash-update)))
+  ;; Initialization dependencies can also demand exception-handler exports.
+  ;; Check the re-export's provider without assuming it is the only demand.
+  (check-not-false
+   (memq 'hash-update
+         (match (webify-module-linklet-input-linklet more-scheme-input)
+           [`(linklet ,_imports ,exports . ,_body) exports])))
+  (define list-input
+    (findf (lambda (input) (eq? (webify-module-linklet-input-name input) 'racket/list))
+           inputs))
+  (check-not-false
+   (member '("hash-update" "racket/private/more-scheme" "hash-update")
+           (map import-triple->printed
+                (webify-module-linklet-input-imports list-input)))))

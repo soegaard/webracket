@@ -104,6 +104,7 @@
          webify-compile-module-extractor-spike)
 
 (require racket/linklet
+         (only-in '#%linklet primitive-table)
          racket/list
          racket/match
          racket/runtime-path
@@ -116,6 +117,7 @@
                   current-module-bridge-local-report-names)
          (only-in "io-format-provider.rkt"
                   io-format-provider-source-path)
+         (only-in "primitive-modules.rkt" primitive-module-name?)
          "faslable-linklet.rkt"
          "module-input.rkt")
 
@@ -995,18 +997,105 @@
           mpi-vector]
          [_ #f])))
 
+;; data-linklet-module-path-index-order : (or/c linklet-datum? #f) -> (or/c vector? #f)
+;;   Read the seed indexes used to construct the module's MPI vector.
+(define (data-linklet-module-path-index-order data-linklet)
+  (and data-linklet
+       (match (linklet-body-definition-expression data-linklet '.mpi-vector)
+         [`(deserialize-module-path-indexes ',_indexes ',(? vector? order)) order]
+         [_ #f])))
+
+;; serialized-module-requires : any/c -> (or/c list? #f)
+;;   Decode phase groups and MPI references without flattening away phase shifts.
+(define (serialized-module-requires expression)
+  (define data
+    (match expression
+      [`(let-values (((data) ',(? vector? data))) (deserialize . ,_)) data]
+      [_ #f]))
+  ;; decode : list? -> (values any/c list?)
+  ;;   Read the list, phase, and MPI encodings used by compiled require tables.
+  (define (decode tokens)
+    (match tokens
+      [(list* '#:list (? exact-nonnegative-integer? count) rest)
+       (let loop ([left count] [rest rest] [items '()])
+         (cond
+           [(zero? left) (values (reverse items) rest)]
+           [else
+            (define-values (item more) (decode rest))
+            (loop (sub1 left) more (cons item items))]))]
+      [(list* '#:cons rest)
+       (define-values (head more) (decode rest))
+       (define-values (tail after) (decode more))
+       (values (cons head tail) after)]
+      [(list* '#:mpi (? exact-nonnegative-integer? index) rest)
+       (values (vector 'mpi index) rest)]
+      [(cons (and phase (or (? exact-integer?) #f)) rest) (values phase rest)]
+      [(cons '() rest) (values '() rest)]
+      [_ (raise-arguments-error 'serialized-module-requires
+                                 "unsupported compiled require encoding"
+                                 "tokens" tokens)]))
+  (cond
+    [(not data) #f]
+    [else
+     (define-values (requires rest) (decode (vector->list (vector-ref data 3))))
+     (unless (and (list? requires) (null? rest))
+       (raise-arguments-error 'serialized-module-requires
+                              "invalid compiled require table"
+                              "requires" requires
+                              "remaining tokens" rest))
+     requires]))
+
+;; runtime-module-requires : report [import-map] -> (listof symbol?)
+;;   Return actual phase-0 requirements in declaration order, including unused ones.
+(define (runtime-module-requires report [import-map (webify-module-extractor-spike-import-map report)])
+  (define data-entry (maybe-module-bundle-entry-ref report 'data))
+  (define order
+    (and data-entry
+         (data-linklet-module-path-index-order (webify-module-bundle-entry-datum data-entry))))
+  (define indexes (webify-module-import-map-data-module-path-indexes import-map))
+  (define requires
+    (serialized-module-requires (webify-module-import-map-decl-requires-expression import-map)))
+  (cond
+    [(and requires order (vector? indexes))
+     (remove-duplicates
+      (filter
+       values
+       (for*/list ([group (in-list requires)]
+                   #:when (and (pair? group) (eqv? (car group) 0))
+                   [reference (in-list (cdr group))])
+         (match reference
+           [(vector 'mpi index)
+            (and (< index (vector-length order))
+                 (let* ([seed (vector-ref order index)]
+                        [self-name (webify-module-extractor-spike-name report)])
+                   (or (mpi-index->dependency-name indexes seed self-name)
+                       (match (vector-ref indexes seed)
+                         [(vector path-spec)
+                          (with-handlers ([exn:fail? (lambda (_exn) #f)])
+                            (if (string? path-spec)
+                                (relative-module-name self-name path-spec)
+                                (module-path->dependency-name path-spec)))]
+                         [_ #f]))))]
+           [_ #f])))
+      eq?)]
+    [else '()]))
+
+;; module-initialization-dependencies : report -> (listof symbol?)
+;;   Omit language facades already supplied by WebRacket's primitive runtime.
+(define (module-initialization-dependencies report)
+  (filter (lambda (name)
+            (not (or (memq name '(racket/base racket/private/base))
+                     (primitive-module-name? name))))
+          (runtime-module-requires report)))
+
 ;; phase0-linklet-import-providers : report import-map -> (listof (or/c symbol? #f))
 ;;   Decode the compiled provider order for a module's phase-0 import groups.
 (define (phase0-linklet-import-providers report import-map)
   (define self-name (webify-module-extractor-spike-name report))
   (define data-entry (maybe-module-bundle-entry-ref report 'data))
   (define order
-    (match (and data-entry
-                (linklet-body-definition-expression
-                 (webify-module-bundle-entry-datum data-entry)
-                 '.mpi-vector))
-      [`(deserialize-module-path-indexes ',_indexes ',(? vector? order)) order]
-      [_ #f]))
+    (and data-entry
+         (data-linklet-module-path-index-order (webify-module-bundle-entry-datum data-entry))))
   (define indexes (webify-module-import-map-data-module-path-indexes import-map))
   (define phase-to-link
     (webify-module-import-map-decl-phase-to-link-modules-expression import-map))
@@ -1080,6 +1169,9 @@
          text)))
   (cond
     [(symbol? module-path) module-path]
+    [(and (list? module-path) (= (length module-path) 2)
+          (eq? (car module-path) 'quote) (symbol? (cadr module-path)))
+     (cadr module-path)]
     [(path? module-path)
      (path->dependency-name module-path)]
     [(and (list? module-path)
@@ -2064,6 +2156,9 @@
   (define self-name (webify-module-extractor-spike-name report))
   (remove-duplicates
    (append
+    ;; Language facades are supplied by WebRacket's base runtime. Other
+    ;; phase-0 requires must be discovered even when they import no values.
+    (module-initialization-dependencies report)
     (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
                                     import-map))]
                #:when (= 0 (car candidate))
@@ -2424,6 +2519,92 @@
                   [value #f])]
     [_ entry]))
 
+;; host-kernel-primitives : hash?
+;;   Identify initialized primitive references in host-compiled linklet code.
+(define host-kernel-primitives (primitive-table '#%kernel))
+
+;; discardable-module-initializer? : (listof symbol?) any/c hash? (listof symbol?) hash? -> boolean?
+;;   Drop only known effect-free initializers with the expected number of values.
+(define (discardable-module-initializer? ids rhs initialized bound constructors)
+  ;; pure? : any/c (or/c exact-nonnegative-integer? #f) hash? (listof symbol?) -> boolean?
+  ;;   Track lexical initialization and result counts without evaluating user code.
+  (define (pure? expression count ready bound)
+    ;; returns? : exact-nonnegative-integer? -> boolean?
+    ;;   Check the enclosing definition's required value count, when constrained.
+    (define (returns? n) (or (not count) (= count n)))
+    ;; arguments? : (listof any/c) -> boolean?
+    ;;   Check single-valued, effect-free argument evaluation.
+    (define (arguments? expressions)
+      (andmap (lambda (expression) (pure? expression 1 ready bound)) expressions))
+    ;; body? : (listof any/c) hash? (listof symbol?) -> boolean?
+    ;;   Check a sequence whose final expression supplies the required values.
+    (define (body? expressions ready bound)
+      (and (pair? expressions)
+           (for/and ([expression (in-list (drop-right expressions 1))])
+             (pure? expression #f ready bound))
+           (pure? (last expressions) count ready bound)))
+    (match expression
+      [(or `(quote ,_) `(lambda ,_ . ,_) `(case-lambda . ,_)) (returns? 1)]
+      [(? symbol? name)
+       (and (returns? 1)
+            (or (hash-has-key? ready name)
+                (and (not (memq name bound))
+                     (or (eq? name 'null)
+                         (hash-has-key? host-kernel-primitives name)))))]
+      [(or (? number?) (? boolean?) (? string?) (? bytes?) (? char?)) (returns? 1)]
+      [`(if ,test ,yes ,no)
+       (and (pure? test 1 ready bound)
+            (pure? yes count ready bound)
+            (pure? no count ready bound))]
+      [`(begin ,expressions ...) (body? expressions ready bound)]
+      [`(begin0 ,first ,rest ...)
+       (and (pure? first count ready bound)
+            (andmap (lambda (expression) (pure? expression #f ready bound)) rest))]
+      [`(let-values ([,idss ,rhss] ...) ,body ...)
+       (define locals (append* idss))
+       (define body-ready (hash-copy ready))
+       (for ([id (in-list locals)]) (hash-set! body-ready id #t))
+       (and (for/and ([ids (in-list idss)] [rhs (in-list rhss)])
+              (pure? rhs (length ids) ready bound))
+            (body? body body-ready (append locals bound)))]
+      [`(letrec-values ([,idss ,rhss] ...) ,body ...)
+       (define locals (append* idss))
+       (define local-bound (append locals bound))
+       (define local-ready (hash-copy ready))
+       (for ([id (in-list locals)]) (hash-remove! local-ready id))
+       (and (for/and ([ids (in-list idss)] [rhs (in-list rhss)])
+              (and (pure? rhs (length ids) local-ready local-bound)
+                   (begin
+                     (for ([id (in-list ids)]) (hash-set! local-ready id #t))
+                     #t)))
+            (body? body local-ready local-bound))]
+      [`(values ,expressions ...)
+       (and (not (memq 'values bound)) (returns? (length expressions))
+            (arguments? expressions))]
+      [`(,(? symbol? operator) ,arguments ...)
+       (define arity (length arguments))
+       (define allocation?
+         (and (not (memq operator bound))
+              ;; These arities only allocate or return a value. In particular,
+              ;; make-parameter has no guard here, and hash tables start empty.
+              (case operator
+                [(void list vector vector-immutable) #t]
+                [(cons) (= arity 2)]
+                [(box box-immutable make-parameter) (= arity 1)]
+                [(make-hash make-hasheq make-hasheqv
+                  make-weak-hash make-weak-hasheq make-weak-hasheqv
+                  make-ephemeron-hash make-ephemeron-hasheq make-ephemeron-hasheqv)
+                 (zero? arity)]
+                [else #f])))
+       (and (returns? 1)
+            (or allocation?
+                (and (hash-has-key? constructors operator)
+                     (eqv? (hash-ref ready operator #f) arity)
+                     (= arity (hash-ref constructors operator))))
+            (arguments? arguments))]
+      [_ #f]))
+  (pure? rhs (length ids) initialized bound))
+
 ;; webify-module-extractor-spike/slice-exports : report (listof symbol?) -> report
 ;;   Produce a demand-sliced report containing only needed exports/imports/definitions.
 (define (webify-module-extractor-spike/slice-exports report demanded-exports)
@@ -2470,11 +2651,48 @@
                candidate)]
             [else '()]))
         (cons descriptor public-base-descriptors)))))
+  (define pure-imported-constructors
+    (let ([groups (filter (lambda (group) (not (protocol-import-group? group)))
+                          (linklet-datum-import-groups linklet))]
+          [providers (phase0-linklet-import-providers
+                       report (webify-module-extractor-spike-import-map report))])
+      (cond
+        [(not (= (length groups) (length providers))) (hasheq)]
+        [else
+         (for*/hasheq ([(group provider) (in-parallel (in-list groups) (in-list providers))]
+                       #:when (eq? provider 'racket/private/kw)
+                       [binding (in-list group)]
+                       #:when (eq? (cadr binding) 'make-optional-keyword-procedure))
+           ;; This five-field constructor has no guard and does not invoke the
+           ;; supplied procedures. Only accept its actual compiled provider.
+           (values (car binding) 5))])))
+  (define effectful-definitions
+    (let ([initialized (make-hasheq)]
+          [effects (make-hasheq)]
+          [bound (append (map car (webify-linklet-import-bindings linklet))
+                         (append* (for/list ([form (in-list body)])
+                                    (define-values (ids _rhs) (linklet-definition form))
+                                    (or ids '()))))])
+      ;; Imported bindings are initialized before this module. Local reads are
+      ;; discardable only after the corresponding definition has run.
+      (for ([binding (in-list (webify-linklet-import-bindings linklet))])
+        ;; A constructor's arity also records its identity. Lexical bindings
+        ;; replace this marker, so shadowing never inherits constructor purity.
+        (hash-set! initialized (car binding)
+                   (hash-ref pure-imported-constructors (car binding) #t)))
+      (for ([form (in-list body)])
+        (define-values (ids rhs) (linklet-definition form))
+        (when ids
+          (unless (discardable-module-initializer? ids rhs initialized bound pure-imported-constructors)
+            (hash-set! effects form #t))
+          (for ([id (in-list ids)])
+            (hash-set! initialized id #t))))
+      effects))
   (define initializer-forms
-    (filter (lambda (form)
-              (define-values (ids _rhs) (linklet-definition form))
-              (not ids))
-            body))
+    (for/list ([form (in-list body)]
+                #:do [(define-values (ids rhs) (linklet-definition form))]
+                #:when (or (not ids) (hash-has-key? effectful-definitions form)))
+      (if ids rhs form)))
   ;; Linklet initializer forms always run, so their free variables must seed
   ;; the slice just like demanded exports. Otherwise an initializer can survive
   ;; while its imports or helper definitions are removed.
@@ -2494,6 +2712,11 @@
      (append
       (for/list ([descriptor (in-list demanded-export-descriptors)])
         (car descriptor))
+      (append*
+       (for/list ([form (in-list body)]
+                   #:when (hash-has-key? effectful-definitions form))
+         (define-values (ids _rhs) (linklet-definition form))
+         ids))
       ;; Webify lowers top-level module expressions into synthetic
       ;; definitions. They are not exports, but module instantiation must
       ;; still evaluate them for effects.
@@ -2537,6 +2760,7 @@
     (for/list ([form (in-list body)]
                #:do [(define-values (ids _rhs) (linklet-definition form))]
                #:when (or (not ids)
+                          (hash-has-key? effectful-definitions form)
                           (for/or ([id (in-list ids)])
                             (memq id needed))))
       form))
@@ -2667,6 +2891,21 @@
                 (webify-module-bundle-entry-key replacement))
         replacement
         entry)))
+
+;; replace-repaired-phase0-entry : (listof bundle-entry?) bundle-entry? bundle-entry? -> list?
+;;   Keep provider positions aligned when import repair appends synthetic groups.
+(define (replace-repaired-phase0-entry entries original repaired)
+  (define original-groups
+    (linklet-datum-import-groups (webify-module-bundle-entry-datum original)))
+  (define repaired-groups
+    (linklet-datum-import-groups (webify-module-bundle-entry-datum repaired)))
+  (for/list ([entry (in-list entries)])
+    (cond
+      [(equal? (webify-module-bundle-entry-key entry) 0) repaired]
+      [(and (eq? (webify-module-bundle-entry-key entry) 'decl)
+            (not (equal? original-groups repaired-groups)))
+       (slice-phase0-import-metadata entry original-groups repaired-groups)]
+      [else entry])))
 
 ;; webify-module-extractor-spikes->required-provider-closure : reports ... -> (listof report)
 ;;   Discover transitive provider reports starting from root reports.
@@ -2955,28 +3194,10 @@
      report
      (lambda ()
        (define self-name (webify-module-extractor-spike-name report))
-       (define imported-externals
-         (remove-duplicates
-          (for/list ([binding (in-list (webify-linklet-import-bindings
-                                        (webify-module-extractor-spike-phase0-linklet-datum
-                                         report)))])
-            (cadr binding))
-          eq?))
-       (define (provider-exports-imported-name? provider-name)
-         (define provider-report (hash-ref reports-by-name provider-name #f))
-         (and provider-report
-              (for/or ([export (in-list (webify-module-extractor-spike-phase0-exports
-                                         provider-report))])
-                (for/or ([imported (in-list imported-externals)])
-                  (symbolic-name=? export imported)))))
-       (remove-duplicates
-        (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
-                                        (webify-module-extractor-spike-import-map report)))]
-                   #:when (and (= 0 (car candidate))
-                               (not (eq? (cadr candidate) self-name))
-                               (provider-exports-imported-name? (cadr candidate))))
-          (cadr candidate))
-        eq?))))
+       (for/list ([dependency (in-list (module-initialization-dependencies report))]
+                   #:when (and (not (eq? dependency self-name))
+                               (hash-has-key? reports-by-name dependency)))
+         dependency))))
   (define demanded (make-hasheq))
   (define (new-exports module exports)
     (define old (hash-ref demanded module '()))
@@ -2986,6 +3207,10 @@
     (define exports (webify-module-export-demand-exports demand))
     (define fresh (new-exports module exports))
     (cond
+      ;; Primitive providers are instantiated by the runtime. A host report
+      ;; discovered for one must not turn its primitive imports into demands
+      ;; for the host's implementation and re-export machinery.
+      [(primitive-module-name? module) #f]
       [(null? fresh) #f]
       [else
        (hash-set! demanded module (remove-duplicates (append (hash-ref demanded module '()) fresh)))
@@ -4164,7 +4389,7 @@
    name
    directory-keys
    (sort (hash-keys bundle-hash) key<?)
-   (replace-bundle-entry bundle-entries repaired-phase0-entry)
+   (replace-repaired-phase0-entry bundle-entries phase0-entry repaired-phase0-entry)
    (webify-module-bundle-entry-imports repaired-phase0-entry)
    (webify-module-bundle-entry-exports repaired-phase0-entry)
    (webify-module-bundle-entry-datum repaired-phase0-entry)
@@ -4304,7 +4529,7 @@
    (sort (hash-keys directory-hash) key<?)
    (sort (hash-keys bundle-hash) key<?)
    (if repaired-phase0-entry
-       (replace-bundle-entry bundle-entries repaired-phase0-entry)
+       (replace-repaired-phase0-entry bundle-entries phase0-entry repaired-phase0-entry)
        bundle-entries)
    (if repaired-phase0-entry
        (webify-module-bundle-entry-imports repaired-phase0-entry)
@@ -4763,6 +4988,14 @@
    (webify-module-extractor-spike-phase0-linklet-datum report))
    imports))
 
+;; input-with-module-initializations : report input dependency-exports -> input
+;;   Carry initialization requirements whose providers are available in this graph.
+(define (input-with-module-initializations report input dependency-exports)
+  (webify-module-linklet-input/with-initializations
+   input
+   (filter (lambda (name) (assoc name dependency-exports))
+           (module-initialization-dependencies report))))
+
 ;; webify-module-extractor-spike->resolved-linklet-input : report ... -> webify-module-linklet-input?
 ;;   Resolve classified imports from an existing extractor report into bridge triples.
 (define (webify-module-extractor-spike->resolved-linklet-input report
@@ -4783,27 +5016,30 @@
     (repair-extracted-linklet-imports
      (webify-module-extractor-spike-name report)
      (webify-normalize-linklet-imports raw-linklet)))
-  (route-syntax-literal-import
-   (webify-module-linklet-input
-    (webify-module-extractor-spike-name report)
-    linklet
-    (resolve-extracted-linklet-imports
-     who
+  (input-with-module-initializations
+   report
+   (route-syntax-literal-import
+    (webify-module-linklet-input
+     (webify-module-extractor-spike-name report)
      linklet
-     dependency-exports
-     dependency-exports
-     dependencies
-     (webify-module-import-map-import-aliases import-map)
-     (webify-module-import-map-require-rename-aliases import-map)
-     (webify-module-import-map-required-module-candidates import-map)
-     (webify-module-import-map-source-provider-order
-      import-map
-      (webify-module-extractor-spike-name report))
-     (phase0-linklet-import-providers report import-map)
-     module-protocol-dependency
-     reflection-hints
-     (webify-module-extractor-spike-name report)))
-   report))
+     (resolve-extracted-linklet-imports
+      who
+      linklet
+      dependency-exports
+      dependency-exports
+      dependencies
+      (webify-module-import-map-import-aliases import-map)
+      (webify-module-import-map-require-rename-aliases import-map)
+      (webify-module-import-map-required-module-candidates import-map)
+      (webify-module-import-map-source-provider-order
+       import-map
+       (webify-module-extractor-spike-name report))
+      (phase0-linklet-import-providers report import-map)
+      module-protocol-dependency
+      reflection-hints
+      (webify-module-extractor-spike-name report)))
+    report)
+   dependency-exports))
 
 ;; webify-module-extractor-spike->resolved-linklet-input/providers : report reports ... -> input
 ;;   Resolve an importer report using compiled export rows from provider reports.
@@ -4839,27 +5075,30 @@
         (dependency-exports/merge-missing dependency-exports
                                           provider+self-dependency-exports)
         provider+self-dependency-exports))
-  (route-syntax-literal-import
-   (webify-module-linklet-input
-    (webify-module-extractor-spike-name report)
-    linklet
-    (resolve-extracted-linklet-imports
-     who
+  (input-with-module-initializations
+   report
+   (route-syntax-literal-import
+    (webify-module-linklet-input
+     (webify-module-extractor-spike-name report)
      linklet
-     resolved-dependency-exports
-     provider+self-dependency-exports
-     dependencies
-     (webify-module-import-map-import-aliases import-map)
-     (webify-module-import-map-require-rename-aliases import-map)
-     (webify-module-import-map-required-module-candidates import-map)
-     (webify-module-import-map-source-provider-order
-      import-map
-      (webify-module-extractor-spike-name report))
-     (phase0-linklet-import-providers report import-map)
-     module-protocol-dependency
-     reflection-hints
-     (webify-module-extractor-spike-name report)))
-   report))
+     (resolve-extracted-linklet-imports
+      who
+      linklet
+      resolved-dependency-exports
+      provider+self-dependency-exports
+      dependencies
+      (webify-module-import-map-import-aliases import-map)
+      (webify-module-import-map-require-rename-aliases import-map)
+      (webify-module-import-map-required-module-candidates import-map)
+      (webify-module-import-map-source-provider-order
+       import-map
+       (webify-module-extractor-spike-name report))
+      (phase0-linklet-import-providers report import-map)
+      module-protocol-dependency
+      reflection-hints
+      (webify-module-extractor-spike-name report)))
+    report)
+   provider+self-dependency-exports))
 
 ;; webify-module-extractor-spikes->resolved-linklet-inputs : reports ... -> (listof input?)
 ;;   Resolve a supplied extracted module graph into registry-ready linklet inputs.
@@ -4964,6 +5203,77 @@
 (module+ test
   (require rackunit
            (only-in compiler/zo-parse linkl-bundle))
+
+  (test-case "import repair preserves provider positions through later slicing"
+    (define imports '(((kw make-optional-keyword-procedure))))
+    (define original
+      (webify-module-bundle-entry
+       0 'linklet imports '()
+       `(linklet ,imports ()
+          (define-values (unused) (lambda () (format "~a" 1))))
+       #f))
+    (define repaired (repaired-phase0-bundle-entry 'repair-repro original))
+    (define use '(module-use (vector-ref .mpi-vector 1) 0))
+    (define decl
+      (webify-module-bundle-entry
+       'decl 'linklet '() '()
+       `(linklet () ()
+          (define-values (phase-to-link-modules)
+            (hasheqv 0 (list ,use) 1 (list ,use))))
+       #f))
+    (define repaired-decl
+      (cadr (replace-repaired-phase0-entry (list original decl) original repaired)))
+    (define repaired-imports (webify-module-bundle-entry-imports repaired))
+    (check-equal? repaired-imports (append imports '(((format format)))))
+    (check-equal?
+     (webify-module-bundle-entry-datum repaired-decl)
+     `(linklet () ()
+        (define-values (phase-to-link-modules)
+          (hasheqv 0 (list ,use #f) 1 (list ,use)))))
+    (check-equal?
+     (webify-module-bundle-entry-datum
+      (slice-phase0-import-metadata repaired-decl repaired-imports '(((format format)))))
+     `(linklet () ()
+        (define-values (phase-to-link-modules)
+          (hasheqv 0 (list #f) 1 (list ,use))))))
+
+  (test-case "initializer pruning preserves effects, arity failures, and early reads"
+    (check-true
+     (discardable-module-initializer? '(empty) 'null (make-hasheq) '() (hasheq)))
+    (check-true
+     (discardable-module-initializer?
+      '(alias) 'call-with-current-continuation (make-hasheq) '() (hasheq)))
+    (check-false
+     (discardable-module-initializer?
+      '(alias) 'call-with-current-continuation
+      (make-hasheq) '(call-with-current-continuation) (hasheq)))
+    (check-true
+     (discardable-module-initializer?
+      '(unused)
+      '(let-values ([(cache) (make-hasheq)]) (lambda () cache))
+      (make-hasheq) '() (hasheq)))
+    (for ([rhs (in-list
+                '((values 1 2)
+                  (letrec-values ([(early) early]) early)
+                  (let-values ([(cons) (lambda (a b) (displayln a))]) (cons 1 2))
+                  (let-values ([(cache) (begin (displayln 'initialized) (make-hasheq))])
+                    (lambda () cache))))])
+      (check-false
+       (discardable-module-initializer? '(unused) rhs (make-hasheq) '() (hasheq)))))
+
+  (test-case "initializer pruning never transfers constructor purity to a shadowing binding"
+    (define ready (make-hasheq '((kw . 5))))
+    (define constructors (hasheq 'kw 5))
+    (check-true
+     (discardable-module-initializer? '(unused) '(kw 1 2 3 4 5) ready '(kw) constructors))
+    (check-false
+     (discardable-module-initializer?
+      '(unused)
+      '(let-values ([(kw) (lambda args (displayln 'initialized))]) (kw 1 2 3 4 5))
+      ready '(kw) constructors))
+    (check-false
+     (discardable-module-initializer?
+      '(unused) '(kw 1 2 3 4 (displayln 'initialized)) ready '(kw) constructors)))
 
   (for ([row (in-list
               '((/tmp/project/consumer "provider.rkt" /tmp/project/provider)

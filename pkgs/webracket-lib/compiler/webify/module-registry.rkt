@@ -10,6 +10,7 @@
          webify-module-registry-entry-importss
          webify-module-registry-entry-imports
          webify-module-registry-entry-exports
+         webify-module-registry-entry-initializations
          webify-module-registry-add!
          webify-module-registry-ref
          webify-module-registry-names
@@ -32,7 +33,15 @@
 
 (struct webify-module-registry (entries) #:transparent)
 (struct webify-module-registry-entry (name linklet importss imports exports) #:transparent)
+(struct initialized-module-registry-entry webify-module-registry-entry (dependencies) #:transparent)
 (struct webify-module-composition (datum fragments instances exports-infos) #:transparent)
+
+;; webify-module-registry-entry-initializations : webify-module-registry-entry? -> (listof symbol?)
+;;   Return ordered initialization dependencies independently of value imports.
+(define (webify-module-registry-entry-initializations entry)
+  (if (initialized-module-registry-entry? entry)
+      (initialized-module-registry-entry-dependencies entry)
+      '()))
 
 ;; symbolic-import-name=? : symbol? symbol? -> boolean?
 ;;   Treat decompiler-generated import prefixes such as `1/reverse` as aliases.
@@ -193,13 +202,17 @@
                            "linklet imports" linklet-imports
                            "registry imports" declared-imports)))
 
-;; webify-module-registry-add! : webify-module-registry? symbol? any/c [#:imports (listof source?)] -> void?
-;;   Add a named linklet slice and its flat import-source metadata.
-(define (webify-module-registry-add! registry name linklet #:imports [imports '()])
+;; webify-module-registry-add! : webify-module-registry? symbol? any/c [#:imports (listof source?)] [#:initializations (listof symbol?)] -> void?
+;;   Add a named linklet slice with value imports and initialization dependencies.
+(define (webify-module-registry-add! registry name linklet
+                                     #:imports [imports '()]
+                                     #:initializations [initializations '()])
   (define who 'webify-module-registry-add!)
   (validate-registry! who registry)
   (validate-entry-name! who name)
   (validate-imports! who imports)
+  (unless (and (list? initializations) (andmap symbol? initializations))
+    (raise-argument-error who "(listof symbol?)" initializations))
   (define canonical-name (canonical-module-registry-name name))
   (define canonical-imports (map canonical-import-source imports))
   (define-values (importss exports)
@@ -212,7 +225,11 @@
                            "name" canonical-name))
   (hash-set! entries
              canonical-name
-             (webify-module-registry-entry canonical-name linklet importss canonical-imports exports))
+             (if (null? initializations)
+                 (webify-module-registry-entry canonical-name linklet importss canonical-imports exports)
+                 (initialized-module-registry-entry
+                  canonical-name linklet importss canonical-imports exports
+                  (remove-duplicates (map canonical-module-registry-name initializations) eq?))))
   (void))
 
 ;; webify-module-registry-ref : webify-module-registry? symbol? -> webify-module-registry-entry?
@@ -263,6 +280,14 @@
   (for/fold ([seen (hasheq)])
             ([name (in-list canonical-order)])
     (define entry (webify-module-registry-ref registry name))
+    (for ([dependency (in-list (webify-module-registry-entry-initializations entry))])
+      (unless (or (primitive-module-name? dependency)
+                  (eq? dependency name)
+                  (hash-has-key? seen dependency))
+        (raise-arguments-error who
+                               "registry initialization dependency must appear earlier in the composition order"
+                               "name" name
+                               "dependency" dependency)))
     (for ([source (in-list (webify-module-registry-entry-imports entry))])
       (match-define (list import dependency export) source)
       (unless (or (primitive-module-name? dependency)
@@ -277,12 +302,14 @@
     (hash-set seen name #t)))
 
 ;; entry-dependencies : webify-module-registry-entry? -> (listof symbol?)
-;;   Return unique dependency names from flat import-source metadata.
+;;   Visit initialization requirements in order, followed by value dependencies.
 (define (entry-dependencies entry)
   (remove-duplicates
-   (for/list ([source (in-list (webify-module-registry-entry-imports entry))])
-     (match-define (list _import dependency _export) source)
-     dependency)
+   (append
+    (webify-module-registry-entry-initializations entry)
+    (for/list ([source (in-list (webify-module-registry-entry-imports entry))])
+      (match-define (list _import dependency _export) source)
+      dependency))
    eq?))
 
 ;; entry-module-dependencies : webify-module-registry-entry? -> (listof symbol?)

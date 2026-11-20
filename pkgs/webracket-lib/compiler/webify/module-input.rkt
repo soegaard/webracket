@@ -5,6 +5,8 @@
          webify-module-linklet-input-name
          webify-module-linklet-input-linklet
          webify-module-linklet-input-imports
+         webify-module-linklet-input-initializations
+         webify-module-linklet-input/with-initializations
          webify-module-linklet-manifest
          webify-module-linklet-manifest?
          webify-module-linklet-manifest-inputs
@@ -42,6 +44,7 @@
          "regexp-provider.rkt")
 
 (struct webify-module-linklet-input (name linklet imports) #:transparent)
+(struct initialized-module-linklet-input webify-module-linklet-input (dependencies) #:transparent)
 (struct webify-module-linklet-manifest (inputs roots) #:transparent)
 (struct webify-module-resolution-outcome
   (local dependency provider-export status)
@@ -49,6 +52,32 @@
 (struct dependency-export-index
   (rows by-dependency dependency-rank by-export candidate-cache)
   #:transparent)
+
+;; webify-module-linklet-input-initializations : webify-module-linklet-input? -> (listof symbol?)
+;;   Return dependencies that must initialize even when no values are imported.
+(define (webify-module-linklet-input-initializations input)
+  (if (initialized-module-linklet-input? input)
+      (initialized-module-linklet-input-dependencies input)
+      '()))
+
+;; webify-module-linklet-input/with-initializations : webify-module-linklet-input? (listof symbol?) -> webify-module-linklet-input?
+;;   Attach initialization edges while preserving the legacy input constructor.
+(define (webify-module-linklet-input/with-initializations input dependencies)
+  (unless (and (list? dependencies) (andmap symbol? dependencies))
+    (raise-argument-error 'webify-module-linklet-input/with-initializations
+                          "(listof symbol?)" dependencies))
+  (cond
+    [(null? dependencies)
+     (webify-module-linklet-input
+      (webify-module-linklet-input-name input)
+      (webify-module-linklet-input-linklet input)
+      (webify-module-linklet-input-imports input))]
+    [else
+     (initialized-module-linklet-input
+      (webify-module-linklet-input-name input)
+      (webify-module-linklet-input-linklet input)
+      (webify-module-linklet-input-imports input)
+      (remove-duplicates dependencies eq?))]))
 
 ;; module-path-available? : module-path? -> boolean?
 ;;   Check whether the current host can resolve a module path to an existing source.
@@ -111,6 +140,12 @@
 
 (define (datum->webify-module-linklet-input datum)
   (match datum
+    [`(input ,(? symbol? name) ,linklet (imports ,imports) (initializations ,dependencies))
+     (webify-module-linklet-input/with-initializations
+      (webify-module-linklet-input name
+                                  (cache-readable->datum linklet)
+                                  (cache-readable->datum imports))
+      dependencies)]
     [`(input ,(? symbol? name) ,linklet (imports ,imports))
      (webify-module-linklet-input name
                                   (cache-readable->datum linklet)
@@ -1634,7 +1669,8 @@
    registry
    (webify-module-linklet-input-name input)
    (webify-module-linklet-input-linklet input)
-   #:imports (webify-module-linklet-input-imports input)))
+   #:imports (webify-module-linklet-input-imports input)
+   #:initializations (webify-module-linklet-input-initializations input)))
 
 ;; webify-module-linklet-inputs->registry : (listof webify-module-linklet-input?) -> webify-module-registry?
 ;;   Build a registry from already-extracted module-linklet inputs.
