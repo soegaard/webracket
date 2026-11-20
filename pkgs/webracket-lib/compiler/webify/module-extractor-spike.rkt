@@ -114,6 +114,8 @@
          syntax/modcode
          (only-in "../private/parameters.rkt"
                   current-module-bridge-local-report-names)
+         (only-in "io-format-provider.rkt"
+                  io-format-provider-source-path)
          "faslable-linklet.rkt"
          "module-input.rkt")
 
@@ -4593,10 +4595,14 @@
      (with-handlers ([exn:fail? try-slash-submodule-fallback])
        (parameterize ([current-namespace namespace])
          (define resolved-name
-           (resolved-module-path-name
-            (module-path-index-resolve
-             (module-path-index-join effective-module-path #f)
-             #t)))
+           ;; Staged provider names identify reports, not installed collections.
+           ;; Resolve their source explicitly while retaining `name` below so
+           ;; relative dependencies and export-table keys use the same identity.
+           (or (io-format-provider-source-path effective-module-path)
+               (resolved-module-path-name
+                (module-path-index-resolve
+                 (module-path-index-join effective-module-path #f)
+                 #t))))
          (define source-path
            (resolved-module-source-path resolved-name))
          (unless source-path

@@ -8,6 +8,7 @@
 (provide io-format-provider-symbols
          io-format-current-primitive-symbols
          io-format-provider-module
+         io-format-provider-source-path
          io-format-provider-ready?
          io-format-provider-status
          io-format-bootstrap-retirement-blockers
@@ -25,6 +26,26 @@
 
 (define-runtime-path io-format-provider-module
   "../../../../racket-src/io/format/main-web.rkt")
+(define-runtime-path io-format-printf-module
+  "../../../../racket-src/io/format/printf-web.rkt")
+(define-runtime-path io-format-adapter-module
+  "../../../../racket-src/io/format/printf-adapter.rkt")
+(define-runtime-path racket-format-provider-module
+  "../../../../racket-src/racket/format-web.rkt")
+
+;; io-format-provider-source-path : any/c -> (or/c path? #f)
+;;   Locate known staged formatting aliases independently of collections and cwd.
+(define (io-format-provider-source-path module-path)
+  (case module-path
+    [(racket-src/io/format/main-web racket-src/io/format/main-web.rkt)
+     io-format-provider-module]
+    [(racket-src/io/format/printf-web racket-src/io/format/printf-web.rkt)
+     io-format-printf-module]
+    [(racket-src/io/format/printf-adapter racket-src/io/format/printf-adapter.rkt)
+     io-format-adapter-module]
+    [(racket-src/racket/format-web racket-src/racket/format-web.rkt)
+     racket-format-provider-module]
+    [else #f]))
 
 ;; io-format-provider-ready? : -> boolean?
 ;;   Check whether the staged provider can be loaded by the host-side adapter.
