@@ -2001,6 +2001,54 @@
              (core-helper-import name '$Prim1))
          ,@(for/list ([name (in-list core-prim2-test-imports)])
              (core-helper-import name '$Prim2))
+         ,(core-helper-import '$s-exp->fasl '$Prim2)
+         ,(core-helper-import '$eqv? '$Prim2)
+         (func $fasl:read-s-exp
+               (import "core" "$fasl:read-s-exp")
+               (param (ref $I8Array) i32 i32)
+               (result (ref eq) i32))
+
+         ;; fasl-roundtrip? : exact-integer? -> i32
+         ;;   Check that core FASL preserves the integer and consumes all bytes.
+         (func $fasl-roundtrip? (param $v (ref eq)) (result i32)
+               (local $encoded (ref $Bytes))
+               (local $arr     (ref $I8Array))
+               (local $decoded (ref eq))
+               (local $next    i32)
+
+               (local.set $encoded
+                          (ref.cast (ref $Bytes)
+                                    (call $s-exp->fasl
+                                          (local.get $v)
+                                          ,false-ref)))
+               (local.set $arr (struct.get $Bytes $bs (local.get $encoded)))
+               (call $fasl:read-s-exp
+                     (local.get $arr) (array.len (local.get $arr)) (i32.const 0))
+               (local.set $next)
+               (local.set $decoded)
+               (i32.and
+                (i32.eq (local.get $next) (array.len (local.get $arr)))
+                (ref.eq (call $eqv? (local.get $v) (local.get $decoded))
+                        ,true-ref)))
+
+         (func (export "fasl_fixnum_roundtrip") (result i32)
+               (call $fasl-roundtrip? (ref.i31 (i32.const 84))))
+         (func (export "fasl_positive_bignum_roundtrip") (result i32)
+               (call $fasl-roundtrip?
+                     (struct.new $Bignum
+                                 (i32.const 0)
+                                 (i32.const 1)
+                                 (array.new_fixed $I32Array 2
+                                                  (i32.const #x89abcdef)
+                                                  (i32.const #x01234567)))))
+         (func (export "fasl_negative_bignum_roundtrip") (result i32)
+               (call $fasl-roundtrip?
+                     (struct.new $Bignum
+                                 (i32.const 0)
+                                 (i32.const -1)
+                                 (array.new_fixed $I32Array 2
+                                                  (i32.const #x89abcdef)
+                                                  (i32.const #x01234567)))))
 
          (func (export "fx_fixnum_true") (result i32)
                (call $fx?/i32 (ref.i31 (i32.const 84))))
@@ -2729,6 +2777,9 @@ const consumer = await WebAssembly.instantiate(
 );
 
 const expected = new Map([
+  ["fasl_fixnum_roundtrip", 1],
+  ["fasl_positive_bignum_roundtrip", 1],
+  ["fasl_negative_bignum_roundtrip", 1],
   ["fx_fixnum_true", 1],
   ["fx_immediate_false", 0],
   ["fx_heap_false", 0],
