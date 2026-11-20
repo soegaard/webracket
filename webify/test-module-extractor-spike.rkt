@@ -2018,20 +2018,25 @@
     (lambda ()
       (delete-directory/files tmp-dir))))
 
-(test-case "import map collects file-module require candidates"
+;; check-relative-file-import : string? string? -> void?
+;;   Verify that a relative file import resolves to its absolute provider key.
+(define (check-relative-file-import consumer-relative-path require-path)
   (define tmp-dir (make-temporary-file "webify-module-file-import-~a" 'directory))
   (dynamic-wind
     void
     (lambda ()
       (define provider-path (build-path tmp-dir "provider.rkt"))
-      (define consumer-path (build-path tmp-dir "consumer.rkt"))
+      (define consumer-path (build-path tmp-dir consumer-relative-path))
+      (make-directory (build-path tmp-dir "nested"))
       (call-with-output-file provider-path
         (lambda (out)
           (display "#lang racket/base\n(provide public-x)\n(define public-x 41)\n" out))
         #:exists 'truncate/replace)
       (call-with-output-file consumer-path
         (lambda (out)
-          (display "#lang racket/base\n(require \"provider.rkt\")\n(provide y)\n(define y public-x)\n" out))
+          (fprintf out
+                   "#lang racket/base\n(require ~s)\n(provide y)\n(define y public-x)\n"
+                   require-path))
         #:exists 'truncate/replace)
       (define provider-key
         (string->symbol (path->string (path-replace-extension provider-path #""))))
@@ -2051,6 +2056,18 @@
                     `((public-x ,provider-key public-x))))
     (lambda ()
       (delete-directory/files tmp-dir))))
+
+(test-case "import map collects file-module require candidates"
+  (check-relative-file-import "consumer.rkt" "provider.rkt"))
+
+(test-case "import map resolves dot-relative file requires"
+  (check-relative-file-import "consumer.rkt" "./provider.rkt"))
+
+(test-case "import map resolves parent-relative file requires"
+  (check-relative-file-import "nested/consumer.rkt" "../provider.rkt"))
+
+(test-case "import map resolves cancelling child and parent file paths"
+  (check-relative-file-import "consumer.rkt" "nested/../provider.rkt"))
 
 (test-case "resolved extractor inputs use re-provide backing provider hints"
   (define provider-report

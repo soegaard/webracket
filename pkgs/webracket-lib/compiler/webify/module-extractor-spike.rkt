@@ -1146,8 +1146,11 @@
          (loop more (if (null? acc) acc (cdr acc)))]
         [(cons part more)
          (loop more (cons part acc))])))
-  (define base-parts (string-split (symbol->string base-name) "/"))
-  (define base-dir (reverse (cdr (reverse base-parts))))
+  ;; Keep the absolute root outside the components that .. can remove.
+  (define base-text  (symbol->string base-name))
+  (define absolute?  (string-prefix? base-text "/"))
+  (define base-parts (string-split base-text "/"))
+  (define base-dir   (reverse (cdr (reverse base-parts))))
   (define relative-parts
     (filter (lambda (part) (not (string=? part "")))
             (string-split relative-path "/")))
@@ -1158,9 +1161,11 @@
         (substring last-part 0 (- (string-length last-part) 4))
         last-part))
   (string->symbol
-   (string-join (append (reverse (cdr (reverse parts)))
-                        (list last-no-suffix))
-                "/")))
+   (string-append
+    (if absolute? "/" "")
+    (string-join (append (reverse (cdr (reverse parts)))
+                         (list last-no-suffix))
+                 "/"))))
 
 ;; mpi-index->dependency-name : vector? exact-nonnegative-integer? symbol? -> (or/c symbol? #f)
 ;;   Resolve a module-path index from compiled metadata when the shape is simple.
@@ -4917,6 +4922,27 @@
 (module+ test
   (require rackunit
            (only-in compiler/zo-parse linkl-bundle))
+
+  (for ([row (in-list
+              '((/tmp/project/consumer "provider.rkt" /tmp/project/provider)
+                (/tmp/project/consumer "./provider.rkt" /tmp/project/provider)
+                (/tmp/project/consumer "nested/../provider.rkt" /tmp/project/provider)
+                (/tmp/project/nested/consumer "../provider.rkt" /tmp/project/provider)
+                (/consumer "provider.rkt" /provider)
+                (/consumer "../../../provider.rkt" /provider)
+                (/tmp/project/consumer "provider.ss" /tmp/project/provider.ss)
+                (racket/private/consumer "provider.rkt" racket/private/provider)
+                (racket/private/consumer "../provider.rkt" racket/provider)
+                (consumer "provider.rkt" provider)))])
+    (match-define (list base-name relative-path expected) row)
+    (test-case (format "relative module name: ~s + ~s" base-name relative-path)
+      (check-equal? (relative-module-name base-name relative-path) expected)))
+
+  (for ([base-name (in-list '(/tmp/project/consumer racket/private/consumer))]
+        [expected  (in-list '(/tmp/project/provider racket/private/provider))])
+    (test-case (format "nested relative module indexes preserve the root of ~s" base-name)
+      (define indexes '#(#&self #("nested/middle.rkt" 0) #("../provider.rkt" 1)))
+      (check-equal? (mpi-index->dependency-name indexes 2 base-name) expected)))
 
   (test-case "parsed directory selects a full path without intermediate entries"
     (define bundle (linkl-bundle (hasheq 'name 'leaf)))
