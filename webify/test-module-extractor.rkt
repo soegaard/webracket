@@ -28,6 +28,43 @@
     (and (eq? module (webify-module-export-demand-module demand))
          (exports-match? (webify-module-export-demand-exports demand)))))
 
+;; trial-expected-demands : symbol? (listof symbol?) -> (listof webify-module-export-demand?)
+;;   Describe compiled dependencies separately from the trial's public imports.
+(define (trial-expected-demands module exports)
+  (cond
+    [(eq? module 'racket/list)
+     (define primitive-exports
+       (for/list ([name (in-list exports)] #:when (memq name '(cons? empty?)))
+         name))
+     (define provider-exports
+       (for/list ([name (in-list exports)] #:unless (memq name '(cons? empty?)))
+         ;; Sequence syntax expands to these procedures in a value position.
+         (case name
+           [(range)           'range-proc]
+           [(inclusive-range) 'inclusive-range-proc]
+           [else              name])))
+     (append
+      (if (null? primitive-exports)
+          '()
+          (list (webify-module-export-demand '#%kernel primitive-exports)))
+      (if (null? provider-exports)
+          '()
+          (list (webify-module-export-demand module provider-exports))))]
+    [else (list (webify-module-export-demand module exports))]))
+
+;; trial-demands-match? : (listof webify-module-export-demand?) (listof webify-module-export-demand?) -> boolean?
+;;   Check each expected provider once and require its complete export set.
+(define (trial-demands-match? expected demands)
+  (for/and ([expectation (in-list expected)])
+    (define module (webify-module-export-demand-module expectation))
+    (define matching-demands
+      (filter (lambda (demand) (eq? (webify-module-export-demand-module demand) module))
+              demands))
+    (and (= (length matching-demands) 1)
+         (demand-member? module
+                         (webify-module-export-demand-exports expectation)
+                         matching-demands))))
+
 ;; synthetic-report : symbol? (listof symbol?) -> webify-module-report?
 ;;   Build a small manifest-ready report with decoded phase-0 provider metadata.
 (define (synthetic-report name requires)
@@ -152,6 +189,67 @@
      (provide answer)
      (define answer (list first rest filter-map append-map))))
 
+;; list-demand-repro-source : list?
+;;   Reproduce primitive re-exports and sequence-syntax procedure aliases together.
+(define list-demand-repro-source
+  '(module use-list-demand-repro racket/base
+     (require (only-in racket/list cons? empty? range inclusive-range))
+     (provide answer)
+     (define answer (list cons? empty? range inclusive-range))))
+
+(define list-demand-repro-expected
+  (list (webify-module-export-demand '#%kernel '(cons? empty?))
+        (webify-module-export-demand 'racket/list '(range-proc inclusive-range-proc))))
+
+(test-case "racket/list demand expectation repro preserves all four bindings"
+  (define importer-report (webify-compile-module-report list-demand-repro-source))
+  (define provider-report (webify-module-path->report 'racket/list))
+  (define demands
+    (webify-module-report-import-export-demands
+     importer-report
+     (list provider-report)
+     #:module-protocol-dependency webify-module-protocol-dependency))
+  (define expected
+    (trial-expected-demands 'racket/list '(cons? empty? range inclusive-range)))
+  (check-equal? expected list-demand-repro-expected)
+  (check-true
+   (trial-demands-match? expected demands)
+   (format "actual demands: ~s" demands)))
+
+(test-case "provider trial demand expectations accept reordered exports and generated suffixes"
+  (check-true
+   (trial-demands-match?
+    list-demand-repro-expected
+    (list (webify-module-export-demand 'racket/list '(inclusive-range-proc3.1 range-proc.2))
+          (webify-module-export-demand 'module-protocol '(.set-transformer!))
+          (webify-module-export-demand '#%kernel '(empty? cons?))))))
+
+(for ([sample (in-list
+               '(("missing export"
+                  ((#%kernel (cons?))
+                   (racket/list (range-proc inclusive-range-proc))))
+                 ("unexpected export"
+                  ((#%kernel (cons? empty?))
+                   (racket/list (range-proc inclusive-range-proc first))))
+                 ("incorrect procedure alias"
+                  ((#%kernel (cons? empty?))
+                   (racket/list (range inclusive-range-proc))))
+                 ("incorrect provider"
+                  ((#%kernel (empty?))
+                   (racket/list (cons? range-proc inclusive-range-proc))))
+                 ("duplicate export"
+                  ((#%kernel (cons? cons?))
+                   (racket/list (range-proc inclusive-range-proc))))
+                 ("duplicate provider group"
+                  ((#%kernel (cons? empty?))
+                   (#%kernel (cons? empty?))
+                   (racket/list (range-proc inclusive-range-proc))))))])
+  (test-case (format "provider trial demand expectations reject ~a" (car sample))
+    (define demands
+      (for/list ([row (in-list (cadr sample))])
+        (webify-module-export-demand (car row) (cadr row))))
+    (check-false (trial-demands-match? list-demand-repro-expected demands))))
+
 (test-case "real racket/list provider discovery stays extraction-only"
   (define start-ms (current-inexact-milliseconds))
   (define importer-report
@@ -202,21 +300,23 @@
   (check-equal? (demands real-list-report)
                 (demands fake-list-report)))
 
-(test-case "provider trial manifest resolves real discovery-only demands"
-  (for ([trial (in-list webify-provider-trials)])
+(for ([trial (in-list webify-provider-trials)])
+  (define module (webify-provider-trial-module trial))
+  (test-case (format "provider trial manifest resolves real discovery-only demands: ~a" module)
     (define importer-report
       (webify-compile-module-report (webify-provider-trial-source trial)))
     (define provider-report
-      (webify-module-path->report (webify-provider-trial-module trial)))
+      (webify-module-path->report module))
     (define demands
       (webify-module-report-import-export-demands
        importer-report
        (list provider-report)
        #:module-protocol-dependency webify-module-protocol-dependency))
+    (define expected
+      (trial-expected-demands module (webify-provider-trial-exports trial)))
     (check-true
-     (demand-member? (webify-provider-trial-module trial)
-                     (webify-provider-trial-exports trial)
-                     demands))))
+     (trial-demands-match? expected demands)
+     (format "expected demands: ~s\nactual demands: ~s" expected demands))))
 
 (test-case "provider trial reports primitive demands and cache counts"
   (for ([report (in-list (webify-provider-trial-run-all))])
