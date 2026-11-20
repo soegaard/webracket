@@ -180,7 +180,12 @@
                (andmap symbol? (webify-lowered-slice-spec-exports spec)))
     (raise-arguments-error who
                            "slice exports must be a list of symbols"
-                           "exports" (webify-lowered-slice-spec-exports spec))))
+                           "exports" (webify-lowered-slice-spec-exports spec)))
+  (define import-sources (webify-lowered-slice-spec-import-sources spec))
+  (unless (grouped-import-sources? import-sources)
+    (raise-arguments-error who
+                           "slice import sources must be grouped triples of symbols"
+                           "import sources" import-sources)))
 
 ;; validate-linklet-slice-spec! : symbol? any/c -> void?
 ;;   Reject linklet slice specs with malformed composition metadata.
@@ -664,8 +669,9 @@
     (for/fold ([table (hasheq)])
               ([spec (in-list specs)])
       (validate-slice-spec! who spec)
-      (for/fold ([table* table])
-                ([source (in-list (webify-lowered-slice-spec-import-sources spec))])
+      (for*/fold ([table* table])
+                 ([group (in-list (webify-lowered-slice-spec-import-sources spec))]
+                  [source (in-list group)])
         (match-define (list _import dependency export) source)
         (if (or (primitive-module-name? dependency)
                 (eq? dependency (webify-lowered-slice-spec-name spec)))
