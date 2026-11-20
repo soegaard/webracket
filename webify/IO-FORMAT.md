@@ -132,14 +132,20 @@ only the require surface. It is not part of the byte-for-byte upstream sync
 guard.
 
 The WebRacket stdlib no longer carries its own hand-written implementation of
-the format family. Public `format` and `fprintf` are now provided by the staged
-original-Racket-derived `io/format` bridge when `--stdlib` is enabled, not by
-compiler/runtime primitive bindings.
+the format family. When the staged original-Racket-derived `io/format` provider
+is composed, its exports supply public `format` and `fprintf`, including in
+scripts compiled with `--no-stdlib`. Module programs obtain their formatting
+bindings through module providers.
+
+The compiler retains primitive `format` and `fprintf` for single-file programs
+compiled without the provider. The runtime formatter also supports internal
+error reporting. These bootstrap paths remain available, while programs with
+provider bindings use the provider implementation.
 
 Avoid adding a second WebRacket-specific formatter to `stdlib/`;
 `stdlib/writing.rkt` should own only the writing/printing substrate.
 
-Current ownership status:
+Public ownership when the provider is composed:
 
 ```racket
 format   ; staged original `io/format` provider
@@ -148,9 +154,11 @@ printf   ; staged original `io/format` provider
 eprintf  ; staged original `io/format` provider
 ```
 
-The provider smoke confirms that the staged original-Racket-derived provider
-already covers directives such as `~x`, `~o`, `~b`, and `~c` that the current
-bootstrap primitive formatter does not fully cover.
+The provider smoke covers directives such as `~x`, `~o`, `~b`, and `~c`.
+Provider selection checks also cover whitespace skipping after `~`, procedure
+identity against provider export cells, and `fprintf` print-handler routing.
+Simple formatting output alone cannot distinguish the provider from the
+bootstrap primitives.
 
 The extracted staged provider now also runs under `--no-stdlib` when accessed
 through module-variable cells. The key implementation detail is that
@@ -187,8 +195,10 @@ The provider integration flag is enabled by default, including with
 
 It composes the staged provider into the `--stdlib` program and exposes public
 aliases for `format`, `fprintf`, `printf`, and `eprintf`, plus private cells
-such as `webify-io-format-export-cell$format`. Use
-`--no-io-format-provider` only as a debugging fallback.
+such as `webify-io-format-export-cell$format`. The debugging switch
+`--no-io-format-provider` omits this top-level provider composition; single-file
+scripts can still use the bootstrap `format` and `fprintf` primitives. The
+switch does not disable formatting providers resolved through module imports.
 
 With `--no-stdlib`, the old WebRacket stdlib root is still omitted, but this
 small `io/format` provider slice is composed unless explicitly disabled. That

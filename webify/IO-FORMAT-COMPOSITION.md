@@ -84,9 +84,12 @@ print handler as process-wide instead of storing it per port, so this is the
 right protocol direction but not the final Racket-compatible port-handler
 implementation.
 
-## Retired Bootstrap `format`/`fprintf` Checklist
+## Provider Ownership and Bootstrap Formatting
 
-The public bootstrap primitive ownership has been retired:
+Provider-composed programs use the provider's public `format` and `fprintf`
+bindings. Single-file programs compiled without the provider retain the
+bootstrap primitives. Internal runtime error reporting also retains its
+low-level formatter.
 
 1. Compose the staged `io/format` provider, not a hand-written `stdlib/`
    replacement.
@@ -97,28 +100,32 @@ The public bootstrap primitive ownership has been retired:
    type errors. Host-side coverage exists for this set; runtime coverage now
    includes a `~v` custom print-handler smoke, and should continue to grow
    around `~e`, newlines, and error paths.
-4. Remove `format` and `fprintf` from compiler primitive tables only after the
-   provider path is available in the default `--stdlib` composition. This is
-   done. The default command-line path now composes the provider, including
-   with `--no-stdlib`. A debugging switch remains:
+4. Keep `format` and `fprintf` in the compiler primitive tables for single-file
+   bootstrap compilation. When the provider is composed, mark its public
+   bindings as provider-owned so calls and procedure values resolve to the
+   provider. The default script command-line path composes the provider,
+   including with `--no-stdlib`. A debugging switch omits that composition:
 
    ```sh
    --no-io-format-provider
    ```
 
-   Private cells such as `webify-io-format-export-cell$format` are still
-   exposed for focused bridge tests.
+   This switch leaves the single-file bootstrap primitives available. Private
+   cells such as `webify-io-format-export-cell$format` are exposed when the
+   provider is composed, for focused bridge tests.
 5. Update `primitives.rkt` so `#lang webracket` keeps the same public surface,
    either by requiring/composing the provider or by documenting any temporary
    fallback. The host-side language still re-exports Racket's `format` family;
-   compiled WebRacket gets the provider through `--stdlib`.
-6. Update inliner/arity handling for any direct primitive call sites that
-   previously expected variadic primitive `format` or `fprintf`. This is done
-   by removing those names from the primitive/inliner tables.
+   compiled scripts get the provider through the default provider composition,
+   and module programs resolve it through their module bindings.
+6. Apply primitive inliner/arity handling only to bootstrap primitive
+   references. Provider-owned `format` and `fprintf` bindings must compile as
+   ordinary procedure calls and values.
 7. Keep low-level runtime helpers such as `$format/display` if they are still
-   needed by error reporting or printing internals, but do not expose them as
-   public `format`. `$format/display` remains internal runtime support.
+   needed by error reporting or printing internals. Runtime `error` calls
+   `$format` directly; this internal dependency does not select the public
+   implementation used by provider-composed programs.
 
-The expected user-visible improvement after provider ownership is richer Racket
-format directive coverage, including directives that the current bootstrap
-primitive leaves literal, such as `~x`.
+Provider ownership supplies Racket formatting behavior, including whitespace
+skipping and port-handler routing. Bootstrap availability is separate from
+the requirement that provider-composed user programs call the provider.

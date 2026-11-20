@@ -162,6 +162,38 @@
   (check-regexp-match #rx"(?m:^print 'quoted '\\(a b\\)$)" output)
   (check-regexp-match #rx"(?m:^plain quoted \\(a b\\)$)" output))
 
+;; format-provider-probe-source : string?
+;;   Exercise provider behavior through direct calls and procedure values.
+(define format-provider-probe-source
+  (string-append
+   "(define saved-format format)\n"
+   "(define saved-fprintf fprintf)\n"
+   ;; The bootstrap formatter does not implement whitespace skipping after ~.
+   "(js-log (format \"direct~\\n    ~a\" 'provider))\n"
+   "(js-log (saved-format \"value~\\n    ~a\" 'provider))\n"
+   "(define handler-out (open-output-string))\n"
+   "(define original-handler (port-print-handler handler-out))\n"
+   "(port-print-handler handler-out\n"
+   "  (lambda (value port quote-depth) (write-string \"PROVIDER\" port) (void)))\n"
+   "(fprintf handler-out \"direct=~v|\" 'value)\n"
+   "(saved-fprintf handler-out \"value=~v\" 'value)\n"
+   "(port-print-handler handler-out original-handler)\n"
+   "(js-log (get-output-string handler-out))\n"))
+
+;; script-format-provider-identity-source : string?
+;;   Compare public procedure values with the staged provider's export cells.
+(define script-format-provider-identity-source
+  (string-append
+   "(js-log (eq? format (module-variable-ref webify-io-format-export-cell$format)))\n"
+   "(js-log (eq? fprintf (module-variable-ref webify-io-format-export-cell$fprintf)))\n"))
+
+;; check-format-provider-output : string? -> void?
+;;   Check behavior that distinguishes provider calls from bootstrap primitives.
+(define (check-format-provider-output output)
+  (check-regexp-match #rx"(?m:^directprovider$)" output)
+  (check-regexp-match #rx"(?m:^valueprovider$)" output)
+  (check-regexp-match #rx"(?m:^direct=PROVIDER[|]value=PROVIDER$)" output))
+
 (test-case "io/format provider exposes private cells and public aliases"
   (define-values (status output)
     (run-temp-webracket
@@ -169,11 +201,15 @@
       "(define provider-format\n"
       "  (module-variable-ref webify-io-format-export-cell$format))\n"
       "(js-log (provider-format \"provider ~x ~o ~b ~c\" 255 8 5 #\\Z))\n"
-      "(js-log (format \"public ~x\" 255))\n")
+      "(js-log (format \"public ~x\" 255))\n"
+      script-format-provider-identity-source
+      format-provider-probe-source)
      (list "-r" "--stdlib")))
   (check-equal? status 0 output)
   (check-regexp-match #rx"(?m:^provider ff 10 101 Z$)" output)
-  (check-regexp-match #rx"(?m:^public ff$)" output))
+  (check-regexp-match #rx"(?m:^public ff$)" output)
+  (check-equal? (regexp-match* #rx"(?m:^true$)" output) '("true" "true") output)
+  (check-format-provider-output output))
 
 (test-case "format provider is visible with --no-stdlib"
   (define-values (status output)
@@ -182,11 +218,23 @@
       "(define out (open-output-string))\n"
       "(fprintf out \"no-stdlib ~x ~o ~b ~c\" 255 8 5 #\\Z)\n"
       "(js-log (get-output-string out))\n"
-      "(js-log (format \"fmt ~a ~e\" 'ok '(err)))\n")
+      "(js-log (format \"fmt ~a ~e\" 'ok '(err)))\n"
+      script-format-provider-identity-source
+      format-provider-probe-source)
      (list "-r" "--no-stdlib")))
   (check-equal? status 0 output)
   (check-regexp-match #rx"(?m:^no-stdlib ff 10 101 Z$)" output)
-  (check-regexp-match #rx"(?m:^fmt ok '\\(err\\)$)" output))
+  (check-regexp-match #rx"(?m:^fmt ok '\\(err\\)$)" output)
+  (check-equal? (regexp-match* #rx"(?m:^true$)" output) '("true" "true") output)
+  (check-format-provider-output output))
+
+(test-case "module format uses its provider without top-level provider injection"
+  (define-values (status output)
+    (run-temp-webracket
+     (string-append "#lang webracket/base\n" format-provider-probe-source)
+     (list "-r" "--no-stdlib" "--no-io-format-provider")))
+  (check-equal? status 0 output)
+  (check-format-provider-output output))
 
 (test-case "format provider routes ~v through the print handler"
   (define-values (status output)
@@ -200,16 +248,33 @@
   (check-equal? status 0 output)
   (check-regexp-match #rx"(?m:^x\\|PRINTED$)" output))
 
-(test-case "format is absent when io/format provider is disabled"
+;; bootstrap-format-probe-source : string?
+;;   Keep the original repro and exercise primitive calls and procedure values.
+(define bootstrap-format-probe-source
+  (string-append
+   "(js-log (format \"fmt ~a\" 'nope))\n"
+   "(define saved-format format)\n"
+   "(js-log (saved-format \"saved ~a\" 'ok))\n"
+   "(define out (open-output-string))\n"
+   "(fprintf out \"direct ~a;\" 'ok)\n"
+   "(define saved-fprintf fprintf)\n"
+   "(saved-fprintf out \"saved ~a\" 'ok)\n"
+   "(js-log (get-output-string out))\n"))
+
+;; check-bootstrap-format-output : string? -> void?
+;;   Check the retained single-file formatting surface with no provider.
+(define (check-bootstrap-format-output output)
+  (check-regexp-match #rx"(?m:^fmt nope$)" output)
+  (check-regexp-match #rx"(?m:^saved ok$)" output)
+  (check-regexp-match #rx"(?m:^direct ok;saved ok$)" output))
+
+(test-case "bootstrap format remains available without stdlib or io/format provider"
   (define-values (status output)
     (run-temp-webracket
-     "(js-log (format \"fmt ~a\" 'nope))\n"
+     bootstrap-format-probe-source
      (list "-r" "--no-stdlib" "--no-io-format-provider")))
-  (check-not-equal? status 0 output)
-  (check-true
-   (or (string-contains? output "format")
-       (string-contains? output "unbound"))
-   output))
+  (check-equal? status 0 output)
+  (check-bootstrap-format-output output))
 
 (test-case "regexp provider is visible with --no-stdlib"
   (define-values (status output)
@@ -245,16 +310,13 @@
   (check-regexp-match #rx"(?m:^cot$)" output)
   (check-regexp-match #rx"(?m:^bonono$)" output))
 
-(test-case "format public alias depends on io/format provider"
+(test-case "bootstrap format remains available with stdlib and no io/format provider"
   (define-values (status output)
     (run-temp-webracket
-     "(js-log (format \"fmt ~a\" 'nope))\n"
+     bootstrap-format-probe-source
      (list "-r" "--stdlib" "--no-io-format-provider")))
-  (check-not-equal? status 0 output)
-  (check-true
-   (or (string-contains? output "format")
-       (string-contains? output "unbound"))
-   output))
+  (check-equal? status 0 output)
+  (check-bootstrap-format-output output))
 
 (module+ main
   (void))

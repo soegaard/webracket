@@ -276,9 +276,11 @@ remaining compatibility notes are:
 - `webracket/full` exports the staged set surface, but set behavior is tracked
   through dedicated `webracket/set` dashboard rows. External explicit requires
   still need the module bridge path.
-- `format` is available in `webracket/full` when the staged `io/format` provider
-  is enabled. Tests that pass `--no-io-format-provider` should not use `format`;
-  those tests are checking the smaller no-IO-provider path.
+- Module programs obtain `format` through their formatting provider.
+  `--no-io-format-provider` disables top-level provider composition for scripts;
+  single-file programs on that path retain the bootstrap `format` and `fprintf`
+  primitives. Provider-selection tests must distinguish the provider from those
+  primitives instead of checking only that a simple formatting call succeeds.
 - `racket/string` now uses the installed provider by default. The earlier
   staged route remains useful as a narrow regression shim, but it is no longer
   the Goal 1 default path for explicit module requires. The
