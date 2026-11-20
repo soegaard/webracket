@@ -218,6 +218,19 @@
   (check-true (webify-provider-trial-module-allowed? 'racket/list))
   (check-true (webify-provider-trial-module-allowed? 'racket/math)))
 
+(test-case "racket/bytes trial fixture uses and preserves its provider exports"
+  (define trial (webify-provider-trial-ref 'racket/bytes))
+  (define expected-exports '(bytes-append* bytes-join))
+  (parameterize ([current-namespace (make-base-namespace)])
+    (eval (webify-provider-trial-source trial))
+    (define answer (dynamic-require ''use-bytes 'answer))
+    (check-equal? (webify-provider-trial-exports trial) expected-exports)
+    (check-equal? (length answer) (length expected-exports))
+    (for ([value (in-list answer)] [name (in-list expected-exports)])
+      (check-eq? value (dynamic-require 'racket/bytes name)))
+    (check-equal? ((car answer) (list #"a" #"b")) #"ab")
+    (check-equal? ((cadr answer) (list #"a" #"b") #":") #"a:b")))
+
 ;; list-cluster-source : list?
 ;;   Keep the four-export fixture independent of the growing provider trial manifest.
 (define list-cluster-source

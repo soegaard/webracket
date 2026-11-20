@@ -513,16 +513,13 @@
        (define answer (list identity negate const curry curryr conjoin disjoin))))
    (webify-provider-trial
     'racket/bytes
-    '(bytes-length bytes-append subbytes bytes->list list->bytes)
+    '(bytes-append* bytes-join)
     '(module use-bytes racket/base
        (require (only-in racket/bytes
-                         bytes-length
-                         bytes-append
-                         subbytes
-                         bytes->list
-                         list->bytes))
+                         bytes-append*
+                         bytes-join))
        (provide answer)
-       (define answer (list bytes-length bytes-append subbytes bytes->list list->bytes))))
+       (define answer (list bytes-append* bytes-join))))
    (webify-provider-trial
     'racket/hash
     '(hash-union hash-intersect hash-filter)
