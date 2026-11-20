@@ -133,6 +133,10 @@
           '()
           (list (webify-module-export-demand
                  'racket/contract/private/guts '(contract-continuation-mark-key)))))]
+    [(eq? module 'data/queue)
+     ;; The provider mixes direct exports with generated contract wrapper factories.
+     (list (webify-module-export-demand
+            module (expanded-value-provider-exports module exports)))]
     [else (list (webify-module-export-demand module exports))]))
 
 ;; answer-list-direct-references? : linklet-datum? (listof symbol?) -> boolean?
@@ -548,6 +552,87 @@
   (check-false
    (trial-demands-match? expected (append expected support) #:exact? #t)))
 
+(test-case "data/queue trial fixture preserves all four public procedures"
+  (define trial (webify-provider-trial-ref 'data/queue))
+  (define names '(make-queue enqueue! dequeue! queue-empty?))
+  (check-equal? (webify-provider-trial-exports trial) names)
+  (parameterize ([current-namespace (make-base-namespace)])
+    (eval (webify-provider-trial-source trial))
+    (define answer (dynamic-require ''use-queue 'answer))
+    (check-equal? (map object-name answer) names)
+    (match-define (list make enqueue! dequeue! empty?) answer)
+    (define q (make))
+    (check-true (empty? q))
+    (enqueue! q 'first)
+    (enqueue! q 'second)
+    (check-false (empty? q))
+    (check-equal? (dequeue! q) 'first)
+    (check-equal? (dequeue! q) 'second)
+    (check-true (empty? q))))
+
+(for ([name '(make-queue enqueue! dequeue! queue-empty?)])
+  (test-case (format "data/queue demand expectation repro resolves ~a independently" name)
+    (define importer-report
+      (webify-compile-module-report
+       `(module use-queue-binding-repro racket/base
+          (require (only-in data/queue ,name))
+          (provide answer)
+          (define answer ,name))))
+    (define provider-report (webify-module-path->report 'data/queue))
+    (define actual
+      (webify-module-report-import-export-demands
+       importer-report (list provider-report)
+       #:module-protocol-dependency webify-module-protocol-dependency))
+    (define expected (trial-expected-demands 'data/queue (list name)))
+    (when (memq name '(enqueue! dequeue!))
+      (check-equal? expected (list (webify-module-export-demand 'data/queue (list name)))))
+    (check-true
+     (trial-demands-match? expected actual #:exact? #t)
+     (format "actual demands for ~a: ~s" name actual))))
+
+(test-case "data/queue expectations require the exact mix of direct exports and contract helpers"
+  (define names    '(make-queue enqueue! dequeue! queue-empty?))
+  (define expected (trial-expected-demands 'data/queue names))
+  (define bindings (webify-module-export-demand-exports (car expected)))
+  (define others   (expanded-value-provider-exports 'data/queue '(queue-length enqueue-front!)))
+  (check-equal? (length (remove-duplicates bindings)) 4)
+  (check-not-false (memq 'enqueue! bindings))
+  (check-not-false (memq 'dequeue! bindings))
+  (for ([other (in-list others)])
+    (check-false (member other bindings)))
+  (check-true
+   (trial-demands-match?
+    expected
+    (list (webify-module-export-demand 'data/queue (reverse bindings))
+          (webify-module-export-demand 'module-protocol '(.set-transformer!)))
+    #:exact? #t))
+  (for ([binding (in-list bindings)])
+    (define remaining (remove binding bindings))
+    (check-false
+     (trial-demands-match?
+      expected (list (webify-module-export-demand 'data/queue remaining)) #:exact? #t)
+     (format "missing binding ~a" binding))
+    (for ([other (in-list others)])
+      (check-false
+       (trial-demands-match?
+        expected (list (webify-module-export-demand 'data/queue (cons other remaining)))
+        #:exact? #t)
+       (format "unrelated binding ~a replacing ~a" other binding))))
+  (for ([incorrect (in-list
+                   (list names
+                         (cons (car others) bindings)
+                         (cons (cadr bindings) (cdr bindings))
+                         (cons (string->symbol (string-append (symbol->string (car bindings)) ".1"))
+                               (cdr bindings))))])
+    (check-false
+     (trial-demands-match?
+      expected (list (webify-module-export-demand 'data/queue incorrect)) #:exact? #t)))
+  (check-false
+   (trial-demands-match?
+    expected (list (webify-module-export-demand 'wrong-provider bindings)) #:exact? #t))
+  (check-false
+   (trial-demands-match? expected (append expected expected) #:exact? #t)))
+
 ;; list-cluster-source : list?
 ;;   Keep the four-export fixture independent of the growing provider trial manifest.
 (define list-cluster-source
@@ -730,7 +815,7 @@
     (check-true
      (trial-demands-match? expected demands
                            #:exact? (case module
-                                      [(racket/hash racket/dict racket/format) #t]
+                                      [(racket/hash racket/dict racket/format data/queue) #t]
                                       [else #f]))
      (format "expected demands: ~s\nactual demands: ~s" expected demands))))
 
