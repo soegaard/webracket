@@ -5,7 +5,8 @@
          rackunit
          "../pkgs/webracket-lib/compiler/webify/module-extractor.rkt"
          "../pkgs/webracket-lib/compiler/webify/module-input.rkt"
-         "../pkgs/webracket-lib/compiler/webify/module-protocol.rkt")
+         "../pkgs/webracket-lib/compiler/webify/module-protocol.rkt"
+         "../pkgs/webracket-lib/compiler/webify/module-registry.rkt")
 
 ;; call-outside-repository : (-> any/c) -> any/c
 ;;   Exercise provider lookup without relying on the repository as the working directory.
@@ -81,6 +82,42 @@
      (check-not-false
       (member '(do-printf racket-src/io/format/printf-web do-printf)
               (webify-module-linklet-input-imports main-input))))))
+
+(test-case "staged printf adapter does not initialize the host port library"
+  (define report (webify-module-path->report 'racket-src/io/format/printf-adapter))
+  (check-false (memq 'racket/port (webify-module-report-required-provider-names report))))
+
+(test-case "staged printf error rendering does not import the host map implementation"
+  (define report (webify-module-path->report 'racket-src/io/format/printf-web))
+  (check-false (memq 'racket/private/map (webify-module-report-required-provider-names report))))
+
+(test-case "host-provider cycle repro plans require-only racket/set without substitutions"
+  ;; The host keyword runtime imports the staged formatter. An unnecessary
+  ;; racket/port require in its adapter brought contracts back into that chain.
+  (define root
+    (webify-compile-module-report
+     '(module use-set-require-only racket/base
+        (require racket/set)
+        (provide y)
+        (define y 42))))
+  (define stages
+    (webify-module-provider-discovery-run-stages
+     (list root)
+     #:extra-reports (list webify-module-protocol-report)
+     #:fetch-provider webify-module-path->report
+     #:module-protocol-dependency webify-module-protocol-dependency
+     #:demand-slice? #t))
+  (define inputs   (webify-module-provider-discovery-stages-inputs stages))
+  (define registry (webify-module-linklet-inputs->registry inputs))
+  (define root-entry (webify-module-registry-ref registry 'use-set-require-only))
+  ;; Requiring a module still initializes it even though no set binding is used.
+  (check-not-false
+   (memq 'racket/set (webify-module-registry-entry-initializations root-entry)))
+  (define order (webify-module-registry-plan registry '(use-set-require-only)))
+  (check-eq? (last order) 'use-set-require-only)
+  (check-not-false (memq 'racket/set order))
+  (check-not-false (memq 'racket/contract/base order))
+  (check-false (check-duplicates order)))
 
 (module+ main
   (void))

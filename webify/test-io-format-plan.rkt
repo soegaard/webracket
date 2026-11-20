@@ -1,6 +1,8 @@
 #lang racket/base
 
 (require racket/file
+         racket/list
+         racket/match
          rackunit
          "../pkgs/webracket-lib/compiler/webify/io-format-deps.rkt")
 
@@ -87,9 +89,53 @@
                   write-string
                   write-via-handler)))
 
-(test-case "adapted printf keeps upstream body"
-  (check-equal? (io-format-normalized-printf-body "format/printf-web.rkt")
-                (io-format-normalized-printf-body "format/printf.rkt")))
+;; arguments-renderer? : any/c -> boolean?
+;;   Recognize the one formatter helper adapted to avoid host keyword support.
+(define (arguments-renderer? form)
+  (match form
+    [`(define (arguments->string ,_) . ,_) #t]
+    [_ #f]))
+
+(test-case "adapted printf keeps upstream body except its argument-rendering loop"
+  (define adapted  (io-format-normalized-printf-body "format/printf-web.rkt"))
+  (define upstream (io-format-normalized-printf-body "format/printf.rkt"))
+  (check-equal? (count arguments-renderer? adapted) 1)
+  (check-equal? (count arguments-renderer? upstream) 1)
+  (check-equal? (filter-not arguments-renderer? adapted)
+                (filter-not arguments-renderer? upstream)))
+
+;; run-arguments-renderer : any/c list? exact-positive-integer? -> list?
+;;   Observe rendered text, callback order, and dynamic width for a helper body.
+(define (run-arguments-renderer definition args width)
+  (parameterize ([current-namespace (make-base-namespace)])
+    (eval
+     `(let ()
+        (define calls '())
+        (define (error-value->string value)
+          (set! calls (cons (list value (error-print-width)) calls))
+          (format "<~a>" value))
+        ,definition
+        (define rendered
+          (with-handlers ([exn:fail? (lambda (exn) (list 'error (exn-message exn)))])
+            (parameterize ([error-print-width ,width])
+              (arguments->string (cons "~q" ',args)))))
+        (list rendered (reverse calls))))))
+
+(test-case "adapted printf argument rendering preserves upstream results and callback order"
+  (define adapted
+    (findf arguments-renderer? (io-format-normalized-printf-body "format/printf-web.rkt")))
+  (define upstream
+    (findf arguments-renderer? (io-format-normalized-printf-body "format/printf.rkt")))
+  (check-not-false adapted)
+  (check-not-false upstream)
+  (for* ([size (in-list '(0 1 2 50 51))]
+         [width (in-list '(3 17 150 317))])
+    (define args   (build-list size add1))
+    (define result (run-arguments-renderer adapted args width))
+    (with-check-info (['size size] ['width width])
+      (check-equal? result (run-arguments-renderer upstream args width))
+      (check-equal? (map car (cadr result))
+                    (if (and (string? (car result)) (<= 1 size 50)) args '())))))
 
 (module+ main
   (void))

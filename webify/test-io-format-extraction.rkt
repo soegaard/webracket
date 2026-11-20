@@ -2,6 +2,7 @@
 
 (require racket/file
          racket/list
+         racket/path
          racket/string
          rackunit
          "../pkgs/webracket-lib/compiler/webify/io-format-bridge.rkt"
@@ -113,16 +114,12 @@
   (check-true (webify-module-report-manifest-ready? report))
   (check-equal? (report-export-names report)
                 '(format simple-format general-format eprintf printf fprintf check))
-  (check-not-false
-   (ormap (lambda (name)
-            (member name (webify-module-report-required-provider-names report)))
-          (list webify-io-format-printf-name
-                'racket-src/io/format/printf-web)))
-  (check-not-false
-   (ormap (lambda (name)
-            (member name (webify-module-report-required-provider-names report)))
-          (list webify-io-format-adapter-name
-                'racket-src/io/format/printf-adapter)))
+  ;; This report is fetched by absolute file path, so its relative requirements
+  ;; resolve to absolute provider identities as well.
+  (for ([name (in-list (list webify-io-format-printf-name webify-io-format-adapter-name))])
+    (define source (simplify-path (io-format-provider-source-path name)))
+    (define expected (string->symbol (path->string (path-replace-extension source #""))))
+    (check-not-false (member expected (webify-module-report-required-provider-names report))))
   (check-not-false
    (member '(.set-transformer!)
            (webify-module-report-phase0-imports report))))
@@ -133,7 +130,6 @@
   (check-equal? (webify-module-registry-plan registry (list webify-io-format-root-name))
                 (list webify-io-format-module-protocol-name
                       webify-io-format-adapter-name
-                      webify-io-format-map-shim-name
                       webify-io-format-printf-name
                       webify-io-format-root-name))
   (define printf-input
@@ -141,9 +137,8 @@
                 #:when (eq? (webify-module-linklet-input-name input)
                             webify-io-format-printf-name))
       input))
-  (check-not-false
-   (member `(map2 ,webify-io-format-map-shim-name map2)
-           (webify-module-linklet-input-imports printf-input)))
+  (for ([import (in-list (webify-module-linklet-input-imports printf-input))])
+    (check-false (memq (cadr import) (list 'racket/private/map webify-io-format-map-shim-name))))
   (define main-input
     (for/first ([input (in-list inputs)]
                 #:when (eq? (webify-module-linklet-input-name input)

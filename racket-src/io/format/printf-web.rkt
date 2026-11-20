@@ -2,9 +2,9 @@
 
 ;;; WebRacket-staged adapter version of Racket's `io/format/printf.rkt`.
 ;;;
-;;; Keep the body aligned with `printf.rkt`; the only intended difference is
-;;; the require surface, which goes through `printf-adapter.rkt` instead of the
-;;; full `io/print` and port implementation.
+;;; Keep the body aligned with `printf.rkt`, using `printf-adapter.rkt` instead
+;;; of the full `io/print` and port implementation. Error argument rendering
+;;; uses a local loop to avoid the host map implementation's keyword runtime.
 
 (require "printf-adapter.rkt")
 
@@ -193,6 +193,8 @@
                 "  bad argument: " (error-value->string val)
                 (arguments->string (cons fmt args)))))
 
+;; arguments->string : (cons/c string? list?) -> string?
+;;   Render at most 50 error arguments without importing higher-level helpers.
 (define (arguments->string fmt+args)
   (define args (cdr fmt+args))
   (if (<= 1 (length args) 50)
@@ -201,8 +203,11 @@
         (apply string-append
                "; "
                "arguments were: "
-               (let loop ([ss (map error-value->string args)])
-                 (if (or (null? ss) (null? (cdr ss)))
-                     ss
-                     (cons (car ss) (cons " " (loop (cdr ss))))))))
+               ;; Host map depends on keyword support, whose error messages
+               ;; use this formatter. The argument limit also bounds this loop.
+               (let loop ([args args])
+                 (define rendered (error-value->string (car args)))
+                 (cond
+                   [(null? (cdr args)) (list rendered)]
+                   [else (cons rendered (cons " " (loop (cdr args))))]))))
       ""))

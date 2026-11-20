@@ -93,7 +93,6 @@
    (webify-module-report->resolved-linklet-input/providers
     printf-report
     (list adapter-report map-report)
-    #:dependencies `((map2 ,webify-io-format-map-shim-name))
     #:module-protocol-dependency webify-io-format-module-protocol-name)
    (webify-module-report->resolved-linklet-input/providers
     main-report

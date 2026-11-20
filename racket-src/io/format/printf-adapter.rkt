@@ -12,7 +12,9 @@
 ;;; the staged provider usable in `--no-stdlib` module composition, where those
 ;;; public names may not exist yet.
 
-(require racket/port)
+;; The port operations below come from racket/base. Requiring racket/port
+;; would add a contract-library initialization dependency, closing a cycle
+;; when host keyword support uses this staged formatter.
 
 (provide ->core-output-port
          PRINT-MODE/UNQUOTED
