@@ -19051,9 +19051,13 @@
   ; Fill in `top`, `mod` and `loc`
   (parameterize ([add! top!*])
     (TopLevelForm T))
-  ; Convert to set
+  ;; Top-level reads and writes use namespace symbols, regardless of syntax
+  ;; context. Collect one slot per symbol; module and local variables keep
+  ;; their lexical identity.
+  (define top-by-name
+    (remove-duplicates top eq? #:key (λ (x) (syntax-e (variable-id x)))))
   (define sets (map (λ (xs) (apply make-id-set xs))
-                    (list top mod loc)))
+                    (list top-by-name mod loc)))
   
   (define (group-provides)
     (define grouped (group-by first (reverse provides)))
@@ -19074,6 +19078,108 @@
           (second sets)
           (third  sets)
           (group-provides)))
+
+(module+ test
+  ;; The wrapper has this module's context; the inserted definition has the
+  ;; reader's context, as with provider injection and top-level result printing.
+  (define mixed-context-top-global-source
+    #`(begin
+        (define top-global-repro 1)
+        #,(datum->syntax #f '(define top-global-repro 2))))
+
+  ;; top-global-test-variables : -> (listof variable?)
+  ;;   Recover the two differently scoped identifiers from the expanded repro.
+  (define (top-global-test-variables)
+    (define expanded (topexpand mixed-context-top-global-source))
+    (for/list ([form (in-list (cdr (syntax->list expanded)))])
+      (variable (car (syntax->list (cadr (syntax->list form)))))))
+
+  ;; top-global-test-definitions : (listof variable?) -> (listof GeneralTopLevelForm)
+  ;;   Build definitions for testing the variable inventory independently of renaming.
+  (define (top-global-test-definitions xs)
+    (for/list ([x (in-list xs)])
+      (with-output-language (LANF+closure GeneralTopLevelForm)
+        `(define-values ,#'here (,x) (quote ,#'here ,(datum #'1 1))))))
+
+  ;; top-global-test-program : (listof variable?) -> TopLevelForm
+  ;;   Put the supplied definitions in the top-level namespace.
+  (define (top-global-test-program xs)
+    (with-output-language (LANF+closure TopLevelForm)
+      (define forms (top-global-test-definitions xs))
+      `(topbegin ,#'here ,forms ...)))
+
+  (test-case "top-level globals: syntax contexts share one namespace slot"
+    (define xs (top-global-test-variables))
+    (check-eq? (syntax-e (variable-id (first xs)))
+               (syntax-e (variable-id (second xs))))
+    (check-false (variable=? (first xs) (second xs)))
+    (define-values (top mod loc provides)
+      (classify-variables (top-global-test-program xs)))
+    (check-equal? (id-set-size top) 1)
+    (check-equal? (id-set-size mod) 0)
+    (check-equal? (id-set-size loc) 0))
+
+  (test-case "top-level globals: repeated definitions share one namespace slot"
+    (define x (variable #'top-global-repro))
+    (define-values (top mod loc provides)
+      (classify-variables (top-global-test-program (list x x))))
+    (check-equal? (id-set-size top) 1))
+
+  (test-case "top-level globals: module and local inventories keep lexical identity"
+    (define xs    (top-global-test-variables))
+    (define forms (top-global-test-definitions xs))
+    (define x     (first xs))
+    (define y     (second xs))
+    (define program
+      (with-output-language (LANF+closure TopLevelForm)
+        `(topbegin ,#'here
+           (topmodule ,#'here ,'m ,'webracket ,forms ...)
+           (let-values ,#'here
+             ([(,x) (quote ,#'here ,(datum #'1 1))]
+              [(,y) (quote ,#'here ,(datum #'2 2))])
+             (quote ,#'here ,(datum #'0 0))))))
+    (define-values (top mod loc provides) (classify-variables program))
+    (check-equal? (id-set-size top) 0)
+    (check-equal? (id-set-size mod) 2)
+    (check-equal? (id-set-size loc) 2)
+    (check-equal? (id-set-size (apply make-id-set xs)) 2))
+
+  (test-case "top-level globals: uninterned symbols keep their identity"
+    (define xs
+      (for/list ([i (in-range 2)])
+        (variable (datum->syntax #f (string->uninterned-symbol "same-name")))))
+    (define-values (top mod loc provides)
+      (classify-variables (top-global-test-program xs)))
+    (check-equal? (id-set-size top) 2))
+
+  (for ([imported? (in-list '(#f #t))])
+    (test-case (format "top-level globals: one declaration and export, imported=~a" imported?)
+      (parameterize ([current-imported-top-level-globals
+                      (if imported? (seteq 'top-global-repro) (seteq))]
+                     [current-exported-top-level-globals (seteq 'top-global-repro)]
+                     [current-imported-top-level-global-module-name "provider"]
+                     [current-frontend-cache-enabled? #f])
+        (define-values (top mod loc provides)
+          (classify-variables (top-global-test-program (top-global-test-variables))))
+        (check-equal? (id-set-size top) 1)
+        (define wasm (comp mixed-context-top-global-source))
+        (define declarations
+          (filter (lambda (form)
+                    (match form
+                      [`(global $$top-global-repro ,_ ...) #t]
+                      [_ #f]))
+                  (cdr wasm)))
+        (check-equal? (length declarations) 1)
+        (check-equal?
+         (count (lambda (form)
+                  (equal? form '(export "$$top-global-repro" (global $$top-global-repro))))
+                (cdr wasm))
+         1)
+        (when imported?
+          (check-equal? declarations
+                        '((global $$top-global-repro
+                                  (import "provider" "$$top-global-repro")
+                                  (mut (ref eq))))))))))
 
 ;;;
 ;;; Representation of immediates

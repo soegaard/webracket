@@ -22,6 +22,32 @@
    #:imports '((x a x)))
   registry)
 
+;; check-top-level-global-script : string? (listof string?) -> void?
+;;   Compile with provider injection and result printing, then check runtime observations.
+(define (check-top-level-global-script source expected)
+  (define dir (make-temporary-file "webracket-top-global-~a" 'directory))
+  (define source-path (build-path dir "top-global.rkt"))
+  (define dest (build-path dir "output"))
+  (dynamic-wind
+    void
+    (lambda ()
+      (call-with-output-file source-path
+        (lambda (out) (display source out)))
+      (make-directory dest)
+      (define-values (status output)
+        (run-webracket (list "--no-stdlib" "--print-top-level-results"
+                             "-r" "--dest" (path->string dest)
+                             (path->string source-path))
+                       dir))
+      (check-equal? status 0 output)
+      (check-equal?
+       (regexp-match* #rx"(?m:^(first-definition|second-definition|[0-9]+)$)" output)
+       expected
+       output))
+    (lambda ()
+      (with-handlers ([exn:fail:filesystem? void])
+        (delete-directory/files dir)))))
+
 (test-case "module loader instantiates roots once and exposes export cells"
   (define loader (make-webify-module-loader (make-loader-test-registry)))
   (define composition
@@ -241,10 +267,9 @@
           (with-handlers ([exn:fail:filesystem? void])
             (delete-directory/files dir))))))
 
-  (test-case "module loader output runs with and without stdlib"
+  (test-case "module loader output runs with stdlib and result printing independently"
     (define source-dir (make-temporary-file "webracket-loader-matrix-src-~a" 'directory))
-    (define no-stdlib-dest (make-temporary-file "webracket-loader-matrix-no-stdlib-dest-~a" 'directory))
-    (define stdlib-dest    (make-temporary-file "webracket-loader-matrix-stdlib-dest-~a" 'directory))
+    (define dest-dir (make-temporary-file "webracket-loader-matrix-dest-~a" 'directory))
     (define source-path (build-path source-dir "loader-matrix-run.rkt"))
     (dynamic-wind
       void
@@ -270,26 +295,42 @@
           #:compiler-query        (lambda (v) #f)
           #:get-import-knowns     (lambda (key) (values #f #f #f))
           #:import-keys           #f))
-        (for ([run (in-list
-                    (list (list (list "--no-stdlib"
-                                      "-r"
-                                      "--dest" (path->string no-stdlib-dest)
-                                      (path->string source-path))
-                                no-stdlib-dest)
-                          (list (list "--print-top-level-results"
-                                      "-r"
-                                      "--dest" (path->string stdlib-dest)
-                                      (path->string source-path))
-                                stdlib-dest)))])
-          (define args (car run))
-          (define-values (status output) (run-webracket args source-dir))
-          (check-equal? status 0 output)
-          (check-regexp-match #rx"(?m:^10$)" output)
-          (check-regexp-match #rx"(?m:^11$)" output)))
+        (for* ([stdlib? (in-list '(#f #t))]
+               [printing? (in-list '(#f #t))])
+          (define dest (build-path dest-dir (format "stdlib-~a-print-~a" stdlib? printing?)))
+          (make-directory dest)
+          (define args
+            (append (list (if stdlib? "--stdlib" "--no-stdlib"))
+                    (if printing? '("--print-top-level-results") '())
+                    (list "-r" "--dest" (path->string dest)
+                          (path->string source-path))))
+          (with-check-info (['stdlib? stdlib?] ['printing? printing?])
+            (define-values (status output) (run-webracket args source-dir))
+            (check-equal? status 0 output)
+            (check-regexp-match #rx"(?m:^10$)" output)
+            (check-regexp-match #rx"(?m:^11$)" output))))
       (lambda ()
-        (for ([dir (in-list (list source-dir no-stdlib-dest stdlib-dest))])
+        (for ([dir (in-list (list source-dir dest-dir))])
           (with-handlers ([exn:fail:filesystem? void])
-            (delete-directory/files dir)))))))
+            (delete-directory/files dir))))))
+
+  (test-case "top-level globals: minimal provider-name collision repro"
+    (check-top-level-global-script
+     "(define webify-linklet-proc$0 42)\n(js-log webify-linklet-proc$0)\n"
+     '("42")))
+
+  (test-case "top-level globals: repeated definitions retain effects and shared reads"
+    (check-top-level-global-script
+     (string-append
+      "(define webify-linklet-proc$0 (begin (js-log \"first-definition\") 41))\n"
+      "(define read-current (lambda () webify-linklet-proc$0))\n"
+      "(js-log (read-current))\n"
+      "(define webify-linklet-proc$0 (begin (js-log \"second-definition\") 42))\n"
+      "(js-log (read-current))\n"
+      "(set! webify-linklet-proc$0 43)\n"
+      "(js-log (read-current))\n"
+      "(js-log (let ([webify-linklet-proc$0 99]) webify-linklet-proc$0))\n")
+     '("first-definition" "41" "second-definition" "42" "43" "99"))))
 
 (module+ main
   (void))
