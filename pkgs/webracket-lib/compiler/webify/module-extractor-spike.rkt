@@ -119,6 +119,7 @@
                   io-format-provider-source-path)
          (only-in "primitive-modules.rkt" primitive-module-name?)
          "faslable-linklet.rkt"
+         "module-analysis-cache.rkt"
          "module-input.rkt")
 
 (define-runtime-path webify-contract-path "../../../webracket/contract.rkt")
@@ -606,6 +607,7 @@
   #:transparent)
 
 (struct webify-module-provider-cache (fetch-provider table hits misses) #:transparent)
+(struct failure-caching-provider-cache webify-module-provider-cache (failures) #:transparent)
 (struct webify-module-export-demand (module exports) #:transparent)
 (struct webify-module-export-demand-reason (module export importer import local) #:transparent)
 (struct webify-module-provider-discovery-stages
@@ -1358,8 +1360,11 @@
 ;; generated-base-name : symbol? -> string?
 ;;   Strip Racket's generated numeric suffix from a decompiled linklet name.
 (define (generated-base-name name)
-  (define without-prefix (regexp-replace #rx"^[0-9]+/" (symbol->string name) ""))
-  (regexp-replace #rx"[0-9]*[.][0-9]+$" without-prefix ""))
+  (module-analysis-cache-ref!
+   'module-extractor/generated-base-name name
+   (lambda ()
+     (define without-prefix (regexp-replace #rx"^[0-9]+/" (symbol->string name) ""))
+     (regexp-replace #rx"[0-9]*[.][0-9]+$" without-prefix ""))))
 
 ;; symbolic-name=? : symbol? symbol? -> boolean?
 ;;   Match generated symbols that print the same but are not necessarily eq?.
@@ -1958,7 +1963,14 @@
 
 ;; webify-module-extractor-spike-import-map : report -> webify-module-import-map?
 ;;   Build an observational import-map report from phase-0, data, and decl linklets.
-(define (webify-module-extractor-spike-import-map report)
+(define/analysis-cache (webify-module-extractor-spike-import-map report)
+  (module-analysis-cache-ref!
+   'import-map report
+   (lambda () (build-module-import-map report))))
+
+;; build-module-import-map : webify-module-extractor-spike? -> webify-module-import-map?
+;;   Decode one report's import metadata on an analysis-cache miss.
+(define (build-module-import-map report)
   (define who 'webify-module-extractor-spike-import-map)
   (unless (webify-module-extractor-spike? report)
     (raise-argument-error who "webify-module-extractor-spike?" report))
@@ -2172,12 +2184,17 @@
   (for/list ([name (in-list (webify-module-extractor-spike-required-provider-names report))])
     (webify-module-path->extractor-spike name)))
 
-;; make-webify-module-provider-cache : [procedure?] -> webify-module-provider-cache?
+;; make-webify-module-provider-cache : [procedure?] [#:cache-failures? boolean?] -> webify-module-provider-cache?
 ;;   Create a reusable installed-provider report cache.
-(define (make-webify-module-provider-cache [fetch-provider webify-module-path->extractor-spike])
+(define (make-webify-module-provider-cache [fetch-provider webify-module-path->extractor-spike]
+                                          #:cache-failures? [cache-failures? #f]) ; Default: retry failures.
   (unless (procedure? fetch-provider)
     (raise-argument-error 'make-webify-module-provider-cache "procedure?" fetch-provider))
-  (webify-module-provider-cache fetch-provider (make-hasheq) (box 0) (box 0)))
+  (unless (boolean? cache-failures?)
+    (raise-argument-error 'make-webify-module-provider-cache "boolean?" cache-failures?))
+  (if cache-failures?
+      (failure-caching-provider-cache fetch-provider (make-hasheq) (box 0) (box 0) (make-hasheq))
+      (webify-module-provider-cache fetch-provider (make-hasheq) (box 0) (box 0))))
 
 ;; webify-module-provider-cache-ref : webify-module-provider-cache? symbol? -> report
 ;;   Fetch and cache an installed-provider report by module name.
@@ -2189,15 +2206,27 @@
   (unless (symbol? name)
     (raise-argument-error 'webify-module-provider-cache-ref "symbol?" name))
   (define table (webify-module-provider-cache-table cache))
+  (define failures
+    (and (failure-caching-provider-cache? cache)
+         (failure-caching-provider-cache-failures cache)))
   (cond
     [(hash-has-key? table name)
      (set-box! (webify-module-provider-cache-hits cache)
                (add1 (unbox (webify-module-provider-cache-hits cache))))
      (hash-ref table name)]
+    [(and failures (hash-has-key? failures name))
+     (set-box! (webify-module-provider-cache-hits cache)
+               (add1 (unbox (webify-module-provider-cache-hits cache))))
+     (raise (hash-ref failures name))]
     [else
      (set-box! (webify-module-provider-cache-misses cache)
                (add1 (unbox (webify-module-provider-cache-misses cache))))
-     (define report ((webify-module-provider-cache-fetch-provider cache) name))
+     (define report
+       (with-handlers ([exn:fail?
+                        (lambda (exn)
+                          (when failures (hash-set! failures name exn))
+                          (raise exn))])
+         ((webify-module-provider-cache-fetch-provider cache) name)))
      (unless (webify-module-extractor-spike? report)
        (raise-arguments-error 'webify-module-provider-cache-ref
                               "provider fetcher did not return an extractor report"
@@ -2268,7 +2297,7 @@
 
 ;; webify-module-extractor-spike-import-export-demands : report reports ... -> demands
 ;;   Report the provider exports imported by a resolved linklet input.
-(define (webify-module-extractor-spike-import-export-demands report
+(define/analysis-cache (webify-module-extractor-spike-import-export-demands report
                                                             provider-reports
                                                             #:provider-dependency-exports
                                                             [precomputed-provider-dependency-exports #f]
@@ -2290,7 +2319,7 @@
 
 ;; webify-module-extractor-spike-import-export-demand-reasons : report reports ... -> reasons
 ;;   Explain which imports retain provider exports for demand slicing.
-(define (webify-module-extractor-spike-import-export-demand-reasons report
+(define/analysis-cache (webify-module-extractor-spike-import-export-demand-reasons report
                                                                     provider-reports
                                                                     #:dependencies [dependencies '()]
                                                                     #:reflection-hints [reflection-hints '()]
@@ -2909,7 +2938,7 @@
 
 ;; webify-module-extractor-spikes->required-provider-closure : reports ... -> (listof report)
 ;;   Discover transitive provider reports starting from root reports.
-(define (webify-module-extractor-spikes->required-provider-closure
+(define/analysis-cache (webify-module-extractor-spikes->required-provider-closure
          reports
          #:fetch-provider [fetch-provider webify-module-path->extractor-spike]
          #:skip-unfetchable? [skip-unfetchable? #t]
@@ -2933,6 +2962,7 @@
     (unless (webify-module-extractor-spike? report)
       (raise-argument-error who "webify-module-extractor-spike?" report)))
   (define reports-by-name (make-hasheq))
+  (define unavailable-by-name (make-hasheq))
   (define depths-by-name (make-hasheq))
   (define unresolved-candidate-reports-cache (make-hasheq))
   (define unresolved-candidate-cache (make-hash))
@@ -3006,6 +3036,11 @@
              [(skip-provider? name)
               (trace! name demander (add1 demander-depth) #f reason 0 'cut)
               #f]
+             [(hash-has-key? unavailable-by-name name)
+              (when (hash-ref unavailable-by-name name)
+                (trace! name demander (add1 demander-depth) #t reason 0 'failed))
+              (trace! name demander (add1 demander-depth) #t reason 0 'skipped)
+              #f]
              [else
               (define start-ms (current-inexact-milliseconds))
               (define provider-report
@@ -3014,10 +3049,16 @@
                                    (trace! name demander (add1 demander-depth) #f reason
                                            (- (current-inexact-milliseconds) start-ms)
                                            'failed)
-                                   (if skip-unfetchable? #f (raise exn)))])
+                                   (cond
+                                     [skip-unfetchable?
+                                      (hash-set! unavailable-by-name name exn)
+                                      #f]
+                                     [else (raise exn)]))])
                   (fetch-provider name)))
               (cond
                 [(not provider-report)
+                 (unless (hash-has-key? unavailable-by-name name)
+                   (hash-set! unavailable-by-name name #f))
                  (trace! name demander (add1 demander-depth) #f reason
                          (- (current-inexact-milliseconds) start-ms)
                          'skipped)
@@ -3102,13 +3143,16 @@
             (unless directly-exported?
               (for ([candidate-report (in-list candidate-reports)])
                 (for ([alias (in-list
-                              (compiled-provides-provider-aliases
-                               (webify-module-import-map-decl-provides-expression
-                                (webify-module-extractor-spike-import-map candidate-report))
-                               (webify-module-import-map-data-module-path-indexes
-                                (webify-module-extractor-spike-import-map candidate-report))
-                               (webify-module-extractor-spike-name candidate-report)
-                               external))])
+                              (module-analysis-cache-ref2!
+                               'provide-aliases candidate-report external
+                               (lambda ()
+                                 (define candidate-map
+                                   (webify-module-extractor-spike-import-map candidate-report))
+                                 (compiled-provides-provider-aliases
+                                  (webify-module-import-map-decl-provides-expression candidate-map)
+                                  (webify-module-import-map-data-module-path-indexes candidate-map)
+                                  (webify-module-extractor-spike-name candidate-report)
+                                  external))))])
                   (match-define (list dependency _provider-export) alias)
                   (fetch-report dependency 'compiled-provide-alias))))))
          (for* ([group (in-list (webify-module-import-map-unresolved-import-groups import-map))]
@@ -3281,7 +3325,7 @@
   (process-init-closure!)
   (ordered-final-reports))
 
-(define (webify-module-extractor-spikes->discovered-resolved-linklet-inputs
+(define/analysis-cache (webify-module-extractor-spikes->discovered-resolved-linklet-inputs
          reports
          #:extra-reports [extra-reports '()]
          #:fetch-provider [fetch-provider webify-module-path->extractor-spike]
@@ -3320,7 +3364,7 @@
 
 ;; webify-module-provider-discovery-run-stages : reports ... -> stages?
 ;;   Run provider discovery as split stages for diagnostics.
-(define (webify-module-provider-discovery-run-stages
+(define/analysis-cache (webify-module-provider-discovery-run-stages
          reports
          #:extra-reports [extra-reports '()]
          #:fetch-provider [fetch-provider webify-module-path->extractor-spike]
@@ -5102,7 +5146,7 @@
 
 ;; webify-module-extractor-spikes->resolved-linklet-inputs : reports ... -> (listof input?)
 ;;   Resolve a supplied extracted module graph into registry-ready linklet inputs.
-(define (webify-module-extractor-spikes->resolved-linklet-inputs reports
+(define/analysis-cache (webify-module-extractor-spikes->resolved-linklet-inputs reports
                                                                   #:dependency-exports [dependency-exports #f]
                                                                   #:dependencies [dependencies '()]
                                                                   #:reflection-hints [reflection-hints '()]
@@ -5203,6 +5247,19 @@
 (module+ test
   (require rackunit
            (only-in compiler/zo-parse linkl-bundle))
+
+  (test-case "cached extractor names preserve their own normalization rules"
+    (call-with-module-analysis-cache
+     (lambda ()
+       (for ([i (in-range 2)])
+         ;; Extraction preserves `new-`, unlike the resolver's normalization.
+         (check-equal? (generated-base-name 'new-sort.12) "new-sort")
+         (check-equal? (generated-base-name '7/sort23.4) "sort")
+         (check-true (symbolic-name=? '7/sort23.4 'sort))
+         (check-true (symbolic-name=? (string->uninterned-symbol "sort.12")
+                                    (string->uninterned-symbol "sort.12")))
+         (check-false (symbolic-name=? 'new-sort.12 'sort))
+         (check-false (symbolic-name=? 'sort.12 'sorted.12))))))
 
   (test-case "import repair preserves provider positions through later slicing"
     (define imports '(((kw make-optional-keyword-procedure))))

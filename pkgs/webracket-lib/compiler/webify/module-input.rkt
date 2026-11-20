@@ -39,6 +39,7 @@
          "../private/primitives-db.rkt"
          "../private/parameters.rkt"
          "primitive-modules.rkt"
+         "module-analysis-cache.rkt"
          "module-registry.rkt"
          "read-provider.rkt"
          "regexp-provider.rkt")
@@ -466,10 +467,13 @@
 ;; generated-base-name : symbol? -> string?
 ;;   Strip common decompiler-generated prefixes and numeric suffixes.
 (define (generated-base-name name)
-  (define text (symbol->string name))
-  (define without-prefix (regexp-replace #rx"^new[:-]" text ""))
-  (define without-index-prefix (regexp-replace #rx"^[0-9]+/" without-prefix ""))
-  (regexp-replace #rx"[0-9]*[.][0-9]+$" without-index-prefix ""))
+  (module-analysis-cache-ref!
+   'module-input/generated-base-name name
+   (lambda ()
+     (define text (symbol->string name))
+     (define without-prefix (regexp-replace #rx"^new[:-]" text ""))
+     (define without-index-prefix (regexp-replace #rx"^[0-9]+/" without-prefix ""))
+     (regexp-replace #rx"[0-9]*[.][0-9]+$" without-index-prefix ""))))
 
 ;; generated-name? : symbol? -> boolean?
 ;;   Detect common decompiler-generated imports such as `sort.1` or `1/reverse`.
@@ -1522,7 +1526,7 @@
 
 ;; webify-resolve-module-linklet-imports/outcomes : linklet dependency-exports keyword-args ... -> values
 ;;   Derive flat registry import triples and classify each resolution decision.
-(define (webify-resolve-module-linklet-imports/outcomes linklet
+(define/analysis-cache (webify-resolve-module-linklet-imports/outcomes linklet
                                                         dependency-exports
                                                         #:module-name [module-name #f]
                                                         #:dependencies [dependencies '()]
@@ -1692,3 +1696,16 @@
                           manifest))
   (webify-module-linklet-inputs->registry
    (webify-module-linklet-manifest-inputs manifest)))
+
+(module+ test
+  (require rackunit)
+  (test-case "cached resolver names preserve generated and uninterned identities"
+    (call-with-module-analysis-cache
+     (lambda ()
+       (for ([i (in-range 2)])
+         (check-equal? (generated-base-name 'new-sort.12) "sort")
+         (check-equal? (generated-base-name 'new:7/sort23.4) "sort")
+         (check-true (symbolic-name=? '7/sort23.4 'sort))
+         (check-true (symbolic-name=? (string->uninterned-symbol "sort.12")
+                                    (string->uninterned-symbol "sort.12")))
+         (check-false (symbolic-name=? 'sort.12 'sorted.12)))))))

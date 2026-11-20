@@ -3,7 +3,9 @@
 (require rackunit
          racket/list
          racket/match
+         racket/promise
          racket/string
+         "../pkgs/webracket-lib/compiler/webify/module-analysis-cache.rkt"
          "../pkgs/webracket-lib/compiler/webify/provider-trials.rkt"
          "test-module-support.rkt")
 
@@ -819,45 +821,85 @@
                                       [else #f]))
      (format "expected demands: ~s\nactual demands: ~s" expected demands))))
 
+(define full-provider-fetches (make-hasheq))
+(define reported-providers '())
+;; Both full-graph checks inspect the same batch. Keep it lazy so focused
+;; extractor checks do not accidentally start full provider discovery.
+(define full-provider-trial-reports
+  (delay
+    (webify-provider-trial-run-all
+     #:fetch-provider
+     (lambda (name)
+       (hash-update! full-provider-fetches name add1 0)
+       (webify-module-path->report name))
+     #:on-report
+     (lambda (report)
+       (define provider (webify-provider-trial-module (webify-provider-trial-report-trial report)))
+       (set! reported-providers (cons provider reported-providers))
+       (printf "PROVIDER ~a: ~a (~a ms, ~a hits, ~a misses)~a\n"
+               provider
+               (webify-provider-trial-report-status report)
+               (webify-provider-trial-report-elapsed-ms report)
+               (webify-provider-trial-report-provider-cache-hits report)
+               (webify-provider-trial-report-provider-cache-misses report)
+               (or (webify-provider-trial-report-error-message report) ""))
+       (flush-output)))))
+
 (test-case "provider trial reports primitive demands and cache counts"
-  (for ([report (in-list (webify-provider-trial-run-all))])
-    (check-equal? (webify-provider-trial-report-status report) 'ok)
-    (check-true (positive? (webify-provider-trial-report-elapsed-ms report)))
-    (check-not-false
-     (member (webify-provider-trial-module
-              (webify-provider-trial-report-trial report))
-             (webify-provider-trial-report-input-names report)))
-    (check-pred list?
-                (webify-provider-trial-report-missing-primitives report))
-    (check-pred list?
-                (webify-provider-trial-report-primitive-ownership-counts report))
-    (check-true (positive?
-                 (webify-provider-trial-report-provider-cache-misses report)))))
+  (define reports (force full-provider-trial-reports))
+  (for ([report (in-list reports)])
+    (with-check-info
+     (['provider (webify-provider-trial-module (webify-provider-trial-report-trial report))]
+      ['error (webify-provider-trial-report-error-message report)])
+     (check-equal? (webify-provider-trial-report-status report) 'ok)
+     (check-true (positive? (webify-provider-trial-report-elapsed-ms report)))
+     (check-not-false
+      (member (webify-provider-trial-module
+               (webify-provider-trial-report-trial report))
+              (webify-provider-trial-report-input-names report)))
+     (check-pred list?
+                 (webify-provider-trial-report-missing-primitives report))
+     (check-pred list?
+                 (webify-provider-trial-report-primitive-ownership-counts report))
+     (define hits (webify-provider-trial-report-provider-cache-hits report))
+     (define misses (webify-provider-trial-report-provider-cache-misses report))
+     (check-true (exact-nonnegative-integer? hits))
+     (check-true (exact-nonnegative-integer? misses))
+     (check-true (positive? (+ hits misses)))))
+  (check-true (positive? (webify-provider-trial-report-provider-cache-misses (car reports))))
+  (check-equal? (reverse reported-providers) (map webify-provider-trial-module webify-provider-trials))
+  (check-equal? (for/sum ([report (in-list reports)])
+                  (webify-provider-trial-report-provider-cache-misses report))
+                (for/sum ([count (in-hash-values full-provider-fetches)]) count))
+  (check-true (for/and ([count (in-hash-values full-provider-fetches)]) (= count 1))))
 
 (test-case "provider trial reports closure size and demand-slice delta"
-  (for ([report (in-list (webify-provider-trial-run-all))])
-    (define demand-summary
-      (webify-provider-trial-report-demand-summary report))
-    (define full-summary
-      (webify-provider-trial-report-full-summary report))
-    (define delta
-      (webify-provider-trial-closure-summary-delta demand-summary full-summary))
-    (check-true (positive?
-                 (webify-provider-trial-closure-summary-input-count
-                  demand-summary)))
-    (check-true
-     (>= (webify-provider-trial-closure-summary-input-count full-summary)
-         (webify-provider-trial-closure-summary-input-count demand-summary)))
-    (check-true (hash-has-key? delta 'inputs))
-    (check-pred list?
-                (webify-provider-trial-closure-summary-largest-inputs
-                 demand-summary))
-    (define summary-datum
-      (webify-provider-trial-report->summary-datum report))
-    (check-equal? (hash-ref summary-datum 'module)
-                  (webify-provider-trial-module
-                   (webify-provider-trial-report-trial report)))
-    (check-true (hash-has-key? summary-datum 'largest-inputs))))
+  (for ([report (in-list (force full-provider-trial-reports))])
+    (with-check-info
+     (['provider (webify-provider-trial-module (webify-provider-trial-report-trial report))]
+      ['error (webify-provider-trial-report-error-message report)])
+     (define demand-summary
+       (webify-provider-trial-report-demand-summary report))
+     (define full-summary
+       (webify-provider-trial-report-full-summary report))
+     (define delta
+       (webify-provider-trial-closure-summary-delta demand-summary full-summary))
+     (check-true (positive?
+                  (webify-provider-trial-closure-summary-input-count
+                   demand-summary)))
+     (check-true
+      (>= (webify-provider-trial-closure-summary-input-count full-summary)
+          (webify-provider-trial-closure-summary-input-count demand-summary)))
+     (check-true (hash-has-key? delta 'inputs))
+     (check-pred list?
+                 (webify-provider-trial-closure-summary-largest-inputs
+                  demand-summary))
+     (define summary-datum
+       (webify-provider-trial-report->summary-datum report))
+     (check-equal? (hash-ref summary-datum 'module)
+                   (webify-provider-trial-module
+                    (webify-provider-trial-report-trial report)))
+     (check-true (hash-has-key? summary-datum 'largest-inputs)))))
 
 (test-case "synthetic provider-shaped registry compiles without real provider graph"
   (define provider-input
@@ -1065,6 +1107,136 @@
                                        "no such provider"
                                        "module" name)]))))))
 
+(test-case "provider discovery performance reuses candidate import metadata"
+  (define metadata-builds 0)
+  (define shared
+    (chaperone-struct
+     (synthetic-report 'dep/shared '())
+     webify-module-report-phase0-imports
+     (lambda (_report imports)
+       (set! metadata-builds (add1 metadata-builds))
+       imports)))
+  (define base (synthetic-report 'root '(dep/shared)))
+  (define imports
+    (for/list ([i (in-range 8)])
+      (define name (string->symbol (format "unresolved~a" i)))
+      (list name name)))
+  (define root
+    (webify-module-report
+     'root
+     (webify-module-report-directory-keys base)
+     (webify-module-report-bundle-keys base)
+     (webify-module-report-bundle-entries base)
+     (list imports)
+     '(root)
+     `(linklet (,imports) (root) (define-values (root) (list ,@(map car imports))))
+     #t
+     '()))
+  (define closure
+    (webify-module-reports->required-provider-closure
+     (list root)
+     #:fetch-provider
+     (lambda (name)
+       (check-eq? name 'dep/shared)
+       shared)))
+  (check-equal? (map webify-module-report-name closure) '(root dep/shared))
+  (check-equal? metadata-builds 1
+                "candidate import metadata should be built once per report"))
+
+(test-case "provider discovery performance remembers unavailable candidates per run"
+  (define root (synthetic-report 'root '(dep/a dep/b)))
+  (define reports
+    (hasheq 'dep/a (synthetic-report 'dep/a '(dep/missing))
+            'dep/b (synthetic-report 'dep/b '(dep/missing))))
+  (define missing-fetches 0)
+  (define trace (box '()))
+  ;; fetch : symbol? -> webify-module-report?
+  ;;   Count repeated attempts to fetch the shared missing provider.
+  (define (fetch name)
+    (hash-ref reports name
+              (lambda ()
+                (set! missing-fetches (add1 missing-fetches))
+                (error 'fetch "unavailable provider: ~a" name))))
+  (define closure
+    (webify-module-reports->required-provider-closure
+     (list root) #:fetch-provider fetch #:trace-box trace))
+  (check-equal? (sort (map webify-module-report-name closure) symbol<?)
+                '(dep/a dep/b root))
+  (check-equal? missing-fetches 1
+                "a shared unavailable provider should be fetched once per run")
+  (check-not-false
+   (for/or ([event (in-list (unbox trace))])
+     (and (eq? (webify-module-provider-discovery-trace-event-provider event) 'dep/missing)
+          (webify-module-provider-discovery-trace-event-cached? event)
+          (eq? (webify-module-provider-discovery-trace-event-status event) 'skipped))))
+  ;; A later discovery must retry instead of retaining an earlier failure.
+  (define available (synthetic-report 'dep/missing '()))
+  (define retried
+    (webify-module-reports->required-provider-closure
+     (list root)
+     #:fetch-provider
+     (lambda (name)
+       (hash-ref reports name (lambda () available)))))
+  (check-equal? (sort (map webify-module-report-name retried) symbol<?)
+                '(dep/a dep/b dep/missing root)))
+
+(test-case "provider discovery performance distinguishes reports with the same module name"
+  (define full (synthetic-report 'same '(dep/full)))
+  (define sliced (synthetic-report 'same '(dep/sliced)))
+  (call-with-module-analysis-cache
+   (lambda ()
+     (define full-map (webify-module-report-import-map full))
+     (check-eq? full-map (webify-module-report-import-map full))
+     (check-not-eq? full-map (webify-module-report-import-map sliced))
+     (check-equal? (webify-module-report-required-provider-names full) '(dep/full))
+     (check-equal? (webify-module-report-required-provider-names sliced) '(dep/sliced)))))
+
+(test-case "provider discovery performance preserves cached fetch exceptions and retries in a fresh cache"
+  (define fetches 0)
+  (define available? #f)
+  (define failure (exn:fail "missing provider repro" (current-continuation-marks)))
+  (define report (synthetic-report 'dep/missing '()))
+  ;; fetch : symbol? -> webify-module-report?
+  ;;   Make a previously missing provider available in the same resolver context.
+  (define (fetch _name)
+    (set! fetches (add1 fetches))
+    (if available? report (raise failure)))
+  (define cache (make-webify-module-provider-cache fetch #:cache-failures? #t))
+  ;; same-failure? : any/c -> boolean?
+  ;;   Require the original exception object when a failed fetch is reused.
+  (define (same-failure? exn) (eq? exn failure))
+  (check-exn same-failure? (lambda () (webify-module-provider-cache-ref cache 'dep/missing)))
+  (check-exn same-failure? (lambda () (webify-module-provider-cache-ref cache 'dep/missing)))
+  (check-equal? fetches 1)
+  (check-equal? (webify-module-provider-cache-hit-count cache) 1)
+  (check-equal? (webify-module-provider-cache-miss-count cache) 1)
+  (check-equal? (webify-module-provider-cache-names cache) '())
+  (check-equal? (webify-module-provider-cache-count cache) 0)
+  ;; A strict caller must still receive the stored exception, not a missing report.
+  (check-exn
+   same-failure?
+   (lambda ()
+     (webify-module-reports->required-provider-closure
+      (list (synthetic-report 'root '(dep/missing)))
+      #:skip-unfetchable? #f
+      #:fetch-provider (lambda (name) (webify-module-provider-cache-ref cache name)))))
+  (set! available? #t)
+  (define fresh (make-webify-module-provider-cache fetch #:cache-failures? #t))
+  (check-eq? (webify-module-provider-cache-ref fresh 'dep/missing) report)
+  (check-equal? fetches 2))
+
+(test-case "provider cache retries failures by default"
+  (define available? #f)
+  (define report (synthetic-report 'dep/later '()))
+  (define cache
+    (make-webify-module-provider-cache
+     (lambda (_name)
+       (if available? report (error 'fetch "not ready")))))
+  (check-exn #rx"not ready" (lambda () (webify-module-provider-cache-ref cache 'dep/later)))
+  (set! available? #t)
+  (check-eq? (webify-module-provider-cache-ref cache 'dep/later) report)
+  (check-equal? (webify-module-provider-cache-miss-count cache) 2))
+
 (test-case "stable provider cache reuses fetched reports across closures"
   (define root-a (synthetic-report 'root/a '(dep/shared)))
   (define root-b (synthetic-report 'root/b '(dep/shared)))
@@ -1078,12 +1250,14 @@
        shared)))
   (define (cached-fetch name)
     (webify-module-provider-cache-ref cache name))
-  (void (webify-module-reports->required-provider-closure
-         (list root-a)
-         #:fetch-provider cached-fetch))
-  (void (webify-module-reports->required-provider-closure
-         (list root-b)
-         #:fetch-provider cached-fetch))
+  (define closure-a
+    (webify-module-reports->required-provider-closure
+     (list root-a) #:fetch-provider cached-fetch))
+  (define closure-b
+    (webify-module-reports->required-provider-closure
+     (list root-b) #:fetch-provider cached-fetch))
+  (check-equal? (map webify-module-report-name closure-a) '(root/a dep/shared))
+  (check-equal? (map webify-module-report-name closure-b) '(root/b dep/shared))
   (check-equal? fetch-count 1)
   (check-equal? (webify-module-provider-cache-count cache) 1)
   (check-equal? (webify-module-provider-cache-names cache) '(dep/shared)))

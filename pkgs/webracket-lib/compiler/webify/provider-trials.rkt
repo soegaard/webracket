@@ -45,6 +45,7 @@
          webify-provider-trial-report->summary-datum)
 
 (require racket/list
+         "module-analysis-cache.rkt"
          "module-input.rkt"
          "module-extractor.rkt"
          "module-protocol.rkt")
@@ -1110,16 +1111,25 @@
                            "module" module))
   trial)
 
-;; webify-provider-trial-run : webify-provider-trial? -> report?
+;; webify-provider-trial-run : webify-provider-trial? [#:fetch-provider procedure?] [#:provider-cache cache?] -> report?
 ;;   Run one discovery-only provider trial and collect primitive-demand evidence.
-(define (webify-provider-trial-run trial
-                                   #:fetch-provider
-                                   [fetch-provider webify-module-path->report])
+(define/analysis-cache (webify-provider-trial-run trial
+                                                 #:fetch-provider [fetch-provider #f] ; Default: installed providers.
+                                                 #:provider-cache [shared-cache #f]) ; Default: a fresh trial cache.
   (define who 'webify-provider-trial-run)
   (unless (webify-provider-trial? trial)
     (raise-argument-error who "webify-provider-trial?" trial))
+  (unless (or (not shared-cache) (webify-module-provider-cache? shared-cache))
+    (raise-argument-error who "(or/c #f webify-module-provider-cache?)" shared-cache))
+  (when (and fetch-provider shared-cache)
+    (raise-arguments-error who "supply a fetcher or a provider cache, not both"))
   (define start-ms (current-inexact-milliseconds))
-  (define provider-cache (make-webify-module-provider-cache fetch-provider))
+  (define provider-cache
+    (or shared-cache
+        (make-webify-module-provider-cache (or fetch-provider webify-module-path->report)
+                                           #:cache-failures? #t)))
+  (define initial-hits (webify-module-provider-cache-hit-count provider-cache))
+  (define initial-misses (webify-module-provider-cache-miss-count provider-cache))
   (with-handlers ([exn:fail?
                    (lambda (exn)
                      (webify-provider-trial-report
@@ -1132,8 +1142,8 @@
                       (closure-summary '())
                       (webify-primitive-demand-report '() '())
                       '()
-                      (webify-module-provider-cache-hit-count provider-cache)
-                      (webify-module-provider-cache-miss-count provider-cache)
+                      (- (webify-module-provider-cache-hit-count provider-cache) initial-hits)
+                      (- (webify-module-provider-cache-miss-count provider-cache) initial-misses)
                       (exn-message exn)))])
     (define importer-report
       (webify-compile-module-report (webify-provider-trial-source trial)))
@@ -1147,8 +1157,8 @@
             (webify-provider-trial-report/rename kw-report 'racket/private/kw)
             undefined-report
             (webify-provider-trial-report/rename undefined-report 'racket/unsafe/undefined)))
-    (define inputs
-      (webify-module-reports->discovered-resolved-linklet-inputs
+    (define stages
+      (webify-module-provider-discovery-run-stages
        (list importer-report)
        #:extra-reports support-reports
        #:fetch-provider
@@ -1156,13 +1166,8 @@
          (webify-provider-cache-ref/substituted provider-cache name))
        #:module-protocol-dependency webify-module-protocol-dependency
        #:demand-slice? #t))
-    (define full-reports
-      (webify-module-reports->required-provider-closure
-       (cons importer-report support-reports)
-       #:fetch-provider
-       (lambda (name)
-         (webify-provider-cache-ref/substituted provider-cache name))
-       #:skip-unfetchable? #t))
+    (define inputs (webify-module-provider-discovery-stages-inputs stages))
+    (define full-reports (webify-module-provider-discovery-stages-discovered-reports stages))
     (define export-demands
       (webify-module-report-import-export-demands
        importer-report
@@ -1180,16 +1185,22 @@
      (report-closure-summary full-reports)
      primitive-report
      (webify-primitive-demand-report-missing primitive-report)
-     (webify-module-provider-cache-hit-count provider-cache)
-     (webify-module-provider-cache-miss-count provider-cache)
+     (- (webify-module-provider-cache-hit-count provider-cache) initial-hits)
+     (- (webify-module-provider-cache-miss-count provider-cache) initial-misses)
      #f)))
 
-;; webify-provider-trial-run-all : -> (listof report?)
-;;   Run all discovery-only provider trials in manifest order.
-(define (webify-provider-trial-run-all
-         #:fetch-provider [fetch-provider webify-module-path->report])
+;; webify-provider-trial-run-all : [#:fetch-provider procedure?] [#:on-report procedure?] -> (listof report?)
+;;   Run trials in manifest order, sharing source reports and reporting each result.
+(define/analysis-cache (webify-provider-trial-run-all
+         #:fetch-provider [fetch-provider webify-module-path->report] ; Default: installed providers.
+         #:on-report [on-report void]) ; Default: no progress callback.
+  (unless (and (procedure? on-report) (procedure-arity-includes? on-report 1))
+    (raise-argument-error 'webify-provider-trial-run-all "(procedure-arity-includes/c 1)" on-report))
+  (define cache (make-webify-module-provider-cache fetch-provider #:cache-failures? #t))
   (for/list ([trial (in-list webify-provider-trials)])
-    (webify-provider-trial-run trial #:fetch-provider fetch-provider)))
+    (define report (webify-provider-trial-run trial #:provider-cache cache))
+    (on-report report)
+    report))
 
 ;; webify-provider-trial-report-primitive-ownership-counts : report? -> alist?
 ;;   Count primitive demands by ownership for one provider-trial report.
