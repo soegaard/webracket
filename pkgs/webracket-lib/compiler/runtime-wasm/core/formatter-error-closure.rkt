@@ -80,6 +80,7 @@
     $equal?/hash
     $equal?/struct
     $struct-equal+hash-apply
+    $hash-code-result->i32
     $struct-equal+hash-hash
     $equal-always?/struct
     $equal-always?
@@ -393,11 +394,11 @@
   (define selected-names
     (map core-runtime-helper-name formatter-error-closure-core-runtime-helpers))
 
-  (check-equal? (length formatter-error-closure-core-runtime-helper-names) 287)
+  (check-equal? (length formatter-error-closure-core-runtime-helper-names) 288)
   (check-equal? (length (remove-duplicates
                          formatter-error-closure-core-runtime-helper-names
                          eq?))
-                287)
+                288)
   (check-equal? (sort selected-names symbol<?)
                 (sort formatter-error-closure-core-runtime-helper-names symbol<?))
   (check-not-false (member '$raise-argument-error1 selected-names))
