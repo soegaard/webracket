@@ -7,6 +7,7 @@
          (only-in "bytes.rkt"
                   bytes-core-runtime-helpers)
          (only-in "characters.rkt"
+                  character-core-runtime-helpers
                   character-runtime-only-helpers)
          (only-in "equality.rkt"
                   equality-runtime-only-helpers)
@@ -353,6 +354,7 @@
 (define formatter-error-closure-source-runtime-helpers
   (remove-duplicates
    (append bytes-core-runtime-helpers
+           character-core-runtime-helpers
            character-runtime-only-helpers
            equality-runtime-only-helpers
            exception-core-runtime-helpers
