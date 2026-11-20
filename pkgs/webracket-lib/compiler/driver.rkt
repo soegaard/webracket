@@ -2474,10 +2474,15 @@
 (define default-runtime-provider-cache-root
   webify-regexp-default-cache-root)
 
+;; runtime-provider-cache-root : -> path-string?
+;;   Resolve the provider directory without enabling optional compiler caches.
+(define (runtime-provider-cache-root)
+  (or (current-runtime-cache-dir) default-runtime-provider-cache-root))
+
 ;; runtime-provider-cache-path : path-string? ... -> path?
 ;;   Build a path below the stable runtime-provider cache root.
 (define (runtime-provider-cache-path . elems)
-  (apply build-path (current-runtime-cache-dir) elems))
+  (apply build-path (runtime-provider-cache-root) elems))
 
 ;; source-file-direct-textual-include-cache : hash?
 ;;   Memoize direct include scans by source path, size, and mtime.
@@ -3933,7 +3938,7 @@
 ;;   Compose the private staged original-Racket read-syntax provider and publish
 ;;   only Webify-owned aliases. Public `read-syntax` ownership is still pending.
 (define (read-syntax-provider-forms)
-  (define runtime-cache-root (current-runtime-cache-dir))
+  (define runtime-cache-root (runtime-provider-cache-root))
   (define cache-path
     (webify-read-syntax-lowered-provider-cache-path runtime-cache-root))
   (define fingerprint
@@ -3988,7 +3993,7 @@
 ;;   aliases owned by the provider.
 (define (read-provider-forms #:public-aliases? [public-aliases? #f]
                              #:owner [owner 'top-level-stdlib])
-  (define runtime-cache-root (current-runtime-cache-dir))
+  (define runtime-cache-root (runtime-provider-cache-root))
   (define cache-path
     (webify-read-lowered-provider-cache-path runtime-cache-root))
   (define fingerprint
@@ -4046,7 +4051,7 @@
 (define (regexp-provider-forms #:public-aliases? [public-aliases? #f]
                                #:cache-context [cache-context 'default]
                                #:owner [owner 'top-level-stdlib])
-  (define runtime-cache-root (current-runtime-cache-dir))
+  (define runtime-cache-root (runtime-provider-cache-root))
   (define cache-path
     (if (eq? cache-context 'default)
         (webify-regexp-lowered-provider-cache-path public-aliases?
@@ -4117,7 +4122,7 @@
 ;;   Present the flattened staged regexp provider as one bridge module.
 (define (regexp-provider-report)
   (define linklet
-    (webify-regexp-linklet #:cache-root (current-runtime-cache-dir)
+    (webify-regexp-linklet #:cache-root (runtime-provider-cache-root)
                            #:force? (current-provider-cache-force?)
                            #:verbose? (current-provider-cache-verbose?)))
   (match linklet

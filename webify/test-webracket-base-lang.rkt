@@ -1158,18 +1158,22 @@
          #t
          '()))
       (define graph
-        (webracket/base-reports->module-graph
-         root
-         reports
-         #:fetch-provider
-         (lambda (name)
-           (case name
-             [(webracket/list) list-report]
-             [(webracket/contract) (synthetic-provider-report name '(contract))]
-             [(webracket/private/format) (synthetic-provider-report name '(format))]
-             [(webracket/private/kw) (synthetic-provider-report name '(keyword-apply))]
-             [(webracket/unsafe/undefined) (synthetic-provider-report name '(unsafe-undefined))]
-             [else (error 'fetch-provider "unexpected fetch: ~s" name)]))))
+        ;; Keep synthetic provider reports out of the shared runtime cache.
+        (parameterize ([current-runtime-cache-dir (build-path source-dir "runtime-cache")]
+                       [current-provider-cache-dir (build-path source-dir "project-cache")])
+          (webracket/base-reports->module-graph
+           root
+           reports
+           #:fetch-provider
+           (lambda (name)
+             (case name
+               [(webracket/list) list-report]
+               [(webracket/contract) (synthetic-provider-report name '(contract))]
+               [(webracket/private/format) (synthetic-provider-report name '(format))]
+               [(webracket/private/sort-public) (synthetic-provider-report name '(sort))]
+               [(webracket/private/kw) (synthetic-provider-report name '(keyword-apply))]
+               [(webracket/unsafe/undefined) (synthetic-provider-report name '(unsafe-undefined))]
+               [else (error 'fetch-provider "unexpected fetch: ~s" name)])))))
       (define plan
         (webify-module-registry-plan
          (webracket/base-local-module-graph-registry graph)
@@ -1525,29 +1529,29 @@
                           racket/function)))
          (define fetched '())
          (define graph
-           (webracket/base-reports->module-graph
-            root
-            reports
-            #:fetch-provider
-            (lambda (name)
-              (set! fetched (append fetched (list name)))
-              (case name
-                [(racket/vector)   (synthetic-provider-report name '(vector-member))]
-                [(racket/function) (synthetic-provider-report name '(identity))]
-                [(webracket/contract) (synthetic-provider-report name '(contract))]
-                [(webracket/private/format) (synthetic-provider-report name '(format))]
-                [(webracket/private/kw) (synthetic-provider-report name '(keyword-apply))]
-                [(webracket/unsafe/undefined) (synthetic-provider-report name '(unsafe-undefined))]
-                [else (error 'fetch-provider "unexpected fetch: ~s" name)]))))
-         (when (pair? fetched)
-           (check-equal? (sorted-symbols fetched)
-                         (sorted-symbols
-                          '(racket/vector
-                            webracket/contract
-                            webracket/private/format
-                            racket/function
-                            webracket/private/kw
-                            webracket/unsafe/undefined))))
+           (parameterize ([current-runtime-cache-dir (build-path source-dir "runtime-cache")]
+                          [current-provider-cache-dir (build-path source-dir "project-cache")])
+             (webracket/base-reports->module-graph
+              root
+              reports
+              #:fetch-provider
+              (lambda (name)
+                (set! fetched (append fetched (list name)))
+                (case name
+                  [(racket/vector)   (synthetic-provider-report name '(vector-member))]
+                  [(racket/function) (synthetic-provider-report name '(identity))]
+                  [(webracket/contract) (synthetic-provider-report name '(contract))]
+                  [(webracket/private/format) (synthetic-provider-report name '(format))]
+                  [(webracket/private/sort-public) (synthetic-provider-report name '(sort))]
+                  [(webracket/private/kw) (synthetic-provider-report name '(keyword-apply))]
+                  [(webracket/unsafe/undefined) (synthetic-provider-report name '(unsafe-undefined))]
+                  [else (error 'fetch-provider "unexpected fetch: ~s" name)])))))
+         (check-equal? (sorted-symbols fetched)
+                       (sorted-symbols
+                        '(racket/vector
+                          racket/function
+                          webracket/private/sort-public
+                          webracket/unsafe/undefined)))
          (define plan
            (webify-module-registry-plan
             (webracket/base-local-module-graph-registry graph)
