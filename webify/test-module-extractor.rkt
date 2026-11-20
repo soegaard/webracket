@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require rackunit
+         racket/match
          racket/string
          "../pkgs/webracket-lib/compiler/webify/provider-trials.rkt"
          "test-module-support.rkt")
@@ -28,6 +29,12 @@
     (and (eq? module (webify-module-export-demand-module demand))
          (exports-match? (webify-module-export-demand-exports demand)))))
 
+;; vector-direct-primitives : (listof symbol?)
+;;   Kernel re-exports appear directly in the compiled body without linklet imports.
+(define vector-direct-primitives
+  '(vector*-append vector*-copy vector*-extend vector*-set/copy
+    vector-append vector-copy vector-extend vector-set/copy))
+
 ;; trial-expected-demands : symbol? (listof symbol?) -> (listof webify-module-export-demand?)
 ;;   Describe compiled dependencies separately from the trial's public imports.
 (define (trial-expected-demands module exports)
@@ -50,7 +57,37 @@
       (if (null? provider-exports)
           '()
           (list (webify-module-export-demand module provider-exports))))]
+    [(eq? module 'racket/vector)
+     (define provider-exports
+       (for/list ([name (in-list exports)] #:unless (memq name vector-direct-primitives))
+         name))
+     (if (null? provider-exports)
+         '()
+         (list (webify-module-export-demand module provider-exports)))]
     [else (list (webify-module-export-demand module exports))]))
+
+;; answer-list-direct-references? : linklet-datum? (listof symbol?) -> boolean?
+;;   Require unbound primitive identifiers in the fixture's answer list, not quoted names.
+(define (answer-list-direct-references? linklet names)
+  (match linklet
+    [`(linklet ,_imports ,_exports . ,body)
+     (define arguments
+       (for/or ([form (in-list body)])
+         (match form
+           [`(define-values (answer) (list ,arguments ...)) arguments]
+           [_ #f])))
+     (define bound
+       (append
+        (map car (webify-linklet-import-bindings linklet))
+        (for*/list ([form (in-list body)]
+                    [id (in-list (match form
+                                   [`(define-values ,ids ,_rhs) ids]
+                                   [_ '()]))])
+          id)))
+     (and arguments
+          (for/and ([name (in-list names)])
+            (and (memq name arguments) (not (memq name bound)))))]
+    [_ #f]))
 
 ;; trial-demands-match? : (listof webify-module-export-demand?) (listof webify-module-export-demand?) -> boolean?
 ;;   Check each expected provider once and require its complete export set.
@@ -224,6 +261,48 @@
           (webify-module-export-demand 'module-protocol '(.set-transformer!))
           (webify-module-export-demand '#%kernel '(empty? cons?))))))
 
+;; vector-demand-repro-source : list?
+;;   Combine a direct kernel primitive with a function imported from its provider.
+(define vector-demand-repro-source
+  '(module use-vector-demand-repro racket/base
+     (require (only-in racket/vector vector-copy vector-empty?))
+     (provide answer)
+     (define answer (list vector-copy vector-empty?))))
+
+(test-case "racket/vector demand expectation repro preserves both bindings"
+  (define importer-report (webify-compile-module-report vector-demand-repro-source))
+  (define provider-report (webify-module-path->report 'racket/vector))
+  (define demands
+    (webify-module-report-import-export-demands
+     importer-report
+     (list provider-report)
+     #:module-protocol-dependency webify-module-protocol-dependency))
+  (define expected
+    (trial-expected-demands 'racket/vector '(vector-copy vector-empty?)))
+  (check-equal? expected
+                (list (webify-module-export-demand 'racket/vector '(vector-empty?))))
+  (define linklet (webify-module-report-phase0-linklet-datum importer-report))
+  (check-true (answer-list-direct-references? linklet '(vector-copy)))
+  (check-false (answer-list-direct-references? linklet '(vector-empty?)))
+  (check-true
+   (trial-demands-match? expected demands)
+   (format "actual demands: ~s" demands)))
+
+(for ([sample (in-list
+               '(("dropped reference"
+                  (linklet () (answer) (define-values (answer) (list))))
+                 ("quoted name"
+                  (linklet () (answer) (define-values (answer) (list 'vector-copy))))
+                 ("imported binding"
+                  (linklet ((vector-copy)) (answer)
+                    (define-values (answer) (list vector-copy))))
+                 ("local binding"
+                  (linklet () (answer)
+                    (define-values (vector-copy) (lambda (v) v))
+                    (define-values (answer) (list vector-copy))))))])
+  (test-case (format "racket/vector direct primitive check rejects ~a" (car sample))
+    (check-false (answer-list-direct-references? (cadr sample) '(vector-copy)))))
+
 (for ([sample (in-list
                '(("missing export"
                   ((#%kernel (cons?))
@@ -314,6 +393,11 @@
        #:module-protocol-dependency webify-module-protocol-dependency))
     (define expected
       (trial-expected-demands module (webify-provider-trial-exports trial)))
+    (when (eq? module 'racket/vector)
+      (define linklet (webify-module-report-phase0-linklet-datum importer-report))
+      (check-true
+       (answer-list-direct-references? linklet vector-direct-primitives)
+       (format "expected direct primitive references in: ~s" linklet)))
     (check-true
      (trial-demands-match? expected demands)
      (format "expected demands: ~s\nactual demands: ~s" expected demands))))
