@@ -996,42 +996,38 @@
          [_ #f])))
 
 ;; phase0-linklet-import-providers : report import-map -> (listof (or/c symbol? #f))
-;;   Decode the compiled provider order for a local module's phase-0 import groups.
+;;   Decode the compiled provider order for a module's phase-0 import groups.
 (define (phase0-linklet-import-providers report import-map)
   (define self-name (webify-module-extractor-spike-name report))
-  (define local-names (current-module-bridge-local-report-names))
+  (define data-entry (maybe-module-bundle-entry-ref report 'data))
+  (define order
+    (match (and data-entry
+                (linklet-body-definition-expression
+                 (webify-module-bundle-entry-datum data-entry)
+                 '.mpi-vector))
+      [`(deserialize-module-path-indexes ',_indexes ',(? vector? order)) order]
+      [_ #f]))
+  (define indexes (webify-module-import-map-data-module-path-indexes import-map))
+  (define phase-to-link
+    (webify-module-import-map-decl-phase-to-link-modules-expression import-map))
   (cond
-    [(and local-names (set-member? local-names self-name))
-     (define data-entry (maybe-module-bundle-entry-ref report 'data))
-     (define order
-       (match (and data-entry
-                   (linklet-body-definition-expression
-                    (webify-module-bundle-entry-datum data-entry)
-                    '.mpi-vector))
-         [`(deserialize-module-path-indexes ',_indexes ',(? vector? order)) order]
-         [_ #f]))
-     (define indexes (webify-module-import-map-data-module-path-indexes import-map))
-     (define phase-to-link
-       (webify-module-import-map-decl-phase-to-link-modules-expression import-map))
-     (cond
-       [(and order (vector? indexes))
-        (match phase-to-link
-          [`(hasheqv ,phases ...)
-           (let loop ([phases phases])
-             (match phases
-               [(list* 0 `(list ,uses ...) _)
-                (for/list ([use (in-list uses)])
-                  (match use
-                    [`(module-use (unsafe-vector*-ref .mpi-vector ,(? exact-nonnegative-integer? i)) 0)
-                     (and (< i (vector-length order))
-                          (let ([seed-index (vector-ref order i)])
-                            (and (exact-nonnegative-integer? seed-index)
-                                 (mpi-index->dependency-name indexes seed-index self-name))))]
-                    [_ #f]))]
-               [(list* _ _ rest) (loop rest)]
-               [_ '()]))]
-          [_ '()])]
-       [else '()])]
+    [(and order (vector? indexes))
+     (match phase-to-link
+       [`(hasheqv ,phases ...)
+        (let loop ([phases phases])
+          (match phases
+            [(list* 0 `(list ,uses ...) _)
+             (for/list ([use (in-list uses)])
+               (match use
+                 [`(module-use (unsafe-vector*-ref .mpi-vector ,(? exact-nonnegative-integer? i)) 0)
+                  (and (< i (vector-length order))
+                       (let ([seed-index (vector-ref order i)])
+                         (and (exact-nonnegative-integer? seed-index)
+                              (mpi-index->dependency-name indexes seed-index self-name))))]
+                 [_ #f]))]
+            [(list* _ _ rest) (loop rest)]
+            [_ '()]))]
+       [_ '()])]
     [else '()]))
 
 ;; webify-module-extractor-spike/map-module-path-indexes : report (vector? -> vector?) -> report
@@ -1689,20 +1685,22 @@
     (car row)))
 
 ;; import-groups->phase-link-aliases : import-groups list? dependency-export-cache? imports symbol? -> aliases
-;;   Use compiled provenance when a local provider shares an exact export name.
+;;   Use compiled provenance for stream? and conflicting local provider exports.
 (define (import-groups->phase-link-aliases groups providers cache known-locals self-name)
   (define local-names (current-module-bridge-local-report-names))
   (define (exact-export? provider external)
     (dependency-export-cache-has-exact-external? cache provider external))
   (define (ambiguous-local-export? provider external)
-    (for/or ([other (in-list (dependency-export-cache-candidates cache external))])
-      (and (not (eq? provider other))
-           (not (eq? self-name other))
-           (or (set-member? local-names provider)
-               (set-member? local-names other))
-           (exact-export? other external))))
+    (and local-names
+         (set-member? local-names self-name)
+         (for/or ([other (in-list (dependency-export-cache-candidates cache external))])
+           (and (not (eq? provider other))
+                (not (eq? self-name other))
+                (or (set-member? local-names provider)
+                    (set-member? local-names other))
+                (exact-export? other external)))))
   (cond
-    [(and local-names (= (length groups) (length providers)))
+    [(= (length groups) (length providers))
      (for*/list ([(group provider) (in-parallel (in-list groups) (in-list providers))]
                  #:when (and provider
                              (for/and ([binding (in-list group)])
@@ -1710,7 +1708,8 @@
                  [binding (in-list group)]
                  #:do [(match-define (list local external) binding)]
                  #:when (and (not (memq local known-locals))
-                             (ambiguous-local-export? provider external)))
+                             (or (symbolic-name=? external 'stream?)
+                                 (ambiguous-local-export? provider external))))
        (list local provider external))]
     [else '()]))
 
@@ -2384,6 +2383,47 @@
                        provider-owned-missing-import-names
                        needed))
 
+;; slice-phase0-import-metadata : bundle-entry importss importss -> bundle-entry
+;;   Keep compiled provider positions aligned with surviving import groups.
+(define (slice-phase0-import-metadata entry importss sliced-importss)
+  (define groups
+    (filter (lambda (group) (not (protocol-import-group? group))) importss))
+  (define sliced-groups
+    (filter (lambda (group) (not (protocol-import-group? group))) sliced-importss))
+  ;; slice-uses : list? -> list?
+  ;;   Associate each surviving group with its original compiled module use.
+  (define (slice-uses uses)
+    ;; A repaired import can lack compiled provenance. Keep an unknown slot
+    ;; instead of shifting the later groups onto the wrong provider.
+    (for/list ([group (in-list sliced-groups)])
+      (and (= (length groups) (length uses))
+           (pair? group)
+           (for/first ([(original use) (in-parallel (in-list groups) (in-list uses))]
+                       #:when (andmap (lambda (binding) (member binding original)) group))
+             use))))
+  ;; slice-phases : list? -> list?
+  ;;   Rewrite phase 0 while preserving provider metadata for other phases.
+  (define (slice-phases phases)
+    (match phases
+      [(list* 0 `(list ,uses ...) rest)
+       (list* 0 `(list ,@(slice-uses uses)) rest)]
+      [(list* phase uses rest)
+       (list* phase uses (slice-phases rest))]
+      [_ phases]))
+  (match (webify-module-bundle-entry-datum entry)
+    [`(linklet ,imports ,exports . ,body)
+     (define sliced-body
+       (for/list ([form (in-list body)])
+         (match form
+           [`(define-values (phase-to-link-modules) (hasheqv ,phases ...))
+            `(define-values (phase-to-link-modules)
+               (hasheqv ,@(slice-phases phases)))]
+           [_ form])))
+     (struct-copy webify-module-bundle-entry entry
+                  [datum `(linklet ,imports ,exports . ,sliced-body)]
+                  [value #f])]
+    [_ entry]))
+
 ;; webify-module-extractor-spike/slice-exports : report (listof symbol?) -> report
 ;;   Produce a demand-sliced report containing only needed exports/imports/definitions.
 (define (webify-module-extractor-spike/slice-exports report demanded-exports)
@@ -2544,9 +2584,15 @@
      #f))
   (define sliced-bundle-entries
     (cons phase0-entry
-          (filter (lambda (entry)
-                    (not (equal? 0 (webify-module-bundle-entry-key entry))))
-                  (webify-module-extractor-spike-bundle-entries report))))
+          (for/list ([entry (in-list (webify-module-extractor-spike-bundle-entries report))]
+                      #:unless (equal? 0 (webify-module-bundle-entry-key entry)))
+            (cond
+              [(eq? 'decl (webify-module-bundle-entry-key entry))
+               (slice-phase0-import-metadata
+                entry
+                importss
+                (linklet-datum-import-groups sliced-linklet))]
+              [else entry]))))
   (webify-module-extractor-spike
    (webify-module-extractor-spike-name report)
    (webify-module-extractor-spike-directory-keys report)
@@ -3713,15 +3759,6 @@
                       (cadr candidate)
                       external))
                    candidates))
-         (define (prefer-stream-cons candidates)
-           (cond
-             [(symbolic-name=? external 'stream?)
-              (define stream-cons-candidates
-                (filter (lambda (candidate)
-                          (eq? (cadr candidate) 'racket/private/stream-cons))
-                        candidates))
-              (if (null? stream-cons-candidates) candidates stream-cons-candidates)]
-             [else candidates]))
          (define (prefer-for-check-list-provider candidates)
            ;; `for`-expanded list iterations import the `check-list` helper
            ;; from racket/private/for. Other list providers can expose a helper
@@ -3855,10 +3892,9 @@
               (prefer-public-contract-substitute
                (prefer-exact-provider-export
                 (prefer-public-racket-provider
-                (prefer-list-member-provider
-                 (prefer-stream-cons
+                 (prefer-list-member-provider
                   (prefer-for-check-list-provider
-                   (if (null? preferred-candidates) candidates preferred-candidates)))))))))))
+                   (if (null? preferred-candidates) candidates preferred-candidates))))))))))
          (define (candidate-reason candidate)
            (list local
                  (cadr candidate)
