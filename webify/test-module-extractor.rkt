@@ -1,24 +1,26 @@
 #lang racket/base
 
 (require rackunit
+         racket/list
          racket/match
          racket/string
          "../pkgs/webracket-lib/compiler/webify/provider-trials.rkt"
          "test-module-support.rkt")
 
-;; demand-member? : symbol? (listof symbol?) demands -> boolean?
+;; demand-member? : symbol? (listof symbol?) demands [#:exact? boolean?] -> boolean?
 ;;   Check a demand by provider and export set, ignoring compiled export order.
-(define (demand-member? module exports demands)
+(define (demand-member? module exports demands #:exact? [exact? #f]) ; Default allows compiled suffixes.
   (define (same-export? expected actual)
     (define expected-string (symbol->string expected))
     (define actual-string (symbol->string actual))
     (or (string=? expected-string actual-string)
-        (regexp-match? (regexp (format "^~a[0-9]+[.][0-9]+$"
-                                        (regexp-quote expected-string)))
-                       actual-string)
-        (regexp-match? (regexp (format "^~a[.][0-9]+$"
-                                        (regexp-quote expected-string)))
-                       actual-string)))
+        (and (not exact?)
+             (or (regexp-match? (regexp (format "^~a[0-9]+[.][0-9]+$"
+                                               (regexp-quote expected-string)))
+                                actual-string)
+                 (regexp-match? (regexp (format "^~a[.][0-9]+$"
+                                               (regexp-quote expected-string)))
+                                actual-string)))))
   (define (exports-match? actuals)
     (and (= (length exports) (length actuals))
          (andmap (lambda (expected)
@@ -34,6 +36,38 @@
 (define vector-direct-primitives
   '(vector*-append vector*-copy vector*-extend vector*-set/copy
     vector-append vector-copy vector-extend vector-set/copy))
+
+;; expanded-value-provider-exports : symbol? (listof symbol?) -> (listof symbol?)
+;;   Derive each value's provider binding from host expansion, independently of extraction.
+(define (expanded-value-provider-exports module exports)
+  (parameterize ([current-namespace (make-base-namespace)])
+    (namespace-require `(only ,module ,@exports))
+    (define provider (module-path-index-resolve (module-path-index-join module #f)))
+    ;; provider-bindings : any/c -> (listof symbol?)
+    ;;   Read definition-site names, including macro-generated contract helpers.
+    (define (provider-bindings form)
+      (cond
+        [(identifier? form)
+         (define binding (identifier-binding form))
+         (if (and (list? binding)
+                  (equal? (module-path-index-resolve (car binding)) provider))
+             (list (cadr binding))
+             '())]
+        [(syntax? form)
+         (syntax-case form (quote quote-syntax)
+           [(quote . _) '()]
+           [(quote-syntax . _) '()]
+           [_ (provider-bindings (syntax-e form))])]
+        [(pair? form) (append (provider-bindings (car form))
+                              (provider-bindings (cdr form)))]
+        [else '()]))
+    (for/list ([name (in-list exports)])
+      (match (remove-duplicates (provider-bindings (expand name)))
+        [(list binding) binding]
+        [bindings
+         (error 'expanded-value-provider-exports
+                "expected one provider binding for ~a from ~a, got ~s"
+                name module bindings)]))))
 
 ;; trial-expected-demands : symbol? (listof symbol?) -> (listof webify-module-export-demand?)
 ;;   Describe compiled dependencies separately from the trial's public imports.
@@ -64,6 +98,10 @@
      (if (null? provider-exports)
          '()
          (list (webify-module-export-demand module provider-exports)))]
+    [(eq? module 'racket/hash)
+     ;; provide/contract expands public values to generated wrapper factories.
+     (list (webify-module-export-demand
+            module (expanded-value-provider-exports module exports)))]
     [else (list (webify-module-export-demand module exports))]))
 
 ;; answer-list-direct-references? : linklet-datum? (listof symbol?) -> boolean?
@@ -89,9 +127,9 @@
             (and (memq name arguments) (not (memq name bound)))))]
     [_ #f]))
 
-;; trial-demands-match? : (listof webify-module-export-demand?) (listof webify-module-export-demand?) -> boolean?
+;; trial-demands-match? : (listof webify-module-export-demand?) (listof webify-module-export-demand?) [#:exact? boolean?] -> boolean?
 ;;   Check each expected provider once and require its complete export set.
-(define (trial-demands-match? expected demands)
+(define (trial-demands-match? expected demands #:exact? [exact? #f]) ; Default allows compiled suffixes.
   (for/and ([expectation (in-list expected)])
     (define module (webify-module-export-demand-module expectation))
     (define matching-demands
@@ -100,7 +138,8 @@
     (and (= (length matching-demands) 1)
          (demand-member? module
                          (webify-module-export-demand-exports expectation)
-                         matching-demands))))
+                         matching-demands
+                         #:exact? exact?))))
 
 ;; synthetic-report : symbol? (listof symbol?) -> webify-module-report?
 ;;   Build a small manifest-ready report with decoded phase-0 provider metadata.
@@ -230,6 +269,75 @@
       (check-eq? value (dynamic-require 'racket/bytes name)))
     (check-equal? ((car answer) (list #"a" #"b")) #"ab")
     (check-equal? ((cadr answer) (list #"a" #"b") #":") #"a:b")))
+
+(test-case "racket/hash trial fixture preserves all three public procedures"
+  (define trial (webify-provider-trial-ref 'racket/hash))
+  (check-equal? (webify-provider-trial-exports trial)
+                '(hash-union hash-intersect hash-filter))
+  (parameterize ([current-namespace (make-base-namespace)])
+    (eval (webify-provider-trial-source trial))
+    (match-define (list union intersect filter-hash)
+      (dynamic-require ''use-hash 'answer))
+    (check-equal? (union (hash 'a 1) (hash 'b 2)) (hash 'a 1 'b 2))
+    (check-equal? (intersect (hash 'a 1 'b 2) (hash 'b 20 'c 3) #:combine +)
+                  (hash 'b 22))
+    (check-equal? (filter-hash (hash 'a 1 'b 2)
+                              (lambda (key value) (and (eq? key 'b) (= value 2))))
+                  (hash 'b 2))))
+
+(for ([name '(hash-union hash-intersect hash-filter)])
+  (test-case (format "racket/hash demand expectation repro resolves ~a independently" name)
+    (define importer-report
+      (webify-compile-module-report
+       `(module use-hash-binding-repro racket/base
+          (require (only-in racket/hash ,name))
+          (provide answer)
+          (define answer ,name))))
+    (define provider-report (webify-module-path->report 'racket/hash))
+    (define demands
+      (webify-module-report-import-export-demands
+       importer-report
+       (list provider-report)
+       #:module-protocol-dependency webify-module-protocol-dependency))
+    (check-true
+     (trial-demands-match? (trial-expected-demands 'racket/hash (list name))
+                           demands
+                           #:exact? #t)
+     (format "actual demands for ~a: ~s" name demands))))
+
+(test-case "racket/hash expectations require the exact expanded helper set"
+  (define names    '(hash-union hash-intersect hash-filter))
+  (define expected (trial-expected-demands 'racket/hash names))
+  (define helpers  (webify-module-export-demand-exports (car expected)))
+  (define other   (car (expanded-value-provider-exports 'racket/hash '(hash-union!))))
+  (check-equal? (length (remove-duplicates helpers)) 3)
+  (check-false (member other helpers))
+  (check-true
+   (trial-demands-match?
+    expected
+    (list (webify-module-export-demand 'racket/hash (reverse helpers))
+          (webify-module-export-demand 'module-protocol '(.set-transformer!)))
+    #:exact? #t))
+  (for ([sample (in-list
+                (list (list "public names" names)
+                      (list "missing helper" (cdr helpers))
+                      (list "extra helper" (cons other helpers))
+                      (list "duplicate helper" (cons (cadr helpers) (cdr helpers)))
+                      (list "unrelated contract helper" (cons other (cdr helpers)))
+                      (list "altered helper suffix"
+                            (cons (string->symbol (string-append (symbol->string (car helpers)) ".1"))
+                                  (cdr helpers)))))])
+    (check-false
+     (trial-demands-match?
+      expected
+      (list (webify-module-export-demand 'racket/hash (cadr sample)))
+      #:exact? #t)
+     (car sample)))
+  (check-false
+   (trial-demands-match?
+    expected (list (webify-module-export-demand 'wrong-provider helpers)) #:exact? #t))
+  (check-false
+   (trial-demands-match? expected (append expected expected) #:exact? #t)))
 
 ;; list-cluster-source : list?
 ;;   Keep the four-export fixture independent of the growing provider trial manifest.
@@ -412,7 +520,7 @@
        (answer-list-direct-references? linklet vector-direct-primitives)
        (format "expected direct primitive references in: ~s" linklet)))
     (check-true
-     (trial-demands-match? expected demands)
+     (trial-demands-match? expected demands #:exact? (eq? module 'racket/hash))
      (format "expected demands: ~s\nactual demands: ~s" expected demands))))
 
 (test-case "provider trial reports primitive demands and cache counts"
