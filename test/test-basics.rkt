@@ -8333,42 +8333,44 @@
                         (make-prefab-struct
                          '(prefab-deep-grandchild 1 prefab-grandchild 1 prefab-child 1 prefab-parent 2)
                          10 20 30 40 50))
+                      ;; Prefab keys list mutable initialized fields; make-struct-type
+                      ;; lists immutable initialized fields instead.
                       (define-values (struct:prefab-point make-prefab-point prefab-point?
                                                           prefab-point-ref prefab-point-set!)
-                        (make-struct-type 'prefab-point #f 2 0 #f #f 'prefab))
+                        (make-struct-type 'prefab-point #f 2 0 #f '() 'prefab #f '(0 1)))
                       (define-values (struct:prefab-auto make-prefab-auto prefab-auto?
                                                          prefab-auto-ref prefab-auto-set!)
-                        (make-struct-type 'prefab-auto #f 1 1 #f #f 'prefab))
+                        (make-struct-type 'prefab-auto #f 1 1 #f '() 'prefab #f '(0)))
                       (define-values (struct:prefab-auto-value/zero make-prefab-auto-value/zero prefab-auto-value/zero?
                                                                     prefab-auto-value/zero-ref prefab-auto-value/zero-set!)
-                        (make-struct-type 'prefab-auto-value #f 1 1 0 #f 'prefab))
+                        (make-struct-type 'prefab-auto-value #f 1 1 0 '() 'prefab #f '(0)))
                       (define-values (struct:prefab-auto-value/one make-prefab-auto-value/one prefab-auto-value/one?
                                                                    prefab-auto-value/one-ref prefab-auto-value/one-set!)
-                        (make-struct-type 'prefab-auto-value #f 1 1 1 #f 'prefab))
+                        (make-struct-type 'prefab-auto-value #f 1 1 1 '() 'prefab #f '(0)))
                       (define-values (struct:prefab-auto-list make-prefab-auto-list prefab-auto-list?
                                                               prefab-auto-list-ref prefab-auto-list-set!)
-                        (make-struct-type 'prefab-auto-list #f 1 1 '(0 marker) #f 'prefab))
+                        (make-struct-type 'prefab-auto-list #f 1 1 '(0 marker) '() 'prefab #f '(0)))
                       (define-values (struct:prefab-auto-vector make-prefab-auto-vector prefab-auto-vector?
                                                                 prefab-auto-vector-ref prefab-auto-vector-set!)
-                        (make-struct-type 'prefab-auto-vector #f 1 1 '#(0 marker) #f 'prefab))
+                        (make-struct-type 'prefab-auto-vector #f 1 1 '#(0 marker) '() 'prefab #f '(0)))
                       (define-values (struct:prefab-cell make-prefab-cell prefab-cell?
                                                          prefab-cell-ref prefab-cell-set!)
-                        (make-struct-type 'prefab-cell #f 2 0 #f #f 'prefab #f '(0)))
+                        (make-struct-type 'prefab-cell #f 2 0 #f '() 'prefab #f '(0)))
                       (define-values (struct:prefab-multi make-prefab-multi prefab-multi?
                                                           prefab-multi-ref prefab-multi-set!)
-                        (make-struct-type 'prefab-multi #f 3 0 #f #f 'prefab #f '(1)))
+                        (make-struct-type 'prefab-multi #f 3 0 #f '() 'prefab #f '(1)))
                       (define-values (struct:prefab-parent make-prefab-parent prefab-parent?
                                                            prefab-parent-ref prefab-parent-set!)
-                        (make-struct-type 'prefab-parent #f 2 0 #f #f 'prefab))
+                        (make-struct-type 'prefab-parent #f 2 0 #f '() 'prefab #f '(0 1)))
                       (define-values (struct:prefab-child make-prefab-child prefab-child?
                                                           prefab-child-ref prefab-child-set!)
-                        (make-struct-type 'prefab-child struct:prefab-parent 1 0 #f #f 'prefab))
+                        (make-struct-type 'prefab-child struct:prefab-parent 1 0 #f '() 'prefab #f '(0)))
                       (define-values (struct:prefab-grandchild make-prefab-grandchild prefab-grandchild?
                                                                prefab-grandchild-ref prefab-grandchild-set!)
-                        (make-struct-type 'prefab-grandchild struct:prefab-child 1 0 #f #f 'prefab))
+                        (make-struct-type 'prefab-grandchild struct:prefab-child 1 0 #f '() 'prefab #f '(0)))
                       (define-values (struct:prefab-deep-grandchild make-prefab-deep-grandchild prefab-deep-grandchild?
                                                                     prefab-deep-grandchild-ref prefab-deep-grandchild-set!)
-                        (make-struct-type 'prefab-deep-grandchild struct:prefab-grandchild 1 0 #f #f 'prefab))
+                        (make-struct-type 'prefab-deep-grandchild struct:prefab-grandchild 1 0 #f '() 'prefab #f '(0)))
                       (define type-info (prefab-struct-type-key+field-count struct:prefab-point))
                       (define auto-type-info (prefab-struct-type-key+field-count struct:prefab-auto))
                       (prefab-cell-set! p/mutable 1 99)
