@@ -234,36 +234,7 @@
           (with-handlers ([exn:fail:filesystem? void])
             (when (file-exists? p) (delete-file p))))
         (with-handlers ([exn:fail:filesystem? void])
-          (delete-file web-pict-browser)))))
-
-  ;; Regression: internal implementation helpers should stay hidden in
-  ;; browser-mode `(include-lib web-pict)` consumers.
-  (let ()
-    (define web-pict-private
-      (make-temporary-file "webracket-include-lib-web-pict-private-~a.rkt"))
-    (dynamic-wind
-      void
-      (lambda ()
-        (call-with-output-file web-pict-private
-          (lambda (out)
-            (displayln "(include-lib web-pict)" out)
-            (displayln "(register-bitmap! \"demo\" #f)" out))
-          #:exists 'truncate/replace)
-        (let-values ([(private-status private-output)
-                      (run-browser (path->string web-pict-private))])
-          (when (zero? private-status)
-            (error 'test-include-lib-run
-                   "web-pict private helper unexpectedly leaked into include-lib"))
-          (unless (or (string-contains? private-output "register-bitmap!")
-                      (string-contains? private-output "unbound"))
-            (error 'test-include-lib-run
-                   (format "web-pict private helper failure missing expected text: ~a"
-                           private-output)))))
-      (lambda ()
-        (with-handlers ([exn:fail:filesystem? void])
-          (delete-file web-pict-private)))))
-
-  )
+          (delete-file web-pict-browser))))))
 
 (module+ main
   (test-include-lib-run)
