@@ -17,7 +17,9 @@ one closed linklet, so the WebRacket path should be:
 racket-src/regexp/          ; copied upstream regexp source tree
 racket-src/common/check.rkt ; shared helper required by regexp/main.rkt
         ↓
-bootstrap-run demod cache   ; `webify/regexp-provider.rkt`
+installed demodularizer     ; `compiler/demodularizer/main` from compiler-lib
+        ↓
+regexp-demod.rkt adapter    ; public exports and bootstrap primitive imports
         ↓
 regexp.rktl                 ; one cached closed linklet
         ↓
@@ -28,33 +30,37 @@ Webify provider slice       ; composed by default
 
 ## Demod Artifact
 
-The Racket CS build already flattens the regexp source tree into a single
-linklet. The upstream recipe is in:
-
-```text
-/Users/soegaard/Dropbox/GitHub/racket/racket/src/regexp/main.zuo
-```
-
-The important target invokes the expander bootstrap runner, not
-`src/expander/main.rkt` directly:
+The provider uses the Racket installation running the compiler, through the
+installed `compiler-lib` package. From the WebRacket repository root, the
+equivalent extraction command is:
 
 ```sh
-/Users/soegaard/Dropbox/GitHub/racket/racket/bin/racket \
-  /Users/soegaard/Dropbox/GitHub/racket/racket/src/expander/bootstrap-run.rkt \
-  -t /Users/soegaard/Dropbox/GitHub/webracket/racket-src/regexp/main.rkt \
-  -c /private/tmp/webracket-regexp-cache \
-  -k /Users/soegaard/Dropbox/GitHub/racket/racket \
-  -s -x \
-  --depends /private/tmp/webracket-regexp-dep.rktd \
-  --no-global \
-  -o /private/tmp/webracket-regexp.rktl
+mkdir -p local/regexp-provider
+racket pkgs/webracket-lib/compiler/webify/regexp-demod.rkt \
+  racket-src/regexp/main.rkt \
+  local/regexp-provider/demod-cache \
+  local/regexp-provider/regexp.rktl \
+  local/regexp-provider/regexp-dep.rktd
 ```
 
-`webify/regexp-provider.rkt` builds this command and defaults the cache root to
+`pkgs/webracket-lib/compiler/webify/regexp-provider.rkt` builds this command
+using the running Racket executable, without consulting a sibling checkout.
+It defaults the cache root to
 the host temporary directory. A caller can pass another cache root to get a
 stable artifact location for a test run or provider build. The cache is guarded
-by a fingerprint of `racket-src/regexp/` plus `racket-src/common/check.rkt`;
-changing staged source regenerates the demodded linklet.
+by a fingerprint of the staged sources, the adapter and extraction helpers,
+the installed demodularizer sources, and the Racket version and VM. Changing
+any of those inputs invalidates the extracted and lowered provider caches.
+
+The adapter requests machine-independent phase-0 code with syntax and
+submodules omitted. It uses export-rooted definition pruning specifically for
+this fixed regexp implementation, retaining the exported implementation and
+its dependencies while omitting unrelated host `racket/base` initializers.
+This mode assumes unused definitions have no required side effects and is not
+a general-purpose module-loading policy. Public export aliases come from
+`module-compiled-exports` metadata, not generated-name conventions. The only
+permitted remaining imported binding is `format`, mapped to the bootstrap
+primitive for keyword diagnostics; unexpected imports fail extraction.
 
 The driver also caches the lowered provider top-level forms in the same cache
 root. That avoids re-running first-slice lowering for every WebRacket compile
@@ -71,17 +77,6 @@ The command-line driver exposes cache controls:
 With `--verbose`, provider composition reports cache hits and misses for the
 demodded regexp linklet, the lowered regexp provider forms, and other provider
 slices that share the same cache directory.
-
-An earlier command produced `/private/tmp/webracket-regexp.rktl`, a flattened
-linklet of roughly 472 KB in this checkout. The expander reported:
-
-```text
-Traversed 103 modules
-Got 89 relevant linklets
-Need 49 of those linklets
-Can remove 491 of 882 defined names, keeping 391
-Writing combined linklet to /private/tmp/webracket-regexp.rktl
-```
 
 The linklet exports 24 names:
 

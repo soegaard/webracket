@@ -4,7 +4,6 @@
          racket/list
          racket/path
          racket/runtime-path
-         racket/string
          racket/system
          rackunit
          (only-in "../pkgs/webracket-lib/compiler/driver.rkt"
@@ -14,28 +13,17 @@
 
 (define-runtime-path repo-root "..")
 (define-runtime-path webracket-rkt "../webracket.rkt")
+(define-runtime-path demod-tool "../pkgs/webracket-lib/compiler/webify/regexp-demod.rkt")
+(define-runtime-path repro-path "../test/repro-regexp-provider-portability.rkt")
 
 ;; test-racket-executable : -> path?
 ;;   Resolve the Racket executable even when raco test changes directories.
 (define (test-racket-executable)
   (define exec-file (find-system-path 'exec-file))
-  (cond
-    [(and (path? exec-file)
-          (complete-path? exec-file))
-     exec-file]
-    [(and (path? exec-file)
-          (file-exists? exec-file))
-     (path->complete-path exec-file)]
-    [else
-     (define sibling-racket
-       (build-path repo-root "../racket/racket/bin/racket"))
-     (cond
-       [(file-exists? sibling-racket) sibling-racket]
-       [else
-        (or (find-executable-path (path->string exec-file))
-            (find-executable-path "racket")
-            (error 'test-racket-executable
-                   "could not find current racket executable"))])]))
+  (or (find-executable-path
+       (path->complete-path exec-file (find-system-path 'orig-dir)))
+      (find-executable-path exec-file)
+      (error 'test-racket-executable "could not find current racket executable")))
 
 (test-case "regexp provider slice is staged and enabled by default"
   (define slice (provider-slice-by-name 'regexp))
@@ -64,19 +52,23 @@
     (check-true (file-exists? (build-path webify-regexp-source-root relative))
                 relative)))
 
-(test-case "regexp demod command uses staged source and cache paths"
+(test-case "regexp demod command uses the running Racket and repository adapter"
   (define cache-root (build-path (find-system-path 'temp-dir)
                                  "webracket-regexp-provider-test-cache"))
   (define command (webify-regexp-demod-command cache-root))
-  (define command-text (string-join command "\n"))
-  (define-values (out-rktl dep-rktd bootstrap-cache)
+  (define-values (out-rktl dep-rktd demod-cache)
     (webify-regexp-cache-paths cache-root))
-  (check-not-false (member "-t" command))
-  (check-not-false (member "--no-global" command))
-  (check-true (string-contains? command-text (path->string webify-regexp-main-source)))
-  (check-true (string-contains? command-text (path->string out-rktl)))
-  (check-true (string-contains? command-text (path->string dep-rktd)))
-  (check-true (string-contains? command-text (path->string bootstrap-cache))))
+  (check-equal? (map (lambda (path) (simplify-path (string->path path))) command)
+                (map simplify-path
+                     (list (test-racket-executable) demod-tool webify-regexp-main-source
+                           demod-cache out-rktl dep-rktd)))
+  (define elsewhere (make-temporary-file "webracket-regexp-cwd-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (parameterize ([current-directory elsewhere])
+        (check-equal? (webify-regexp-demod-command cache-root) command)))
+    (lambda () (delete-directory/files elsewhere))))
 
 (test-case "regexp demod cache invalidates when the source fingerprint changes"
   (define cache-root (make-temporary-file "webracket-regexp-cache-test-~a" 'directory))
@@ -115,36 +107,40 @@
   (check-equal? (length forms-2) (length forms-1))
   (check-true (positive? (length forms-2))))
 
-(test-case "regexp direct call compiles with no stdlib and no io/format provider"
-  (define tmp-dir (make-temporary-file "webracket-regexp-no-stdlib-~a" 'directory))
+(test-case "regexp portability repro compiles and runs with bootstrap formatting"
+  (define local-root (build-path repo-root "local"))
+  (make-directory* local-root)
+  (define tmp-dir (make-temporary-file "regexp-portability-~a" 'directory local-root))
   (dynamic-wind
     void
     (lambda ()
-      (define source-path (build-path tmp-dir "regexp-no-stdlib.rkt"))
-      (define wat-path (build-path tmp-dir "regexp-no-stdlib.wat"))
-      (define wasm-path (build-path tmp-dir "regexp-no-stdlib.wasm"))
-      (define host-path (build-path tmp-dir "regexp-no-stdlib.js"))
-      (call-with-output-file source-path
-        (lambda (out)
-          (displayln "(regexp-match? (regexp \"a+\") \"cat\")" out)
-          (displayln "(regexp-match? (pregexp \"(a|b)+\") \"zzabba\")" out)
-          (displayln "(regexp-match? (byte-regexp #\"a+\") #\"cat\")" out)
-          (displayln "(regexp-match? (byte-pregexp #\"(a|b)+\") #\"zzabba\")" out))
-        #:exists 'truncate)
+      (define stdout (open-output-string))
+      (define stderr (open-output-string))
       (define status
-        (system*/exit-code
-         (test-racket-executable)
-         "-y"
-         (path->string webracket-rkt)
-         "--no-stdlib"
-         "--no-io-format-provider"
-         "--wat-file" (path->string wat-path)
-         "--wasm-file" (path->string wasm-path)
-         "--host-file" (path->string host-path)
-         (path->string source-path)))
-      (check-equal? status 0)
-      (check-true (file-exists? wat-path))
-      (check-true (file-exists? wasm-path)))
+        (parameterize ([current-output-port stdout]
+                       [current-error-port stderr])
+          (system*/exit-code
+           (test-racket-executable)
+           "-y"
+           (path->string webracket-rkt)
+           "--no-stdlib"
+           "--no-io-format-provider"
+           "--no-expander-read-provider"
+           "--no-expander-read-syntax-provider"
+           "--no-split-runtime"
+           "--dest" (path->string tmp-dir)
+           "-r" (path->string repro-path))))
+      (check-equal? status 0 (get-output-string stderr))
+      (define in (open-input-string (get-output-string stdout)))
+      (check-equal? (read in)
+                    '(("string regexp" #t)
+                      ("byte regexp" #t)
+                      ("pregexp" #t)
+                      ("byte pregexp" #t)
+                      ("positions" #t)
+                      ("replacement" #t)
+                      ("literal identity" #t)))
+      (check-true (eof-object? (read in))))
     (lambda ()
       (with-handlers ([exn:fail:filesystem? void])
         (delete-directory/files tmp-dir)))))

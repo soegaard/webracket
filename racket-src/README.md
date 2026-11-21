@@ -65,8 +65,13 @@ The regexp implementation is staged as the complete upstream source tree. That
 is intentional: Racket CS already demodularizes `src/regexp/main.rkt` into one
 closed linklet, and WebRacket should reuse that shape instead of maintaining a
 handwritten regexp stdlib. The cache-aware provider helper in
-`webify/regexp-provider.rkt` runs the demodularizer against
-`racket-src/regexp/main.rkt` and writes one reusable `regexp.rktl` artifact.
+`pkgs/webracket-lib/compiler/webify/regexp-provider.rkt` runs the installed
+Racket's `compiler/demodularizer/main` against `racket-src/regexp/main.rkt` and
+writes one reusable `regexp.rktl` artifact. The small `regexp-demod.rkt`
+adapter recovers public export names from compiled-module metadata and maps
+the remaining host `format` import to WebRacket's bootstrap primitive.
+The installed `compiler-lib` package supplies the tooling; no sibling Racket
+checkout or copy of its expander bootstrap tools is needed for this provider.
 The shared `racket-src/common/check.rkt` helper is included because
 `regexp/main.rkt` requires it through the same relative path that the upstream
 `src/regexp/` tree uses.
