@@ -28,16 +28,19 @@
                   write-cache-fingerprint!))
 
 (define-runtime-path repo-root "../../../..")
+(define-runtime-path demod-tool "read-demod.rkt")
+(define-runtime-path provider-source "read-provider.rkt")
+(define-runtime-path faslable-source "faslable-linklet.rkt")
 (define simplified-repo-root (simplify-path repo-root))
 
-(define racket-root
-  (simplify-path (build-path repo-root "../racket/racket")))
-
-(define racket-bin
-  (build-path racket-root "bin/racket"))
-
-(define bootstrap-run-rkt
-  (build-path racket-root "src/expander/bootstrap-run.rkt"))
+;; current-racket-executable : -> path?
+;;   Use the running Racket installation, independently of the working directory.
+(define (current-racket-executable)
+  (define exec-file (find-system-path 'exec-file))
+  (or (find-executable-path
+       (path->complete-path exec-file (find-system-path 'orig-dir)))
+      (find-executable-path exec-file)
+      (error 'webify-read-demod-command "could not locate the running Racket executable")))
 
 (define webify-read-source-root
   (build-path repo-root "racket-src/expander"))
@@ -109,7 +112,7 @@
 (define webify-read-default-cache-root
   (build-path (find-system-path 'temp-dir) "webracket-read-provider-cache"))
 
-(define read-cache-format-version 1)
+(define read-cache-format-version 2)
 
 ;; webify-read-lowered-provider-cache-path : [path-string?] -> path?
 ;;   Return the cache file for lowered provider forms.
@@ -119,12 +122,12 @@
   (build-path root "expander-read-provider.rktd"))
 
 ;; webify-read-cache-paths : [path-string?] -> (values path? path? path?)
-;;   Return the flattened linklet, dependency file, and bootstrap cache paths.
+;;   Return the flattened linklet, dependency file, and host compilation cache paths.
 (define (webify-read-cache-paths [cache-root webify-read-default-cache-root])
   (define root (if (path? cache-root) cache-root (string->path cache-root)))
   (values (build-path root "expander-read.rktl")
           (build-path root "expander-read-dep.rktd")
-          (build-path root "bootstrap-cache")))
+          (build-path root "demod-cache")))
 
 ;; webify-read-source-paths : -> (listof path?)
 ;;   Return source files that invalidate the expander/read provider cache.
@@ -140,29 +143,38 @@
    #:key path->string))
 
 ;; webify-read-source-fingerprint : -> any/c
-;;   Fingerprint the staged expander/read source tree using path, size, and mtime.
+;;   Fingerprint staged sources, extraction tooling, and the host Racket version.
 (define (webify-read-source-fingerprint)
+  (define compiler-root
+    (path-only (collection-file-path "main.rkt" "compiler/demodularizer")))
+  (define tooling
+    (append (list demod-tool provider-source faslable-source)
+            (find-files (lambda (path) (equal? (path-get-extension path) #".rkt"))
+                        compiler-root)))
   `(expander-read-cache-format
     ,read-cache-format-version
+    (host-racket ,(version) ,(system-type 'vm))
+    (tooling
+     ,@(for/list ([path (in-list (sort (map simplify-path tooling) string<? #:key path->string))])
+         (list (path->string path)
+               (file-size path)
+               (file-or-directory-modify-seconds path))))
     ,@(for/list ([path (in-list (webify-read-source-paths))])
         (list (path->string (find-relative-path simplified-repo-root path))
               (file-size path)
               (file-or-directory-modify-seconds path)))))
 
 ;; webify-read-demod-command : [path-string?] -> (listof string?)
-;;   Build the Racket CS demodularizer command for the staged expander/read root.
+;;   Run the repository adapter using the installed Racket demodularizer.
 (define (webify-read-demod-command [cache-root webify-read-default-cache-root])
-  (define-values (out-rktl dep-rktd bootstrap-cache)
+  (define-values (out-rktl dep-rktd demod-cache)
     (webify-read-cache-paths cache-root))
-  (list (path->string racket-bin)
-        (path->string bootstrap-run-rkt)
-        "-t" (path->string webify-read-provider-source)
-        "-c" (path->string bootstrap-cache)
-        "-k" (path->string racket-root)
-        "-s" "-x"
-        "--depends" (path->string dep-rktd)
-        "--no-global"
-        "-o" (path->string out-rktl)))
+  (list (path->string (current-racket-executable))
+        (path->string demod-tool)
+        (path->string webify-read-provider-source)
+        (path->string demod-cache)
+        (path->string out-rktl)
+        (path->string dep-rktd)))
 
 ;; webify-read-demod! : [#:cache-root path-string?] [#:force? boolean?]
 ;;                   -> (values exact-integer? string? path?)
@@ -170,7 +182,7 @@
 (define (webify-read-demod! #:cache-root [cache-root webify-read-default-cache-root]
                             #:force? [force? #f]
                             #:verbose? [verbose? #f])
-  (define-values (out-rktl _dep-rktd _bootstrap-cache)
+  (define-values (out-rktl _dep-rktd _demod-cache)
     (webify-read-cache-paths cache-root))
   (define fingerprint-path
     (path-add-extension out-rktl #".fingerprint.rktd"))
