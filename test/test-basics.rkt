@@ -10658,8 +10658,9 @@
                                   (equal? (loc) '(2 0 3)))
                            (begin (write-byte 9 port)
                                   (equal? (loc) '(2 8 4)))
-                           (let-values ([(line col pos) (port-next-location 42)])
-                             (equal? (list line col pos) '(#f #f #f))))))))
+                           (with-handlers ([exn:fail:contract? (lambda (_exn) #t)])
+                             (port-next-location 42)
+                             #f))))))
        )
 
              (list "10.2 Exceptions"
