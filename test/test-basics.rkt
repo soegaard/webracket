@@ -8293,11 +8293,11 @@
               (list "prefab utilities/simple"
                     (let ()
                       (define p (make-prefab-struct '(prefab-point 2 (0 #f) #()) 11 31))
-                      (define p/auto (make-prefab-struct '(prefab-auto 1 (1 #f) #()) 42))
-                      (define p/auto-zero (make-prefab-struct '(prefab-auto-value 1 (1 0) #()) 42))
-                      (define p/auto-one (make-prefab-struct '(prefab-auto-value 1 (1 1) #()) 42))
-                      (define p/auto-list (make-prefab-struct '(prefab-auto-list 1 (1 (0 marker)) #()) 42))
-                      (define p/auto-vector (make-prefab-struct '(prefab-auto-vector 1 (1 #(0 marker)) #()) 42))
+                      (define p/auto (make-prefab-struct '(prefab-auto 1 (1 #f) #()) 42 #f))
+                      (define p/auto-zero (make-prefab-struct '(prefab-auto-value 1 (1 0) #()) 42 0))
+                      (define p/auto-one (make-prefab-struct '(prefab-auto-value 1 (1 1) #()) 42 1))
+                      (define p/auto-list (make-prefab-struct '(prefab-auto-list 1 (1 (0 marker)) #()) 42 '(0 marker)))
+                      (define p/auto-vector (make-prefab-struct '(prefab-auto-vector 1 (1 #(0 marker)) #()) 42 '#(0 marker)))
                       (define p/mutable (make-prefab-struct '(prefab-cell 2 (0 #f) #(1)) 10 20))
                       (define p/multi (make-prefab-struct '(prefab-multi 3 (0 #f) #(0 2)) 1 2 3))
                       (define p/child

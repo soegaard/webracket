@@ -100,7 +100,8 @@
    (make-no-stdlib-result-tree-fixture "test/test-character-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-event-sync-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-hash.rkt"
-                                       #:timeout-seconds 240)))
+                                       #:timeout-seconds 240)
+   (make-no-stdlib-result-tree-fixture "test/test-prefab-auto.rkt")))
 
 ;; selected-focused-fixtures : -> (listof no-stdlib-result-tree-fixture?)
 ;;   Return focused fixtures selected by optional index/range or K/N shard env vars.

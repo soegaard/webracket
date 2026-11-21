@@ -1973,6 +1973,27 @@
            (if (ref.eq (call $list? (local.get $key)) (global.get $false))
                (then (return (i32.const 0))))
            (local.set $len (call $length/i32 (local.get $key)))
+           ;; An automatic-field specification may follow the name directly.
+           ;; Its initialized-field count is inferred by make-prefab-struct;
+           ;; use the largest supported count here to validate the key's shape.
+           (if (i32.ge_u (local.get $len) (i32.const 2))
+               (then
+                (if (ref.test (ref $Pair)
+                              (call $list-ref/checked
+                                    (ref.cast (ref $Pair) (local.get $key))
+                                    (i32.const 1)))
+                    (then
+                     (return
+                      (call $simple-prefab-key?/i32
+                            (call $cons
+                                  (call $list-ref/checked
+                                        (ref.cast (ref $Pair) (local.get $key))
+                                        (i32.const 0))
+                                  (call $cons
+                                        (ref.i31 (i32.const 1073741822))
+                                        (call $list-tail/checked
+                                              (ref.cast (ref $Pair) (local.get $key))
+                                              (i32.const 1))))))))))
            (if (i32.or
                 (i32.lt_u (local.get $len) (i32.const 1))
                 (i32.and (i32.gt_u (local.get $len) (i32.const 6))
@@ -3505,7 +3526,7 @@
                (else (global.get $false))))
 
      ;; prefab-struct-field-mutable?/i32 : struct-type? i32 -> i32
-     ;;   For prefab metadata, allow mutation only for fields in the mask.
+     ;;   Allow prefab automatic fields and initialized fields in the mutable mask.
      ;;   For ordinary struct immutability lists, reject listed fields.
      (func $prefab-struct-field-mutable?/i32
            (param $std   (ref $StructType))
@@ -3516,35 +3537,42 @@
            (local $key           (ref eq))
            (local $mutables      (ref $Vector))
            (local $super         (ref eq))
+           (local $super-count   i32)
            (local $relative-index i32)
            (local $cursor        (ref eq))
            (local $cell          (ref $Pair))
            (local $raw           (ref eq))
 
+           ;; Callers pass an absolute field index; prefab masks use local indexes.
+           (local.set $super-count (i32.const 0))
+           (local.set $super (struct.get $StructType $super (local.get $std)))
+           (if (i32.eqz (ref.eq (local.get $super) (global.get $false)))
+               (then
+                (local.set $super-count
+                           (struct.get $StructType $field-count
+                                       (ref.cast (ref $StructType) (local.get $super))))))
+           (local.set $relative-index (i32.sub (local.get $index) (local.get $super-count)))
            (local.set $metadata (struct.get $StructType $immutables (local.get $std)))
            (if (call $prefab-metadata?/i32 (local.get $metadata))
                (then
                 (local.set $key (struct.get $Pair $a (ref.cast (ref $Pair) (local.get $metadata))))
+                ;; Automatic fields are always mutable but are absent from the mask.
+                (if (i32.ge_u
+                     (local.get $relative-index)
+                     (i32.sub
+                      (i32.sub (struct.get $StructType $field-count (local.get $std))
+                               (local.get $super-count))
+                      (call $simple-prefab-key-auto-count/checked (local.get $key))))
+                    (then (return (i32.const 1))))
                 (local.set $mutables (call $simple-prefab-key-mutables/checked (local.get $key)))
                 (return
                  (call $simple-prefab-mutable-mask-member?/i32
                        (local.get $mutables)
-                       (local.get $index)))))
+                       (local.get $relative-index)))))
 
            (if (i32.or (ref.eq (local.get $metadata) (global.get $false))
                        (ref.eq (local.get $metadata) (global.get $null)))
                (then (return (i32.const 1))))
-
-           (local.set $relative-index (local.get $index))
-           (local.set $super (struct.get $StructType $super (local.get $std)))
-           (if (i32.eqz (ref.eq (local.get $super) (global.get $false)))
-               (then
-                (local.set $relative-index
-                           (i32.sub
-                            (local.get $index)
-                            (struct.get $StructType $field-count
-                                        (ref.cast (ref $StructType)
-                                                  (local.get $super)))))))
 
            (local.set $cursor (local.get $metadata))
            (block $done
@@ -3709,12 +3737,14 @@
 
      (func $make-prefab-struct (type $Prim>=1)
            (param $key  (ref eq)) ;; supported prefab key
-           (param $vals (ref eq)) ;; constructor field values
+           (param $vals (ref eq)) ;; all field values, including automatic fields
            (result      (ref eq))
 
+           (local $original-key   (ref eq))
            (local $name           (ref $Symbol))
            (local $parent-name    (ref $Symbol))
            (local $explicit-count i32)
+           (local $infer-init?    i32)
            (local $field-count    i32)
            (local $auto-count     i32)
            (local $auto-value     (ref eq))
@@ -3739,15 +3769,37 @@
            (local $parent-mutables (ref $Vector))
            (local $total-count    i32)
            (local $std            (ref $StructType))
-           (local $init-arr       (ref $Array))
            (local $arr            (ref $Array))
-           (local $i              i32)
-           (local $src            i32)
 
+           (local.set $original-key (local.get $key))
+           (local.set $field-count (call $length/i32 (local.get $vals)))
+           (local.set $infer-init? (i32.const 0))
+           ;; Normalize an omitted initialized-field count before using the
+           ;; fixed-position key accessors. The supplied total is an upper bound;
+           ;; subtract inherited and automatic fields after decoding the key.
+           (if (ref.eq (call $list? (local.get $key)) (global.get $true))
+               (then
+                (if (i32.ge_u (call $length/i32 (local.get $key)) (i32.const 2))
+                    (then
+                     (if (ref.test (ref $Pair)
+                                   (call $list-ref/checked
+                                         (ref.cast (ref $Pair) (local.get $key))
+                                         (i32.const 1)))
+                         (then
+                          (local.set $infer-init? (i32.const 1))
+                          (local.set $key
+                                     (call $cons
+                                           (call $list-ref/checked
+                                                 (ref.cast (ref $Pair) (local.get $key))
+                                                 (i32.const 0))
+                                           (call $cons
+                                                 (ref.i31 (i32.shl (local.get $field-count) (i32.const 1)))
+                                                 (call $list-tail/checked
+                                                       (ref.cast (ref $Pair) (local.get $key))
+                                                       (i32.const 1)))))))))))
            (if (i32.eqz (call $simple-prefab-key?/i32 (local.get $key)))
-               (then (call $raise-make-prefab-struct:key (local.get $key))
+               (then (call $raise-make-prefab-struct:key (local.get $original-key))
                      (unreachable)))
-           (local.set $field-count    (call $length/i32 (local.get $vals)))
            (local.set $len            (if (result i32)
                                            (ref.test (ref $Symbol) (local.get $key))
                                            (then (i32.const 0))
@@ -3774,7 +3826,7 @@
                                       (local.get $chain-parent-index)))
                      (if (i32.gt_u (local.get $chain-parent-total)
                                    (local.get $field-count))
-                         (then (call $raise-make-prefab-struct:key (local.get $key))
+                         (then (call $raise-make-prefab-struct:key (local.get $original-key))
                                (unreachable)))
                      (local.set $key
                                 (call $simple-prefab-chain-alias-top->explicit-key/checked
@@ -3825,8 +3877,11 @@
            (local.set $grandparent-name (local.get $name))
            (local.set $grandparent-registry-key (local.get $name))
            (local.set $explicit-count
-                      (call $simple-prefab-key-init-count-or-minus-one/checked
-                            (local.get $key)))
+                      (if (result i32) (local.get $infer-init?)
+                          (then (i32.const -1))
+                          (else
+                           (call $simple-prefab-key-init-count-or-minus-one/checked
+                                 (local.get $key)))))
            (local.set $auto-count
                       (call $simple-prefab-key-auto-count/checked
                             (local.get $key)))
@@ -4000,26 +4055,19 @@
            (if (i32.lt_s (local.get $explicit-count) (i32.const 0))
                (then
                 (local.set $explicit-count
-                           (if (result i32)
-                               (local.get $has-super-key)
-                               (then
-                                (i32.sub (local.get $field-count)
-                                         (local.get $parent-total)))
-                               (else (local.get $field-count))))))
+                           (i32.sub (local.get $field-count)
+                                    (i32.add (local.get $parent-total)
+                                             (local.get $auto-count))))))
            (if (i32.lt_s (local.get $explicit-count) (i32.const 0))
-               (then (call $raise-make-prefab-struct:key (local.get $key))
-                     (unreachable)))
-           (if (i32.and
-                (i32.ge_s (local.get $explicit-count) (i32.const 0))
-                (i32.ne
-                 (i32.add (local.get $explicit-count) (local.get $parent-total))
-                 (local.get $field-count)))
-               (then (call $raise-make-prefab-struct:key (local.get $key))
+               (then (call $raise-make-prefab-struct:key (local.get $original-key))
                      (unreachable)))
            (local.set $total-count
                       (i32.add
                        (local.get $parent-total)
                        (i32.add (local.get $explicit-count) (local.get $auto-count))))
+           (if (i32.ne (local.get $total-count) (local.get $field-count))
+               (then (call $raise-make-prefab-struct:key (local.get $original-key))
+                     (unreachable)))
            (local.set $std
                       (if (result (ref $StructType))
                           (local.get $has-super-key)
@@ -4095,54 +4143,13 @@
                           (else
                            (call $simple-prefab-struct-type/checked
                                  (local.get $name)
-                                 (local.get $field-count)
+                                 (local.get $explicit-count)
                                  (local.get $auto-count)
                                  (local.get $auto-value)
                                  (local.get $mutables)))))
-           (if (local.get $has-nested-super-key)
-               (then (local.set $parent-init (local.get $parent-total))))
-           (local.set $init-arr (call $list->array (local.get $vals)))
-           (local.set $arr (array.new $Array (global.get $false) (local.get $total-count)))
-           (local.set $i (i32.const 0))
-           (block $done-parent-init-copy
-                  (loop $copy-parent-init
-                        (br_if $done-parent-init-copy (i32.ge_u (local.get $i) (local.get $parent-init)))
-                        (array.set $Array (local.get $arr) (local.get $i)
-                                   (array.get $Array (local.get $init-arr) (local.get $i)))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $copy-parent-init)))
-           (block $done-parent-auto-fill
-                  (loop $fill-parent-auto
-                        (br_if $done-parent-auto-fill (i32.ge_u (local.get $i) (local.get $parent-total)))
-                        (array.set $Array
-                                   (local.get $arr)
-                                   (local.get $i)
-                                   (local.get $parent-auto-value))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $fill-parent-auto)))
-           (local.set $src (local.get $parent-init))
-           (block $done-child-init-copy
-                  (loop $copy-child-init
-                        (br_if $done-child-init-copy
-                               (i32.ge_u
-                                (local.get $src)
-                                (i32.add (local.get $parent-init) (local.get $explicit-count))))
-                        (array.set $Array
-                                   (local.get $arr)
-                                   (local.get $i)
-                                   (array.get $Array (local.get $init-arr) (local.get $src)))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (local.set $src (i32.add (local.get $src) (i32.const 1)))
-                        (br $copy-child-init)))
-           (block $done-child-auto-fill
-                  (loop $fill-child-auto
-                        (br_if $done-child-auto-fill (i32.ge_u (local.get $i) (local.get $total-count)))
-                        (array.set $Array
-                                   (local.get $arr)
-                                   (local.get $i)
-                                   (local.get $auto-value))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $fill-child-auto)))
+           ;; Unlike a generated constructor, make-prefab-struct receives every
+           ;; field, in storage order. Automatic defaults identify the type only.
+           (local.set $arr (call $list->array (local.get $vals)))
            (struct.new $Struct
                        (i32.const 0)
                        (struct.get $StructType $name (local.get $std))
@@ -4615,7 +4622,7 @@
                 (local.set $prefab-mutables
                            (call $simple-prefab-immutables->mutables
                                  (local.get $immutables)
-                                 (i32.add (local.get $init) (local.get $auto))))
+                                 (local.get $init)))
                 (if (local.get $has-super)
                     (then
                      (local.set $prefab-metadata
