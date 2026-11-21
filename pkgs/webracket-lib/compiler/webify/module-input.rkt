@@ -767,6 +767,13 @@
     (for/list ([export (in-list exports)]
                #:when (eq? export external))
       export))
+  ;; Independently extracted reports can contain distinct uninterned symbols
+  ;; for the same generated export. Preserve its full spelling before falling
+  ;; back to a normalized public name or a different optimized helper.
+  (define printed-name-matches
+    (for/list ([export (in-list exports)]
+               #:when (string=? (symbol->string export) (symbol->string external)))
+      export))
   (define matches
     (for/list ([export (in-list exports)]
                #:when (symbolic-name=? export external))
@@ -787,6 +794,7 @@
   (define selected-matches
     (cond
       [(pair? exact-matches) exact-matches]
+      [(pair? printed-name-matches) printed-name-matches]
       [(pair? public-base-matches) public-base-matches]
       [(pair? generated-primary-matches) generated-primary-matches]
       [else matches]))

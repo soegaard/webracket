@@ -1,5 +1,7 @@
 #lang racket/base
 
+(require (only-in webracket/private/string-trim-public [string-trim public-string-trim]))
+
 (provide non-empty-string?
          string-append*
          string-contains?
@@ -85,32 +87,9 @@
                  (string-append acc
                                 (substring str start (string-length str)))))))]))
 
-;; trim-left : string? -> string?
-;;   Drop leading whitespace.
-(define (trim-left str)
-  (let loop ([i 0])
-    (cond
-      [(= i (string-length str)) ""]
-      [(char-whitespace? (string-ref str i)) (loop (add1 i))]
-      [else (substring str i (string-length str))])))
-
-;; trim-right : string? -> string?
-;;   Drop trailing whitespace.
-(define (trim-right str)
-  (let loop ([i (sub1 (string-length str))])
-    (cond
-      [(negative? i) ""]
-      [(char-whitespace? (string-ref str i)) (loop (sub1 i))]
-      [else (substring str 0 (add1 i))])))
-
-;; string-trim : string? -> string?
-;;   Trim leading and trailing whitespace.
-(define string-trim
-  (case-lambda
-    [(str) (trim-right (trim-left str))]
-    [(str _sep) (string-trim str)]
-    [(str _sep _repeat?) (string-trim str)]
-    [(str _sep _repeat? _left? _right?) (string-trim str)]))
+;; string-trim : string? [separator] #:left? any/c #:right? any/c #:repeat? any/c -> string?
+;;   Use the public adapter, keeping the host's internal helper a separate binding.
+(define string-trim public-string-trim)
 
 ;; split-whitespace : string? -> (listof string?)
 ;;   Split a string on runs of whitespace.

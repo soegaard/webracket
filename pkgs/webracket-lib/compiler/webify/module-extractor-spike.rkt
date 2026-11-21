@@ -1738,14 +1738,17 @@
             (symbolic-name=? export external))))))
 
 ;; dependency-export-cache-has-exact-external? : dependency-export-cache? symbol? symbol? -> boolean?
-;;   Check exact export membership and memoize the dependency/external pair.
+;;   Check full export spelling and memoize the dependency/external pair.
 (define (dependency-export-cache-has-exact-external? cache dependency external)
   (hash-ref!
    (dependency-export-cache-exact-by-dependency cache)
    (list dependency external)
    (lambda ()
      (define exports (dependency-export-cache-exports cache dependency))
-     (and exports (memq external exports) #t))))
+     (and exports
+          (for/or ([export (in-list exports)])
+            (or (eq? export external)
+                (string=? (symbol->string export) (symbol->string external))))))))
 
 ;; dependency-export-cache-candidates : dependency-export-cache? symbol? -> (listof symbol?)
 ;;   Find provider rows with an export symbolically matching external.
@@ -1781,8 +1784,32 @@
   (for/list ([row (in-list (dependency-export-cache-rows cache))])
     (car row)))
 
+;; host-string-trim-raw-export? : symbol? -> boolean?
+;;   Identify the host's fixed five-argument helper from its compiled definition.
+(define (host-string-trim-raw-export? external)
+  (define helper-names
+    (module-analysis-cache-ref!
+     'module-extractor/string-trim-raw-exports 'racket/string
+     (lambda ()
+       (define report (webify-module-path->extractor-spike 'racket/string))
+       (define linklet (webify-module-extractor-spike-phase0-linklet-datum report))
+       (for/list ([form (in-list (cdddr linklet))]
+                  #:do [(define helper
+                           (match form
+                             [`(define-values (,name) (lambda ,(? list? args) . ,_))
+                              (and (symbolic-name=? name 'string-trim)
+                                   (= (length args) 5)
+                                   name)]
+                             [_ #f]))]
+                  #:when helper)
+         (symbol->string helper)))))
+  ;; Do not normalize these identities: that would merge the public keyword
+  ;; procedure and its private helper again. Generated suffixes come from the
+  ;; current host's compiled module, not a version-specific name in this file.
+  (and (member (symbol->string external) helper-names) #t))
+
 ;; import-groups->phase-link-aliases : import-groups list? dependency-export-cache? imports symbol? -> aliases
-;;   Use compiled provenance for generated sort helpers, stream?, and local exports.
+;;   Use compiled provenance for keyword helpers, stream?, and local exports.
 (define (import-groups->phase-link-aliases groups providers cache known-locals self-name)
   (define local-names (current-module-bridge-local-report-names))
   (define (exact-export? provider external)
@@ -1801,20 +1828,29 @@
      (for*/list ([(group provider) (in-parallel (in-list groups) (in-list providers))]
                  #:when provider
                  [binding (in-list group)]
-                 #:do [(match-define (list local external) binding)]
+                 #:do [(match-define (list local external) binding)
+                       (define trim-raw?
+                         (and (eq? provider 'racket/string)
+                              (symbolic-name=? external 'string-trim)
+                              (exact-export? 'webracket/private/string-trim-public
+                                             'string-trim/raw)
+                              (host-string-trim-raw-export? external)))]
                  #:when (and (not (memq local known-locals))
-                             (exact-export? provider external)
-                             (or
-                                 ;; Keyword expansion imports both the public fallback
-                                 ;; and an internal four-argument helper. Their exact
-                                 ;; exports are not interchangeable with public sort.
-                                 (and (eq? provider 'racket/private/list)
-                                      (symbolic-name=? external 'sort))
-                                 (and (for/and ([other (in-list group)])
-                                        (exact-export? provider (cadr other)))
-                                      (or (symbolic-name=? external 'stream?)
-                                          (ambiguous-local-export? provider external))))))
-       (list local provider external))]
+                             (or trim-raw?
+                                 (and (exact-export? provider external)
+                                      (or
+                                       (eq? provider 'webracket/private/string-trim-public)
+                                       ;; The public sort fallback and its internal
+                                       ;; four-argument helper are distinct exports.
+                                       (and (eq? provider 'racket/private/list)
+                                            (symbolic-name=? external 'sort))
+                                       (and (for/and ([other (in-list group)])
+                                              (exact-export? provider (cadr other)))
+                                            (or (symbolic-name=? external 'stream?)
+                                                (ambiguous-local-export? provider external))))))))
+       (if trim-raw?
+           (list local 'webracket/private/string-trim-public 'string-trim/raw)
+           (list local provider external)))]
     [else '()]))
 
 ;; resolve-compiled-rename-aliases : aliases dependency-export-cache? -> aliases

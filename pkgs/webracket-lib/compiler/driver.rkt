@@ -235,6 +235,9 @@
                   webify-module-composition-fragments
                   webify-module-composition-instances
                   webify-module-registry-names
+                  webify-module-registry-plan
+                  webify-module-registry-ref
+                  webify-module-registry-entry-linklet
                   webify-module-composition-with-tail)
          (only-in "webify/module-input.rkt"
                   datum->webify-module-linklet-manifest
@@ -7832,6 +7835,7 @@
     webracket/private/ffi
     webracket/private/kw
     webracket/private/sort-public
+    webracket/private/string-trim-public
     webracket/private/sort))
 
 (define webracket-owned-ffi-provider-prefixes
@@ -7857,7 +7861,8 @@
                                              reports
                                              #:local-source-paths [local-source-paths '()]
                                              #:fetch-provider
-                                             [fetch-provider webify-module-path->report])
+                                             [fetch-provider webify-module-path->report]
+                                             #:regexp-support? [regexp-support? #f]) ; Default: infer demand.
   (define-values (bridge-root bridge-reports)
     (with-module-bridge-timing
      'module-graph-rename-local-reports
@@ -7880,9 +7885,10 @@
     (with-module-bridge-timing
      'module-graph-regexp-support-demand
      (lambda ()
-       (for/or ([report (in-list bridge-reports)])
-         (module-bridge-datum-needs-regexp-provider?
-          (webify-module-report-phase0-linklet-datum report))))))
+       (or regexp-support?
+           (for/or ([report (in-list bridge-reports)])
+             (module-bridge-datum-needs-regexp-provider?
+              (webify-module-report-phase0-linklet-datum report)))))))
   (current-module-bridge-needs-regexp-provider?
    needs-regexp-support?)
   (define needs-io-format-support?
@@ -8133,6 +8139,7 @@
          '(webracket/contract
            webracket/private/decimal-string
            webracket/private/sort-public
+           webracket/private/string-trim-public
            webracket/private/kw
            racket/private/pre-base
            webracket/private/sort
@@ -8184,7 +8191,10 @@
             syntax/parse/private/rep-patterns/simple)))
        (define ffi-support-report-names
          (for/list ([name (in-list external-names)]
-                    #:when (webracket-owned-ffi-provider-name? name))
+                    #:when (webracket-owned-ffi-provider-name? name)
+                    ;; Trim has an ordinary keyword definition whose private
+                    ;; closure dependencies are supported by export slicing.
+                    #:unless (eq? name 'webracket/private/string-trim-public))
            name))
        (define needs-io-format-closure?
          (with-module-bridge-timing
@@ -8372,8 +8382,7 @@
                  ;; modules with exported procedures that often close over private
                  ;; helpers. Until provider slicing can prove and retain those private
                  ;; closure dependencies, keep these providers unsliced.
-                 (for/list ([name (in-list external-names)]
-                            #:when (webracket-owned-ffi-provider-name? name))
+                 (for/list ([name (in-list ffi-support-report-names)])
                    (webify-module-provider-cache-ref provider-cache name))
                  (if needs-expander-read-support?
                      (append
@@ -8427,17 +8436,36 @@
                    (webify-module-reports->resolved-linklet-inputs
                     bridge-reports
                     #:module-protocol-dependency webify-module-protocol-dependency))))))]))
-  (define module-kinds
-    (with-module-bridge-timing
-     'module-graph-module-kinds
-     (lambda ()
-       (for/hasheq ([name (in-list (webify-module-registry-names registry))])
-         (values name
-                 (cond
-                   [(memq name local-report-names) 'local-user]
-                   [(memq name support-report-names) 'support-provider]
-                   [else 'installed-provider]))))))
-  (webracket/base-local-module-graph bridge-root bridge-reports registry module-kinds))
+  ;; A provider can introduce regexp calls even when the user's module has no
+  ;; regexp syntax (for example string-trim's literal separators). Inspect the
+  ;; reachable discovered providers before composition, so those calls bind to
+  ;; the staged provider rather than the bootstrap placeholders. Unused support
+  ;; reports must not make an otherwise regexp-free program load this provider.
+  (cond
+    [(and (not needs-regexp-support?)
+          (for/or ([name (in-list (webify-module-registry-plan registry (list bridge-root)))])
+            (module-bridge-datum-needs-regexp-provider?
+             (webify-module-registry-entry-linklet
+              (webify-module-registry-ref registry name)))))
+     ;; Retry once through the normal discovery path, which also supplies the
+     ;; regexp provider's own dependencies. The explicit flag prevents retries.
+     (webracket/base-reports->module-graph
+      root reports
+      #:local-source-paths local-source-paths
+      #:fetch-provider fetch-provider
+      #:regexp-support? #t)]
+    [else
+     (define module-kinds
+       (with-module-bridge-timing
+        'module-graph-module-kinds
+        (lambda ()
+          (for/hasheq ([name (in-list (webify-module-registry-names registry))])
+            (values name
+                    (cond
+                      [(memq name local-report-names) 'local-user]
+                      [(memq name support-report-names) 'support-provider]
+                      [else 'installed-provider]))))))
+     (webracket/base-local-module-graph bridge-root bridge-reports registry module-kinds)]))
 
 ;; webracket/base-file->local-module-graph+sources :
 ;;   path-string? -> (values webracket/base-local-module-graph? (listof path?))

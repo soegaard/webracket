@@ -800,6 +800,7 @@
     webracket/private/share-search
     webracket/private/so-search
     webracket/private/sort
+    webracket/private/string-trim-public
     webracket/sequence
     webracket/syntax/contract
     webracket/set

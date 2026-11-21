@@ -39,7 +39,13 @@
   (for ([fixture (in-list
                   '(("test/repro-js-array-value-results.rkt" "array-value-results-ok\n")
                     ("test/repro-module-string-contains.rkt" "module-string-contains-ok\n")
+                    ("test/repro-module-string-no-regexp-selective.rkt" "string-no-regexp-selective-ok\n")
+                    ("test/repro-module-string-no-regexp-all.rkt" "native-string-initialized\nstring-no-regexp-all-ok: 11 checks\n")
                     ("test/repro-module-sort-provider.rkt" "module-sort-provider-ok\n")
+                    ("test/repro-module-string-trim-order.rkt" "string-trim-order-ok\n")
+                    ("test/repro-module-string-trim-options.rkt" "string-trim-options-ok\n")
+                    ("test/repro-module-string-trim-value.rkt" "string-trim-value-ok\n")
+                    ("test/repro-module-string-trim-provider.rkt" "string-trim-provider-ok: 70 checks\n")
                     ("test/test-simple-pretty.rkt" "((\"webracket/pretty module\" #t))\n")
                     ("lib/web-easy/test/test-define-key.rkt" "PASS define/key\n")))])
     (test-case (format "~a ~a" runtime (car fixture))
