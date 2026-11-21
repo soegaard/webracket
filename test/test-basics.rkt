@@ -8107,7 +8107,7 @@
                                    'type:p #f 0 0 #f
                                    (list (cons prop:p 'p-type-value))
                                    (current-inspector)
-                                   #f #f #f 'make-p)]
+                                   #f '() #f 'make-p)]
                                  [(q-std make-q q? q-acc q-mut)
                                   (make-struct-type
                                    'type:q
@@ -8118,7 +8118,7 @@
                                    (list (cons prop:q 'q-type-value))
                                    (current-inspector)
                                    #f
-                                   #f
+                                   '()
                                    #f
                                    'make-q)])
                       (let* ([p-instance        (make-p)]
