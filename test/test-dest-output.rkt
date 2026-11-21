@@ -118,7 +118,7 @@
         (write-program! helper-source-path
                         "#lang webracket/base\n(provide answer)\n(define answer 42)\n")
         (write-program! require-source-path
-                        "#lang webracket\n(require \"helper.rkt\")\n(js-log answer)\n")
+                        "#lang webracket/base\n(require \"helper.rkt\")\n(js-log answer)\n")
         (let-values ([(require-status require-output)
                       (run-webracket (list "--browser"
                                            "--dest" (path->string dest-require-dir)
