@@ -10534,27 +10534,35 @@
                     (let ([value-default  (error-value->string-handler)]
                           [syntax-default (error-syntax->string-handler)]
                           [module-default (error-module-path->string-handler)])
-                      (and (procedure? value-default)
-                           (procedure? syntax-default)
-                           (procedure? module-default)
-                           (string? (value-default 'value 20))
-                           (string? (syntax-default '(lambda (x) x) #f))
-                           (string? (module-default ''racket/base 20))
-                           (equal? (error-value->string-handler
-                                    (lambda (v len) "value!"))
-                                   (void))
-                           (equal? ((error-value->string-handler) 'ignored 10)
-                                   "value!")
-                           (equal? (error-syntax->string-handler
-                                    (lambda (v len) "syntax!"))
-                                   (void))
-                           (equal? ((error-syntax->string-handler) 'ignored #f)
-                                   "syntax!")
-                           (equal? (error-module-path->string-handler
-                                    (lambda (v len) "module!"))
-                                   (void))
-                           (equal? ((error-module-path->string-handler) 'ignored 10)
-                                   "module!"))))
+                      (dynamic-wind
+                       void
+                       (lambda ()
+                         (and (procedure? value-default)
+                              (procedure? syntax-default)
+                              (procedure? module-default)
+                              (string? (value-default 'value 20))
+                              (string? (syntax-default '(lambda (x) x) #f))
+                              (string? (module-default ''racket/base 20))
+                              (equal? (error-value->string-handler
+                                       (lambda (v len) "value!"))
+                                      (void))
+                              (equal? ((error-value->string-handler) 'ignored 10)
+                                      "value!")
+                              (equal? (error-syntax->string-handler
+                                       (lambda (v len) "syntax!"))
+                                      (void))
+                              (equal? ((error-syntax->string-handler) 'ignored #f)
+                                      "syntax!")
+                              (equal? (error-module-path->string-handler
+                                       (lambda (v len) "module!"))
+                                      (void))
+                              (equal? ((error-module-path->string-handler) 'ignored 10)
+                                      "module!")))
+                       (lambda ()
+                         ;; Restore even when an assertion returns #f or raises.
+                         (error-value->string-handler value-default)
+                         (error-syntax->string-handler syntax-default)
+                         (error-module-path->string-handler module-default)))))
               (list "custom-write-accessor/modes"
                     (let ()
                       (struct printable (text)
