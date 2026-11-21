@@ -11390,7 +11390,7 @@
                    (and (equal? (dynamic-require 'racket/base 'car
                                                 (lambda () 'fallback))
                                 'fallback)
-                        (with-handlers ([exn:fail:contract? (lambda (_exn) #t)])
+                        (with-handlers ([exn:fail:unsupported? (lambda (_exn) #t)])
                           (dynamic-require 'racket/base 'car)
                           #f)
                         (with-handlers ([exn:fail:contract? (lambda (_exn) #t)])
