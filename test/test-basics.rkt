@@ -8233,9 +8233,7 @@
               (list "procedure-arity/plain-struct"
                     (let ()
                       (struct plain (x))
-                      (with-handlers ([exn:fail:contract? (lambda (exn) #t)])
-                        (procedure-arity (plain 1))
-                        #f)))
+                      (equal? (procedure-arity (plain 1)) '())))
 
               (list "procedure-struct-type?/plain"
                     (let ()
