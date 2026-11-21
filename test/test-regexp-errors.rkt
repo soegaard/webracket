@@ -1,6 +1,5 @@
-;; Focused no-stdlib generated-output checks for regexp constructor errors.
-;;
-;; Compile this file with `--no-stdlib`.
+;; Regexp provider constructor and contract regression tests.
+;; Run through test-provider-result-tree-runner.rkt, outside the bootstrap suite.
 
 (define (catch-contract/contains? thunk . needles)
   (let ([message

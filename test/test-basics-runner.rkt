@@ -3,6 +3,10 @@
 (require rackunit
          "no-stdlib-result-tree-support.rkt")
 
+;; Bootstrap primitives only. Provider suites run separately in
+;; test-provider-result-tree-runner.rkt. The formatting fixture here checks
+;; the primitive formatter; the provider runner also checks that shared subset.
+;;
 ;; Slow-runner selection knobs:
 ;;   WEBRACKET_TEST_BASICS_PART=result-tree|fixtures|all
 ;;   WEBRACKET_RESULT_TREE_CHUNKS=1,3-5
@@ -74,7 +78,6 @@
    (make-no-stdlib-result-tree-fixture "test/test-filesystem-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-reflection-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-format-errors.rkt")
-   (make-no-stdlib-result-tree-fixture "test/test-regexp-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-misc-primitive-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-logger-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-time-errors.rkt")

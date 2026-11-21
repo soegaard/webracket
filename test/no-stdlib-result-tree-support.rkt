@@ -2,6 +2,9 @@
 
 (provide check-no-stdlib-result-tree
          check-no-stdlib-result-tree/chunked
+         bootstrap-result-tree-arguments
+         check-result-tree-output
+         check-provider-result-tree
          env-positive-integer/default
          make-no-stdlib-result-tree-fixture
          select-indexed-items
@@ -16,9 +19,61 @@
          racket/runtime-path
          racket/string
          rackunit
+         (only-in "../pkgs/webracket-lib/compiler/webify/regexp-provider.rkt"
+                  webify-regexp-demand-symbols)
          "../webify/test-module-support.rkt")
 
 (define-runtime-path repo-root "..")
+
+;; bootstrap-result-tree-arguments : path-string? -> (listof string?)
+;;   Use the same provider-free script configuration for fixtures and chunks.
+(define (bootstrap-result-tree-arguments test-path)
+  (list "--no-stdlib"
+        "--no-io-format-provider"
+        "--no-expander-read-provider"
+        "--no-expander-read-syntax-provider"
+        "--internal-bind-immutable-hash-debug-shape"
+        "-r"
+        (if (path? test-path) (path->string test-path) test-path)))
+
+;; check-bootstrap-datum : any/c path-string? -> void?
+;;   Reject provider demand in parsed source, while allowing diagnostic strings.
+(define (check-bootstrap-datum datum test-path)
+  (define forbidden-symbols
+    (append webify-regexp-demand-symbols '(printf eprintf ~a ~s ~v ~e ~r ~r/precision)))
+  ;; reject : any/c -> none/c
+  ;;   Identify the provider dependency in a bootstrap fixture.
+  (define (reject value)
+    (raise-user-error 'check-bootstrap-datum
+                      "~a requires a provider (~s); move provider assertions to the provider runner"
+                      test-path value))
+  ;; walk : any/c boolean? -> void?
+  ;;   Check quoted regexp demand too, while permitting quoted module data.
+  (define (walk value [code? #t])
+    (cond
+      [(and (symbol? value) (memq value forbidden-symbols)) (reject value)]
+      [(or (regexp? value) (byte-regexp? value)) (reject value)]
+      [(pair? value)
+       (when (and code? (memq (car value) '(module module* module+ require)))
+         (reject (car value)))
+       (define child-code? (and code? (not (memq (car value) '(quote quasiquote syntax quote-syntax)))))
+       (walk (car value) child-code?)
+       (walk (cdr value) child-code?)]
+      [(vector? value) (for ([child (in-vector value)]) (walk child code?))]
+      [(box? value) (walk (unbox value) code?)]
+      [else (void)]))
+  ;; Regexp demand is detected even in quoted data by the compiler, so inspect it.
+  (walk datum))
+
+;; read-bootstrap-program : path-string? -> (listof any/c)
+;;   Read all script forms without enabling a module reader or provider imports.
+(define (read-bootstrap-program test-path)
+  (call-with-input-file (resolve-test-path test-path)
+    (lambda (in)
+      (parameterize ([read-accept-reader #f])
+        (for/list ([datum (in-port read in)])
+          (check-bootstrap-datum datum test-path)
+          datum)))))
 
 (struct no-stdlib-result-tree-fixture
   (path timeout-seconds chunked? max-datum-bytes)
@@ -288,9 +343,14 @@
       path))
 
 ;; check-result-tree-output : path-string? string? -> void?
-;;   Check one no-stdlib result-tree program output.
+;;   Require a nonempty result tree of true assertions and report their count.
 (define (check-result-tree-output test-path output)
-  (define datum (read-single-datum output))
+  (define datum
+    (with-handlers ([exn:fail? (lambda (exn)
+                                (raise-user-error 'check-result-tree-output
+                                                  "~a: ~a\nOutput:\n~a"
+                                                  test-path (exn-message exn) output))])
+      (read-single-datum output)))
   (define failures (false-leaf-locations datum))
   (unless (null? failures)
     (raise-user-error
@@ -299,26 +359,95 @@
      test-path
      (string-join
       (map false-leaf->string failures)
-      "\n"))))
+      "\n")))
+  ;; count-assertions : any/c (listof string?) -> exact-nonnegative-integer?
+  ;;   Count true results and identify any accidentally returned non-boolean value.
+  (define (count-assertions value [labels '()])
+    (cond
+      [(eq? value #t) 1]
+      [(list? value)
+       (define labeled? (and (pair? value) (string? (car value))))
+       (define child-labels (if labeled? (append labels (list (car value))) labels))
+       (for/sum ([child (in-list (if labeled?
+                                    (cdr value)
+                                    value))])
+         (count-assertions child child-labels))]
+      [(vector? value)
+       (for/sum ([child (in-vector value)]) (count-assertions child labels))]
+      [else
+       (raise-user-error 'check-result-tree-output
+                         "~a has a non-boolean assertion result: ~s at ~a"
+                         test-path value (string-join labels " > "))]))
+  (define count (count-assertions datum))
+  (when (zero? count)
+    (raise-user-error 'check-result-tree-output "~a has no assertions" test-path))
+  (printf "result-tree-assertions: ~a ~a true, 0 false\n" test-path count)
+  (flush-output))
 
 ;; check-no-stdlib-result-tree : path-string? [#:timeout-seconds exact-positive-integer?] -> void?
 ;;   Run a no-stdlib WebRacket result-tree program with bounded resources.
 (define (check-no-stdlib-result-tree test-path #:timeout-seconds [timeout-seconds 180])
-  (define-values (status output)
-    (run-webracket (list "--no-stdlib"
-                         "--internal-bind-immutable-hash-debug-shape"
-                         "-r"
-                         test-path)
-                   repo-root
-                   #:timeout-seconds timeout-seconds
-                   #:memory-mb 4096))
-  (check-equal? status 0 output)
-  (check-result-tree-output test-path output))
+  (check-result-tree-program test-path
+                             (read-bootstrap-program test-path)
+                             bootstrap-result-tree-arguments
+                             timeout-seconds))
+
+;; check-provider-result-tree : path-string? #:provider (or/c 'regexp 'io-format) [#:timeout-seconds exact-positive-integer?] -> void?
+;;   Run provider assertions separately, with explicit formatting-provider selection.
+(define (check-provider-result-tree test-path #:provider provider
+                                    #:timeout-seconds [timeout-seconds 240])
+  (unless (memq provider '(regexp io-format))
+    (raise-argument-error 'check-provider-result-tree "(or/c 'regexp 'io-format)" provider))
+  (define forms (call-with-input-file (resolve-test-path test-path)
+                  (lambda (in) (port->list read in))))
+  (check-result-tree-program
+   test-path forms
+   (lambda (path)
+     (list "--no-stdlib"
+           (if (eq? provider 'io-format) "--io-format-provider" "--no-io-format-provider")
+           "--no-expander-read-provider"
+           "--no-expander-read-syntax-provider"
+           "-r" (path->string path)))
+   timeout-seconds))
+
+;; write-result-tree-program! : path-string? (non-empty-listof any/c) -> void?
+;;   Keep definitions and print the final tree readably using bootstrap formatting.
+(define (write-result-tree-program! path forms)
+  (when (null? forms)
+    (raise-user-error 'write-result-tree-program! "empty result-tree program: ~a" path))
+  (call-with-output-file path
+    (lambda (out)
+      (for ([form (in-list (drop-right forms 1))])
+        (write form out)
+        (newline out))
+      ;; The CLI displays a script's final value. Returning a write-mode string
+      ;; preserves label quotes without requiring the provider's write/print.
+      (write `(format "~s" ,(last forms)) out)
+      (newline out))
+    #:exists 'truncate/replace))
+
+;; check-result-tree-program : path-string? (listof any/c) (path? -> (listof string?)) exact-positive-integer? -> void?
+;;   Compile a readable result-tree wrapper under local/ and inspect its output.
+(define (check-result-tree-program test-path forms make-arguments timeout-seconds)
+  (define tmp-dir (make-temporary-file "fixture-~a" 'directory (repo-tmp-root)))
+  (define source-path (build-path tmp-dir (file-name-from-path test-path)))
+  (dynamic-wind
+    void
+    (lambda ()
+      (write-result-tree-program! source-path forms)
+      (define-values (status output)
+        (run-webracket (make-arguments source-path) repo-root
+                       #:timeout-seconds timeout-seconds #:memory-mb 4096))
+      (unless (zero? status)
+        (raise-user-error 'check-result-tree-program
+                          "~a exited with status ~a\n~a" test-path status output))
+      (check-result-tree-output test-path output))
+    (lambda () (delete-directory/files tmp-dir))))
 
 ;; repo-tmp-root : -> path?
 ;;   Return the repository-local temporary directory for generated chunk files.
 (define (repo-tmp-root)
-  (define root (build-path repo-root "tmp"))
+  (define root (build-path repo-root "local" "result-tree-tests"))
   (make-directory* root)
   root)
 
@@ -331,7 +460,7 @@
     (define chunk-path
       (build-path tmp-dir
                   (format "chunk-~a.rkt" index)))
-    (write-datum-program! chunk-path chunk)
+    (write-result-tree-program! chunk-path (list chunk))
     (chunk-job index
                chunk-count
                chunk-path
@@ -341,10 +470,7 @@
 ;;   Run one generated no-stdlib chunk program and check its result tree.
 (define (run-chunk-job! job timeout-seconds)
   (define-values (status output)
-    (run-webracket (list "--no-stdlib"
-                         "--internal-bind-immutable-hash-debug-shape"
-                         "-r"
-                         (path->string (chunk-job-path job)))
+    (run-webracket (bootstrap-result-tree-arguments (chunk-job-path job))
                    repo-root
                    #:timeout-seconds timeout-seconds
                    #:memory-mb 4096))
@@ -447,9 +573,7 @@
                                             #:jobs [jobs 1]
                                             #:chunk-spec [chunk-spec #f]
                                             #:shard-spec [shard-spec #f])
-  (define source-path (resolve-test-path test-path))
-  (define datum (call-with-input-file source-path read))
-  (define chunks (result-tree-datum-chunks datum max-datum-bytes))
+  (define chunks (read-bootstrap-result-tree-chunks test-path max-datum-bytes))
   (define chunk-count (length chunks))
   (define indexed-chunks
     (select-indexed-items chunks
@@ -475,6 +599,16 @@
     (lambda ()
       (with-handlers ([exn:fail? void])
         (delete-directory/files tmp-dir)))))
+
+;; read-bootstrap-result-tree-chunks : path-string? exact-positive-integer? -> (listof any/c)
+;;   Include every top-level result tree when splitting a bootstrap script.
+(define (read-bootstrap-result-tree-chunks test-path max-datum-bytes)
+  (define forms (read-bootstrap-program test-path))
+  (unless (and (pair? forms) (andmap list-form-datum? forms))
+    (raise-user-error 'read-bootstrap-result-tree-chunks
+                      "~a must contain result-tree list expressions" test-path))
+  ;; Reading only the first datum of test-basics silently omitted 13 later trees.
+  (result-tree-datum-chunks `(list ,@forms) max-datum-bytes))
 
 ;; run-no-stdlib-result-tree-fixture : no-stdlib-result-tree-fixture? -> void?
 ;;   Run one generated-output fixture using the appropriate checker.
@@ -565,6 +699,53 @@
     (fail (string-join (map fixture-failure-message failures) "\n\n"))))
 
 (module+ test
+  (test-case "chunk reader includes later top-level trees and ignores comments"
+    (define path (make-temporary-file "result-tree-reader-~a.rkt"))
+    (dynamic-wind
+      (lambda ()
+        (call-with-output-file path
+          (lambda (out)
+            (display "; (regexp-match? #rx\"ignored\" \"ignored\")\n" out)
+            (write '(list "first" #t) out)
+            (newline out)
+            (write '(list "second" #f) out))
+          #:exists 'truncate/replace))
+      (lambda ()
+        (define chunks (read-bootstrap-result-tree-chunks path 1000))
+        (define results
+          (parameterize ([current-namespace (make-base-namespace)])
+            (map eval chunks)))
+        (check-equal? results '((("first" #t) ("second" #f))))
+        (check-exn #rx"second"
+                   (lambda () (check-result-tree-output path (format "~s" (car results))))))
+      (lambda () (delete-file path))))
+  (test-case "bootstrap guard rejects the original regexp repros"
+    (for ([datum (in-list '((regexp-match? #rx#"^[^\0=]*$" #"PLTPLANETDIR")
+                           (format "~a" (webracket-literal-regexp "a"))
+                           (quote #px"a")
+                           (vector byte-regexp)
+                           (begin (require racket/format) (format "~a" 1))
+                           (module example racket/base (format "~a" 1))))])
+      (check-exn #rx"requires a provider" (lambda () (check-bootstrap-datum datum "repro")))))
+  (test-case "bootstrap guard preserves ordinary tests and primitive formatting"
+    (check-not-exn
+     (lambda ()
+       (check-bootstrap-datum
+        '(list "regexp? in diagnostic text is harmless"
+               (datum-intern-literal "ab")
+               (unquoted-printing-string-value 42)
+               (format "~a" (struct-writable))
+               (fprintf (open-output-string) "~s" 'ok))
+        "ordinary"))))
+  (test-case "result trees require true assertions, not only a successful exit"
+    (check-exn #rx"false leaves" (lambda () (check-result-tree-output "repro" "((\"case\" #f))")))
+    (check-exn #rx"non-boolean" (lambda () (check-result-tree-output "repro" "((\"case\" 42))")))
+    (check-exn #rx"no assertions" (lambda () (check-result-tree-output "repro" "()")))
+    (check-exn #rx"extra data" (lambda () (check-result-tree-output "repro" "(#t) (#t)")))
+    (check-not-exn
+     (lambda ()
+       (parameterize ([current-output-port (open-output-string)])
+         (check-result-tree-output "ordinary" "((\"case\" #t (#t)))")))))
   (check-equal? (map car (select-indexed-items '(a b c d e)
                                                #:index-spec "1,3-4"))
                 '(1 3 4))

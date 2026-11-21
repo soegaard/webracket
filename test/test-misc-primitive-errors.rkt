@@ -27,6 +27,12 @@
                  needles))))
 
 (list
+ (list "unquoted-printing-string-value errors are catchable with who"
+       (catch-contract/contains?
+        (lambda () (unquoted-printing-string-value 42))
+        "unquoted-printing-string-value"
+        "unquoted-printing-string?"
+        "given: 42"))
  (list "ordinal list accessors check non-empty lists"
        (and
         (catch-contract/contains?

@@ -1,7 +1,8 @@
 ;; The numbering follows the sections in "The Reference".
 
-;; These basic tests needs to work without the standard library.
-;; Compile this file with `--no-stdlib`.
+;; These basic tests use only bootstrap primitives, without staged providers.
+;; Compile with `--no-stdlib --no-io-format-provider`.
+;; Regexp coverage runs separately in test-provider-result-tree-runner.rkt.
 ;;
 ;; Known failing subtests currently kept enabled:
 ;; - none
@@ -1771,6 +1772,12 @@
 
        (list "4.4 Strings"
              (list
+              (list "datum-intern-literal bootstrap"
+                    (let ([s (string #\a #\b)]
+                          [b (bytes 1 2)])
+                      (and (immutable-string? (datum-intern-literal s))
+                           (immutable-bytes? (datum-intern-literal b))
+                           (eq? (datum-intern-literal 'sym) 'sym))))
               (list "string?"
                     (and (equal? (string? "hello") #t)
                          (equal? (string? "") #t)
@@ -2159,7 +2166,7 @@
                     (let ([s (make-string 10 #\x)])
                       (string-copy! s 0 "hello")
                       (list (equal? s "helloxxxxx")
-                            (list (procedure-arity string-copy!) '(3 4 5))))) ; todo - got #f - improve arities
+                            (equal? (procedure-arity string-copy!) '(3 4 5)))))
 
               (list "string->immutable-string"
                     (and (equal? (string->immutable-string "hi") "hi")
@@ -2664,11 +2671,6 @@
                     (and (bytes=? (string->bytes/locale "abc") #"abc")
                          (bytes=? (string->bytes/locale "aλ") #"a\xce\xbb")
                          (bytes=? (string->bytes/locale "abcdef" #f 1 4) #"bcd")))
-
-              (list "byte-regexp/envvar-name"
-                    (and (regexp-match? #rx#"^[^\0=]*$" #"PLTPLANETDIR")
-                         (regexp-match? #rx#"^[^\0=]*$" #"")
-                         (not (regexp-match? #rx#"^[^\0=]*$" #"A=B"))))
 
               (list "bytes-utf-8-length"
                     (let* ([b1 (bytes #xc3 #xa7 #xc3 #xb0 #xc3 #xb6 #xc2 #xa3)]
@@ -3224,86 +3226,6 @@
                            (catch-contract/who+expected+given? "gensym"
                                                                "(or/c symbol? string?)"
                                                                (lambda () (gensym 42))))))))
-
-       (list "4.8 Regular Expressions"
-             (list
-              (list "regexp literal values"
-                    (and (equal? (object-name #rx"a") "a")
-                         (equal? (object-name #px"a") "a")
-                         (equal? (object-name #rx#"a") #"a")
-                         (equal? (object-name #px#"a") #"a")
-                         (equal? (equal? #rx"a" #rx"a") #t)
-                         (equal? (equal? #rx"a" #px"a") #f)
-                         (equal? (equal? #rx#"a" #rx#"a") #t)
-                         (equal? (equal? #rx#"a" #px#"a") #f)))
-              (list "regexp-match? bootstrap subset"
-                    (and (equal? (regexp-match? #rx"a" "cat") #t)
-                         (equal? (regexp-match? #rx"z" "cat") #f)
-                         (equal? (regexp-match? #rx"[.]" "x.y") #t)
-                         (equal? (regexp-match? #rx"[.]zo$" "x.zo") #t)
-                         (equal? (regexp-match? #rx"[.]zo$" "x.zot") #f)
-                         (equal? (regexp-match? #rx"^id(:|$)" "id:rest") #t)
-                         (equal? (regexp-match? #rx"^id(:|$)" "idea") #f)))
-              (list "regexp-match? bounded single-digit pregexp"
-                    (and (equal? (regexp-match? #px"^[1-8]$" "2") #t)
-                         (equal? (regexp-match? #px"^[1-8]$" "2.0") #f)
-                         (equal? (regexp-match? #px"^[1-8]$" "09") #f)))
-              (list "byte-regexp bootstrap subset"
-                    (and (byte-regexp? (byte-regexp #"a"))
-                         (byte-pregexp? (byte-pregexp #"a"))
-                         (equal? (regexp-match? (byte-regexp #"a") #"cat") #t)
-                         (equal? (regexp-match? (byte-regexp #"z") #"cat") #f)
-                         (equal? (regexp-match? #rx#"[.]" #"x.y") #t)
-                         (equal? (regexp-match? #rx#"[.]zo$" #"x.zo") #t)
-                         (equal? (regexp-match? #rx#"[.]zo$" #"x.zot") #f)
-                         (equal? (regexp-match? #rx#"^id(:|$)" #"id:rest") #t)
-                         (equal? (regexp-match? #rx#"^id(:|$)" #"idea") #f)
-                         (equal? (regexp-match? #rx#"\0" #"abc") #f)))
-              (list "regexp-match byte path-list bootstrap"
-                    (and (equal? (regexp-match (byte-regexp #"([^:]*):(.*)") #"/a:/b")
-                                 (list #"/a:/b" #"/a" #"/b"))
-                         (equal? (regexp-match (byte-regexp #"([^:]*):(.*)") #"/a")
-                                 #f)
-                         (equal? (regexp-match (byte-regexp #"([^;]*);(.*)") #"c;d")
-                                 (list #"c;d" #"c" #"d"))))
-              (list "regexp-match string captures bootstrap"
-                    (and (equal? (regexp-match #px"^([1-8]),([1-8])$" "2,2")
-                                 (list "2,2" "2" "2"))
-                         (equal? (regexp-match #px"^([1-8]),([1-8])$" "8,1")
-                                 (list "8,1" "8" "1"))
-                         (equal? (regexp-match #px"^([1-8]),([1-8])$" "2,9") #f)
-                         (equal? (regexp-match #px"^([1-8]),([1-8])$" "22") #f)))
-              (list "regexp-match-positions matrix-environment bootstrap"
-                    (and (equal?
-                          (regexp-match-positions
-                           #px"\\\\begin\\{(array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases)\\}"
-                           "\\begin{matrix}")
-                          (list (cons 0 14) (cons 7 13)))
-                         (equal?
-                          (regexp-match-positions
-                           #px"\\\\begin\\{(array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases)\\}"
-                           "x\\begin{pmatrix}")
-                          (list (cons 1 16) (cons 8 15)))
-                         (equal?
-                          (regexp-match-positions
-                           #px"\\\\begin\\{(array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases)\\}"
-                           "\\begin{Bmatrix}")
-                          (list (cons 0 15) (cons 7 14)))
-                         (equal?
-                          (regexp-match-positions
-                           #px"\\\\begin\\{(array|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|cases)\\}"
-                           "\\begin{not-a-matrix}")
-                          #f)))
-              (list "regexp-replace bootstrap subset"
-                    (and (equal? (regexp-replace #rx"\n" "a\nb" " ") "a b")
-                         (equal? (regexp-replace* #rx"-" "a-b-c" "_") "a_b_c")
-                         (equal? (regexp-replace #rx"z" "abc" "x") "abc")))
-              (list "datum-intern-literal bootstrap"
-                    (let ([s (string #\a #\b)]
-                          [b (bytes 1 2)])
-                      (and (immutable-string? (datum-intern-literal s))
-                           (immutable-bytes? (datum-intern-literal b))
-                           (eq? (datum-intern-literal 'sym) 'sym))))))
 
        (list "4.9 Keywords"
              (list
@@ -3962,9 +3884,9 @@
                     (and (equal? (group-by (λ (x) (modulo x 3))
                                            '(1 2 1 2 54 2 5 43 7 2 643 1 2 0))
                                  '((1 1 43 7 643 1) (2 2 2 5 2 2) (54 0)))
-                         (list (group-by (λ (x) x) '("A" "a" "b" "B")
+                         (equal? (group-by (λ (x) x) '("A" "a" "b" "B")
                                            (λ (a b) (equal? (string-downcase a) (string-downcase b))))
-                                 '(("B" "b") ("a" "A")))))
+                                 '(("A" "a") ("b" "B")))))
               (list "cartesian-product"
                     (and (equal? (cartesian-product) '(()))
                          (equal? (cartesian-product '(1 2) '(a b))
@@ -5969,9 +5891,8 @@
                            (raises-who? (lambda () (treelist-map 0 add1)) "treelist-map")
                            (raises-who? (lambda () (treelist->list 0)) "treelist->list"))))
 
-              ;; Note: raw treelist formatting is covered by dedicated smoke runs.
-              ;; `display`/`write` are unavailable in this `--no-stdlib` test file,
-              ;; and printed treelists are not readable s-expressions for pretty.rkt.
+              ;; Treelist rendering is covered by the focused formatting fixture;
+              ;; the result tree here contains only labels and boolean assertions.
               ))
 
        (list "4.15 Hash Tables"
@@ -9672,11 +9593,11 @@
                            [third   (read-line port 'any-one)]
                            [fourth  (read-line port 'any-one)]
                            [fifth   (read-line port 'any-one)])
-                      (list (list first "x")
-                            (list second "")
-                            (list third "y")
-                            (list fourth "")
-                            (list (eof-object? fifth) #t))))
+                      (list (equal? first "x")
+                            (equal? second "")
+                            (equal? third "y")
+                            (equal? fourth "")
+                            (eof-object? fifth))))
               (list "read-line mode argument errors are catchable with who"
                     (let ([catch-contract/who+expected+given?
                            (lambda (who expected given thunk)
@@ -10750,18 +10671,12 @@
                                  (equal? (unquoted-printing-string? s)        #f)
                                  (equal? (unquoted-printing-string-value ups) s))))
 
-                    ; Note: display and write are in stdlib, so they
-                    ;       are not available here.
-                    #;(list "unquoted-printing-string display/write"
-                            (let* ([ups (unquoted-printing-string "x\ny")]
-                                   [displayed (call-with-output-string
-                                               (lambda (p)
-                                                 (display ups p)))]
-                                   [written (call-with-output-string
-                                              (lambda (p)
-                                                (write ups p)))])
-                              (and (equal? displayed "x\ny")
-                                   (equal? written "x\ny"))))))
+                    ;; The primitive formatter exercises both rendering modes
+                    ;; without requiring the provider's write procedure.
+                    (list "unquoted-printing-string display/write"
+                          (let ([ups (unquoted-printing-string "x\ny")])
+                            (and (equal? (format "~a" ups) "x\ny")
+                                 (equal? (format "~s" ups) "x\ny"))))))
 
  (list "10.2 Exceptions"
        (list
@@ -11574,17 +11489,12 @@
                              (equal? (procedure-realm anon)    'racket)
                              (equal? (procedure-realm renamed) 'webracket-test))))
 
-                ;; display, write, and print are in stdlib, so keep this
-                ;; disabled for the --no-stdlib test-basics run.
-                #;(list "procedure printing names"
-                        (let ([out (open-output-string)])
-                          (display string out)
-                          (newline out)
-                          (write string? out)
-                          (newline out)
-                          (print string-append out)
-                          (equal? (get-output-string out)
-                                  "#<procedure:string>\n#<procedure:string?>\n#<procedure:string-append>")))
+                ;; Name reflection is a primitive test. Exact Racket rendering
+                ;; belongs to test-format-provider.rkt, outside bootstrap mode.
+                (list "primitive procedure names"
+                      (and (equal? (object-name string) 'string)
+                           (equal? (object-name string?) 'string?)
+                           (equal? (object-name string-append) 'string-append)))
 
                 (list "object-name/structure-default"
                       (let ()
@@ -11669,9 +11579,9 @@
                               (list (equal? (vector? vec-result) #t)
                                     ; Full Racket doesn't recur through vectors
                                     (equal? (equal? (vector-ref vec-result 0) 'x) #f)
-                                    (vector-ref vec-result 0)
+                                    (eq? (vector-ref vec-result 0) inner)
                                     (equal? (correlated? (vector-ref vec-result 0)) #t)
-                                    (list (vector-ref vec-result 1) 'y)))
+                                    (equal? (vector-ref vec-result 1) 'y)))
                             (let ([box-result (caddr converted)])
                               (list (equal? (box? box-result) #t)
                                     (equal? (correlated? (unbox box-result)) #t))))))
@@ -11691,13 +11601,13 @@
                             (equal? (correlated-property with-false  'tag) #f)
                             (equal? (correlated-property with-number 123)  'number)
                             (equal? (correlated-property prop-source 'tag) 'value)
-                            (member 'tag (correlated-property-symbol-keys with-false))
-                            keys2
-                            keys
-                            (member 'tag keys)
+                            (not (not (member 'tag (correlated-property-symbol-keys with-false))))
+                            (equal? keys2 '(tag))
+                            (equal? keys '(tag))
+                            (not (not (member 'tag keys)))
                             (not (equal? (member 'tag keys) #f))
                             (equal? (member 123 keys) #f)
-                            (member 'tag keys)
+                            (not (not (member 'tag keys)))
                             (equal? (member 123 keys) #f))))
 
               (list "correlated properties"

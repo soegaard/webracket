@@ -1,6 +1,7 @@
-;; Focused no-stdlib generated-output checks for format errors.
-;;
-;; Compile this file with `--no-stdlib`.
+;; Shared checks for the supported bootstrap formatting subset and its errors.
+;; The basics runner disables io/format; the provider runner explicitly enables it.
+;; Provider-only directives and regexp rendering have separate fixtures.
+;; Compile the bootstrap version with `--no-stdlib --no-io-format-provider`.
 
 (define (catch-contract/contains? thunk . needles)
   (let ([message
@@ -427,11 +428,6 @@
         (catch-contract/contains?
          (lambda () (format (current-environment-variables)))
          "format" "string?" "given: #<environment-variables>")))
- (list "format renders regexp values without traps"
-       (and (equal? (format "~a" (webracket-literal-regexp "a")) "#rx\"a\"")
-            (equal? (format "~a" (webracket-literal-pregexp "a")) "#px\"a\"")
-            (equal? (format "~a" (webracket-literal-byte-regexp #"a")) "#rx#\"a\"")
-            (equal? (format "~a" (webracket-literal-byte-pregexp #"a")) "#px#\"a\"")))
  (list "format renders event values without traps"
        (let ([ch (make-channel)])
          (and (equal? (format "~a" always-evt) "#<always-evt>")
@@ -471,11 +467,5 @@
         (catch-contract/contains?
          (lambda () (format (make-pseudo-random-generator)))
          "format" "string?" "given: #<pseudo-random-generator>")))
- (list "unquoted-printing-string-value errors are catchable with who"
-       (catch-contract/contains?
-        (lambda () (unquoted-printing-string-value 42))
-        "unquoted-printing-string-value"
-        "unquoted-printing-string?"
-        "given: 42"))
  (list "format success still works"
        (equal? (format "~a/~s" "x" "y") "x/\"y\"")))
