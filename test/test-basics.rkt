@@ -10505,6 +10505,15 @@
                                       (list 'a (void) 'b))
                               (equal? seen (list 'b (void) 'a))))
                        (lambda () (current-print old)))))
+              (list "print-values/zero-arguments"
+                    (let ([called? #f]
+                          [old (current-print)])
+                      (dynamic-wind
+                       (lambda () (current-print (lambda (v) (set! called? #t))))
+                       (lambda ()
+                         (and (null? (call-with-values (lambda () (print-values)) list))
+                              (not called?)))
+                       (lambda () (current-print old)))))
               (list "print-syntax-width parameter"
                     (let ([original (print-syntax-width)])
                       (and (equal? original 256)

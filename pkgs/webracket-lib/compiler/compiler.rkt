@@ -1573,6 +1573,7 @@
         [(fprintf) 2]
         [else 1])))
    (make-inline-specs '(date make-date date* make-date*) 'variadic-args 0 #f 0)
+   (make-inline-specs '(print-values) 'variadic-args 0 #f 0)
    (make-inline-specs '(= < > <= >=) 'variadic-args 1 #f 1)
    (make-inline-specs '(build-path/convention-type) 'variadic 2 #f 2)
    (append

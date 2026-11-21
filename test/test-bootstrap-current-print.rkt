@@ -12,6 +12,8 @@
 (define-runtime-path direct-repro "repro-current-print-void.rkt")
 (define-runtime-path initialization-repro "repro-read-syntax-initialization-output.rkt")
 (define-runtime-path values-fixture "bootstrap-current-print-values.rkt")
+(define-runtime-path zero-arguments-repro "repro-print-values-zero-arguments.rkt")
+(define-runtime-path direct-values-fixture "bootstrap-print-values.rkt")
 
 ;; test-racket-executable : -> path?
 ;;   Resolve the running Racket independently of the test working directory.
@@ -59,6 +61,14 @@
     ("custom printer receives void" #t) ("custom printer preserves values" #t)
     ("restored default" #t) ("restored suppression" #t)))
 
+(define expected-direct-values
+  '(("zero tail" #t) ("zero non-tail" #t) ("zero effect" #t) ("zero binding" #t)
+    ("one direct" #t) ("one void is one value" #t)
+    ("multiple direct and evaluation order" #t)
+    ("apply zero" #t) ("apply multiple" #t)
+    ("consumer zero" #t) ("consumer multiple" #t)
+    ("restored printer" #t) ("default preserves values and suppresses void" #t)))
+
 (for ([runtime-flag (in-list '("--no-split-runtime" "--split-runtime"))])
   (test-case (format "~a: direct default printer suppresses void" runtime-flag)
     (check-program-output direct-repro runtime-flag "#t\n"))
@@ -68,7 +78,13 @@
     (check-program-output
      values-fixture runtime-flag
      (string-append "default-nonvoid\nfalse\n17\nafter-void\nexplicit-log\nundefined\n"
-                    (format "~s\n" expected-values)))))
+                    (format "~s\n" expected-values))))
+  (test-case (format "~a: direct print-values accepts zero arguments" runtime-flag)
+    (check-program-output zero-arguments-repro runtime-flag "()\n"))
+  (test-case (format "~a: direct and indirect print-values preserve values" runtime-flag)
+    (check-program-output
+     direct-values-fixture runtime-flag
+     (string-append "direct-default\n42\n" (format "~s\n" expected-direct-values)))))
 
 (module+ main
   (void))
