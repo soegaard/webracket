@@ -138,32 +138,32 @@
      (member (webify-read-syntax-source-fingerprint)
              (car (call-with-input-file cache-path read))))))
 
-(test-case "read-syntax portability repro compiles and runs from an empty provider cache"
-  (define local-root (build-path repo-root "local"))
-  (make-directory* local-root)
-  (define tmp-dir (make-temporary-file "read-syntax-portability-~a" 'directory local-root))
-  (define cache-root (build-path tmp-dir "provider-cache"))
-  (dynamic-wind
-    void
-    (lambda ()
-      (define stdout (open-output-string))
-      (define stderr (open-output-string))
-      (define status
-        (parameterize ([current-output-port stdout] [current-error-port stderr])
-          (system*/exit-code
-           (test-racket-executable) "-y" (path->string webracket-rkt)
-           "--no-stdlib" "--no-io-format-provider" "--no-expander-read-provider"
-           "--expander-read-syntax-provider" "--no-split-runtime"
-           "--provider-cache-dir" (path->string cache-root)
-           "--runtime-provider-cache-dir" (path->string cache-root)
-           "--dest" (path->string tmp-dir) "-r" (path->string repro-path))))
-      (check-equal? status 0 (get-output-string stderr))
-      ;; The CLI prints the final program result after any module-body output.
-      ;; Check every boolean in that result, rather than treating exit 0 as a pass.
-      (define output (call-with-input-string (get-output-string stdout) (lambda (in) (port->list read in))))
-      (check-true (pair? output))
-      (check-equal? (last output) expected-results))
-    (lambda () (delete-directory/files tmp-dir))))
+(for ([runtime-flag (in-list '("--no-split-runtime" "--split-runtime"))])
+  (test-case (format "~a: read-syntax portability repro runs from an empty provider cache" runtime-flag)
+    (define local-root (build-path repo-root "local"))
+    (make-directory* local-root)
+    (define tmp-dir (make-temporary-file "read-syntax-portability-~a" 'directory local-root))
+    (define cache-root (build-path tmp-dir "provider-cache"))
+    (dynamic-wind
+      void
+      (lambda ()
+        (define stdout (open-output-string))
+        (define stderr (open-output-string))
+        (define status
+          (parameterize ([current-output-port stdout] [current-error-port stderr])
+            (system*/exit-code
+             (test-racket-executable) "-y" (path->string webracket-rkt)
+             "--no-stdlib" "--no-io-format-provider" "--no-expander-read-provider"
+             "--expander-read-syntax-provider" runtime-flag
+             "--provider-cache-dir" (path->string cache-root)
+             "--runtime-provider-cache-dir" (path->string cache-root)
+             "--dest" (path->string tmp-dir) "-r" (path->string repro-path))))
+        (check-equal? status 0 (get-output-string stderr))
+        ;; Initialization must be silent. Check the complete output, including
+        ;; every boolean, so an extra module-body value cannot hide before it.
+        (check-equal? (get-output-string stderr) "")
+        (check-equal? (get-output-string stdout) (format "~s\n" expected-results)))
+      (lambda () (delete-directory/files tmp-dir)))))
 
 (module+ main
   (with-handlers ([exn:fail:filesystem? void])

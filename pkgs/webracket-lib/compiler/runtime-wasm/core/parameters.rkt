@@ -100,6 +100,7 @@
     current-compile-target-machine
     current-compile-realm
     current-print
+    default-print
     current-environment-variables))
 
 ;; reader-printer-policy-parameter-specs : (listof (list symbol? symbol? symbol? symbol?))
@@ -276,9 +277,18 @@
   (map parameter-global-form-name print-read-parameter-global-forms))
 
 ;; print-read-parameter-late-initializer-forms : (listof datum?)
-;;   Initialize current-read-interaction after primitive globals are ready.
+;;   Install the default printer and reader after primitive globals are ready.
 (define print-read-parameter-late-initializer-forms
   '(
+                    (global.set $current-print-value
+                                (struct.new $PrimitiveProcedure
+                                            (i32.const 0)
+                                            (global.get $symbol:default-print)
+                                            (ref.i31 (i32.const 2))
+                                            (global.get $the-racket/primitive-realm)
+                                            (ref.func $primitive-invoke:shape-1)
+                                            (ref.func $default-current-print)
+                                            (global.get $false)))
                     (global.set $current-read-interaction-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
@@ -671,7 +681,8 @@
 ;; current-print-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for current-print.
 (define current-print-helper-names
-  '($current-print))
+  '($current-print
+    $default-current-print))
 
 ;; current-print-core-runtime-helper-names : (listof symbol?)
 ;;   Name current-print helpers available in core runtime.
@@ -1518,18 +1529,14 @@
            (global.set $current-custodian-value (local.get $cust-raw))
            (global.get $void))
 
-     ;; current-print : [procedure?] -> procedure?
-     ;;   Get or set the top-level printer. The default printer logs
-     ;;   the value through `js-log`, which is sufficient for probes.
+     ;; current-print : [procedure?] -> procedure? or void?
+     ;;   Get or set the top-level printer installed during initialization.
      (func $current-print (type $Prim01)
            (param $printer-raw (ref eq)) ;; optional procedure?, default current printer
            (result (ref eq))
            (local $printer (ref $Procedure))
            (if (ref.eq (local.get $printer-raw) (global.get $missing))
-               (then
-                (if (ref.eq (global.get $current-print-value) (global.get $false))
-                    (then (return (global.get $prim:js-log)))
-                    (else (return (global.get $current-print-value))))))
+               (then (return (global.get $current-print-value))))
            (if (ref.eq (call $procedure? (local.get $printer-raw))
                          (global.get $false))
                (then (call $raise-argument-error1
@@ -1547,6 +1554,16 @@
                            (local.get $printer-raw))
                      (unreachable)))
            (global.set $current-print-value (local.get $printer-raw))
+           (global.get $void))
+
+     ;; default-current-print : any/c -> void?
+     ;;   Suppress void results and log other values through the bootstrap bridge.
+     (func $default-current-print (type $Prim1)
+           (param $v (ref eq)) ;; any/c
+           (result (ref eq))
+           (if (ref.eq (local.get $v) (global.get $void))
+               (then (return (global.get $void))))
+           (drop (call $js-log (local.get $v)))
            (global.get $void))
 
      ;; current-readtable : [(or/c readtable? #f)] -> (or/c readtable? #f) or void?

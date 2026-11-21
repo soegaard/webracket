@@ -10485,7 +10485,11 @@
        (list "13.5 Writing"
              (list
               (list "current-print/default"
-                    (procedure? (current-print)))
+                    (let ([printer (current-print)])
+                      (and (procedure? printer)
+                           (eq? printer (current-print))
+                           (procedure-arity-includes? printer 1)
+                           (void? (printer (void))))))
               (list "print-values/current-print"
                     (let ([seen '()]
                           [old (current-print)])
@@ -10495,11 +10499,11 @@
                          (and (equal? (call-with-values
                                        (lambda ()
                                          (call-with-values
-                                          (lambda () (values 'a 'b))
+                                          (lambda () (values 'a (void) 'b))
                                           print-values))
                                        list)
-                                      '(a b))
-                              (equal? seen '(b a))))
+                                      (list 'a (void) 'b))
+                              (equal? seen (list 'b (void) 'a))))
                        (lambda () (current-print old)))))
               (list "print-syntax-width parameter"
                     (let ([original (print-syntax-width)])

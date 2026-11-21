@@ -37,6 +37,7 @@
     (ref.func $default-error-value->string-handler)
     (ref.func $default-error-syntax->string-handler)
     (ref.func $default-error-module-path->string-handler)
+    (ref.func $default-current-print)
     (ref.func $default-current-read-interaction)
     (ref.func $default-port-read-handler)
     (ref.func $default-port-read-handler/1)

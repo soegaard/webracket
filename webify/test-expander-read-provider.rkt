@@ -9,6 +9,16 @@
 (define shared-expander-read-cache-dir
   (make-temporary-file "webracket-expander-read-shared-cache-~a" 'directory))
 
+;; test-runtime-arguments : -> (listof string?)
+;;   Select an explicit runtime mode for running the full reader suite twice.
+(define (test-runtime-arguments)
+  (define mode (getenv "WEBRACKET_TEST_RUNTIME_MODE"))
+  (cond
+    [(not mode) '()]
+    [(equal? mode "monolithic") '("--no-split-runtime")]
+    [(equal? mode "split") '("--split-runtime")]
+    [else (error 'test-runtime-arguments "expected monolithic or split; got ~s" mode)]))
+
 ;; write-program! : path-string? string? -> void?
 ;;   Write a temporary source program for expander/read provider smokes.
 (define (write-program! path text)
@@ -27,6 +37,7 @@
     (lambda ()
       (write-program! source-path source)
       (run-webracket (append args
+                             (test-runtime-arguments)
                              (list "--dest" (path->string dest-dir)
                                    (path->string source-path)))
                      source-dir
