@@ -52,7 +52,13 @@ if [ "${SMOKE_FORCE_COMPILE:-0}" != "1" ]; then
     && compgen -G "generated/webracket-runtime-*.wasm" >/dev/null \
     && [ -f "generated/$BASENAME.wat" ]; then
     newest_source=0
-    for src in "$WEB_EASY_DIR"/*.rkt "$WEB_EASY_DIR/smoke"/*.rkt; do
+    for src in "$WEB_EASY_DIR"/*.rkt "$WEB_EASY_DIR/smoke"/*.rkt \
+               "$ROOT_DIR/pkgs/web-easy"/*.rkt \
+               "$ROOT_DIR/pkgs/webracket"/*.rkt \
+               "$ROOT_DIR/pkgs/webracket/private"/*.rkt \
+               "$ROOT_DIR/pkgs/webracket/unsafe"/*.rkt \
+               "$ROOT_DIR/pkgs/browser"/*.rkt \
+               "$ROOT_DIR/lib/libs/define.rkt"; do
       src_mtime="$(mtime_seconds "$src")"
       if [ "$src_mtime" -gt "$newest_source" ]; then
         newest_source="$src_mtime"
@@ -67,7 +73,8 @@ if [ "${SMOKE_FORCE_COMPILE:-0}" != "1" ]; then
   fi
 fi
 
-racket ../../../webracket.rkt --browser --ffi dom "$EXAMPLE_RKT"
+# Module dependencies select their FFI bundles; do not require a legacy --ffi flag.
+racket ../../../webracket.rkt --browser "$EXAMPLE_RKT"
 
 for ext in html js wasm wasm.map.sexp wat; do
   SRC="$BASENAME.$ext"

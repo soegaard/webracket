@@ -1,9 +1,4 @@
-;;;
-;;; web-easy Run Tests
-;;;
+#lang webracket/base
 
-;; No-#lang entrypoint for `webracket.rkt -r`.
-
-(include-lib web-easy)
-(include/reader "test-web-easy-body.rkt" read-syntax/skip-first-line)
-(include/reader "test-html-elements-body.rkt" read-syntax/skip-first-line)
+;; Compiled entry point shares every assertion with the host test.
+(require "test-web-easy.rkt")

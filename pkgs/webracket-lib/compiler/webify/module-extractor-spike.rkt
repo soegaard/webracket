@@ -1782,7 +1782,7 @@
     (car row)))
 
 ;; import-groups->phase-link-aliases : import-groups list? dependency-export-cache? imports symbol? -> aliases
-;;   Use compiled provenance for stream? and conflicting local provider exports.
+;;   Use compiled provenance for generated sort helpers, stream?, and local exports.
 (define (import-groups->phase-link-aliases groups providers cache known-locals self-name)
   (define local-names (current-module-bridge-local-report-names))
   (define (exact-export? provider external)
@@ -1799,14 +1799,21 @@
   (cond
     [(= (length groups) (length providers))
      (for*/list ([(group provider) (in-parallel (in-list groups) (in-list providers))]
-                 #:when (and provider
-                             (for/and ([binding (in-list group)])
-                               (exact-export? provider (cadr binding))))
+                 #:when provider
                  [binding (in-list group)]
                  #:do [(match-define (list local external) binding)]
                  #:when (and (not (memq local known-locals))
-                             (or (symbolic-name=? external 'stream?)
-                                 (ambiguous-local-export? provider external))))
+                             (exact-export? provider external)
+                             (or
+                                 ;; Keyword expansion imports both the public fallback
+                                 ;; and an internal four-argument helper. Their exact
+                                 ;; exports are not interchangeable with public sort.
+                                 (and (eq? provider 'racket/private/list)
+                                      (symbolic-name=? external 'sort))
+                                 (and (for/and ([other (in-list group)])
+                                        (exact-export? provider (cadr other)))
+                                      (or (symbolic-name=? external 'stream?)
+                                          (ambiguous-local-export? provider external))))))
        (list local provider external))]
     [else '()]))
 
@@ -2166,16 +2173,32 @@
     (raise-argument-error who "webify-module-extractor-spike?" report))
   (define import-map (webify-module-extractor-spike-import-map report))
   (define self-name (webify-module-extractor-spike-name report))
+  (define linked-providers (phase0-linklet-import-providers report import-map))
+  (define data-entry (maybe-module-bundle-entry-ref report 'data))
+  (define precise-links?
+    (and data-entry
+         (data-linklet-module-path-index-order (webify-module-bundle-entry-datum data-entry))
+         (match (webify-module-import-map-decl-phase-to-link-modules-expression import-map)
+           [`(hasheqv . ,_) #t]
+           [_ #f])
+         (= (length linked-providers)
+            (length (webify-module-import-map-unresolved-import-groups import-map)))))
   (remove-duplicates
    (append
     ;; Language facades are supplied by WebRacket's base runtime. Other
     ;; phase-0 requires must be discovered even when they import no values.
     (module-initialization-dependencies report)
-    (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
-                                    import-map))]
-               #:when (= 0 (car candidate))
-               #:unless (eq? (cadr candidate) self-name))
-      (cadr candidate))
+    ;; The MPI seed table also contains transformer dependencies. It is useful
+    ;; for alias inference, but its phase-0 candidates are not runtime demands.
+    ;; Prefer the actual link table, preserving the conservative fallback for
+    ;; older or synthetic reports without complete compiled metadata.
+    (if precise-links?
+        (filter (lambda (name) (and name (not (eq? name self-name)))) linked-providers)
+        (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
+                                        import-map))]
+                   #:when (= 0 (car candidate))
+                   #:unless (eq? (cadr candidate) self-name))
+          (cadr candidate)))
     '())))
 
 ;; webify-module-extractor-spike->required-provider-spikes : report -> (listof report)

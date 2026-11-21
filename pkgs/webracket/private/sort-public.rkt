@@ -3,7 +3,7 @@
 (require (only-in "../primitives.rkt"
                   [sort/expanded-keywords primitive-sort/expanded-keywords]))
 
-(provide sort)
+(provide sort sort/raw)
 
 ;; Lightweight public `sort` wrapper for Goal 1 module routing.
 ;;
@@ -35,3 +35,13 @@
      (primitive-sort/expanded-keywords xs less-than? #f key #f cache-keys?))
    (lambda (xs less-than?)
      (primitive-sort/expanded-keywords xs less-than? #f #f #f #f))))
+
+;; sort/raw : list? procedure? [procedure? any/c] -> list?
+;;   Adapt racket/private/list's positional engine call, preserving key/cache order.
+;;   The optional key and cache-keys? arguments are supplied together; both default to #f.
+(define sort/raw
+  (case-lambda
+    [(xs less-than?)
+     (primitive-sort/expanded-keywords xs less-than? #f #f #f #f)]
+    [(xs less-than? key cache-keys?)
+     (primitive-sort/expanded-keywords xs less-than? #f key #f cache-keys?)]))

@@ -16,12 +16,31 @@ files=(
   "define-key-negative/removed-wrapper-api.rkt"
 )
 
-for f in "${files[@]}"; do
-  if racket "$f" >/dev/null 2>&1; then
+messages=(
+  "require-lib: may only be used at top level"
+  "call/key: expected keyword/value pairs after positional arguments"
+  "bad-unknown: unknown keyword"
+  "bad-dup: duplicate keyword argument"
+  "text: unknown keyword argument: #:unknown"
+  "duplicate keyword in application"
+  "bad-missing: expected keyword/value pairs after positional arguments"
+  "bad-required: missing required keyword argument"
+  "bad-arity: wrong number of positional arguments"
+  "with-class: unbound identifier"
+)
+
+for i in "${!files[@]}"; do
+  f="${files[$i]}"
+  if output="$(racket "$f" 2>&1)"; then
     echo "FAIL (unexpected success): $f"
     exit 1
   fi
-  echo "PASS (expected failure): $f"
+  if [[ "$output" != *"${messages[$i]}"* ]]; then
+    echo "FAIL (unexpected diagnostic): $f"
+    printf '%s\n' "$output"
+    exit 1
+  fi
+  echo "PASS (expected diagnostic): $f: ${messages[$i]}"
 done
 
 echo "PASS define/key negative cases"

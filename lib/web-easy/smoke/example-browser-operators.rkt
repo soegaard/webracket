@@ -1,10 +1,18 @@
+#lang webracket/base
+
+(require (only-in racket/format ~a)
+         web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Operators Smoke Example
 ;;;
 
 ;; Minimal browser app for ~#> and λ<~ smoke tests.
 
-(include-lib web-easy)
+
 
 (define @count (@ 0))
 (define inc!   (λ<~ @count add1))

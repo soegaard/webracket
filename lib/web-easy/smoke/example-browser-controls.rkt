@@ -1,10 +1,18 @@
+#lang webracket/base
+
+(require (only-in racket/format ~a)
+         web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Controls Smoke Example
 ;;;
 
 ;; Minimal browser app for choice/slider/progress smoke tests.
 
-(include-lib web-easy)
+
 
 (define @color (@ 'red))
 (define @level (@ 10))

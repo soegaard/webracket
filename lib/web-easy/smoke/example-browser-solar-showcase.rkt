@@ -1,3 +1,10 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Solar Showcase
 ;;;
@@ -5,8 +12,8 @@
 ;; Minimal, user-facing Solar-inspired showcase page.
 ;; Scope: Bootswatch-style section showcase using supported web-easy widgets.
 
-(include-lib web-easy)
-(include/reader    "smoke-format.rkt" read-syntax/skip-first-line)
+
+(require (only-in racket/format ~a))
 
 ;; Constants for page state.
 (define @theme              (@ 'solar2))

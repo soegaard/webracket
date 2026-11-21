@@ -63,10 +63,10 @@
          [(string=? (substring str i (+ i needle-len)) needle) i]
          [else (loop (add1 i))]))]))
 
-;; string-contains? : string? string? -> (or/c exact-nonnegative-integer? #f)
-;;   Return the first containment index, matching racket/string's truthy result.
+;; string-contains? : string? string? -> boolean?
+;;   Report containment; string-find supplies the index-returning operation.
 (define (string-contains? str needle)
-  (string-find str needle))
+  (and (string-find str needle) #t))
 
 ;; string-replace : string? string? string? -> string?
 ;;   Replace all non-overlapping occurrences of from with to.

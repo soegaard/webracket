@@ -1,14 +1,20 @@
+#lang webracket/base
+
+(require rquery
+         browser/sxml
+         browser/document
+         browser/element
+         (only-in webracket/unsafe/standard js-eval))
+
 ;;;
 ;;; rquery wrapper smoke test
 ;;;
 
-;; Minimal smoke test for `(include-lib rquery)`.
+;; Exercise the public rquery module.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --browser test-rquery.rkt
+;;   racket ../webracket.rkt --browser test-rquery.rkt
 
-(include-lib rquery)
-(include-lib sxml)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -61,7 +67,6 @@
 (define tree ($ "#tree"))
 (define sel ($ "#hw"))
 (define toggle-sel ($ "#toggle-host"))
-(define card-sel ($ ".card"))
 (define leaf-sel ($ ".leaf"))
 (define text-sel ($ "#text-host"))
 (define value-sel ($ "#value-host"))
@@ -96,9 +101,12 @@
 (element-set-text-content! ($first text-sel) "Text node child")
 (element-set-attribute! hw-elem 'data-track "yes")
 (element-set-class-name! hw-elem "card active")
+;; Selections are snapshots; collect the cards after completing the DOM setup.
+(define card-sel ($ ".card"))
 
-(list
- (list "rquery include-lib"
+(define results
+  (list
+ (list "rquery module"
        (let ()
          (check-equal (safe-list-ref '(a b c) 2) 'c "safe list ref")
          (check-equal (safe-vector-ref #(7 8 9) 1) 8 "safe vector ref")
@@ -108,7 +116,7 @@
          (check-equal (element-tag-name hw-elem) "H1" "selected tag")
          (check-equal (element-text-content hw-elem) "Hello World!" "element-text-content binding")
          (check-equal (.text sel) "Hello World!" "selection text")
-         (check-equal (.text text-sel) "Text node append")
+         (check-equal (.text text-sel) "Text node child" "selection text-node content")
          (check-equal ($text! text-sel "Text node updated") text-sel "selection text! returns selection")
          (check-equal (.text! text-sel "Text node updated again") text-sel "chainable text! returns selection")
          (check-equal (.text text-sel) "Text node updated again" "selection text! applied")
@@ -133,7 +141,9 @@
          (check-equal (.has-attr? sel 'data-track) #t "chainable selection has attr")
          (check-equal ($attr (list->$selection '()) "id") #f "empty selection attr")
          (check-equal ($has-attr? (list->$selection '()) "id") #f "empty selection has attr")
-         (check-equal ($class-list sel) (element-class-list hw-elem) "selection class list")
+         (check-equal (dom-token-list-value ($class-list sel))
+                      (dom-token-list-value (element-class-list hw-elem))
+                      "selection class list contents")
          (check-true ($has-class? sel "card") "selection has class")
          (check-true (.has-class? sel 'active) "chainable selection has class")
          (check-equal ($add-class! sel "featured") sel "selection add class returns selection")
@@ -153,10 +163,11 @@
          (check-equal once-count 0 "once count before dispatch")
          (check-true (js-eval "document.getElementById('hw').dispatchEvent(new Event('click', { bubbles: true }))")
                      "dispatch once click event")
-         (check-equal once-count 1 "once count after first dispatch")
+         ;; Each once registration installs its own one-shot wrapper.
+         (check-equal once-count 2 "both once registrations fire on first dispatch")
          (check-true (js-eval "document.getElementById('hw').dispatchEvent(new Event('click', { bubbles: true }))")
                      "dispatch once click event after remove")
-         (check-equal once-count 1 "once count after second dispatch")
+         (check-equal once-count 2 "neither once registration fires again")
          (check-equal ($on-delegate "click" "button" handle-delegate delegate-sel)
                       delegate-sel
                       "selection on-delegate returns selection")
@@ -307,4 +318,7 @@
                               .text)
                       "Hello World!"
                       "$chain with args")
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

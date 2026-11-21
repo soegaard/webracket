@@ -1,4 +1,4 @@
-#lang webracket
+#lang webracket/base
 
 ;;;
 ;;; web-easy define/key tests
@@ -6,7 +6,7 @@
 
 ;; Focused tests for `define/key`.
 
-(require-lib define)
+(require webracket/define-key)
 
 (define (check-equal got want label)
   (unless (equal? got want)

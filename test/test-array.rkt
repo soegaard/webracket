@@ -1,3 +1,7 @@
+#lang webracket/base
+
+(require js/array)
+
 ;;;
 ;;; array.ffi
 ;;;
@@ -5,9 +9,8 @@
 ;; Focused tests for the standalone `array` wrapper library.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/array.ffi -r test-array.rkt
+;;   racket ../webracket.rkt -r test-array.rkt
 
-(include-lib array)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -21,7 +24,8 @@
   (check-true (array? got) (string-append label " wrapper"))
   (check-equal (array->vector got) want label))
 
-(list
+(define results
+  (list
  (list "Array wrappers"
        (let ()
          (define arr (array-of 1 2 3))
@@ -73,4 +77,7 @@
          (check-equal (array->vector (array-raw arr)) #(1 2 3) "array raw accessor")
          (check-equal (array-to-string (array-of 1 2 3)) "1,2,3" "array to string")
          (check-equal (array-to-locale-string (array-of 1 2 3) #f) "1,2,3" "array locale string")
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

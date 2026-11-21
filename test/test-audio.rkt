@@ -1,3 +1,10 @@
+#lang webracket/base
+
+(require audio
+         (only-in webracket/unsafe/standard js-eval js-index js-null? js-ref)
+         (only-in webracket/primitives external?)
+         (only-in webracket/unsafe/audio js-audio-context-current-time js-audio-context-new js-audio-context-state))
+
 ;;;
 ;;; audio.ffi
 ;;;
@@ -5,9 +12,8 @@
 ;; Focused tests for `audio.ffi` and the `audio` wrapper library.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi --ffi ../ffi/audio.ffi -r test-audio.rkt
+;;   racket ../webracket.rkt -r test-audio.rkt
 
-(include-lib audio)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -329,6 +335,9 @@
         this.calls.push(['createPeriodicWave', real, imag]);
         return new PeriodicWave(real, imag);
       }
+      decodeAudioData() {
+        return Promise.resolve(new AudioBuffer(1, 1, this.sampleRate));
+      }
       addEventListener(eventName, listener, options) {
         this.lastAdd = [eventName, listener, options];
       }
@@ -337,7 +346,8 @@
       }
     };"))
 
-(list
+(define results
+  (list
  (list "Audio raw bridge"
        (let* ([_    (install!)]
               [ctx  (js-audio-context-new)])
@@ -402,7 +412,7 @@
                         "wrapper oscillator frequency curve sample 2")
          (check-true (audio-buffer? buffer) "wrapper buffer predicate")
          (check-number= (audio-buffer-length buffer) 4 "wrapper buffer length")
-         (check-number= (audio-buffer-duration buffer) (/ 4 48000) "wrapper buffer duration")
+         (check-number= (audio-buffer-duration buffer) (/ 4.0 48000) "wrapper buffer duration")
          (check-number= (audio-buffer-sample-rate buffer) 48000 "wrapper buffer sample rate")
          (check-number= (audio-buffer-number-of-channels buffer) 2 "wrapper buffer channels")
          (define channel-data (audio-buffer-get-channel-data buffer 0))
@@ -757,4 +767,7 @@
 
          (check-true (expect-contract-error (lambda () (audio-context-create-gain #f)))
                      "wrapper constructor validation")
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

@@ -1090,7 +1090,9 @@
 
 (check-call-rejected (Img)
                      "Img requires #:src keyword")
-(check-call-rejected (Img #:src "a.png" #:src "b.png")
+;; A direct duplicate-keyword call is rejected during module expansion.
+;; Supply the duplicate keys dynamically to keep this runtime rejection check.
+(check-call-rejected (keyword-apply Img '(#:src #:src) '("a.png" "b.png") '())
                      "Img rejects duplicate #:src keyword")
 (check-call-rejected (Img "a.png" #:src "b.png")
                      "Img rejects positional arguments; use #:src")

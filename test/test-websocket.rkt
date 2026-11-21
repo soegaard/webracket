@@ -1,3 +1,9 @@
+#lang webracket/base
+
+(require websocket
+         (only-in webracket/unsafe/standard js-eval js-ref js-send/extern/nullish)
+         (only-in webracket/unsafe/websocket js-websocket-buffered-amount js-websocket-close js-websocket-extensions js-websocket-new js-websocket-protocol js-websocket-ready-state js-websocket-send js-websocket-url))
+
 ;;;
 ;;; websocket.ffi
 ;;;
@@ -5,9 +11,8 @@
 ;; This file contains focused tests for `websocket.ffi`.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi --ffi ../ffi/websocket.ffi -r test-websocket.rkt
+;;   racket ../webracket.rkt -r test-websocket.rkt
 
-(include-lib websocket)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -26,7 +31,8 @@
     (thunk)
     #f))
 
-(list
+(define results
+  (list
  (list "WebSocket"
        (let* ([_  (js-eval
                    "globalThis.WebSocket = class WebSocket {
@@ -188,4 +194,7 @@
          (check-true (expect-contract-error (lambda () (websocket-onopen! ws 0))) "wrapper onopen validation")
          (check-true (expect-contract-error (lambda () (websocket-add-event-listener! ws 0 listener))) "wrapper add listener validation")
          (check-true (expect-contract-error (lambda () (websocket-remove-event-listener! ws "message" 0))) "wrapper remove listener validation")
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

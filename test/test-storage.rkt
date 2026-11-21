@@ -1,3 +1,7 @@
+#lang webracket/base
+
+(require storage)
+
 ;;;
 ;;; storage.ffi
 ;;;
@@ -5,9 +9,8 @@
 ;; Focused tests for the `storage` wrapper library.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --browser -r test-storage.rkt
+;;   racket ../webracket.rkt --browser test-storage.rkt
 
-(include-lib storage)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -17,7 +20,8 @@
   (unless got
     (error 'check-true label)))
 
-(list
+(define results
+  (list
  (list "Storage wrappers"
        (let ()
          (define ls (local-storage))
@@ -36,4 +40,7 @@
                       "session storage get")
          (storage-remove-item! ls 'webracket-test)
          (storage-remove-item! ss 'webracket-test)
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

@@ -258,6 +258,17 @@ case_groups() {
     groups+=(web-easy)
   fi
 
+  # Module fixtures infer their FFI bundles, so retain their selector groups
+  # independently of explicit --ffi arguments.
+  case "$page" in
+    test-audio.html) groups+=(audio) ;;
+    test-array.html|repro-js-array-value-results.html) groups+=(array) ;;
+    test-console.html) groups+=(standard console) ;;
+    test-iterator.html) groups+=(standard js) ;;
+    test-fetch.html|test-storage.html|test-indexed-db.html|test-rquery.html) groups+=(dom) ;;
+    test-websocket.html) groups+=(standard websocket) ;;
+  esac
+
   for arg in "$@"; do
     case "$arg" in
       *standard.ffi) groups+=(standard) ;;
@@ -384,18 +395,15 @@ compile_test_dir_case() {
 }
 
 register_cases() {
-compile_test_dir_case test-audio.html test-audio.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/audio.ffi"
+compile_root_case test-audio.html test/test-audio.rkt
 compile_root_case test-audio-method-missing-host-ffi.html test/test-audio-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/audio.ffi"
-compile_test_dir_case test-console.html test-console.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/console.ffi"
+compile_root_case test-console.html test/test-console.rkt
 compile_root_case test-console-method-missing-host-ffi.html test/test-console-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/console.ffi"
-compile_test_dir_case test-array.html test-array.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/array.ffi"
+compile_root_case test-array.html test/test-array.rkt
+compile_root_case repro-js-array-value-results.html test/repro-js-array-value-results.rkt
 compile_root_case test-js-array-method-missing-host-ffi.html test/test-js-array-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/array.ffi"
 compile_root_case test-standard-send-missing-host-ffi.html test/test-standard-send-missing-host-ffi.rkt \
@@ -451,21 +459,17 @@ compile_root_case test-browser-element-method-missing-host-ffi.html test/test-br
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
 compile_root_case test-browser-shared-dom-method-missing-host-ffi.html test/test-browser-shared-dom-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
-compile_test_dir_case test-fetch.html test-fetch.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
+compile_root_case test-fetch.html test/test-fetch.rkt
 compile_root_case test-fetch-method-missing-host-ffi.html test/test-fetch-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
 compile_root_case test-compression-stream-method-missing-host-ffi.html test/test-compression-stream-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
-compile_test_dir_case test-storage.html test-storage.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
+compile_root_case test-storage.html test/test-storage.rkt
 compile_test_dir_case test-storage-method-missing-host-ffi.html test-storage-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
-compile_test_dir_case test-websocket.html test-websocket.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/websocket.ffi"
+compile_root_case test-websocket.html test/test-websocket.rkt
 compile_root_case test-websocket-surface.html test/test-websocket-surface.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi" \
@@ -474,8 +478,7 @@ compile_root_case test-websocket-method-missing-host-ffi.html test/test-websocke
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/websocket.ffi"
-compile_test_dir_case test-indexed-db.html test-indexed-db.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
+compile_root_case test-indexed-db.html test/test-indexed-db.rkt
 compile_test_dir_case test-indexed-db-method-missing-host-ffi.html test-indexed-db-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
 compile_root_case test-history-surface.html test/test-history-surface.rkt \
@@ -537,8 +540,9 @@ compile_root_case test-resize-observer-surface.html test/test-resize-observer-su
 compile_root_case test-observer-method-missing-host-ffi.html test/test-observer-method-missing-host-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/standard.ffi" \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
-compile_test_dir_case test-dom-facade.html test-dom-facade.rkt \
-  --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
+compile_root_case test-rquery.html test/test-rquery.rkt
+compile_root_case test-iterator.html test/test-iterator.rkt
+compile_root_case test-simple-pretty.html test/test-simple-pretty.rkt
 compile_root_case test-rquery-surface-ffi.html test/test-rquery-surface-ffi.rkt \
   --ffi "$ROOT_DIR/pkgs/webracket-lib/compiler/ffi/dom.ffi"
 compile_root_case test-rquery-method-missing-host-ffi.html test/test-rquery-method-missing-host-ffi.rkt \

@@ -2355,40 +2355,6 @@
         (with-handlers ([exn:fail:filesystem? void])
           (delete-directory/files dir))))))
 
-(test-case "legacy include-lib console remains usable during module migration"
-  (define source-dir
-    (build-path repo-root
-                "tmp"
-                (format "webracket-legacy-console-src-~a"
-                        (current-inexact-milliseconds))))
-  (define dest-dir
-    (build-path repo-root
-                "tmp"
-                (format "webracket-legacy-console-dest-~a"
-                        (current-inexact-milliseconds))))
-  (define source-path (build-path source-dir "legacy-console.rkt"))
-  (dynamic-wind
-    void
-    (lambda ()
-      (make-directory* source-dir)
-      (make-directory* dest-dir)
-      (call-with-output-file source-path
-        (lambda (out)
-          (display "(include-lib console)\n(console-log \"legacy-console\")\n" out))
-        #:exists 'truncate/replace)
-      (define-values (status output)
-        (run-webracket/base
-         (list "-r"
-               "--dest" (path->string dest-dir)
-               (path->string source-path))
-         source-dir))
-      (check-equal? status 0 output)
-      (check-regexp-match #rx"legacy-console" output))
-    (lambda ()
-      (for ([dir (in-list (list source-dir dest-dir))])
-        (with-handlers ([exn:fail:filesystem? void])
-          (delete-directory/files dir))))))
-
 (test-case "webracket/base surface manifest stays small"
   (check-equal? webracket-base-foundation 'racket/base)
   (check-equal? webracket-base-addon-libraries '())

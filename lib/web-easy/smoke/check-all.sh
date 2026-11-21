@@ -51,8 +51,11 @@ echo "[2/4] keyword negative tests"
 
 echo "[3/4] core tests (webracket -r)"
 WEBRACKET_OUT="$(cd "$ROOT_DIR/lib/web-easy/test" && racket ../../../webracket.rkt -r test-web-easy-run.rkt)"
-if [ -n "$WEBRACKET_OUT" ] && [ "$WEBRACKET_OUT" != "#<void>" ]; then
-  printf '%s\n' "$WEBRACKET_OUT"
+printf '%s\n' "$WEBRACKET_OUT"
+if [[ "$WEBRACKET_OUT" != *"web-easy tests passed"* ]] \
+  || [[ "$WEBRACKET_OUT" != *"web-easy HTML element tests passed"* ]]; then
+  echo "FAIL: missing web-easy assertion completion markers"
+  exit 1
 fi
 echo "web-easy webracket tests passed"
 

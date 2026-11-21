@@ -681,10 +681,10 @@
      '(linklet (([sort sort])) (y)
         (define-values (y) sort))
      '((racket/private/sort (sort))
-       (webracket/private/sort-public (sort)))
+       (webracket/private/sort-public (sort sort/raw)))
      #:module-name 'racket/private/list))
   (check-equal? private-list-sort-imports
-                '((sort webracket/private/sort-public sort)))
+                '((sort webracket/private/sort-public sort/raw)))
   (check-equal? (map webify-module-resolution-outcome-status private-list-sort-outcomes)
                 '(resolved-by-compiled-primitive-alias))
   (define-values (webracket-list-sort-imports webracket-list-sort-outcomes)

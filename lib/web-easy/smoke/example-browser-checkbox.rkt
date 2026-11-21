@@ -1,10 +1,17 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Checkbox Smoke Example
 ;;;
 
 ;; Minimal browser app for checkbox change and boolean propagation smoke tests.
 
-(include-lib web-easy)
+
 
 (define @enabled (@ #f))
 

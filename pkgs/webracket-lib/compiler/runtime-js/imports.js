@@ -2116,7 +2116,7 @@ var imports = {
         'to-vector':         (arr => to_fasl(call_array_static_method('from', [arr]))),
         'to-bytes':          (arr => to_fasl(call_uint8_array_static_method('from', [arr]))),
         'of':                (items => call_array_static_method('of', from_fasl(items) || [])),
-        'at':                ((arr, index) => call_array_method(arr, 'at', [index])),
+        'at':                ((arr, index) => to_fasl(call_array_method(arr, 'at', [index]))),
         'concat':            ((arr, items) => call_array_method(arr, 'concat', from_fasl(items) || [])),
         'copy-within':       ((arr, target, start, end) => {
                 const e = from_fasl(end);
@@ -2128,9 +2128,9 @@ var imports = {
         'every':             ((arr, fn, thisArg) => call_array_method(arr, 'every', [fn, from_fasl(thisArg)]) ? 1 : 0),
         'fill':              ((arr, value, start, end) => call_array_method(arr, 'fill', [from_fasl(value), from_fasl(start), from_fasl(end)])),
         'filter':            ((arr, fn, thisArg) => call_array_method(arr, 'filter', [fn, from_fasl(thisArg)])),
-        'find':              ((arr, fn, thisArg) => call_array_method(arr, 'find', [fn, from_fasl(thisArg)])),
+        'find':              ((arr, fn, thisArg) => to_fasl(call_array_method(arr, 'find', [fn, from_fasl(thisArg)]))),
         'find-index':        ((arr, fn, thisArg) => call_array_method(arr, 'findIndex', [fn, from_fasl(thisArg)])),
-        'find-last':         ((arr, fn, thisArg) => call_array_method(arr, 'findLast', [fn, from_fasl(thisArg)])),
+        'find-last':         ((arr, fn, thisArg) => to_fasl(call_array_method(arr, 'findLast', [fn, from_fasl(thisArg)]))),
         'find-last-index':   ((arr, fn, thisArg) => call_array_method(arr, 'findLastIndex', [fn, from_fasl(thisArg)])),
         'flat':              ((arr, depth) => call_array_method(arr, 'flat', [from_fasl(depth)])),
         'flat-map':          ((arr, fn, thisArg) => call_array_method(arr, 'flatMap', [fn, from_fasl(thisArg)])),
@@ -2141,22 +2141,22 @@ var imports = {
         'keys':              (arr => call_array_method(arr, 'keys')),
         'last-index-of':     ((arr, value, fromIndex) => call_array_method(arr, 'lastIndexOf', [from_fasl(value), from_fasl(fromIndex)])),
         'map':               ((arr, fn, thisArg) => call_array_method(arr, 'map', [fn, from_fasl(thisArg)])),
-        'pop':               (arr => call_array_method(arr, 'pop')),
+        'pop':               (arr => to_fasl(call_array_method(arr, 'pop'))),
         'push':              ((arr, items) => call_array_method(arr, 'push', from_fasl(items) || [])),
         'reduce':            ((arr, fn, init) => {
                 const i = from_fasl(init);
-                return i === undefined
+                return to_fasl(i === undefined
                   ? call_array_method(arr, 'reduce', [fn])
-                  : call_array_method(arr, 'reduce', [fn, i]);
+                  : call_array_method(arr, 'reduce', [fn, i]));
         }),
         'reduce-right':      ((arr, fn, init) => {
                 const i = from_fasl(init);
-                return i === undefined
+                return to_fasl(i === undefined
                   ? call_array_method(arr, 'reduceRight', [fn])
-                  : call_array_method(arr, 'reduceRight', [fn, i]);
+                  : call_array_method(arr, 'reduceRight', [fn, i]));
         }),
         'reverse':           (arr => call_array_method(arr, 'reverse')),
-        'shift':             (arr => call_array_method(arr, 'shift')),
+        'shift':             (arr => to_fasl(call_array_method(arr, 'shift'))),
         'slice':             ((arr, start, end) => call_array_method(arr, 'slice', [from_fasl(start), from_fasl(end)])),
         'some':              ((arr, fn, thisArg) => call_array_method(arr, 'some', [fn, from_fasl(thisArg)]) ? 1 : 0),
         'sort':              ((arr, fn) => call_array_method(arr, 'sort', [fn])),

@@ -1,4 +1,8 @@
-(include-lib sxml)
+#lang webracket/base
+
+;; The HTML renderer is a local source module, not a registered provider trial.
+(require "../pkgs/webracket/sxml.rkt")
+
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -43,4 +47,4 @@
              "<section><article><p>x &amp; y</p></article></section>"
              "nested escaping")
 
-12345
+(js-log "12345")

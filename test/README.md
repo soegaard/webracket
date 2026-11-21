@@ -14,14 +14,27 @@ raco make ../webracket.rkt && racket -l errortrace -t ../webracket.rkt -- --no-s
 
 The tool `pretty.rkt` simply pretty prints an s-expression read from standard input.
 
+Library modules and bootstrap inclusion
+---------------------------------------
+
+Library fixtures use `#lang webracket/base` and normal module imports. Their
+browser runs print explicit result trees; the headless runner requires every
+expected result to be `#t`. Module imports select their FFI bundles.
+
+- `test-library-modules-run.rkt` checks Array value conversion, string predicates,
+  sort provider calls, pretty printing, and `define/key` in both runtime modes.
+- `test-sxml-lib-run.rkt` checks the SXML module from repository and outside paths.
+- `test-include-lib-run.rkt` retains small module-free `require-lib define` and
+  include-chain regressions, with all optional providers disabled.
+
+The bootstrap fixtures and `test-basics.rkt` remain independent of modules.
+
 DOM wrapper tests
 -----------------
 
 The DOM split now has a small raw smoke test and a few family-focused wrapper tests:
 
 - `test-dom.rkt` for the raw `ffi/dom.ffi` aggregate
-- `include-lib dom` for the Rackety DOM facade that reexports the family wrappers
-- `test-dom-facade.rkt` for the umbrella wrapper smoke test
 - `test-dom-window-document.rkt` for `window`, `document`, and `element`
 - `test-dom-window-document.rkt` also covers `performance`
 - `test-dom-canvas-media-image.rkt` for `canvas`, `domrect`, and `media`
@@ -31,7 +44,7 @@ The DOM split now has a small raw smoke test and a few family-focused wrapper te
 Array wrapper tests
 -------------------
 
-- `test-array.rkt` for the standalone `array` wrapper
+- `test-array.rkt` for the `js/array` module
 
 Query wrapper tests
 -------------------
@@ -52,8 +65,6 @@ other browser-facing tests. For example:
 
 `racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi --ffi ../ffi/dom.ffi -r test-dom-image.rkt`
 
-`racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi --ffi ../ffi/dom.ffi -r test-dom-facade.rkt`
-
 `racket -l errortrace -t ../webracket.rkt -- --browser test-rquery.rkt`
 
 To run the whole DOM browser suite from `test/`, use:
@@ -67,4 +78,4 @@ Iterator wrapper tests
 
 To run the iterator wrapper smoke test from `test/`, use:
 
-`racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi -r test-iterator.rkt`
+`racket -l errortrace -t ../webracket.rkt -- -r test-iterator.rkt`

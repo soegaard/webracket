@@ -1,10 +1,17 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Group Legend Example
 ;;;
 
 ;; Smoke example focused on group/fieldset legend rendering.
 
-(include-lib web-easy)
+
 
 (define @title (@ "Visual Check"))
 (define @body  (@ "inside"))

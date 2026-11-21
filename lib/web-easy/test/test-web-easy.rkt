@@ -1,11 +1,18 @@
-#lang webracket
+#lang webracket/base
 
 ;;;
 ;;; web-easy Tests
 ;;;
 
-;; Full-Racket entrypoint for web-easy tests.
+;; Run the same mock-backend assertions on host Racket and compiled WebRacket.
 
-(include-lib web-easy)
-(include/reader "test-web-easy-body.rkt" read-syntax/skip-first-line)
-(include/reader "test-html-elements-body.rkt" read-syntax/skip-first-line)
+(require "mock-web-easy.rkt"
+         (only-in racket/include include)
+         racket/list
+         racket/string
+         webracket/define-key
+         (for-syntax racket/base))
+
+(include "test-web-easy-body.rkt")
+(include "test-html-elements-body.rkt")
+(displayln "web-easy HTML element tests passed")

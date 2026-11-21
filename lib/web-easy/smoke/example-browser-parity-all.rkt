@@ -1,11 +1,27 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom
+         (only-in racket/include include/reader)
+         (for-syntax racket/base))
+
+(begin-for-syntax
+  ;; read-syntax/skip-first-line : any/c input-port? -> any/c
+  ;;   Read an included test body after its first header line.
+  (define (read-syntax/skip-first-line source in)
+    (read-line in)
+    (read-syntax source in)))
+
 ;;;
 ;;; web-easy Browser Parity-All Driver
 ;;;
 
 ;; Single compiled parity driver for isolated parity capsules selected by `?test=...`.
 
-(include/reader "smoke-format.rkt" read-syntax/skip-first-line)
-(include-lib web-easy)
+(require (only-in racket/format ~a))
+
 (include/reader "smoke-capsule-parity-hello.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-counter.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-dynamic-list.rkt" read-syntax/skip-first-line)
@@ -53,7 +69,7 @@
 (include/reader "smoke-capsule-parity-scrollspy.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-scrollspy-docs.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-list.rkt" read-syntax/skip-first-line)
-(include/reader "smoke-capsule-parity-todo.rkt" read-syntax/skip-first-line)
+(require "smoke-capsule-parity-todo.rkt")
 (include/reader "smoke-capsule-parity-incident.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-release.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-workspace.rkt" read-syntax/skip-first-line)

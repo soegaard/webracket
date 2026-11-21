@@ -1,11 +1,27 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom
+         (only-in racket/include include/reader)
+         (for-syntax racket/base))
+
+(begin-for-syntax
+  ;; read-syntax/skip-first-line : any/c input-port? -> any/c
+  ;;   Read an included test body after its first header line.
+  (define (read-syntax/skip-first-line source in)
+    (read-line in)
+    (read-syntax source in)))
+
 ;;;
 ;;; web-easy Browser Smoke-All Driver
 ;;;
 
 ;; Single compiled smoke driver for isolated test capsules selected by `?test=...`.
 
-(include/reader "smoke-format.rkt" read-syntax/skip-first-line)
-(include-lib web-easy)
+(require (only-in racket/format ~a))
+
 (include/reader "smoke-capsule-smoke.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-input.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-checkbox.rkt" read-syntax/skip-first-line)

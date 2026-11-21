@@ -1,5 +1,5 @@
-#lang webracket
-(require-lib define)
+#lang webracket/base
+(require webracket/define-key)
 
 (define/key (bad-dup x #:a [a 1])
   (+ x a))

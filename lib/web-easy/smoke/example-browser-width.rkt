@@ -1,10 +1,17 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Width Policy Example
 ;;;
 
 ;; Smoke example that exposes fill-vs-fit width defaults for core widgets.
 
-(include-lib web-easy)
+
 
 (define @name (@ "Alice"))
 (define @enabled (@ #t))

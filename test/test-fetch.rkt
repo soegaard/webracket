@@ -1,3 +1,8 @@
+#lang webracket/base
+
+(require fetch
+         (only-in webracket/unsafe/standard js-eval))
+
 ;;;
 ;;; fetch.ffi
 ;;;
@@ -5,9 +10,8 @@
 ;; Focused tests for the `fetch` wrapper library.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --browser -r test-fetch.rkt
+;;   racket ../webracket.rkt --browser test-fetch.rkt
 
-(include-lib fetch)
 
 (define (check-equal got want label)
   (unless (equal? got want)
@@ -17,7 +21,8 @@
   (unless got
     (error 'check-true label)))
 
-(list
+(define results
+  (list
  (list "Fetch wrappers"
        (let ()
          (define req (make-fetch-request "https://example.com/fetch-test"))
@@ -41,4 +46,7 @@
          (check-equal (fetch-headers-get (fetch-response-headers resp) 'x-webracket)
                       "2"
                       "response headers")
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

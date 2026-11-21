@@ -6,7 +6,7 @@
 
 (define (check-equal got want label)
   (unless (equal? got want)
-    (error 'check-equal label)))
+    (error 'check-equal "~a: got ~s; expected ~s" label got want)))
 
 (define (check-exn thunk label)
   (define raised? #f)
@@ -675,7 +675,7 @@
               (button "two" (lambda () (void)))
               #:orientation 'vertical
               #:collapsed? #t
-              #:expand 'always)))))
+              #:expand 'always))))
 (define navigation-bar-collapsed-node (node-child (renderer-root r-navigation-bar-collapsed) 0))
 (define navigation-bar-toggle-node (node-child navigation-bar-collapsed-node 0))
 (check-equal (node-attr navigation-bar-collapsed-node 'class)
@@ -789,6 +789,7 @@
 (:= @off-open #t)
 (check-equal (node-attr off-root-node 'class) "we-offcanvas is-open" "offcanvas open class")
 (:= @off-side 'start)
+(set! off-panel-node (node-child-by-widget off-root-node "offcanvas-panel"))
 (check-equal (node-attr off-panel-node 'class) "we-offcanvas-panel is-start" "offcanvas panel start side")
 
 ;; offcanvas callback bridge supports arity-0 and arity-1 callbacks
@@ -837,7 +838,7 @@
                (lambda (next-index)
                  (:= @carousel-index next-index))
                #:wrap? #t
-               #:autoplay? #f))))))
+               #:autoplay? #f)))))
 (define carousel-node (node-child (node-child (renderer-root r-carousel) 0) 0))
 (define carousel-controls (node-child-by-widget carousel-node "carousel-controls"))
 (define carousel-next (node-child-by-widget carousel-controls "carousel-next"))
@@ -896,7 +897,7 @@
     (vpanel
      (button-group
       (button "-" (lambda () (:= @group-count (- (obs-peek @group-count) 1))))
-      (button "+" (lambda () (:= @group-count (+ (obs-peek @group-count) 1))))))))))
+      (button "+" (lambda () (:= @group-count (+ (obs-peek @group-count) 1)))))))))
 (define button-group-node (node-child (node-child (renderer-root r-button-group) 0) 0))
 (define dec-node (node-child button-group-node 0))
 (define inc-node (node-child button-group-node 1))
@@ -1098,7 +1099,7 @@
                #:layout 'inline
                #:inline-segments (list (list 'text " This ")
                                        (list 'link "alert needs your attention" "/alerts")
-                                       (list 'text ", but it's not super important."))))))))
+                                       (list 'text ", but it's not super important.")))))))
 (define alert-rich-inline-segments-node
   (node-child (node-child (renderer-root r-alert-rich-inline-segments) 0) 0))
 (define alert-rich-inline-segments-title

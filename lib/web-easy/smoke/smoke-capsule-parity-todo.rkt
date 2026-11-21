@@ -1,11 +1,16 @@
-#lang webracket
+#lang webracket/base
+
+(require (only-in racket/format ~a)
+         web-easy
+         racket/list
+         racket/string
+         browser/dom)
 
 ;;;
 ;;; Smoke Capsule: Parity todo
 ;;;
 
-;; Bring in the web-easy entrypoint the same way the other smoke examples do.
-(include-lib web-easy)
+(provide parity-todo-make-page parity-todo-run-test parity-todo-cleanup)
 
 ;; Isolated parity capsule for parity-todo.
 ;;

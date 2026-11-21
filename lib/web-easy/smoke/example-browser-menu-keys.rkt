@@ -1,10 +1,18 @@
+#lang webracket/base
+
+(require (only-in racket/format ~a)
+         web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Menu Keyboard Example
 ;;;
 
 ;; Smoke example focused on keyboard focus/activation for menu-item widgets.
 
-(include-lib web-easy)
+
 
 (define @count (@ 0))
 

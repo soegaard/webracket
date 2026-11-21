@@ -1,10 +1,17 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Branch Smoke Example
 ;;;
 
 ;; Minimal browser app for structural branch switching smoke tests.
 
-(include-lib web-easy)
+
 
 (define @show-on (@ #t))
 

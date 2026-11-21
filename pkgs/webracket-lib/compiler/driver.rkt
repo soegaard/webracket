@@ -7634,7 +7634,12 @@
           racket/require
           racket/require-syntax
           racket/provide
-          racket/provide-syntax)))
+          racket/provide-syntax
+          ;; These macro-only facades have empty phase-0 bodies. Their
+          ;; transformer dependencies have already run in the host expander.
+          racket/include
+          webracket/define-key
+          lib/libs/define)))
 
 ;; webracket/base-reports-demand-external-providers? : (listof webify-module-report?) -> boolean?
 ;;   Check whether a bridge graph needs installed-provider discovery.

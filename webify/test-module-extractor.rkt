@@ -987,6 +987,17 @@
   (check-equal? (webify-module-report-required-provider-names report)
                 '(racket/list)))
 
+(test-case "transformer MPI entries do not become phase-0 provider demands"
+  (define report
+    (webify-compile-module-report
+     '(module transformer-only racket/base
+        (require (for-syntax racket/base syntax/parse))
+        (provide answer)
+        (define-syntax (literal stx)
+          (syntax-parse stx [(_) #'42]))
+        (define answer (literal)))))
+  (check-equal? (webify-module-report-required-provider-names report) '()))
+
 (test-case "stable module report discovers transitive provider closure"
   (define root-report (synthetic-report 'root '(dep/a dep/b)))
   (define dep-a-report (synthetic-report 'dep/a '(dep/c)))

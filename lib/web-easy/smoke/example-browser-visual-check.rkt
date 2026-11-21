@@ -1,11 +1,18 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Visual Check Example
 ;;;
 
 ;; Manual visual sanity page for styled widgets in one place.
 
-(include/reader "smoke-format.rkt" read-syntax/skip-first-line)
-(include-lib web-easy)
+(require (only-in racket/format ~a))
+
 
 ;; Constants for choice values.
 (define mode/basic   "basic") ; Basic mode value.

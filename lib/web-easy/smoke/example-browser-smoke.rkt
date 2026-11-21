@@ -1,11 +1,18 @@
+#lang webracket/base
+
+(require web-easy
+         racket/list
+         racket/string
+         browser/dom)
+
 ;;;
 ;;; web-easy Browser Smoke Example
 ;;;
 
 ;; Minimal browser smoke app that renders a counter and mounts it to the document body.
 
-(include/reader "smoke-format.rkt" read-syntax/skip-first-line)
-(include-lib web-easy)
+(require (only-in racket/format ~a))
+
 
 (define @count (@ 0))
 

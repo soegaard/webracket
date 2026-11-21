@@ -1,11 +1,16 @@
+#lang webracket/base
+
+(require js/iterator
+         (only-in webracket/unsafe/standard js-array/extern js-object js-ref js-typeof)
+         (only-in webracket/primitives external?))
+
 ;;; iterator
 
 ;; Smoke test for the Iterator wrapper library.
 ;;
 ;; Build:
-;;   racket -l errortrace -t ../webracket.rkt -- --ffi ../ffi/standard.ffi -r test-iterator.rkt
+;;   racket ../webracket.rkt -r test-iterator.rkt
 
-(include-lib iterator)
 
 (define (check-true got label)
   (unless got
@@ -18,7 +23,8 @@
 (define (fresh-iter)
   (iterator-from (js-array/extern (vector 1 2 3 4))))
 
-(list
+(define results
+  (list
  (list "Iterator constructor and prototype"
        (let ()
          (check-true (external? (Iterator)) "Iterator constructor available")
@@ -124,4 +130,7 @@
          (check-true (external? (iterator-raw (iterator-symbol-iterator (fresh-iter))))
                      "iterator Symbol.iterator raw")
          (iterator-dispose! (fresh-iter))
-         #t)))
+         #t))))
+
+;; Emit every result explicitly: module initialization discards expression values.
+(js-log (format "~s" results))

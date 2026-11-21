@@ -145,6 +145,44 @@ async function reportFailure({
 
 // Return the page-specific smoke probe for browser fixtures that need one.
 async function runPageProbe(page, testPage, consoleMessages, timeoutMs) {
+  if (testPage === "repro-js-array-value-results.html") {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (consoleMessages.includes("array-value-results-ok")) return true;
+      await page.waitForTimeout(100);
+    }
+    throw new Error("Missing Array value-conversion regression completion marker");
+  }
+
+  const moduleResultLabels = {
+    "test-audio.html": ["Audio raw bridge", "Audio wrappers"],
+    "test-console.html": ["Console raw", "Console wrappers", "Console wrapper validation"],
+    "test-array.html": ["Array wrappers"],
+    "test-iterator.html": ["Iterator constructor and prototype", "Iterator static helpers", "Iterator instance methods"],
+    "test-fetch.html": ["Fetch wrappers"],
+    "test-storage.html": ["Storage wrappers"],
+    "test-indexed-db.html": ["IndexedDB wrappers"],
+    "test-websocket.html": ["WebSocket", "WebSocket wrappers"],
+    "test-rquery.html": ["rquery module"],
+    "test-simple-pretty.html": ["webracket/pretty module"],
+  };
+  const labels = moduleResultLabels[testPage];
+  if (labels) {
+    const expected = `(${labels.map((label) => `(${JSON.stringify(label)} #t)`).join(" ")})`;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const result = consoleMessages.find((text) => text.startsWith("(("));
+      if (result !== undefined) {
+        if (result !== expected) {
+          throw new Error(`Unexpected module test results: ${result}; expected ${expected}`);
+        }
+        return true;
+      }
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Missing module test results for ${testPage}: ${JSON.stringify(consoleMessages)}`);
+  }
+
   const directFieldMarkers = {
     "wr-direct-field-one-mount-control.html": "wr-direct-field-one-mount-control: success",
     "wr-direct-field-second-mount-illegal-cast.html": "wr-direct-field-second-mount: success",
@@ -311,8 +349,7 @@ async function runPageProbe(page, testPage, consoleMessages, timeoutMs) {
     return true;
   }
 
-  if (testPage === "test-web-pict-rational-coordinates.html" ||
-      testPage === "test-web-pict-rational-coordinates-legacy.html") {
+  if (testPage === "test-web-pict-rational-coordinates.html") {
     await page.waitForFunction(() =>
       document.body?.getAttribute("data-state") === "loaded");
     return true;

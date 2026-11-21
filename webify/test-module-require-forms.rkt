@@ -87,6 +87,26 @@
      ("main.rkt" "#lang webracket/base\n(require \"lib.rkt\")\n(js-log (add2 40))\n"))
    #rx"(?m:^42$)"))
 
+(test-case "include expands in a module without a runtime include provider"
+  (check-module-case
+   "include-runtime-provider-repro"
+   '(("body.rkt" "(js-log \"module-include-ok\")\n")
+     ("main.rkt" "#lang webracket/base\n(require (only-in racket/include include))\n(include \"body.rkt\")\n"))
+   #rx"(?m:^module-include-ok$)"))
+
+(test-case "define/key transformer dependencies do not become runtime providers"
+  (check-module-case
+   "define-key-runtime-provider-repro"
+   '(("main.rkt" "#lang webracket/base\n(require webracket/define-key)\n(define/key (answer x #:extra [extra 2]) (+ x extra))\n(js-log (answer 40))\n"))
+   #rx"(?m:^42$)"))
+
+(test-case "macro-only local imports still run their runtime initialization"
+  (check-module-case
+   "macro-initialization"
+   '(("macros.rkt" "#lang webracket/base\n(require (for-syntax racket/base))\n(provide answer)\n(js-log \"macro-provider-initialized\")\n(define-syntax-rule (answer) 42)\n")
+     ("main.rkt" "#lang webracket/base\n(require \"macros.rkt\")\n(js-log (answer))\n"))
+   #rx"macro-provider-initialized\n42\n"))
+
 (test-case "only-in local require"
   (check-module-case
    "only-in"
