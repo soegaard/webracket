@@ -285,11 +285,11 @@ runtime side effects behind a transformer helper are preserved.
 Phase-zero identities remain unchanged. Other code phases append
 @tt["@"] and the integer phase to the complete module identity, for example
 @tt["demo/library@1"]. Their runtime interfaces use version 4; expansion
-manifests use version 3 and retain individual phase fingerprints. The core
-ABI is unchanged. Only runtime-reachable phases produce Wasm. Publish those
-artifacts with the complete expansion family; a consumer that needs an
-unpublished runtime phase reports a missing Wasm artifact. Label-only
-dependencies produce no runtime artifact.
+manifests use version 4 and retain individual phase fingerprints and portable
+import identities. The core ABI is unchanged. Only runtime-reachable phases
+produce Wasm. Publish the complete expansion family; a consumer can generate
+missing runtime artifacts from its compiled directories, including previously
+unused phases and submodules. Label-only dependencies produce no runtime artifact.
 
 @subsection{Automatic Artifact Builds}
 
@@ -335,8 +335,38 @@ compilation with dependency Wasm binaries absent. Its report lists the core
 and runtime interfaces to pass to @tt{link-modules.rkt}; that separate link
 operation needs no source or expansion artifacts.
 
+When a published entry has no runtime interface, the driver recovers its
+selected code phase from the compiled directory and generates Wasm in its
+own cache. Recovery neither expands source nor executes module bodies or
+transformers. Published packages remain unchanged. The manifest preserves
+canonical imports, private bindings, and the lexical context needed to decode
+syntax source locations; that context does not require access to producer files.
+
+Use @tt{--artifact-cache directory} to share recovered reports and generated
+Wasm between consumers. The default is @tt{.build-cache/generated} under the
+destination. Recovery tracks the complete compiled directory and selected
+module identity. Wasm reuse tracks the selected report, dependency interfaces,
+initialization order, compiler options, target, and core ABI. Unused phase or
+submodule edits can require fresh recovery while preserving existing Wasm.
+Input integrity and expansion dependencies are validated before cache reuse.
+
+The manual @tt{compile-artifact} operation takes a @tt{.wre} input instead
+of source. Supply runtime dependency interfaces with @tt{--interface}, and
+the complete expansion family and its dependencies with
+@tt{--expansion-interface}. Its optional @tt{--recovery-cache} retains recovered
+reports. For example, for a single-module family:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/core.wri --interface local/sdk/module-protocol.wri --dest local/library-wasm compile-artifact local/library/library.wre
+}
+
+Older expansion manifests remain readable. Artifact-only compilation accepts
+them when their stored metadata can be recovered exactly; otherwise it asks
+for the package to be republished. An advertised runtime artifact with invalid
+bytes still reports an integrity error.
+
 Repeating the root command checks content fingerprints and reuses unchanged
-stages. An unchanged build performs no expansion, compiler invocation, assembly,
+stages. An unchanged build performs no recovery, expansion, compiler invocation, assembly,
 or linking. Runtime implementation edits rebuild the changed module and
 relink. Macro and shifted-dependency edits invalidate affected expansions;
 unchanged generated runtime code retains its Wasm bytes and timestamp.
@@ -374,7 +404,7 @@ file identity and a sequence of submodule names. Artifact catalogs encode the
 names separately from file paths, so a child named @tt{tools} cannot collide
 with a file named @tt{library/tools.rkt}. Top-level identities are unchanged;
 phase-zero submodule runtime interfaces use version 3, expansion manifests
-use version 3, and build indexes use version 2. The core Wasm ABI is unchanged.
+use version 4, and build indexes use version 2. The core Wasm ABI is unchanged.
 
 Select an entry with @tt{--submodule}; repeat the option for nested names:
 

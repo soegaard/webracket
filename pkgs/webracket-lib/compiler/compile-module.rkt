@@ -3,7 +3,7 @@
 ;; Experimental artifact compiler. Core, provider, and user-module preparation
 ;; are separate operations; consumers use declarations and optional expansion artifacts. The
 ;; earlier profile-based prepare-runtime command remains available for v1 files.
-(provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol
+(provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol compile-published-module
          compiler-identity call-with-artifact-config current-artifact-compiler-key current-artifact-core-abi-checks)
 (require json racket/hash
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
@@ -277,6 +277,36 @@
                    (hasheq 'operation "prepare-runtime" 'interface (path->string interface)
                            'milliseconds (- (current-inexact-milliseconds) started)
                            'providerBytes (file-size binary) 'coreBytes (file-size core))))))
+
+;; compile-published-module : config? path-string? path-string? (listof path-string?) -> hash?
+;;   Compile stored code using expansion and runtime interfaces, without a source file.
+(define (compile-published-module cfg expansion runtime interfaces
+                                  #:expansion-interfaces [expansion-interfaces '()]
+                                  #:cache-directory [cache-directory #f]
+                                  #:prepared [prepared #f]
+                                  #:initializations [initializations #f]
+                                  #:runtime-dependencies [runtime-dependencies void]) ; Defaults: recover here, no persistent cache or scheduler.
+  (define started (current-inexact-milliseconds))
+  (define-values (report d result)
+    (if prepared (apply values prepared)
+        (recover-expansion-artifact expansion expansion-interfaces #:cache-directory cache-directory)))
+  (define id (hash-ref d 'id))
+  (define directory (path->complete-path (webracket-compile-config-dest-dir cfg)))
+  (make-directory* directory)
+  (define local-interface (build-path directory (file-name-from-path expansion)))
+  (for ([from (in-list (list expansion (expansion-binary-path expansion d)))])
+    (define to (build-path directory (file-name-from-path from)))
+    (unless (and (file-exists? to) (equal? (artifact-file-digest from) (artifact-file-digest to)))
+      (copy-file from to #t)))
+  (define logical-source (build-path (find-system-path 'temp-dir) "webracket-artifact-inputs"
+                                    (format "~a.rkt" (module-id-file id))))
+  (define compiled
+    (compile-module-artifact
+     (struct-copy webracket-compile-config cfg [source-filename (path->string logical-source)])
+     id runtime interfaces #:expansion? #t #:module-paths (hash-ref d 'module-paths)
+     #:prepared (list report d (hash-set result 'expansionInterface (path->string local-interface)))
+     #:initializations initializations #:runtime-dependencies runtime-dependencies))
+  (hash-set compiled 'milliseconds (- (current-inexact-milliseconds) started)))
 
 ;; compile-module-artifact : config? symbol? path-string? (listof path-string?) -> hash?
 ;;   Compile one source using dependency interfaces, without dependency Wasm.
@@ -596,6 +626,8 @@
   (define runtime-cache #f)
   (define expansion? #f)
   (define expansion-interfaces '())
+  (define recovery-cache #f)
+  (define strip-names? #f)
   (define submodules '())
   (command-line
    #:program "compile-module.rkt"
@@ -608,6 +640,8 @@
    [("--provider-cache-dir") path "Host extraction cache" (set! providers path)]
    [("--runtime-provider-cache-dir") path "Runtime assembly cache" (set! runtime-cache path)]
    [("--expansion") "Publish and consume compiled expansion directories" (set! expansion? #t)]
+   [("--recovery-cache") path "Recovered report cache for compile-artifact" (set! recovery-cache path)]
+   [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
    #:multi
    [("--submodule") name "Select a submodule; repeat for nested names (requires expansion artifacts)"
     (set! submodules (append submodules (list (string->symbol name))))]
@@ -627,6 +661,7 @@
       (parse-webracket-cli
        (list->vector
         (append (list target "--dest" dest)
+                (if strip-names? '("--strip-wasm-names") '())
                 (if providers (list "--provider-cache-dir" providers) '())
                 (if runtime-cache (list "--runtime-provider-cache-dir" runtime-cache) '())
                 (list source))))))
@@ -648,6 +683,13 @@
         (unless runtime-path (error 'compile-module "--runtime is required"))
         (compile-module-protocol cfg runtime-path)]
        [(equal? command "prepare-runtime") (prepare-module-runtime cfg)]
+       [(equal? command "compile-artifact")
+        (unless runtime-path (error 'compile-module "--runtime is required"))
+        (when (and id (not (eq? id (hash-ref (read-expansion-interface source) 'id))))
+          (error 'compile-module "--module-id does not match expansion interface"))
+        (compile-published-module cfg source runtime-path (reverse interfaces)
+                                  #:expansion-interfaces (reverse expansion-interfaces)
+                                  #:cache-directory recovery-cache)]
        [(member command '("compile" "compile-provider"))
         (unless (and runtime-path id) (error 'compile-module "--runtime and --module-id are required"))
         (define provider? (equal? command "compile-provider"))
@@ -655,5 +697,5 @@
                                  #:kind (if provider? 'provider 'module)
                                  #:module-paths (if provider? (cons id module-paths) '())
                                  #:expansion? expansion? #:expansion-interfaces (reverse expansion-interfaces))]
-       [else (error 'compile-module "expected prepare-core, compile-protocol, compile-provider, compile, compile-expansion, or prepare-runtime")]))
+       [else (error 'compile-module "expected prepare-core, compile-protocol, compile-provider, compile, compile-expansion, compile-artifact, or prepare-runtime")]))
    (write-json report) (newline)))

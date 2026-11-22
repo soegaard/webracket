@@ -4,8 +4,9 @@
 ;; phase linklets, binding metadata, and language-generated submodules. Wasm
 ;; consumes a selected code phase through the runtime report. Neither embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
-         expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family)
-(require racket/linklet syntax/modresolve compiler/compilation-path
+         expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family
+         recover-expansion-artifact)
+(require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
@@ -29,7 +30,7 @@
 (define (read-expansion-interface path)
   (define d (call-with-input-file path read))
   (unless (and (hash? d) (eq? (hash-ref d 'format #f) 'webracket-expansion-artifact)
-               (memv (hash-ref d 'version #f) '(1 2 3)))
+               (memv (hash-ref d 'version #f) '(1 2 3 4)))
     (error 'expansion-artifact "unsupported expansion interface: ~a" path))
   (check-module-id! (hash-ref d 'id))
   (when (and (< (hash-ref d 'version) 3) (not (zero? (module-id-phase (hash-ref d 'id)))))
@@ -44,7 +45,7 @@
                  (for/and ([name (in-list members)])
                    (and (module-id-valid? name) (eq? (module-id-file name) (module-id-file id)))))
       (error 'expansion-artifact "inconsistent module family identity: ~a" path)))
-  (when (= (hash-ref d 'version) 3)
+  (when (>= (hash-ref d 'version) 3)
     (define id (hash-ref d 'id))
     (define phases (hash-ref d 'code-phases #f))
     (unless (and (eq? (hash-ref d 'module-id #f) (module-id-base id))
@@ -56,6 +57,12 @@
                  (for/and ([phase (in-list phases)])
                    (member (module-phase-id id phase) (hash-ref d 'family-members))))
       (error 'expansion-artifact "inconsistent phase identity: ~a" path)))
+  (when (and (>= (hash-ref d 'version) 4) (not (vector? (hash-ref d 'module-path-indexes #f))))
+    (error 'expansion-artifact "missing canonical module path indexes: ~a" path))
+  (when (and (>= (hash-ref d 'version) 4)
+             (not (and (string? (hash-ref d 'source-location-base #f))
+                       (complete-path? (hash-ref d 'source-location-base)))))
+    (error 'expansion-artifact "missing source location decoding context: ~a" path))
   (unless (equal? (hash-ref d 'host) (expansion-host-identity))
     (error 'expansion-artifact "incompatible Racket expansion host: ~a" path))
   (unless (equal? (hash-ref d 'manifest-hash)
@@ -181,10 +188,10 @@
        (define requested
          (match spec
            [`(submod ,base ,children ...)
-            (define alias (and owner (hash-ref aliases (module-path-compile-stub-name base) #f)))
+            (define alias (hash-ref aliases (module-path-compile-stub-name base) #f))
             (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
            [_ spec]))
-       (define alias (and owner (hash-ref aliases (module-path-compile-stub-name spec) #f)))
+       (define alias (hash-ref aliases (module-path-compile-stub-name spec) #f))
        (define resolved
          (cond [discovered (make-resolved-module-path (hash-ref id-paths (car discovered)))]
                [alias (make-resolved-module-path alias)]
@@ -490,8 +497,10 @@
                                (if (pair? origin) (list owner (cadr origin) (caddr origin) (cadddr origin))
                                    (list owner (car row) (car binding) (car row)))))))))
            (values name
-             (hasheq 'format 'webracket-expansion-artifact 'version 3 'id name 'file-id file-id 'module-id base 'code-phase (module-id-phase name)
+             (hasheq 'format 'webracket-expansion-artifact 'version 4 'id name 'file-id file-id 'module-id base 'code-phase (module-id-phase name)
                      'code-phases (hash-ref code-phases base)
+                     'module-path-indexes (report-module-path-indexes (hash-ref localized-reports base))
+                     'source-location-base (path->string (path-only source-path))
                      'submodule-path (module-id-submodules name) 'family-members members 'host (expansion-host-identity)
                      'directory (path->string (file-name-from-path binary)) 'directory-hash directory-hash
                      'runtime-exports public 'hidden-exports hidden 'binding-map (sort (hash->list (hash-ref names name)) symbol<? #:key car)
@@ -540,6 +549,131 @@
                                           (artifact-digest (list (hash-ref d 'own-implementation-hash)
                                                                  (phase-dependency-key (hash-ref d 'requires) catalog 0))))))
     (values id (hash-set updated 'manifest-hash (artifact-digest updated)))))
+
+(define-runtime-path recovery-root ".")
+
+;; report-module-path-indexes : report? -> vector?
+;;   Preserve canonical import identities without publishing a private report.
+(define (report-module-path-indexes report)
+  (define indexes #f)
+  (webify-module-report/map-module-path-indexes report (lambda (v) (set! indexes v) v))
+  (unless indexes (error 'expansion-artifact "compiled module has no module path indexes"))
+  indexes)
+
+;; recover-expansion-artifact : path-string? (listof path-string?) -> (values report? hash? hash?)
+;;   Recover one code phase from a validated directory, without evaluating user code.
+(define (recover-expansion-artifact interface interfaces #:cache-directory [cache-directory #f]) ; Default: no report cache.
+  (define started (current-inexact-milliseconds))
+  (define d (read-expansion-interface interface))
+  (define id (hash-ref d 'id))
+  (define paths (make-hasheq))
+  (define catalog
+    (for/fold ([catalog (hasheq)]) ([path (in-list (cons interface interfaces))])
+      (define entry (read-expansion-interface path))
+      (define name (hash-ref entry 'id))
+      (when (and (hash-has-key? catalog name) (not (equal? entry (hash-ref catalog name))))
+        (error 'expansion-artifact "conflicting expansion identity: ~a" name))
+      (hash-set! paths name path)
+      (hash-set catalog name entry)))
+  (define digests (or (current-expansion-host-digests) (make-hash)))
+  ;; digest : path-string? -> (or/c string? #f)
+  ;;   Validate host and package bytes before accepting a recovery cache hit.
+  (define (digest path)
+    (hash-ref! digests path (lambda () (and (file-exists? path) (artifact-file-digest path)))))
+  (for ([(name entry) (in-hash catalog)])
+    (unless (equal? (digest (expansion-binary-path (hash-ref paths name) entry)) (hash-ref entry 'directory-hash))
+      (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
+    (for ([input (in-list (hash-ref entry 'host-inputs))])
+      (unless (equal? (digest (car input)) (cadr input))
+        (error 'expansion-artifact "installed host expansion inputs changed: rebuild ~a" name)))
+    (for ([member (in-list (hash-ref entry 'family-members (list name)))])
+      (unless (and (hash-has-key? catalog member)
+                   (equal? (hash-ref (hash-ref catalog member) 'directory-hash) (hash-ref entry 'directory-hash)))
+        (error 'expansion-artifact "incomplete or mixed published module family: ~a" name)))
+    (unless (equal? (hash-ref entry 'dependency-key) (phase-dependency-key (hash-ref entry 'requires) catalog))
+      (error 'expansion-artifact "stale published expansion; rebuild package containing ~a" name)))
+  (define key
+    (artifact-digest
+     (list 'recovery 1 (expansion-host-identity) (hash-ref d 'directory-hash) id (hash-ref d 'binding-map)
+           (hash-ref d 'module-path-indexes #f) (expansion-runtime-exports d)
+           (hash-ref d 'phase-code-hashes #f) (hash-ref d 'phase-metadata-hash #f)
+           (hash-ref d 'source-location-base #f)
+           (sort (hash-keys catalog) symbol<?)
+           (for/list ([file '("expansion-artifact.rkt" "opaque-module-extraction.rkt" "driver.rkt"
+                              "module-artifact.rkt" "module-phase.rkt" "webify/faslable-linklet.rkt"
+                              "webify/module-extractor.rkt" "webify/module-extractor-spike.rkt")])
+             (artifact-file-digest (build-path recovery-root file))))))
+  (define cache-file (and cache-directory (build-path cache-directory (string-append key ".rktd"))))
+  (define cached
+    (and cache-file (file-exists? cache-file)
+         (with-handlers ([exn:fail? (lambda (_) #f)])
+           (match (call-with-input-file cache-file read)
+             [(list (== key) hash datum)
+              (and (equal? hash (artifact-digest datum)) (cache-datum->provider-report datum))]
+             [_ #f]))))
+  (define report
+    (or cached
+        (let ()
+          ;; This lexical context decodes relative syntax source locations. It
+          ;; does not resolve, load, or test the existence of any producer file.
+          (define location-base (and (hash-ref d 'source-location-base #f)
+                                     (string->path (hash-ref d 'source-location-base))))
+          (define compiled (parameterize ([read-accept-compiled #t]
+                                          [current-load-relative-directory location-base])
+                             (call-with-input-file (expansion-binary-path interface d) read)))
+          (unless (linklet-directory? compiled) (error 'expansion-artifact "expected a machine-independent linklet directory"))
+          (define base (module-id-base id))
+          (define raw
+            (parameterize ([current-load-relative-directory location-base]
+                           [current-write-relative-directory location-base])
+              (compiled-module->extractor-spike 'expansion-artifact base compiled #:submodule-path (module-id-submodules id))))
+          (define localized
+            (cond [(hash-ref d 'module-path-indexes #f)
+                   => (lambda (indexes) (webify-module-report/map-module-path-indexes raw (lambda (_) indexes)))]
+                  [else
+                   ;; Legacy directories can be recovered when their relative MPIs
+                   ;; still map exactly to the published fingerprints. Never guess
+                   ;; unresolved producer-specific absolute paths.
+                   (define root (build-path (find-system-path 'temp-dir) "webracket-recovery-identities"))
+                   (define known
+                     (for/hash ([name (in-hash-keys catalog)])
+                       (values (module-id-name (build-path root (format "~a.rkt" (module-id-file name))) name)
+                               (module-id-base name))))
+                   (define aliases
+                     (for*/hasheq ([(name entry) (in-hash catalog)]
+                                   [alias (in-list (cons (module-id-base name) (hash-ref entry 'module-paths)))])
+                       (values alias (build-path root (format "~a.rkt" (module-id-file name))))))
+                   (localize-artifact-report raw (build-path root (format "~a.rkt" (module-id-file id)))
+                                             base (module-compiled-name compiled) known aliases)]))
+          (define entries
+            (for/list ([entry (in-list (webify-module-report-bundle-entries localized))]
+                        #:when (webify-module-bundle-entry-datum entry))
+              (list (webify-module-bundle-entry-key entry) (webify-module-bundle-entry-datum entry))))
+          (unless (and (equal? (hash-ref d 'phase-metadata-hash #f)
+                              (artifact-digest (list (filter (lambda (e) (not (exact-integer? (car e)))) entries)
+                                                     (hash-ref d 'host-inputs))))
+                       (equal? (hash-ref d 'phase-code-hashes #f)
+                               (for/list ([entry (in-list entries)] #:when (exact-integer? (car entry)))
+                                 (list (car entry) (artifact-digest (cadr entry))))))
+            (error 'expansion-artifact "compiled directory metadata cannot be recovered exactly; republish ~a" id))
+          (define selected
+            (webify-module-report/select-phase localized (module-id-phase id) id
+              (lambda (owner phase) (if (hash-has-key? catalog owner) (module-phase-id owner phase) owner))))
+          (module-report-with-metadata
+           (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
+           'opaque-interface (expansion-runtime-exports d)))))
+  (unless (or cached (not cache-file))
+    (make-directory* cache-directory)
+    (define datum (provider-report->cache-datum report))
+    (define temporary (make-temporary-file ".recovery-~a" #f cache-directory))
+    (call-with-output-file temporary (lambda (out) (write (list key (artifact-digest datum) datum) out)) #:exists 'replace)
+    (rename-file-or-directory temporary cache-file #t))
+  (values report d
+          (hasheq 'expansionInterface (path->string (path->complete-path interface)) 'expansions 0 'expansionMilliseconds 0
+                  'recoveries (if cached 0 1) 'recoveryCacheHit (and cached #t) 'recoveryKey key
+                  'recoveryMilliseconds (- (current-inexact-milliseconds) started)
+                  'reportHash (artifact-digest (provider-report->cache-datum report))
+                  'expansionBytes (file-size (expansion-binary-path interface d)) 'expansionInterfaceBytes (file-size interface))))
 
 ;; localize-artifact-report : report? path? symbol? symbol? hash? hash? -> report?
 ;;   Resolve serialized MPIs with their native self/submodule context intact.

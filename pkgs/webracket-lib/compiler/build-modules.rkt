@@ -63,19 +63,21 @@
 ;;   Build reachable owned modules and link compatible published artifacts.
 (define (build-module-graph cfg #:project-root [project-root #f] #:prefix [prefix ""]
                             #:indexes [index-files '()] #:collections [collections (hasheq)]
-                            #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]) ; Defaults: source directory, no prefix/catalog overrides, compile and link.
+                            #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]
+                            #:artifact-cache [artifact-cache #f]) ; Defaults: source directory, no catalog overrides, compile and link, destination-local artifact cache.
   (parameterize ([current-module-interface-cache (make-hash)]
                  [current-artifact-core-abi-checks (make-hasheq)])
-    (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only?)))
+    (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache)))
 
-;; build-module-graph/session : config? any/c string? list? hash? hash? boolean? -> hash?
+;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? any/c -> hash?
 ;;   Coordinate one build with validated declarations and immutable generations.
-(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only?)
+(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache)
   (define started (current-inexact-milliseconds))
   (define root-source (canonical-path (webracket-compile-config-source-filename cfg)))
   (define project (canonical-path (or project-root (path-only root-source))))
   (define destination (canonical-path (webracket-compile-config-dest-dir cfg)))
   (define cache (build-path destination ".build-cache"))
+  (define generated (canonical-path (or artifact-cache (build-path cache "generated"))))
   (make-directory* cache)
   (define state-file (build-path cache "state.rktd"))
   (define previous
@@ -497,6 +499,82 @@
                          'binding-map (hash-ref d 'binding-map) 'expansion (path->string (file-name-from-path expansion))
                          'expansion-manifest-hash (hash-ref d 'manifest-hash) 'wasm "pending.wasm"))
                path]))))
+  ;; generate-published-runtime! : symbol? -> path?
+  ;;   Materialize missing units in a content cache, leaving packages immutable.
+  (define (generate-published-runtime! id)
+    (ensure-expansion! id)
+    (define expansion (exp-path id))
+    (define-values (report d recovery)
+      (recover-expansion-artifact expansion (expansion-closure id)
+                                  #:cache-directory (build-path generated "reports")))
+    (event! 'recover id recovery)
+    (define initializations (phase-runtime-dependencies id (module-id-phase id) (external-data)))
+    (define deps (remove id (semantic-closure id)))
+    (define inputs (cons protocol-path (map declaration! deps)))
+    (define key
+      (artifact-digest
+       (list 'published-wasm 1 id compiler-key (hash-ref (read-module-interface core-path) 'runtime-abi)
+             (hash-ref recovery 'reportHash) initializations
+             (for/list ([input (in-list inputs)])
+               (define declaration (read-module-interface input))
+               (list (hash-ref declaration 'id) (hash-ref declaration 'interface-hash))))))
+    (define base (build-path generated "wasm" key))
+    (define directory (build-path base (hash-ref d 'manifest-hash)))
+    (define path (build-path directory (string-append (module-id-stem id) ".wri")))
+    (define latest (build-path base "latest.rktd"))
+    (define unit-latest
+      (build-path generated "units"
+                  (string-append (artifact-digest (list id compiler-key (hash-ref (read-module-interface core-path) 'runtime-abi))) ".rktd")))
+    ;; valid : path? -> (or/c hash? #f)
+    ;;   A local cache entry must contain valid Wasm even for compile-only builds.
+    (define (valid candidate)
+      (with-handlers ([exn:fail? (lambda (_) #f)])
+        (define prior (read-module-interface candidate))
+        (and (eq? (hash-ref prior 'id) id) (check-artifact-binary! candidate prior) prior)))
+    (define prior-path
+      (or (and (valid path) path)
+          (and (file-exists? latest)
+               (with-handlers ([exn:fail? (lambda (_) #f)])
+                 (define manifest (call-with-input-file latest read))
+                 (and (string? manifest) (regexp-match? #px"^[0-9a-f]+$" manifest)
+                      (let ([candidate (build-path base manifest (file-name-from-path path))])
+                        (and (valid candidate) candidate)))))))
+    (cond
+      [prior-path
+       (define prior (read-module-interface prior-path))
+       (for-each ensure-runtime! (hash-ref prior 'initializations))
+       (copy-preserving! prior-path path)
+       (copy-preserving! (artifact-binary-path prior-path prior) (build-path directory (hash-ref prior 'wasm)))
+       (copy-preserving! expansion (build-path directory (file-name-from-path expansion)))
+       (copy-preserving! (expansion-binary-path expansion d) (build-path directory (hash-ref d 'directory)))
+       (write-module-interface! path (hash-set prior 'expansion-manifest-hash (hash-ref d 'manifest-hash)))
+       (event! 'reuse-runtime id (hasheq 'compilations 0 'assemblies 0))]
+      [else
+       ;; A changed report can contain only unused syntax or directory metadata.
+       ;; Seed the backend's narrower code/interface cache; it independently
+       ;; checks the lowered forms, imports, exports, and initialization graph.
+       (define seed
+         (and (file-exists? unit-latest)
+              (with-handlers ([exn:fail? (lambda (_) #f)])
+                (match (call-with-input-file unit-latest read)
+                  [(list (? string? previous-key) (? string? manifest))
+                   (and (regexp-match? #px"^[0-9a-f]+$" previous-key) (regexp-match? #px"^[0-9a-f]+$" manifest)
+                        (let ([candidate (build-path generated "wasm" previous-key manifest (file-name-from-path path))])
+                          (and (valid candidate) candidate)))]
+                  [_ #f]))))
+       (when seed
+         (define prior (read-module-interface seed))
+         (copy-preserving! seed path)
+         (copy-preserving! (artifact-binary-path seed prior) (build-path directory (hash-ref prior 'wasm))))
+       (define result
+         (compile-published-module (stage-config directory) expansion core-path inputs
+           #:prepared (list report d recovery) #:initializations initializations
+           #:runtime-dependencies (lambda (names) (for-each ensure-runtime! names))))
+       (set! path (string->path (hash-ref result 'interface)))
+       (event! 'compile id result)])
+    (atomic-datum! latest (hash-ref d 'manifest-hash))
+    (atomic-datum! unit-latest (list key (hash-ref d 'manifest-hash)))
+    path)
   ;; ensure-runtime! : symbol? -> void?
   ;;   Demand Wasm only from the actual runtime initialization/import graph.
   (define (ensure-runtime! id)
@@ -506,8 +584,7 @@
           (define external (hash-ref published id #f))
           (cond
             [external
-             (define path (hash-ref external 'runtime #f))
-             (unless path (error 'build-modules "published module has no Wasm artifact: ~a" id))
+             (define path (or (hash-ref external 'runtime #f) (generate-published-runtime! id)))
              (define d (read-module-interface path))
              (for-each ensure-runtime! (hash-ref d 'initializations))
              (hash-set! runtimes id path)]
@@ -657,12 +734,13 @@
             'interfaces (map (lambda (id) (path->string (hash-ref runtimes id))) (sort (hash-keys runtimes) symbol<?))
             'artifactIndex (and index-path (path->string index-path)) 'host (and link-result (hash-ref link-result 'host))
             'expansions (sum "expand" 'expansions) 'compilerInvocations (length (filter (lambda (e) (equal? (hash-ref e 'stage) "compile")) ordered))
+            'recoveries (sum "recover" 'recoveries) 'recoveryMilliseconds (sum "recover" 'recoveryMilliseconds)
             'compilations (sum "compile" 'compilations) 'assemblies (sum "compile" 'assemblies)
             'links (length (filter (lambda (e) (equal? (hash-ref e 'stage) "link")) ordered))
             'expansionMilliseconds (sum "expand" 'milliseconds)
             'compileMilliseconds (sum "compile" 'compileMilliseconds) 'assemblyMilliseconds (sum "compile" 'assemblyMilliseconds)
             'linkMilliseconds (sum "link" 'milliseconds) 'sdkMilliseconds sdk-time
-            'validationAndSchedulingMilliseconds (- elapsed sdk-time expansion-time (sum "compile" 'compileMilliseconds)
+            'validationAndSchedulingMilliseconds (- elapsed sdk-time expansion-time (sum "recover" 'recoveryMilliseconds) (sum "compile" 'compileMilliseconds)
                                                     (sum "compile" 'assemblyMilliseconds) (sum "link" 'milliseconds))
             'coreBytes (and (not compile-only?) (file-size (artifact-binary-path core-path (read-module-interface core-path))))
             'moduleBytes (and (not compile-only?) (for/sum ([p (in-list (hash-values runtimes))])
@@ -682,6 +760,8 @@
   (define aliases (hasheq))
   (define target "--node")
   (define compile-only? #f)
+  (define artifact-cache #f)
+  (define strip-names? #f)
   (define submodules '())
   (command-line #:program "build-modules.rkt"
     #:once-each
@@ -691,6 +771,8 @@
     [("--node") "Node target" (set! target "--node")]
     [("--browser") "Browser target" (set! target "--browser")]
     [("--compile-only") "Compile without reading dependency Wasm or linking" (set! compile-only? #t)]
+    [("--artifact-cache") path "Shared cache for Wasm generated from published directories" (set! artifact-cache path)]
+    [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
     #:multi
     [("--submodule") name "Select a submodule entry; repeat for nested names" (set! submodules (append submodules (list (string->symbol name))))]
     [("--artifact-index") path "Published artifact package (repeatable)" (set! indexes (cons path indexes))]
@@ -698,7 +780,9 @@
     [("--alias") name id "Collection alias for a module identity" (set! aliases (hash-set aliases (string->symbol name) (string->symbol id)))]
     #:args (source)
     (unless dest (error 'build-modules "--dest is required"))
-    (define cfg (webracket-cli-command-payload (parse-webracket-cli (vector target "--dest" dest source))))
+    (define cfg (webracket-cli-command-payload
+                 (parse-webracket-cli (list->vector (append (list target "--dest" dest)
+                                                           (if strip-names? '("--strip-wasm-names") '()) (list source))))))
     (write-json (build-module-graph cfg #:project-root project #:prefix prefix #:indexes (reverse indexes)
-                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only?))
+                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache))
     (newline)))
