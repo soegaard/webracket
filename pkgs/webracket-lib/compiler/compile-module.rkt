@@ -474,6 +474,7 @@
        (webify-module-report->resolved-linklet-input/providers
         report '() #:provider-dependency-exports defining-exports
         #:dependency-exports host-dependency-exports
+        #:reflection-hints (if expansion? (hash-ref expansion-descriptor 'core-imports '()) '())
         #:module-protocol-dependency webify-module-protocol-dependency))
      (define input
        (webify-module-linklet-input/with-initializations

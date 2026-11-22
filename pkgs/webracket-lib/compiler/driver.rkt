@@ -7100,58 +7100,111 @@
     (cons (webracket/base-provider-substitution-requested record)
           (webracket/base-provider-substitution-routed record))))
 
-;; webracket/base-provider-substitute : symbol? -> symbol?
-;;   Route selected installed providers to smaller WebRacket-owned Goal 1 shims.
-(define (webracket/base-provider-substitute name)
-  (if (current-webracket/base-provider-substitutions?)
+;; webracket/base-provider-substitute : symbol? [phase?] -> symbol?
+;;   Substitute runtime imports while leaving host expansion and label bindings native.
+(define (webracket/base-provider-substitute name [phase 0]) ; Default: the Wasm runtime phase.
+  (if (and (eqv? phase 0) (current-webracket/base-provider-substitutions?))
       (let ([maybe (assq name webracket/base-provider-substitution-pairs)])
         (if maybe
             (cdr maybe)
             name))
       name))
 
-;; substitute-require-module-path : any/c -> any/c
+;; substitute-require-module-path : any/c [phase?] -> any/c
 ;;   Rewrite selected source-level require paths to WebRacket-owned providers.
-(define (substitute-require-module-path module-path)
-  (if (symbol? module-path)
-      (webracket/base-provider-substitute module-path)
-      module-path))
+(define (substitute-require-module-path module-path [phase 0]) ; Default: runtime imports.
+  (define name (module-path-compile-stub-name module-path))
+  (define routed (and name (webracket/base-provider-substitute name phase)))
+  (if (and routed (not (eq? routed name))) routed module-path))
 
-;; substitute-require-spec : any/c -> any/c
-;;   Rewrite provider paths inside common require combinators.
-(define (substitute-require-spec spec)
+;; require-phase+ : phase? phase? -> phase?
+;;   Compose integer shifts; the label phase is absorbing.
+(define (require-phase+ phase shift)
+  (and phase shift (+ phase shift)))
+
+;; map-require-spec-paths : procedure? any/c [phase?] [boolean?] -> any/c
+;;   Visit module paths, preserving identifiers, filters, spaces, and composed shifts.
+(define (map-require-spec-paths visit spec [phase 0] [selected? #t]) ; Defaults: unfiltered runtime bindings.
+  ;; recur : any/c [phase?] [boolean?] -> any/c
+  ;;   Keep the enclosing filter when descending through a require combinator.
+  (define (recur inner [at phase] [select? selected?])
+    (map-require-spec-paths visit inner at select?))
   (match spec
-    [(? symbol?) (substitute-require-module-path spec)]
-    [`(,(and form
-             (or 'only-in 'except-in 'rename-in 'prefix-in
-                 'combine-in 'only-meta-in 'for-meta 'for-syntax
-                 'for-template 'for-label 'for-space))
-       ,body ...)
-     (cons form (map substitute-require-spec body))]
+    [(? module-path?) (visit spec phase selected?)]
+    [`(,(and form (or 'only-in 'except-in 'rename-in)) ,inner ,identifiers ...)
+     `(,form ,(recur inner) ,@identifiers)]
+    [`(prefix-in ,prefix ,inner) `(prefix-in ,prefix ,(recur inner))]
+    [`(combine-in ,inner ...) `(combine-in ,@(map recur inner))]
+    [`(,(and form (or 'for-space 'only-space-in)) ,space ,inner ...)
+     `(,form ,space ,@(map recur inner))]
+    [`(only-meta-in ,mode ,inner ...)
+     `(only-meta-in ,mode
+        ,@(map (lambda (part) (recur part phase (and selected? (eqv? (require-phase+ phase mode) 0)))) inner))]
+    [`(for-meta ,shift ,inner ...)
+     `(for-meta ,shift ,@(map (lambda (part) (recur part (require-phase+ phase shift))) inner))]
+    [`(,(and form (or 'for-syntax 'for-template 'for-label)) ,inner ...)
+     (define shift (case form [(for-syntax) 1] [(for-template) -1] [else #f]))
+     `(,form ,@(map (lambda (part) (recur part (require-phase+ phase shift))) inner))]
     [_ spec]))
 
-;; substitute-require-form : any/c -> any/c
-;;   Rewrite module paths in one require form.
-(define (substitute-require-form form)
+;; substitute-require-spec : any/c [phase?] -> any/c
+;;   Apply runtime provider policy only at the effective runtime phase.
+(define (substitute-require-spec spec [phase 0]) ; Default: runtime imports.
+  (map-require-spec-paths
+   (lambda (path at selected?) (if selected? (substitute-require-module-path path at) path)) spec phase))
+
+;; substitute-require-form : any/c [phase?] -> any/c
+;;   Traverse declaration contexts without rewriting quoted data or expression bodies.
+(define (substitute-require-form form [phase 0]) ; Default: a module's runtime body.
   (match form
-    [`(require ,specs ...)
-     `(require ,@(map substitute-require-spec specs))]
+    [`(,(and head (or 'require '#%require)) ,specs ...)
+     `(,head ,@(map (lambda (spec) (substitute-require-spec spec phase)) specs))]
+    [`(,(and head (or 'begin '#%module-begin)) ,body ...)
+     `(,head ,@(map (lambda (part) (substitute-require-form part phase)) body))]
+    [`(begin-for-syntax ,body ...)
+     `(begin-for-syntax ,@(map (lambda (part) (substitute-require-form part (require-phase+ phase 1))) body))]
+    [`(,(and head (or 'module 'module*)) ,name ,language ,body ...)
+     `(,head ,name ,language ,@(map substitute-require-form body))]
+    [`(module+ ,name ,body ...) `(module+ ,name ,@(map substitute-require-form body))]
     [_ form]))
 
 ;; webracket/base-substitute-module-requires : syntax? -> syntax?
 ;;   Apply Goal 1 provider substitutions before module extraction/expansion.
 (define (webracket/base-substitute-module-requires stx)
   (define datum (syntax->datum stx))
-  (define rewritten
-    (match datum
-      [`(module ,name ,language (#%module-begin ,forms ...))
-       `(module ,name ,language (#%module-begin ,@(map substitute-require-form forms)))]
-      [`(module ,name ,language ,forms ...)
-       `(module ,name ,language ,@(map substitute-require-form forms))]
-      [_ datum]))
+  (define rewritten (substitute-require-form datum))
   (if (equal? rewritten datum)
       stx
       (datum->syntax stx rewritten stx)))
+
+;; module-datum-require-uses : any/c -> (listof list?)
+;;   Retain each source import's submodule, path, phase, and runtime filter.
+(define (module-datum-require-uses datum)
+  (define uses '())
+  ;; walk : any/c list? phase? -> void?
+  ;;   Inspect declaration contexts only; submodules start their own phase origin.
+  (define (walk form children phase)
+    (match form
+      [`(,(or 'require '#%require) ,specs ...)
+       (for ([spec (in-list specs)])
+         (map-require-spec-paths
+          (lambda (path at selected?)
+            (set! uses (cons (list children path at selected?) uses))
+            path)
+          spec phase))]
+      [`(,(or 'begin '#%module-begin) ,body ...)
+       (for ([part (in-list body)]) (walk part children phase))]
+      [`(begin-for-syntax ,body ...)
+       (for ([part (in-list body)]) (walk part children (require-phase+ phase 1)))]
+      [`(,(or 'module 'module*) ,name ,language ,body ...)
+       (for ([part (in-list body)]) (walk part (append children (list name)) 0))]
+      [`(module+ ,name ,body ...)
+       (for ([part (in-list body)]) (walk part (append children (list name)) 0))]
+      [_ (void)]))
+  (match datum
+    [`(module ,_name ,_language ,body ...) (for ([part (in-list body)]) (walk part '() 0))]
+    [_ (void)])
+  (reverse uses))
 
 ;; module-stx->name+body : syntax? -> values
 ;;   Extract the module name and body from a #lang webracket/base or full datum.
@@ -7349,23 +7402,14 @@
 ;;   Find plain direct external require symbols in a source module datum.
 (define (module-datum-direct-require-symbols module-datum)
   (define (spec->symbols spec)
-    (match spec
-      [(? symbol?) (list spec)]
-      [`(lib ,_ ...) (define name (lib-module-path->symbol spec)) (if name (list name) '())]
-      [`(prefix-in ,_prefix ,inner)
-       (spec->symbols inner)]
-      [`(,(or 'only-in 'except-in 'rename-in) ,inner . ,_rest)
-       (spec->symbols inner)]
-      [`(,(or 'combine-in) ,inner ...)
-       (append* (map spec->symbols inner))]
-      [`(only-meta-in 0 ,inner)
-       (spec->symbols inner)]
-      [`(for-meta ,_phase ,inner ...)
-       (append* (map spec->symbols inner))]
-      [`(,(or 'for-syntax 'for-template 'for-label 'for-space)
-         ,inner . ,_rest)
-       (spec->symbols inner)]
-      [_ '()]))
+    (define names '())
+    (map-require-spec-paths
+     (lambda (path phase selected?)
+       (define name (module-path-compile-stub-name path))
+       (when (and name selected? (eqv? phase 0)) (set! names (cons name names)))
+       path)
+     spec)
+    (reverse names))
   (define (form->symbols form)
     (match form
       [`(require ,specs ...)
@@ -7592,9 +7636,11 @@
 (define (compile-webracket/base-module-file-report filename
                                                   #:namespace [namespace (make-base-namespace)]
                                                   #:module-name-resolver [module-name-resolver (current-module-name-resolver)]
+                                                  #:source-observer [source-observer void]
                                                   #:compiled-observer [compiled-observer void])
   (define resolved (simplify-path (path->complete-path filename)))
   (define module-stx (read-webracket/base-module resolved))
+  (source-observer module-stx)
   (define source-dir (or (path-only resolved) (current-directory)))
   ;; Read with the normal resolver so #lang webracket/base itself is found,
   ;; then compile with the erased-contract resolver for provider imports. The

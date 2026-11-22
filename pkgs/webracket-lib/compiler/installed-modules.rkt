@@ -2,10 +2,17 @@
 
 ;; Installed ownership is resolved by Racket, never inferred from a sibling
 ;; checkout. Published identities do not contain the installation directory.
-(provide installed-module-source installed-source-identity host-support-module?)
-(require setup/collects syntax/modresolve
+(provide installed-module-source installed-source-identity host-support-module? installed-host-module?)
+(require setup/collects setup/dirs syntax/modresolve
          "module-identity.rkt"
-         (only-in "driver.rkt" webracket/base-language-provider-name?))
+         (only-in "driver.rkt" webracket/base-language-provider-name? path-within?))
+
+;; installed-host-module? : module-path? -> boolean?
+;;   Recognize installed toolchain code without treating project collections as host tools.
+(define (installed-host-module? spec)
+  (define path (installed-module-source spec))
+  (or (path-within? (find-collects-dir) path)
+      (path-within? (find-pkgs-dir) path)))
 
 ;; host-support-module? : any/c -> boolean?
 ;;   Leave the language and its expansion machinery with the host compiler.

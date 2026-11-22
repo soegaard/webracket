@@ -18,6 +18,7 @@
   [webify-module-extractor-spike-import-map webify-module-report-import-map]
   [webify-module-extractor-spike-required-provider-names
    webify-module-report-required-provider-names]
+  [webify-module-extractor-spike-linked-imports webify-module-report-linked-imports]
   [webify-module-extractor-spike->required-provider-spikes
    webify-module-report->required-provider-reports]
   [webify-module-extractor-spikes->required-provider-closure

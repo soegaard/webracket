@@ -8,6 +8,7 @@
          recover-expansion-artifact)
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
+         (only-in "installed-modules.rkt" installed-host-module?)
          (only-in "compiler.rkt" compiler-primitive?)
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
@@ -19,7 +20,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  (list 'racket-expansion-directory 1 (version) (system-type 'vm)))
+  ;; Version 2 preserves native expansion providers separately from runtime
+  ;; adapters. Older directories can contain globally substituted host imports.
+  (list 'racket-expansion-directory 2 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -152,10 +155,26 @@
   (define declared (make-hasheq))
   (define visiting (make-hasheq))
   (define base-resolver (current-module-name-resolver))
+  (define base-loader (current-load))
   (define loading-host? (make-parameter #f))
+  (define host-source-loads (make-hash))
+  ;; observe-host-load : path? any/c -> any/c
+  ;;   Distinguish source fallbacks from reusable installed host bytecode.
+  (define (observe-host-load path expected)
+    (unless (equal? (path-get-extension path) #".zo")
+      (hash-set! host-source-loads (simplify-path (path->complete-path path) #f) #t))
+    (base-loader path expected))
   (define discovering? #t)
   (define host-resolutions (make-hash))
   (define dependency-resolutions (make-hash))
+  (define source-uses (make-hash))
+  ;; observe-source! : syntax? -> void?
+  ;;   Racket's resolver has no phase argument; retain import roles before expansion.
+  (define (observe-source! stx)
+    (for ([row (in-list (module-datum-require-uses (syntax->datum stx)))])
+      (match-define (list children spec phase selected?) row)
+      (define key (list (module-id file-id children) spec))
+      (hash-update! source-uses key (lambda (runtime?) (or runtime? (and selected? (eqv? phase 0)))) #f)))
   ;; register-host-resolutions! : hash? -> void?
   ;;   Retain the producer's resolved imports while relocating its directory.
   (define (register-host-resolutions! d)
@@ -216,7 +235,9 @@
              (and owner (eq? (module-id-file owner) file-id)
                   (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
            (define discovered
-             (or (and discover discovering? owner load? (not internal?) (discover spec owner))
+             (or (and discover discovering? owner load? (not internal?)
+                      (not (hash-has-key? host-resolutions (list (module-id-base owner) spec)))
+                      (discover spec owner (not (hash-ref source-uses (list (module-id-base owner) spec) #t))))
                  ;; require transformers can query exports before issuing an
                  ;; import, with neither `from` nor a syntax argument. Consult
                  ;; only known ownership here; lazy host loads are not new
@@ -246,8 +267,12 @@
                 (define alias (hash-ref aliases (module-path-compile-stub-name base) #f))
                 (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
                [_ spec])))
-           (define alias (and (or owner (not discover) (not discovering?))
-                              (hash-ref aliases (module-path-compile-stub-name spec) #f)))
+           ;; Compiled macro bindings can request an already-declared artifact
+           ;; with neither a `from` module nor an active transformer. Preserve
+           ;; that identity instead of loading its original installed source.
+           ;; Explicit host resolutions below still win, and recursive host
+           ;; loads were handled by loading-host? before consulting this catalog.
+           (define alias (hash-ref aliases (module-path-compile-stub-name spec) #f))
            (define relative
              (and owner
                   (match spec
@@ -256,7 +281,8 @@
                           (simplify-path (build-path (path-only (logical-name (module-id-file owner))) file) #f))]
                     [_ #f])))
            (define initial
-             (cond [selected (make-resolved-module-path (hash-ref id-paths selected))]
+             (cond [host-spec (base-resolver host-spec from stx #f)]
+                   [selected (make-resolved-module-path (hash-ref id-paths selected))]
                    [alias (make-resolved-module-path alias)]
                    [(and relative (hash-has-key? path-ids relative)) (make-resolved-module-path relative)]
                    [else (base-resolver requested from stx #f)]))
@@ -274,7 +300,8 @@
               (error 'expansion-artifact "local dependency has no published interface: ~a" spec)]
              ;; Loading a host language can recursively call the resolver with no
              ;; `from` path. Those calls do not belong to the user's source module.
-             [else (parameterize ([loading-host? #t]) (base-resolver requested from stx load?))])])]
+             [else (parameterize ([loading-host? #t] [current-load observe-host-load])
+                     (base-resolver requested from stx load?))])])]
       [(resolved other-namespace) (base-resolver resolved other-namespace)]))
   ;; dependency-descriptors : -> hash?
   ;;   Prefer executable expansion metadata, retaining opaque phase-zero interfaces.
@@ -393,8 +420,17 @@
                       [compile-enforce-module-constants #f] [compile-context-preservation-enabled #t]
                       [current-output-port expansion-output])
          (compile-webracket/base-module-file-report source-path #:namespace namespace #:module-name-resolver resolver
+           #:source-observer observe-source!
            #:compiled-observer (lambda (code) (set! compiled code) (set! discovering? #f))))
-       (unless (linklet-directory? compiled) (error 'expansion-artifact "host compiler did not produce a linklet directory"))
+       ;; Kernel-language modules with no submodules can compile to one bundle.
+       ;; The directory's #f entry is exactly that module's bundle; wrapping it
+       ;; preserves binding identity, code phases, and all serialized metadata.
+       (when (linklet-bundle? compiled)
+         ;; compile can return a correlated bundle wrapper; reconstruct its
+         ;; public hash before passing it to the directory constructor.
+         (set! compiled (hash->linklet-directory
+                         (hasheq #f (hash->linklet-bundle (linklet-bundle->hash compiled))))))
+       (unless (linklet-directory? compiled) (error 'expansion-artifact "host compiler did not produce a linklet directory or bundle"))
        (define native
          (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
                         [current-compile-target-machine (system-type 'target-machine)]
@@ -526,6 +562,32 @@
                            (define path (resolve-module-path facade #f))
                            (equal? actual (terminal path binding 0))))
                      (list '#%kernel binding)))))
+       ;; core-imports : report? -> (listof list?)
+       ;;   Prove native binding ownership before routing an import to a core primitive.
+       (define (core-imports report)
+         (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
+           (filter values
+            (for/list ([row (in-list (webify-module-report-linked-imports report))])
+              (match-define (list local provider binding) row)
+              (and (compiler-primitive? binding)
+                   (not (hash-has-key? catalog provider))
+                   (not (hash-has-key? runtime-catalog provider))
+                   (not (hash-has-key? nodes provider))
+                   (let* ([path (if (primitive-module-name? provider) provider (resolve-module-path provider #f))]
+                          [primitive (primitive-origin path binding 0)])
+                     ;; These private bindings are already core primitives.
+                     ;; They are not public racket/base exports: pico's reverse
+                     ;; is exported as alt-reverse, and loop macros introduce
+                     ;; private check bindings directly. Verify the installed
+                     ;; owner, never infer ownership from a binding's name alone.
+                     (define internal
+                       (cond [(and (eq? provider 'racket/private/pico) (eq? binding 'reverse)) 'reverse]
+                             [(and (eq? provider 'racket/private/for)
+                                   (memq binding '(check-list check-naturals check-range check-range-generic))) binding]
+                             [else #f]))
+                     (cond [primitive (cons local primitive)]
+                           [(and internal (installed-host-module? provider)) (list local '#%kernel internal)]
+                           [else #f])))))))
        ;; public-interface : symbol? -> list?
        ;;   Follow canonical re-export owners, including parent and sibling modules.
        (define (public-interface name)
@@ -575,7 +637,15 @@
              (hash-set! seen normalized #t)
              (define file (module-name-file normalized))
              (unless (or (not file) (hash-has-key? path-ids normalized) (hash-has-key? path-ids file))
-               (for ([path (in-list (list file (get-compilation-bytecode-file file)))])
+               (define bytecode (get-compilation-bytecode-file file))
+               ;; Installed .zo files are the expansion toolchain inputs. Do not
+               ;; require their sources merely to validate a published artifact.
+               ;; If the loader actually fell back to source, fingerprint it.
+               (define inputs
+                 (if (and (file-exists? bytecode) (not (hash-ref host-source-loads file #f)))
+                     (list bytecode (path-replace-extension bytecode #".dep"))
+                     (list file bytecode)))
+               (for ([path (in-list inputs)])
                  (hash-set! files (path->string path) (host-digest (path->string path))))
                (when (module-declared? (make-resolved-module-path normalized) #f)
                  (for* ([row (in-list (module->imports (make-resolved-module-path normalized)))] [mpi (in-list (cdr row))])
@@ -604,7 +674,11 @@
            (define hidden (hash-ref hidden-rows name))
            (define normalized (normalize-module-report-exports raw (hash-ref names name)))
            (define localized normalized)
-           (hash-set! reports name (module-report-with-metadata localized 'opaque-interface (append public hidden)))
+           (define primitives (core-imports raw))
+           (hash-set! reports name
+                      (module-report-with-metadata
+                       (module-report-with-metadata localized 'core-imports primitives)
+                       'opaque-interface (append public hidden)))
            (define entries (for/list ([entry (in-list (webify-module-report-bundle-entries (hash-ref localized-reports base)))]
                                       #:when (webify-module-bundle-entry-datum entry))
                              (list (webify-module-bundle-entry-key entry) (webify-module-bundle-entry-datum entry))))
@@ -628,6 +702,7 @@
                      'submodule-path (module-id-submodules name) 'family-members members 'host (expansion-host-identity)
                      'directory (path->string (file-name-from-path binary)) 'directory-hash directory-hash
                      'runtime-exports public 'hidden-exports hidden 'binding-map (sort (hash->list (hash-ref names name)) symbol<? #:key car)
+                     'core-imports primitives
                      'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
                      'module-paths (if (eq? name file-id) (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?) '())
                      'requires requires 'host-inputs host-files 'source-key source-key
@@ -786,7 +861,9 @@
             (webify-module-report/select-phase localized (module-id-phase id) id
               (lambda (owner phase) (if (hash-has-key? catalog owner) (module-phase-id owner phase) owner))))
           (module-report-with-metadata
-           (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
+           (module-report-with-metadata
+            (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
+            'core-imports (hash-ref d 'core-imports '()))
            'opaque-interface (expansion-runtime-exports d)))))
   (unless (or cached (not cache-file))
     (make-directory* cache-directory)

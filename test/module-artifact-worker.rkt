@@ -6,9 +6,24 @@
 
 (define args (vector->list (current-command-line-arguments)))
 (define tool (path->complete-path (car args)))
+(define isolation (call-with-input-file (cadr args) read))
 (define denied
   (map (lambda (path) (simplify-path (path->complete-path path) #f))
-       (call-with-input-file (cadr args) read)))
+       (if (hash? isolation) (hash-ref isolation 'denied) isolation)))
+(define compiled-host
+  (for/hash ([row (in-list (if (hash? isolation) (hash-ref isolation 'compiled-host '()) '()))])
+    (values (simplify-path (path->complete-path (car row)) #f) (cadr row))))
+(define base-load/use-compiled (current-load/use-compiled))
+;; load-without-host-source : path? any/c -> any/c
+;;   Use installed host bytecode without even probing an unavailable source's
+;;   timestamp. Application dependencies must still come from their artifacts.
+(define (load-without-host-source path expected)
+  (define file (simplify-path (path->complete-path path) #f))
+  (cond [(hash-ref compiled-host file #f)
+         => (lambda (bytecode)
+              (parameterize ([current-load-relative-directory (path-only file)])
+                ((current-load) bytecode expected)))]
+        [else (base-load/use-compiled path expected)]))
 (define parent (current-security-guard))
 (define guard
   (make-security-guard
@@ -23,5 +38,6 @@
    (lambda args (void))))
 
 (parameterize ([current-security-guard guard]
+               [current-load/use-compiled load-without-host-source]
                [current-command-line-arguments (list->vector (cddr args))])
   (dynamic-require `(submod ,tool main) #f))

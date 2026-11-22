@@ -42,6 +42,7 @@
          webify-module-extractor-spike/map-module-path-indexes
          webify-module-extractor-spike-import-map
          webify-module-extractor-spike-required-provider-names
+         webify-module-extractor-spike-linked-imports
          webify-module-extractor-spike->required-provider-spikes
          webify-module-extractor-spikes->required-provider-closure
          webify-module-export-demand
@@ -2299,6 +2300,20 @@
   (if (pair? local-order)
       local-order
       (webify-module-import-map-require-provider-order import-map self-name)))
+
+;; webify-module-extractor-spike-linked-imports : report? -> (listof list?)
+;;   Pair local/external bindings with their exact compiled link-table provider.
+(define (webify-module-extractor-spike-linked-imports report)
+  (define import-map (webify-module-extractor-spike-import-map report))
+  (define groups (webify-module-import-map-unresolved-import-groups import-map))
+  (define providers (phase0-linklet-import-providers report import-map))
+  (if (= (length providers) (length groups))
+      (append*
+       (for/list ([provider (in-list providers)] [group (in-list groups)] #:when provider)
+         (for/list ([binding (in-list group)])
+           (match-define (list local external) binding)
+           (list local provider external))))
+      '()))
 
 ;; webify-module-extractor-spike-required-provider-names : report -> (listof symbol?)
 ;;   Return phase-0 provider module names decoded from the report's require metadata.

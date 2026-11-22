@@ -9,7 +9,7 @@
          "installed-modules.rkt"
          (only-in "webify/provider-cache.rkt" call-with-provider-cache-lock)
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
-                  module-path-compile-stub-name webracket/base-provider-substitute webracket/base-provider-substitution-pairs
+                  module-path-compile-stub-name webracket/base-provider-substitute
                   current-webracket/base-provider-substitutions?
                   source-paths-with-textual-includes)
          "webify/module-extractor.rkt"
@@ -169,6 +169,7 @@
   (check-module-id! root-id)
   (define published (make-hasheq))
   (define aliases (hash-copy configured-aliases))
+  (define explicit-aliases (hash-copy configured-aliases))
   (define input-cores '())
   ;; alias! : symbol? symbol? -> void?
   ;;   Reject ambiguous collection identities before expansion.
@@ -196,7 +197,9 @@
       (for ([d (in-list (filter values (list runtime expansion)))])
         (unless (eq? id (hash-ref d 'id)) (error 'build-modules "index identity mismatch: ~a" id))
         (for ([alias (in-list (hash-ref d 'module-paths '()))]
-              #:unless (and automatic? (hash-has-key? aliases alias))) (alias! alias id)))
+              #:unless (and automatic? (hash-has-key? aliases alias)))
+          (alias! alias id)
+          (unless automatic? (hash-set! explicit-aliases alias id))))
       (define value (hash-set* entry 'runtime-data runtime 'expansion-data expansion))
       (when (and (not automatic?) (hash-has-key? published id)
                  (not (equal? (list runtime expansion)
@@ -227,7 +230,7 @@
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-build-identities"))
   ;; resolve-request : any/c symbol? -> (or/c symbol? #f)
   ;;   Resolve catalog imports before looking for an owned source file.
-  (define (resolve-request spec owner)
+  (define (resolve-request spec owner [host-only? #f]) ; Default: a runtime dependency or a recorded resolution.
     (define old-resolution
       (and (hash-has-key? published owner)
            (for/first ([row (in-list (hash-ref (or (hash-ref (hash-ref published owner) 'expansion-data) (hasheq)) 'resolutions '()))]
@@ -236,7 +239,10 @@
     (define file-spec (cond [(string? spec) spec]
                            [(and (pair? spec) (eq? (car spec) 'file)) (cadr spec)] [else #f]))
     (define name (module-path-compile-stub-name spec))
-    (define routed (and (symbol? name) (webracket/base-provider-substitute name)))
+    ;; Runtime source imports were already rewritten. A surviving native spelling
+    ;; must remain native for host expansion, even when an adapter is in the catalog.
+    (define native-provider?
+      (and (symbol? name) (not (eq? name (webracket/base-provider-substitute name)))))
     (cond
       [old-resolution old-resolution]
       [(and (pair? spec) (eq? (car spec) 'submod))
@@ -268,13 +274,22 @@
               (define owner-source (source-for owner))
               (define actual (and owner-source (canonical-path (build-path (path-only owner-source) file-spec))))
               (define id (and actual (or (identify actual) (installed-source-identity actual))))
+              (define routed (and id (webracket/base-provider-substitute id)))
               (cond
-                [(host-support-module? id) (list 'host id)]
+                [(or (host-support-module? id)
+                     (and host-only? actual
+                          (parameterize ([current-module-name-resolver host-resolver])
+                            (installed-host-module? `(file ,(path->string actual))))))
+                 (list 'host (or id `(file ,(path->string actual))))]
+                [(and (not host-only?) routed (not (eq? routed id))) (resolve-request routed owner)]
                 [else
                  (when (and id (not (identify actual))) (register-installed! actual))
                  (unless (and id (source-for id))
                    (error 'build-modules "dependency has no published artifact or owned source: ~a requires ~s" owner spec))
                  id])])]
+      [(and host-only? name (not (hash-has-key? explicit-aliases name))
+            (parameterize ([current-module-name-resolver host-resolver]) (installed-host-module? spec)))
+       (list 'host spec)]
       [(and (symbol? name) (hash-has-key? aliases name))
        (define id (hash-ref aliases name))
        (unless (or artifact-only? (hash-has-key? published (module-id-file id)) (source-for id))
@@ -282,13 +297,14 @@
          (register-installed! path))
        id]
       [(host-support-module? name) #f]
-      [(and routed (or (hash-has-key? published routed) (source-for routed))) routed]
-      [(and routed (not (regexp-match? #rx"^#%" (symbol->string routed))))
+      [native-provider? (list 'host name)]
+      [(and name (or (hash-has-key? published name) (source-for name))) name]
+      [(and name (not (regexp-match? #rx"^#%" (symbol->string name))))
        (when artifact-only?
          (error 'build-modules "installed module is absent from the artifact catalog: ~s (required by ~a)" spec owner))
-       (define path (parameterize ([current-module-name-resolver host-resolver]) (installed-module-source routed)))
+       (define path (parameterize ([current-module-name-resolver host-resolver]) (installed-module-source name)))
        (define id (or (identify path) (register-installed! path name)))
-       (hash-set! installed-aliases routed id)
+       (hash-set! installed-aliases name id)
        id]
       [else #f]))
   (define sdk-key (artifact-digest (list 'sdk compiler-key target)))
@@ -377,9 +393,21 @@
   ;; runtime-providers! : report? symbol? -> (listof symbol?)
   ;;   Discover adapters named by lowered code without substituting host macros.
   (define (runtime-providers! report owner)
-    (for/list ([name (in-list (webify-module-report-required-provider-names report))]
-               #:do [(define routed (webracket/base-provider-substitute name))]
-               #:when (and (not (eq? routed name)) (not (eq? routed (module-id-file owner)))))
+    (define imports (webify-module-report-linked-imports report))
+    (define for-checks?
+      (for/or ([binding (in-list imports)])
+        (and (eq? (cadr binding) 'racket/private/for)
+             (regexp-match? #rx"^check-in-(immutable-|mutable-)?hash(-keys|-values|-pairs)?$"
+                            (symbol->string (caddr binding))))))
+    (define providers
+      (remove-duplicates
+       (append (for/list ([name (in-list (webify-module-report-required-provider-names report))]
+                          #:do [(define routed (webracket/base-provider-substitute name))]
+                          #:unless (eq? routed name)) routed)
+               ;; These are runtime helpers introduced by native `for` macros.
+               ;; Their macro provider remains native throughout host expansion.
+               (if for-checks? '(webracket/private/for-hash-checks) '()))))
+    (for/list ([routed (in-list providers)] #:unless (eq? routed (module-id-file owner)))
       (define id (resolve-request routed owner))
       (unless (and id (not (eq? id 'host)))
         (error 'build-modules "missing runtime provider artifact: ~a" routed))
@@ -432,12 +460,7 @@
     (define source (source-for file-id))
     (unless source (error 'build-modules "missing owned source or published artifact: ~a" file-id))
     (define own-aliases
-      (for/fold ([names
-                  (for/fold ([names (hasheq file-id source)])
-                            ([pair (in-list webracket/base-provider-substitution-pairs)]
-                             #:when (and (webracket-compile-config-provider-substitutions? cfg) (eq? (cdr pair) file-id)
-                                         (not (host-support-module? (car pair)))))
-                    (hash-set names (car pair) source))])
+      (for/fold ([names (hasheq file-id source)])
                 ([(name target) (in-hash (for/fold ([all (hash-copy aliases)]) ([(name id) (in-hash installed-aliases)])
                                          (hash-set! all name id) all))] #:when (eq? target file-id))
         (hash-set names name source)))
@@ -489,8 +512,8 @@
        (define nested-start expansion-time)
        ;; discover-import : module-path? symbol? -> (or/c list? #f)
        ;;   Suspend expansion until the selected dependency's directory is ready.
-       (define (discover-import spec owner)
-         (define dependency (resolve-request spec owner))
+       (define (discover-import spec owner [host-only? #f]) ; Default: a runtime import/export query.
+         (define dependency (resolve-request spec owner host-only?))
          (cond [(and (pair? dependency) (eq? (car dependency) 'host)) dependency]
                [else
                 (and dependency

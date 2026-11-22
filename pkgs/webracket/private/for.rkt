@@ -1,6 +1,7 @@
 #lang racket/base
 
-(require racket/mpair
+(require "for-hash-checks.rkt"
+         racket/mpair
          (for-syntax racket/base))
 
 (provide make-do-sequence
@@ -312,54 +313,6 @@
   (unless (or (mpair? v) (null? v))
     (raise-argument-error 'in-mlist "(or/c mpair? null?)" v)))
 
-;; check-in-hash : any/c -> void?
-;;   Validate generic hash sequences imported by installed providers.
-(define (check-in-hash v)
-  (unless (hash? v)
-    (raise-argument-error 'in-hash "hash?" v)))
-
-;; check-in-hash-keys : any/c -> void?
-;;   Validate generic hash-key sequences imported by installed providers.
-(define (check-in-hash-keys v)
-  (unless (hash? v)
-    (raise-argument-error 'in-hash-keys "hash?" v)))
-
-;; check-in-hash-values : any/c -> void?
-;;   Validate generic hash-value sequences imported by installed providers.
-(define (check-in-hash-values v)
-  (unless (hash? v)
-    (raise-argument-error 'in-hash-values "hash?" v)))
-
-;; check-in-hash-pairs : any/c -> void?
-;;   Validate generic hash-pair sequences imported by installed providers.
-(define (check-in-hash-pairs v)
-  (unless (hash? v)
-    (raise-argument-error 'in-hash-pairs "hash?" v)))
-
-;; check-in-immutable-hash : any/c -> void?
-;;   Validate immutable hash sequences imported by installed providers.
-(define (check-in-immutable-hash v)
-  (unless (and (hash? v) (immutable? v))
-    (raise-argument-error 'in-immutable-hash "(and/c hash? immutable?)" v)))
-
-;; check-in-immutable-hash-keys : any/c -> void?
-;;   Validate immutable hash-key sequences imported by installed providers.
-(define (check-in-immutable-hash-keys v)
-  (unless (and (hash? v) (immutable? v))
-    (raise-argument-error 'in-immutable-hash-keys "(and/c hash? immutable?)" v)))
-
-;; check-in-immutable-hash-values : any/c -> void?
-;;   Validate immutable hash-value sequences imported by installed providers.
-(define (check-in-immutable-hash-values v)
-  (unless (and (hash? v) (immutable? v))
-    (raise-argument-error 'in-immutable-hash-values "(and/c hash? immutable?)" v)))
-
-;; check-in-immutable-hash-pairs : any/c -> void?
-;;   Validate immutable hash-pair sequences imported by installed providers.
-(define (check-in-immutable-hash-pairs v)
-  (unless (and (hash? v) (immutable? v))
-    (raise-argument-error 'in-immutable-hash-pairs "(and/c hash? immutable?)" v)))
-
 ;; check-bytes : any/c -> void?
 ;;   Validate byte-string sequences imported by expanded code.
 (define (check-bytes v)
@@ -605,32 +558,6 @@
 (define (in-hash-pairs ht [bad-index-v default-in-hash-pairs])
   (check-in-hash-pairs ht)
   (map (lambda (key) (cons key (hash-ref ht key))) (hash-keys ht)))
-
-;; check-mutable-hash : symbol? any/c -> void?
-;;   Validate mutable hash variants.
-(define (check-mutable-hash who ht)
-  (unless (and (hash? ht) (not (immutable? ht)))
-    (raise-argument-error who "(and/c hash? (not/c immutable?))" ht)))
-
-;; check-in-mutable-hash : any/c -> void?
-;;   Validate mutable hash sequences imported by installed providers.
-(define (check-in-mutable-hash ht)
-  (check-mutable-hash 'in-mutable-hash ht))
-
-;; check-in-mutable-hash-keys : any/c -> void?
-;;   Validate mutable hash-key sequences imported by installed providers.
-(define (check-in-mutable-hash-keys ht)
-  (check-mutable-hash 'in-mutable-hash-keys ht))
-
-;; check-in-mutable-hash-values : any/c -> void?
-;;   Validate mutable hash-value sequences imported by installed providers.
-(define (check-in-mutable-hash-values ht)
-  (check-mutable-hash 'in-mutable-hash-values ht))
-
-;; check-in-mutable-hash-pairs : any/c -> void?
-;;   Validate mutable hash-pair sequences imported by installed providers.
-(define (check-in-mutable-hash-pairs ht)
-  (check-mutable-hash 'in-mutable-hash-pairs ht))
 
 ;; default-in-immutable-hash : any/c
 ;;   Default bad-index placeholder used by expanded in-immutable-hash code.
