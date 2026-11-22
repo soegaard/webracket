@@ -40,4 +40,7 @@
 (parameterize ([current-security-guard guard]
                [current-load/use-compiled load-without-host-source]
                [current-command-line-arguments (list->vector (cddr args))])
-  (dynamic-require `(submod ,tool main) #f))
+  (dynamic-require (if (and (hash? isolation) (eq? (hash-ref isolation 'entry 'main) 'body))
+                      tool
+                      `(submod ,tool main))
+                   #f))

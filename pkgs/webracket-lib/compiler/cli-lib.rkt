@@ -8,6 +8,7 @@
 
 (require racket/format
          racket/match
+         racket/runtime-path
          (only-in raco/command-name
                   current-command-name)
          "driver.rkt"
@@ -17,6 +18,7 @@
                   provider-slice-report-lines))
 
 (provide (struct-out webracket-cli-command)
+         (struct-out webracket-module-build-request)
          (struct-out webracket-compile-config)
          compile-config-effective-split-runtime-ffi-module?
          compile-config->datum
@@ -24,6 +26,10 @@
          parse-webracket-cli
          run-webracket-cli-command
          run-webracket-compile)
+
+;; Keep artifact orchestration out of ordinary startup and the compile-server protocol.
+(define-runtime-path module-build-cli-path "module-build-cli.rkt")
+(struct webracket-module-build-request (config options) #:transparent)
 
 (struct webracket-cli-command
   (kind    ; symbol describing the requested top-level action
@@ -234,6 +240,11 @@
     "--wasm-file"
     "--host-file"
     "--dest"
+    "--project-root"
+    "--prefix"
+    "--artifact-index"
+    "--artifact-cache"
+    "--submodule"
     "--dump-passes"
     "--dump-passes-limit"
     "--tree-shake-report"
@@ -274,6 +285,8 @@
       [(equal? (car args) "--") #f]
       [(equal? (car args) "--help-full") 'full]
       [(short-help-flag? (car args)) 'short]
+      [(member (car args) '("--collection" "--alias"))
+       (loop (drop args (min 3 (length args))))]
       [(and (help-argument-flag? (car args))
             (pair? (cdr args)))
        (loop (cddr args))]
@@ -330,6 +343,7 @@
     "  --dest <dir>               Write default outputs under <dir>.\n"
     "  -r, --run                  Run after compilation (Node mode only).\n"
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
+    "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
     "\n"
     "Compile server:\n"
     "  --server-start             Run the local compile server in the foreground.\n"
@@ -427,6 +441,18 @@
   (define force-provider-cache-refresh? #f)
   (define provider-cache-report? #f)
   (define server-command #f)
+  (define separate-modules? #f)
+  (define module-options (hasheq))
+
+  ;; module-option! : symbol? any/c -> void?
+  ;;   Retain graph options separately from per-module code-generation options.
+  (define (module-option! key value)
+    (set! module-options (hash-set module-options key value)))
+
+  ;; module-list-option! : symbol? any/c -> void?
+  ;;   Preserve command-line order for repeated graph selections.
+  (define (module-list-option! key value)
+    (module-option! key (append (hash-ref module-options key '()) (list value))))
 
   (define (normalize-vfs-preload-path-for-duplicates path)
     (regexp-replace #px"/+$" path ""))
@@ -547,6 +573,35 @@
                        (set! wasm-filename filename)]
      [("--host-file") filename "Filename for the generated host file"
                        (set! host-filename filename)]
+     #:help-labels
+     ""
+     " Separate compilation (experimental)"
+     #:once-each
+     [("--separate-modules") "Build and reuse independent Wasm modules (local builds only)"
+                             (set! separate-modules? #t)]
+     [("--project-root") path "Owned source root (default: source directory)"
+                              (module-option! 'project-root path)]
+     [("--prefix") prefix "Logical project module prefix"
+                          (module-option! 'prefix prefix)]
+     [("--artifact-cache") path "Shared library artifact store"
+                                (module-option! 'artifact-cache path)]
+     [("--artifact-only") "Discover library dependencies exclusively from published artifacts"
+                          (module-option! 'artifact-only? #t)]
+     [("--compile-only") "Compile against interfaces without linking or reading dependency Wasm"
+                         (module-option! 'compile-only? #t)]
+     #:multi
+     [("--artifact-index") path "Published artifact index (repeatable)"
+                                (module-list-option! 'indexes path)]
+     [("--submodule") name "Select an entry submodule; repeat for nested submodules"
+                           (module-list-option! 'submodules (string->symbol name))]
+     [("--collection") name path "Add an owned collection source root"
+                                 (module-option! 'collections
+                                                 (hash-set (hash-ref module-options 'collections (hasheq))
+                                                           (string->symbol name) path))]
+     [("--alias") name id "Select a logical module for a collection import"
+                          (module-option! 'aliases
+                                          (hash-set (hash-ref module-options 'aliases (hasheq))
+                                                    (string->symbol name) (string->symbol id)))]
      #:help-labels
      ""
      " Target options"
@@ -873,8 +928,9 @@
                          "expected exactly one source filename, got ~a"
                          (length positional-filenames)))
      (set! source-filename (car positional-filenames))
-     (webracket-cli-command
-      'compile
+     (when (and (not separate-modules?) (positive? (hash-count module-options)))
+       (raise-user-error 'webracket "artifact build options require --separate-modules"))
+     (define cfg
       (webracket-compile-config
        run-after
        verbose-mode
@@ -930,7 +986,10 @@
        compiled-output-cache-max-entries
        clear-provider-cache?
        clear-runtime-provider-cache?
-       force-provider-cache-refresh?))]))
+       force-provider-cache-refresh?))
+     (if separate-modules?
+         (webracket-cli-command 'separate-modules (webracket-module-build-request cfg module-options))
+         (webracket-cli-command 'compile cfg))]))
 
 ;; run-webracket-compile : webracket-compile-config? -> (values exact-integer? any/c compilation-output-paths?)
 ;;   Run one compile using the shared driver path.
@@ -1029,6 +1088,9 @@
 ;;   Execute one parsed command locally and return the exit code.
 (define (run-webracket-cli-command command)
   (match (webracket-cli-command-kind command)
+    ['separate-modules
+     ((dynamic-require module-build-cli-path 'run-webracket-module-build)
+      (webracket-cli-command-payload command))]
     ['list-primitives
      (for ([name (in-list (list-available-primitives
                            #:ffi-files (webracket-cli-command-payload command)))])
@@ -1059,6 +1121,32 @@
 
 (module+ test
   (require rackunit)
+
+  (test-case "separate compilation is opt-in and preserves graph options"
+    (check-eq? (webracket-cli-command-kind (parse-webracket-cli '#("source.rkt"))) 'compile)
+    (define command
+      (parse-webracket-cli '#("--separate-modules" "--node" "--run" "--dest" "out"
+                              "--project-root" "app" "--prefix" "demo"
+                              "--artifact-index" "one.rktd" "--artifact-index" "two.rktd"
+                              "--artifact-cache" "store" "--artifact-only"
+                              "--submodule" "outer" "--submodule" "main"
+                              "--collection" "lib" "lib-src" "--alias" "public/lib" "lib/main"
+                              "source.rkt")))
+    (check-eq? (webracket-cli-command-kind command) 'separate-modules)
+    (define request (webracket-cli-command-payload command))
+    (check-true (webracket-compile-config-run-after (webracket-module-build-request-config request)))
+    (check-equal? (webracket-module-build-request-options request)
+                  (hasheq 'project-root "app" 'prefix "demo" 'indexes '("one.rktd" "two.rktd")
+                          'artifact-cache "store" 'artifact-only? #t 'submodules '(outer main)
+                          'collections (hasheq 'lib "lib-src") 'aliases (hasheq 'public/lib 'lib/main)))
+    (check-exn #rx"require --separate-modules"
+               (lambda () (parse-webracket-cli '#("--artifact-only" "source.rkt")))))
+
+  (test-case "artifact option arguments are not interpreted as help"
+    (for ([args (in-list '(#("--artifact-index" "--help" "source.rkt")
+                           #("--collection" "lib" "--help" "source.rkt")
+                           #("--alias" "public/lib" "--help" "source.rkt")))])
+      (check-false (webracket-cli-help-mode args))))
 
   ;; parse-compile-config : (listof string?) -> webracket-compile-config?
   ;;   Parse argv and return the compile payload.

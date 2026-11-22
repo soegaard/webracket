@@ -398,6 +398,7 @@ imports["provider"] = providerInstance.exports;
                         #:ffi-buffer-name [ffi-buffer-name #f]
                         #:provider-buffer-name [provider-buffer-name #f]
                         #:module-artifacts [module-artifacts '()]
+                        #:relative-wasm-paths? [relative-wasm-paths? #f] ; Default: Node paths are relative to its working directory.
                         #:program-interface [program-interface #f]
                         #:core-provider-imports-from-core?
                         [core-provider-imports-from-core? #f]
@@ -3554,9 +3555,10 @@ function checkModuleInterface(module, expected, name) {
   }
 }
 for (const spec of separateModuleSpecs) {
-  const bytes = @|(if browser?
-                      "await fetch(spec.out).then(response => { if (!response.ok) throw new Error('Failed to fetch module ' + spec.id); return response.arrayBuffer(); })"
-                      "await fs.readFile(spec.out)")|;
+  const bytes = @|(cond [browser?
+                        "await fetch(spec.out).then(response => { if (!response.ok) throw new Error('Failed to fetch module ' + spec.id); return response.arrayBuffer(); })"]
+                       [relative-wasm-paths? "await fs.readFile(new URL(spec.out, import.meta.url))"]
+                       [else "await fs.readFile(spec.out)"])|;
   const module = await hostWebAssembly.compile(bytes);
   checkModuleInterface(module, spec.interface, spec.id);
   const instance = await hostWebAssembly.instantiate(module, imports);
@@ -3714,11 +3716,18 @@ const wasmModule
       @~a{globalThis.WebRacketVFSMounts = @|(vfs-mount-manifest-js vfs-mounts)|;
       }))
 
+;; node-wasm-path-expression : path-string? boolean? -> string?
+;;   Resolve relocatable artifact basenames beside the loader, independent of cwd.
+(define (node-wasm-path-expression path relative?)
+  (define quoted (jsexpr->string (if (path? path) (path->string path) path)))
+  (if relative? (format "new URL(~a, import.meta.url)" quoted) quoted))
+
 	(define (node-runtime out.wasm
                       #:core-out [core-out #f]
                       #:ffi-out [ffi-out #f]
                       #:provider-out [provider-out #f]
                       #:module-artifacts [module-artifacts '()]
+                      #:relative-wasm-paths? [relative-wasm-paths? #f] ; Default: preserve ordinary CLI path handling.
                       #:program-interface [program-interface #f]
                       #:core-provider-imports-from-core?
                       [core-provider-imports-from-core? #f]
@@ -3743,23 +3752,24 @@ const wasmModule
 	          throw new Error('WebRacket requires Uint8Array from/slice/set.');
 	      }
 
-	      const wasmBuffer = await fs.readFile("@|out.wasm|");
+	      const wasmBuffer = await fs.readFile(@|(node-wasm-path-expression out.wasm relative-wasm-paths?)|);
       @|(if core-out
-            @~a{const coreWasmBuffer = await fs.readFile("@|core-out|");
+            @~a{const coreWasmBuffer = await fs.readFile(@|(node-wasm-path-expression core-out relative-wasm-paths?)|);
             }
             "")|
       @|(if ffi-out
-            @~a{const ffiWasmBuffer = await fs.readFile("@|ffi-out|");
+            @~a{const ffiWasmBuffer = await fs.readFile(@|(node-wasm-path-expression ffi-out relative-wasm-paths?)|);
             }
             "")|
       @|(if provider-out
-            @~a{const providerWasmBuffer = await fs.readFile(@|(jsexpr->string (if (path? provider-out) (path->string provider-out) provider-out))|);
+            @~a{const providerWasmBuffer = await fs.readFile(@|(node-wasm-path-expression provider-out relative-wasm-paths?)|);
             }
             "")|
       @|(vfs-mount-manifest-assignment vfs-mounts)|
       @|(vfs-preload-manifest-assignment vfs-preloads)|
       
       @(runtime-common #:console-bridge? console-bridge? #:browser? #f
+                       #:relative-wasm-paths? relative-wasm-paths?
                        #:core-buffer-name (and core-out "coreWasmBuffer")
                        #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
                        #:provider-buffer-name (and provider-out "providerWasmBuffer")
@@ -3882,6 +3892,7 @@ const wasmModule
                  #:ffi-out [ffi-out #f]
                  #:provider-out [provider-out #f]
                  #:module-artifacts [module-artifacts '()]
+                 #:relative-wasm-paths? [relative-wasm-paths? #f] ; Default: Node paths use the caller's working directory.
                  #:program-interface [program-interface #f]
                  #:core-provider-imports-from-core?
                  [core-provider-imports-from-core? #f]
@@ -3895,6 +3906,7 @@ const wasmModule
   (case host
     [(node)
      (node-runtime out.wasm
+                   #:relative-wasm-paths? relative-wasm-paths?
                    #:core-out core-out
                    #:ffi-out ffi-out
                    #:provider-out provider-out
@@ -3930,6 +3942,13 @@ const wasmModule
     (runtime #:out "out.wasm" #:host 'browser #:console-bridge? #f))
   (define node-runtime/split
     (runtime #:out "program.wasm" #:core-out "runtime.wasm" #:host 'node))
+  (test-case "relocatable Node artifacts resolve every Wasm relative to the loader"
+    (define generated
+      (runtime #:out "program.wasm" #:core-out "core.wasm" #:relative-wasm-paths? #t
+               #:module-artifacts (list (hasheq 'id "module/lib" 'out "lib.wasm"))))
+    (check-true (string-contains? generated "fs.readFile(new URL(\"program.wasm\", import.meta.url))"))
+    (check-true (string-contains? generated "fs.readFile(new URL(\"core.wasm\", import.meta.url))"))
+    (check-true (string-contains? generated "fs.readFile(new URL(spec.out, import.meta.url))")))
   (define node-runtime/ffi-split
     (runtime #:out "program.wasm"
              #:core-out "runtime.wasm"

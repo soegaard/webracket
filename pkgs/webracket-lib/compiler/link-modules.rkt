@@ -78,7 +78,7 @@
     (define name (string-append hash ".wasm"))
     (define target (build-path directory name))
     (materialize-artifact! binary target)
-    (if browser? name (path->string target)))
+    name)
   (define core-reference (copy! core core-hash))
   (define provider-reference (and provider-binary (copy! provider-binary (hash-ref sdk 'wasm-hash))))
   (define references
@@ -89,6 +89,7 @@
       (display
        (runtime #:out (hash-ref references root) #:core-out core-reference
                 #:host (if browser? 'browser 'node) #:core-initialize? #t
+                #:relative-wasm-paths? #t
                 #:program-interface (hash-ref (cdr (hash-ref catalog root)) 'interface-hash)
                 #:module-artifacts
                 (append (if provider-binary

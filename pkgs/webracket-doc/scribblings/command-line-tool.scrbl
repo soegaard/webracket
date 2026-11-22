@@ -297,6 +297,45 @@ unused phases and submodules. Label-only dependencies produce no runtime artifac
 
 @subsection{Automatic Artifact Builds}
 
+Use @tt{--separate-modules} to opt into incremental artifact builds through
+the normal compiler command:
+
+@shellblock{
+webracket --separate-modules --node --run --dest local/app app/main.rkt
+webracket --separate-modules --browser --dest local/browser app/main.rkt
+}
+
+This mode requires module input (@tt{#lang} or @tt{module}); bootstrap scripts
+continue to use ordinary compilation. The normal command remains unchanged
+without @tt{--separate-modules}. Graph options described below, including
+@tt{--artifact-index}, @tt{--artifact-cache}, @tt{--artifact-only},
+@tt{--compile-only}, and @tt{--submodule}, are available with this flag.
+
+The command publishes @tt{main.js} or @tt{main.html} for @tt{main.rkt}, using
+the usual @tt{--dest} and @tt{--host-file} naming rules, with content-addressed
+Wasm files beside the host. Copy the host and those Wasm files to deploy it;
+the loader does not depend on producer paths or private build caches.
+Node resolves those files relative to its loader, independent of the working
+directory. Unchanged public files retain their timestamps, and the loader is
+replaced only after all required binaries have been published. @tt{--run}
+propagates the Node program's exit status.
+
+@tt{--timings} reports expansion, code generation, assembly, linking, and
+publication separately. @tt{build.json} also records actual work counts and
+the published @tt{host}; @tt{linkedHost} identifies its private generation.
+@tt{--compile-only} publishes no loader and cannot be combined with
+@tt{--run} or @tt{--host-file}.
+
+The first public version runs locally. Set @tt{WEBRACKET_COMPILE_SERVER=0}
+or leave it unset. Built-in Node and browser imports are supported; custom
+@tt{--ffi} files, VFS configuration, and the console bridge are not yet
+supported by this linker. The command rejects those options, single
+@tt{--wasm-file}/@tt{--wat-file} outputs, alternative split-runtime modes,
+and legacy pipeline/cache overrides that it cannot honor. Use
+@tt{--artifact-cache} for sharing library artifacts. Optimization options,
+@tt{--strip-wasm-names}, debug instrumentation, and provider substitutions
+are passed to artifact compilation.
+
 The experimental build driver starts with one root source and discovers its
 runtime and expansion dependencies. It uses the artifact compiler and linker
 above; the manual commands remain available.
@@ -386,8 +425,8 @@ without modifying the published package:
 racket pkgs/webracket-lib/compiler/build-modules.rkt --node --artifact-cache local/library-store --artifact-only --prefix app --dest local/app app/main.rkt
 }
 
-These discovery options belong to the experimental build driver; they are not
-yet integrated into the normal @tt{webracket} command.
+These discovery options are also available through
+@tt{webracket --separate-modules}.
 
 The manual @tt{compile-artifact} operation takes a @tt{.wre} input instead
 of source. Supply runtime dependency interfaces with @tt{--interface}, and
