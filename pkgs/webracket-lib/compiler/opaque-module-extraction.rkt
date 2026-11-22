@@ -4,7 +4,9 @@
 ;; support may load compiled implementations; application imports are declarations
 ;; containing unknown, mutable bindings and their public binding identities.
 (provide opaque-file->module-graph+sources opaque-file->module-reports current-opaque-extraction-events
-         opaque-report-interface)
+         opaque-report-interface
+         (rename-out [normalize-exports normalize-module-report-exports]
+                     [with-metadata module-report-with-metadata]))
 (require file/sha1 syntax/modresolve racket/runtime-path compiler/compilation-path
          (only-in compiler/cm make-compilation-manager-load/use-compiled-handler
                   manager-skip-file-handler manager-compile-notify-handler)

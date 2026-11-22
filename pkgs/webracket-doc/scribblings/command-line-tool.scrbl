@@ -219,11 +219,60 @@ reuses the existing Wasm when the build key matches; unrelated catalog entries
 do not force compilation. Reports separate extraction, compilation, assembly,
 and linking times and include binary and interface sizes.
 
-This remains an experimental acyclic runtime-value interface. Syntax exports,
-explicit expansion-time imports, and dependency cycles are rejected. Use
+Without @tt{--expansion}, this remains an experimental acyclic runtime-value
+interface: syntax exports and explicit expansion-time imports are rejected. Use
 @tt{--browser} consistently for a browser artifact set. Version 1 runtime bundles
 remain supported by the earlier @tt{prepare-runtime} workflow; the two interface
 versions cannot be mixed within a graph.
+
+@subsection{Compiled Expansion Artifacts}
+
+Add @tt{--expansion} to @tt{compile-provider} or @tt{compile} to publish and
+consume macro bindings. Alongside the Wasm binary and @tt{.wri} runtime
+interface, this writes a @tt{.wre} expansion manifest and a @tt{.zo} file.
+The latter is Racket's serialized linklet directory, preserving phase linklets,
+binding metadata, and the language's runtime-configuration submodule. It is
+not reconstructed from macro source or decompiled transformer expressions.
+
+A dependency used only during expansion needs no Wasm artifact or core:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --module-id demo/helper --dest local/helper compile-expansion helper.rkt
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --expansion --runtime local/core/core.wri --module-id demo/macros --interface local/protocol/module-protocol.wri --expansion-interface local/helper/helper-*.wre --dest local/macros compile-provider macros.rkt
+}
+
+Pass @tt{--expansion-interface} for each compile-time dependency, including
+transitive dependencies. A runtime dependency's @tt{.wri} names its companion
+@tt{.wre}; place both files and the named @tt{.zo} together. Consumers need
+their own source, these published interfaces and expansion directories, and
+installed host language support. Dependency sources, original build trees,
+private caches, and Wasm binaries may be absent. Collection aliases and
+relative imports resolve through the artifact catalog before source loading.
+
+The prototype supports ordinary macro exports, procedural transformers,
+@tt{begin-for-syntax}, transitive @tt{for-syntax} imports, macro re-exports, and
+rename transformers. Racket's indirect exports identify private runtime
+bindings referenced by macros. Those bindings use module cells; bytecode slot
+numbers are not part of the Wasm interface. Expansion visits modules without
+running their phase-zero initialization. Compile-time output is captured in
+the JSON report's @tt{expansionOutput} field.
+
+Expansion fingerprints track syntax separately from runtime implementations.
+Shifted imports additionally track the executable dependency closure. A body
+edit can therefore change a directory's bytes without invalidating ordinary
+consumers. Changed macro source locations remain observable expansion inputs;
+they can require re-expansion even when the generated runtime code is
+unchanged. Wasm reuse depends on that generated code and its interfaces, so
+re-expansion alone does not force code generation or assembly. Rebuild stale
+expansion dependencies before compiling their consumers.
+
+Host compatibility records Racket's version and VM separately from the core
+Wasm ABI. Reports include expansion, code-generation, and assembly times,
+cache counts, and separate directory, manifest, interface, and Wasm sizes.
+Linking still needs only runtime interfaces and Wasm binaries: all expansion
+artifacts and sources may be removed before linking. Dependency cycles, user
+submodules, negative phases, and label-phase dependencies remain outside this
+prototype's scope.
 
 @section{Quick Start (CLI)}
 

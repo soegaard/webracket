@@ -1,14 +1,15 @@
 #lang racket
 
 ;; Experimental artifact compiler. Core, provider, and user-module preparation
-;; are separate operations; consumers need only dependency declarations. The
+;; are separate operations; consumers use declarations and optional expansion artifacts. The
 ;; earlier profile-based prepare-runtime command remains available for v1 files.
 (provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol)
-(require json
+(require json racket/hash
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
          "core-interface.rkt"
          (only-in "assembler.rkt" wat->wasm)
          "opaque-module-extraction.rkt"
+         "expansion-artifact.rkt"
          (only-in "separate-modules.rkt" validate-runtime-source!)
          (only-in "private/browser-options.rkt" set-browser-mode!)
          (only-in "private/parameters.rkt" current-module-unit-interface current-runtime-cache-dir)
@@ -264,10 +265,12 @@
                            'providerBytes (file-size binary) 'coreBytes (file-size core))))))
 
 ;; compile-module-artifact : config? symbol? path-string? (listof path-string?) -> hash?
-;;   Compile one source using dependency declarations, never dependency binaries.
+;;   Compile one source using dependency interfaces, without dependency Wasm.
 (define (compile-module-artifact cfg id runtime-path interface-paths
                                  #:kind [kind 'module]
-                                 #:module-paths [module-paths '()]) ; Default: a user source module.
+                                 #:module-paths [module-paths '()]
+                                 #:expansion? [expansion? #f]
+                                 #:expansion-interfaces [expansion-interfaces '()]) ; Defaults: value-only interfaces, no host artifacts.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define runtime (read-module-interface runtime-path))
@@ -298,7 +301,9 @@
                  (equal? (hash-ref (cdr item) 'runtime-abi) (hash-ref runtime 'runtime-abi)))
       (error 'compile-module "incompatible dependency runtime ABI: ~a" dependency)))
   (define source (simplify-path (path->complete-path (webracket-compile-config-source-filename cfg))))
-  (validate-runtime-source! source #:recursive? #f)
+  (when (and expansion? (not independent?))
+    (error 'compile-module "expansion artifacts require a version 2 core interface"))
+  (unless expansion? (validate-runtime-source! source #:recursive? #f))
   ;; Logical IDs are project-relative paths without .rkt. Resolve relative file
   ;; requires from the importer's logical directory, independent of its checkout.
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-logical-module-root"))
@@ -339,8 +344,25 @@
    cfg
    (lambda ()
      (define events '())
+     (define expansion-result #f)
+     (define expansion-descriptor #f)
+     (define directory (simplify-path (path->complete-path (webracket-compile-config-dest-dir cfg))))
      (define-values (_root reports _sources)
-       (parameterize ([current-opaque-extraction-events '()])
+       (if expansion?
+           (let-values ([(report descriptor result)
+                         (compile-expansion-artifact
+                          source id directory
+                          (append expansion-interfaces
+                                  (for/list ([(dependency item) (in-hash catalog)]
+                                              #:when (hash-has-key? (cdr item) 'expansion))
+                                    (artifact-binary-path (car item) (cdr item) 'expansion)))
+                          catalog
+                          (for/fold ([names collection-interfaces]) ([name (in-list module-paths)])
+                            (hash-set names name source)))])
+             (set! expansion-result result)
+             (set! expansion-descriptor descriptor)
+             (values id (list report) (list source)))
+           (parameterize ([current-opaque-extraction-events '()])
          (begin0
            (opaque-file->module-reports
             source #:interfaces interfaces
@@ -352,13 +374,24 @@
             (and (not independent?)
                  (for/hasheq ([row (in-list (hash-ref runtime 'exports))])
                    (values (car row) (map (lambda (b) (if (pair? b) (cadr b) b)) (cadr row))))))
-           (set! events (reverse (current-opaque-extraction-events))))))
+           (set! events (reverse (current-opaque-extraction-events)))))))
      (define report (car reports))
      (define public (opaque-report-interface report))
+     ;; host-exports : hash? -> list?
+     ;;   Resolve native import names before translating to stable runtime cells.
+     (define (host-exports descriptor)
+       (if (and expansion? (hash-has-key? descriptor 'binding-map))
+           (remove-duplicates (append (map car (hash-ref descriptor 'binding-map))
+                                       (map car (hash-ref descriptor 'public-exports))))
+           (map car (hash-ref descriptor 'exports))))
      (define dependency-exports
        (append (hash-ref runtime 'exports)
                (for/list ([(dependency item) (in-hash catalog)])
                  (list dependency (map car (hash-ref (cdr item) 'exports))))))
+     (define host-dependency-exports
+       (append (hash-ref runtime 'exports)
+               (for/list ([(dependency item) (in-hash catalog)])
+                 (list dependency (host-exports (cdr item))))))
      ;; Host re-export declarations retain the defining binding's identity.
      ;; Prefer those canonical owners when resolving generated import names;
      ;; aliases must not appear to be competing definitions of the same cell.
@@ -366,16 +399,28 @@
        (append (hash-ref runtime 'exports)
                (for/list ([(dependency item) (in-hash catalog)])
                  (list dependency
-                       (for/list ([row (in-list (hash-ref (cdr item) 'exports))]
+                       (if (and expansion? (hash-has-key? (cdr item) 'binding-map))
+                           (map car (hash-ref (cdr item) 'binding-map))
+                           (for/list ([row (in-list (hash-ref (cdr item) 'exports))]
                                    #:when (and (eq? dependency (cadr row))
                                                (eq? (car row) (caddr row))))
-                         (car row))))))
+                             (car row)))))))
      (define stx-input (webify-module-syntax-literal-input report))
-     (define input
+     (define host-input
        (webify-module-report->resolved-linklet-input/providers
         report '() #:provider-dependency-exports defining-exports
-        #:dependency-exports dependency-exports
+        #:dependency-exports host-dependency-exports
         #:module-protocol-dependency webify-module-protocol-dependency))
+     (define input
+       (webify-module-linklet-input/with-initializations
+        (struct-copy webify-module-linklet-input host-input
+         [imports
+          (for/list ([row (in-list (webify-module-linklet-input-imports host-input))])
+            (match-define (list local dependency binding) row)
+            (define item (hash-ref catalog dependency #f))
+            (define mapping (and expansion? item (assoc binding (hash-ref (cdr item) 'binding-map '()))))
+            (list local dependency (if mapping (cdr mapping) binding)))])
+        (webify-module-linklet-input-initializations host-input)))
      (define inputs (append (if stx-input (list stx-input) '()) (list input)))
      (define owned (map webify-module-linklet-input-name inputs))
      (define aliases
@@ -405,7 +450,6 @@
          (list dependency (hash-ref (cdr (hash-ref catalog dependency)) 'interface-hash))))
      (define stem (format "~a-~a" (last (string-split (symbol->string id) "/"))
                           (substring (artifact-digest id) 0 8)))
-     (define directory (simplify-path (path->complete-path (webracket-compile-config-dest-dir cfg))))
      (make-directory* directory)
      (define descriptor/base
        (hasheq 'kind kind 'id id 'runtime-abi (hash-ref runtime 'runtime-abi)
@@ -413,11 +457,20 @@
                'target (hash-ref runtime 'target) 'exports public 'imports imported
                'requirements requirements 'initializations (map car requirements)
                'wasm (string-append stem ".wasm")))
-     (define descriptor
+     (define runtime-descriptor
        (if independent?
            (hash-set* (hash-remove descriptor/base 'runtime-interface)
                       'version 2 'module-paths (sort (remove-duplicates module-paths) symbol<?))
            descriptor/base))
+     (define descriptor
+       (if expansion-result
+           (hash-set* runtime-descriptor
+                      'expansion (path->string (file-name-from-path (hash-ref expansion-result 'expansionInterface)))
+                      'expansion-manifest-hash (hash-ref expansion-descriptor 'manifest-hash)
+                      'public-exports (hash-ref expansion-descriptor 'runtime-exports)
+                      'hidden-exports (hash-ref expansion-descriptor 'hidden-exports)
+                      'binding-map (hash-ref expansion-descriptor 'binding-map))
+           runtime-descriptor))
      (define exports
        (for/hasheq ([row (in-list public)])
          (define cell (webify-module-cell-id id (car row)))
@@ -432,7 +485,7 @@
      (define build-key
        (and independent?
             (artifact-digest (list (compiler-identity cfg #:independent? #t)
-                                   (artifact-file-digest source) forms imports exports
+                                   (and (not expansion?) (artifact-file-digest source)) forms imports exports
                                    (artifact-interface-hash descriptor) requirements))))
      (define cached
        (and independent? (file-exists? interface)
@@ -449,22 +502,24 @@
                        #:observer (lambda (program _) (when independent? (check-core-imports! program runtime))))))
      (materialize-artifact! binary (build-path directory (hash-ref descriptor 'wasm)))
      (define complete
-       (or cached (write-module-interface! interface
-                                           (hash-set* descriptor 'wasm-hash (artifact-file-digest binary)
-                                                      'build-key build-key))))
+       (write-module-interface! interface
+                                (hash-set* descriptor 'wasm-hash (artifact-file-digest binary)
+                                           'build-key build-key)))
      (save-report! (build-path directory (string-append stem ".compile.json"))
-                   (hasheq 'operation "compile" 'module (symbol->string id)
+                   (hash-union (or expansion-result (hasheq))
+                    (hasheq 'operation "compile" 'module (symbol->string id)
                            'interface (path->string interface) 'interfaceHash (hash-ref complete 'interface-hash)
                            'wasmHash (hash-ref complete 'wasm-hash) 'bytes (file-size binary)
                            'interfaceBytes (file-size interface) 'cacheHit (and cached #t)
                            'compilations (if cached 0 1) 'assemblies (if cached 0 1) 'dependencyCompilations 0
                            'extractionMilliseconds
-                           (for/sum ([event (in-list events)] #:when (equal? (hash-ref event 'kind) "extraction"))
-                             (hash-ref event 'milliseconds))
+                           (if expansion-result (hash-ref expansion-result 'expansionMilliseconds)
+                               (for/sum ([event (in-list events)] #:when (equal? (hash-ref event 'kind) "extraction"))
+                                 (hash-ref event 'milliseconds)))
                            'compileMilliseconds (hash-ref timings 'compileMilliseconds)
                            'assemblyMilliseconds (hash-ref timings 'assemblyMilliseconds)
                            'milliseconds (- (current-inexact-milliseconds) started)
-                           'extraction events)))))
+                           'extraction events))))))
 
 (module+ test
   (require rackunit)
@@ -507,6 +562,8 @@
   (define target "--node")
   (define providers #f)
   (define runtime-cache #f)
+  (define expansion? #f)
+  (define expansion-interfaces '())
   (command-line
    #:program "compile-module.rkt"
    #:once-each
@@ -517,10 +574,13 @@
    [("--browser") "Browser runtime" (set! target "--browser")]
    [("--provider-cache-dir") path "Host extraction cache" (set! providers path)]
    [("--runtime-provider-cache-dir") path "Runtime assembly cache" (set! runtime-cache path)]
+   [("--expansion") "Publish and consume compiled expansion directories" (set! expansion? #t)]
    #:multi
    [("--module-path") name "Collection import alias for this provider (repeatable)"
     (set! module-paths (cons (string->symbol name) module-paths))]
    [("--interface") path "Dependency interface (repeatable)" (set! interfaces (cons path interfaces))]
+   [("--expansion-interface") path "Compile-time dependency interface (repeatable)"
+    (set! expansion-interfaces (cons path expansion-interfaces))]
    #:args (command source)
    (unless dest (error 'compile-module "--dest is required"))
    (define cfg
@@ -533,6 +593,17 @@
                 (list source))))))
    (define report
      (cond
+       [(equal? command "compile-expansion")
+        (unless id (error 'compile-module "--module-id is required"))
+        (define-values (_report _descriptor result)
+          (call-with-artifact-config cfg
+           (lambda ()
+             (compile-expansion-artifact
+              (path->complete-path source) id (path->complete-path dest)
+              (reverse expansion-interfaces) (module-interface-catalog (reverse interfaces))
+              (for/hasheq ([name (in-list (cons id module-paths))]) (values name (path->complete-path source)))))))
+        (hash-set* result 'operation "compile-expansion" 'milliseconds (hash-ref result 'expansionMilliseconds)
+                   'compilations 0 'assemblies 0 'dependencyCompilations 0)]
        [(equal? command "prepare-core") (prepare-module-core cfg)]
        [(equal? command "compile-protocol")
         (unless runtime-path (error 'compile-module "--runtime is required"))
@@ -543,6 +614,7 @@
         (define provider? (equal? command "compile-provider"))
         (compile-module-artifact cfg id runtime-path (reverse interfaces)
                                  #:kind (if provider? 'provider 'module)
-                                 #:module-paths (if provider? (cons id module-paths) '()))]
-       [else (error 'compile-module "expected prepare-core, compile-protocol, compile-provider, compile, or prepare-runtime")]))
+                                 #:module-paths (if provider? (cons id module-paths) '())
+                                 #:expansion? expansion? #:expansion-interfaces (reverse expansion-interfaces))]
+       [else (error 'compile-module "expected prepare-core, compile-protocol, compile-provider, compile, compile-expansion, or prepare-runtime")]))
    (write-json report) (newline)))
