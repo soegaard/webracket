@@ -6,9 +6,12 @@
 (require json racket/runtime-path racket/serialize syntax/modresolve
          "cli-lib.rkt" "compile-module.rkt" "expansion-artifact.rkt"
          "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt"
+         "installed-modules.rkt"
+         (only-in "webify/provider-cache.rkt" call-with-provider-cache-lock)
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
                   module-path-compile-stub-name webracket/base-provider-substitute webracket/base-provider-substitution-pairs
-                  collection-paths-fingerprint)
+                  current-webracket/base-provider-substitutions?
+                  source-paths-with-textual-includes)
          "webify/module-extractor.rkt"
          "webify/module-protocol.rkt")
 
@@ -64,27 +67,45 @@
 (define (build-module-graph cfg #:project-root [project-root #f] #:prefix [prefix ""]
                             #:indexes [index-files '()] #:collections [collections (hasheq)]
                             #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]
-                            #:artifact-cache [artifact-cache #f]) ; Defaults: source directory, no catalog overrides, compile and link, destination-local artifact cache.
+                            #:artifact-cache [artifact-cache #f]
+                            #:artifact-only? [artifact-only? #f]) ; Defaults: live installed libraries and a destination-local artifact store.
   (parameterize ([current-module-interface-cache (make-hash)]
                  [current-artifact-core-abi-checks (make-hasheq)])
-    (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache)))
+    (define store (canonical-path (or artifact-cache (build-path (webracket-compile-config-dest-dir cfg) ".build-cache/generated"))))
+    (call-with-provider-cache-lock (build-path store "build-state")
+      (lambda ()
+        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only?)))))
 
-;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? any/c -> hash?
+;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? -> hash?
 ;;   Coordinate one build with validated declarations and immutable generations.
-(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache)
+(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only?)
   (define started (current-inexact-milliseconds))
   (define root-source (canonical-path (webracket-compile-config-source-filename cfg)))
   (define project (canonical-path (or project-root (path-only root-source))))
   (define destination (canonical-path (webracket-compile-config-dest-dir cfg)))
   (define cache (build-path destination ".build-cache"))
   (define generated (canonical-path (or artifact-cache (build-path cache "generated"))))
+  (define target (if (webracket-compile-config-browser cfg) 'browser 'node))
+  (define compiler-key (call-with-artifact-config cfg (lambda () (compiler-identity cfg #:independent? #t))))
+  (define environment (artifact-digest (list compiler-key (expansion-host-identity) target
+                                           (webracket-compile-config-provider-substitutions? cfg))))
+  (define library-package (build-path generated (string-append "libraries-" environment)))
+  (define library-index (build-path library-package "artifact-index.rktd"))
+  (define library-private (build-path generated (string-append "private-" environment)))
+  (define library-state-file (build-path library-private "state.rktd"))
   (make-directory* cache)
   (define state-file (build-path cache "state.rktd"))
-  (define previous
+  ;; read-state : path? -> hash?
+  ;;   Private reports accelerate live builds; source-free builds never read them.
+  (define (read-state path)
     (with-handlers ([exn:fail? (lambda (_) (hasheq))])
-      (define s (deserialize (call-with-input-file state-file read)))
+      (define s (deserialize (call-with-input-file path read)))
       (if (equal? (hash-ref s 'version #f) 1) s (hasheq))))
-  (define old-modules (hash-ref previous 'modules (hasheq)))
+  (define previous (read-state state-file))
+  (define library-state (if artifact-only? (hasheq) (read-state library-state-file)))
+  (define old-modules (hash-copy (hash-ref previous 'modules (hasheq))))
+  (for ([(id record) (in-hash (hash-ref library-state 'modules (hasheq)))])
+    (hash-set! old-modules id record))
   (define events '())
   (define expansion-time 0)
   (define records (make-hasheq))
@@ -92,7 +113,6 @@
   (define runtimes (make-hasheq))
   (define active '())
   (define host-resolver (current-module-name-resolver))
-  (define target (if (webracket-compile-config-browser cfg) 'browser 'node))
   (define snapshots (make-hash))
   ;; digest : path? -> (or/c string? #f)
   ;;   Read an input's content once, independently of filesystem timestamps.
@@ -106,7 +126,10 @@
   ;; stage-directory : symbol? symbol? -> path?
   ;;   Never overwrite a previously successful artifact generation.
   (define (stage-directory stage id)
-    (make-temporary-file (format "~a-~a-~~a" stage (last (string-split (symbol->string id) "/"))) 'directory cache))
+    (define directory (if (or (hash-has-key? installed-sources (module-id-file id))
+                              (memq stage '(core protocol))) library-private cache))
+    (make-directory* directory)
+    (make-temporary-file (format "~a-~a-~~a" stage (last (string-split (symbol->string id) "/"))) 'directory directory))
   ;; stage-config : path? [path?] -> config?
   ;;   All jobs share semantic options and caches, with separate outputs.
   (define (stage-config directory [source root-source]) ; Default: root source, ignored by core/protocol stages.
@@ -119,6 +142,18 @@
                 (for/list ([(name path) (in-hash collections)])
                   (cons (symbol->string name) (canonical-path path))))
           > #:key (lambda (row) (string-length (path->string (cdr row))))))
+  (define installed-sources (make-hasheq))
+  (define installed-aliases (make-hasheq))
+  ;; register-installed! : path? [symbol?] -> symbol?
+  ;;   Record installation provenance separately from the portable identity.
+  (define (register-installed! path [alias #f]) ; Default: a relative dependency has no public alias.
+    (define id (installed-source-identity path))
+    (hash-set! installed-sources id path)
+    (hash-set! installed-aliases id id)
+    (when (string-suffix? (symbol->string id) "/main")
+      (hash-set! installed-aliases (string->symbol (substring (symbol->string id) 0 (- (string-length (symbol->string id)) 5))) id))
+    (when alias (hash-set! installed-aliases alias id))
+    id)
   ;; identify : path? -> (or/c symbol? #f)
   ;;   Assign identities only within explicitly owned source roots.
   (define (identify path)
@@ -141,36 +176,54 @@
     (when (and (hash-has-key? aliases name) (not (eq? (hash-ref aliases name) id)))
       (error 'build-modules "conflicting collection alias: ~a" name))
     (hash-set! aliases name id))
-  (for ([file (in-list index-files)])
+  ;; The source reader applies provider policy before the discovery callback.
+  ;; Preserve an explicit override under the rewritten spelling as well.
+  (for ([(name id) (in-hash configured-aliases)])
+    (define routed
+      (parameterize ([current-webracket/base-provider-substitutions? (webracket-compile-config-provider-substitutions? cfg)])
+        (webracket/base-provider-substitute name)))
+    (alias! routed id))
+  (define catalog-files
+    (append index-files (if (and artifact-only? (file-exists? library-index)) (list library-index) '())))
+  (for ([file (in-list catalog-files)])
     (define index (read-build-index file))
-    (set! input-cores (cons (hash-ref index 'core) input-cores))
+    (set! input-cores (append input-cores (list (hash-ref index 'core))))
     (for ([(id entry) (in-hash (hash-ref index 'modules))])
+      ;; Explicit packages select ownership before automatic discovery.
+      (define automatic? (equal? file library-index))
       (define runtime (and (hash-ref entry 'runtime #f) (read-module-interface (hash-ref entry 'runtime))))
       (define expansion (and (hash-ref entry 'expansion #f) (read-expansion-interface (hash-ref entry 'expansion))))
       (for ([d (in-list (filter values (list runtime expansion)))])
         (unless (eq? id (hash-ref d 'id)) (error 'build-modules "index identity mismatch: ~a" id))
-        (for ([alias (in-list (hash-ref d 'module-paths '()))]) (alias! alias id)))
+        (for ([alias (in-list (hash-ref d 'module-paths '()))]
+              #:unless (and automatic? (hash-has-key? aliases alias))) (alias! alias id)))
       (define value (hash-set* entry 'runtime-data runtime 'expansion-data expansion))
-      (when (and (hash-has-key? published id)
+      (when (and (not automatic?) (hash-has-key? published id)
                  (not (equal? (list runtime expansion)
                               (list (hash-ref (hash-ref published id) 'runtime-data)
                                     (hash-ref (hash-ref published id) 'expansion-data)))))
         (error 'build-modules "conflicting published module identity: ~a" id))
-      (hash-set! published id value)
-      (alias! id id)))
+      (unless (and automatic? (hash-has-key? published id)) (hash-set! published id value))
+      (unless (and automatic? (hash-has-key? aliases id)) (alias! id id))))
   (when (hash-has-key? published root-file-id)
     (error 'build-modules "root identity is owned by a published package: ~a" root-id))
   ;; source-for : symbol? -> (or/c path? #f)
   ;;   Published ownership wins even if producer files happen to be present.
   (define (source-for id)
     (and (not (hash-has-key? published (module-id-file id)))
-         (for/first ([root (in-list roots)]
+         (or (hash-ref installed-sources (module-id-file id) #f)
+             (for/first ([root (in-list roots)]
                      #:do [(define text (symbol->string (module-id-file id)))
                            (define start (if (equal? (car root) "") "" (string-append (car root) "/")))]
                      #:when (string-prefix? text start)
                      #:do [(define path (build-path (cdr root) (string-append (substring text (string-length start)) ".rkt")))]
                      #:when (file-exists? path))
-           (canonical-path path))))
+               (canonical-path path))
+             (and (not artifact-only?) (hash-has-key? (hash-ref library-state 'sources (hasheq)) (module-id-file id))
+                  (let ([path (parameterize ([current-module-name-resolver host-resolver])
+                                (installed-module-source (module-id-file id)))])
+                    (register-installed! path)
+                    path)))))
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-build-identities"))
   ;; resolve-request : any/c symbol? -> (or/c symbol? #f)
   ;;   Resolve catalog imports before looking for an owned source file.
@@ -214,16 +267,30 @@
              [else
               (define owner-source (source-for owner))
               (define actual (and owner-source (canonical-path (build-path (path-only owner-source) file-spec))))
-              (define id (and actual (identify actual)))
-              (unless (and id (source-for id))
-                (error 'build-modules "dependency has no published artifact or owned source: ~a requires ~s" owner spec))
-              id])]
-      [(and (symbol? name) (hash-has-key? aliases name)) (hash-ref aliases name)]
-      [(memq name '(racket racket/base webracket/base webracket/full)) #f]
+              (define id (and actual (or (identify actual) (installed-source-identity actual))))
+              (cond
+                [(host-support-module? id) (list 'host id)]
+                [else
+                 (when (and id (not (identify actual))) (register-installed! actual))
+                 (unless (and id (source-for id))
+                   (error 'build-modules "dependency has no published artifact or owned source: ~a requires ~s" owner spec))
+                 id])])]
+      [(and (symbol? name) (hash-has-key? aliases name))
+       (define id (hash-ref aliases name))
+       (unless (or artifact-only? (hash-has-key? published (module-id-file id)) (source-for id))
+         (define path (parameterize ([current-module-name-resolver host-resolver]) (installed-module-source (module-id-file id))))
+         (register-installed! path))
+       id]
+      [(host-support-module? name) #f]
       [(and routed (or (hash-has-key? published routed) (source-for routed))) routed]
+      [(and routed (not (regexp-match? #rx"^#%" (symbol->string routed))))
+       (when artifact-only?
+         (error 'build-modules "installed module is absent from the artifact catalog: ~s (required by ~a)" spec owner))
+       (define path (parameterize ([current-module-name-resolver host-resolver]) (installed-module-source routed)))
+       (define id (or (identify path) (register-installed! path name)))
+       (hash-set! installed-aliases routed id)
+       id]
       [else #f]))
-  (define compiler-key (call-with-artifact-config cfg (lambda () (compiler-identity cfg #:independent? #t))))
-  (define environment (artifact-digest (list compiler-key (expansion-host-identity) target (collection-paths-fingerprint))))
   (define sdk-key (artifact-digest (list 'sdk compiler-key target)))
   (define protocol-key (artifact-digest (list sdk-key webify-module-protocol-linklet)))
   (define core-path #f)
@@ -231,10 +298,11 @@
   ;; sdk! : -> void?
   ;;   Prepare each SDK component once, or adopt supplied compatible interfaces.
   (define (sdk!)
-    (define old-core (hash-ref previous 'core #f))
+    (define sdk-state (if (equal? sdk-key (hash-ref previous 'sdk-key #f)) previous library-state))
+    (define old-core (hash-ref sdk-state 'core #f))
     (set! core-path
           (cond [(pair? input-cores) (car input-cores)]
-                [(and (equal? sdk-key (hash-ref previous 'sdk-key #f)) old-core
+                [(and (equal? sdk-key (hash-ref sdk-state 'sdk-key #f)) old-core
                       (with-handlers ([exn:fail? (lambda (_) #f)])
                         (check-artifact-binary! old-core (read-module-interface old-core)))) old-core]
                 [else
@@ -251,10 +319,10 @@
       (unless (equal? (hash-ref core 'runtime-abi) (hash-ref (read-module-interface other) 'runtime-abi))
         (error 'build-modules "published core ABI mismatch")))
     (define supplied (hash-ref published webify-module-protocol-name #f))
-    (define old-protocol (hash-ref previous 'protocol #f))
+    (define old-protocol (hash-ref sdk-state 'protocol #f))
     (set! protocol-path
           (cond [supplied (hash-ref supplied 'runtime)]
-                [(and (equal? protocol-key (hash-ref previous 'protocol-key #f)) old-protocol
+                [(and (equal? protocol-key (hash-ref sdk-state 'protocol-key #f)) old-protocol
                       (with-handlers ([exn:fail? (lambda (_) #f)])
                         (check-artifact-binary! old-protocol (read-module-interface old-protocol)))) old-protocol]
                 [else
@@ -306,6 +374,24 @@
            [row (in-list (hash-ref (hash-ref family id) 'requires))]
            #:unless (eq? (module-id-file (cadr row)) file-id))
       (ensure-expansion! (cadr row))))
+  ;; runtime-providers! : report? symbol? -> (listof symbol?)
+  ;;   Discover adapters named by lowered code without substituting host macros.
+  (define (runtime-providers! report owner)
+    (for/list ([name (in-list (webify-module-report-required-provider-names report))]
+               #:do [(define routed (webracket/base-provider-substitute name))]
+               #:when (and (not (eq? routed name)) (not (eq? routed (module-id-file owner)))))
+      (define id (resolve-request routed owner))
+      (unless (and id (not (eq? id 'host)))
+        (error 'build-modules "missing runtime provider artifact: ~a" routed))
+      (ensure-expansion! id)
+      id))
+  ;; ensure-runtime-providers! : hash? -> void?
+  ;;   Load artifact-only adapter declarations recorded by the producer.
+  (define (ensure-runtime-providers! family)
+    (for* ([d (in-hash-values family)] [id (in-list (hash-ref d 'runtime-providers '()))])
+      (unless (source-for id)
+        (unless (hash-has-key? published id) (resolve-request id (hash-ref d 'id))))
+      (ensure-expansion! id)))
   ;; load-published-file! : symbol? -> void?
   ;;   Validate one complete native directory without consulting producer sources.
   (define (load-published-file! file-id)
@@ -328,6 +414,7 @@
           (error 'build-modules "runtime/expansion generation mismatch: ~a" id))
         (values id d)))
     (ensure-family-dependencies! family file-id)
+    (ensure-runtime-providers! family)
     (cond
       [(hash-has-key? root 'own-expansion-hash)
        (define refreshed (refresh-expansion-family family (external-data)))
@@ -348,11 +435,16 @@
       (for/fold ([names
                   (for/fold ([names (hasheq file-id source)])
                             ([pair (in-list webracket/base-provider-substitution-pairs)]
-                             #:when (and (webracket-compile-config-provider-substitutions? cfg) (eq? (cdr pair) file-id)))
+                             #:when (and (webracket-compile-config-provider-substitutions? cfg) (eq? (cdr pair) file-id)
+                                         (not (host-support-module? (car pair)))))
                     (hash-set names (car pair) source))])
-                ([(name target) (in-hash aliases)] #:when (eq? target file-id))
+                ([(name target) (in-hash (for/fold ([all (hash-copy aliases)]) ([(name id) (in-hash installed-aliases)])
+                                         (hash-set! all name id) all))] #:when (eq? target file-id))
         (hash-set names name source)))
-    (define source-key (list environment (path->string source) (digest source) (sort (hash-keys own-aliases) symbol<?)))
+    (define source-key (list environment (path->string source)
+                             (for/list ([path (in-list (source-paths-with-textual-includes (list source)))])
+                               (list (path->string path) (digest path)))
+                             (sort (hash-keys own-aliases) symbol<?)))
     (define old-root (hash-ref old-modules file-id #f))
     (define cached
       (and old-root (equal? source-key (hash-ref old-root 'source-key))
@@ -364,7 +456,7 @@
                  (values id (read-expansion-interface (hash-ref record 'expansion)))))
              (and (for*/and ([(id d) (in-hash family)] [r (in-list (hash-ref d 'resolutions '()))])
                     (equal? (resolve-request (car r) id) (cadr r)))
-                  (begin (ensure-family-dependencies! family file-id) #t)
+                  (begin (ensure-family-dependencies! family file-id) (ensure-runtime-providers! family) #t)
                   (let ([updated (refresh-expansion-family family (external-data))])
                     (and (for/and ([(id d) (in-hash family)])
                            (define record (hash-ref old-modules id))
@@ -395,6 +487,30 @@
        (define family '())
        (define start (current-inexact-milliseconds))
        (define nested-start expansion-time)
+       ;; discover-import : module-path? symbol? -> (or/c list? #f)
+       ;;   Suspend expansion until the selected dependency's directory is ready.
+       (define (discover-import spec owner)
+         (define dependency (resolve-request spec owner))
+         (cond [(and (pair? dependency) (eq? (car dependency) 'host)) dependency]
+               [else
+                (and dependency
+                     (not (eq? (module-id-file dependency) file-id))
+                     (begin
+                       (when (eq? (module-id-file owner) file-id)
+                         (hash-update! resolutions owner (lambda (rows) (cons (list spec dependency) rows)) '()))
+                       (ensure-expansion! dependency)
+                       (list dependency (expansion-closure dependency))))]))
+       ;; lookup-import : module-path? symbol? -> (or/c list? #f)
+       ;;   Answer early export queries from explicit or published ownership only.
+       (define (lookup-import spec owner)
+         (define name (module-path-compile-stub-name spec))
+         (and name (not (host-support-module? name))
+              ;; Source imports have already passed through provider rewriting.
+              ;; An original host spelling here can be a lazy tool dependency.
+              (eq? name (webracket/base-provider-substitute name))
+              (or (hash-has-key? configured-aliases name)
+                  (hash-has-key? published (module-id-file (hash-ref aliases name name))))
+              (discover-import spec owner)))
        (define-values (_report _d result)
          (parameterize ([current-module-name-resolver host-resolver]
                         [current-compile-target-machine (system-type 'target-machine)])
@@ -402,16 +518,7 @@
              (lambda ()
                (compile-expansion-artifact source file-id directory '() (hasheq) own-aliases
                  #:cache? #f #:family (lambda (rows) (set! family rows))
-                 #:discover
-                 (lambda (spec owner)
-                   (define dependency (resolve-request spec owner))
-                   (and dependency
-                        (not (eq? (module-id-file dependency) file-id))
-                        (begin
-                          (when (eq? (module-id-file owner) file-id)
-                            (hash-update! resolutions owner (lambda (rows) (cons (list spec dependency) rows)) '()))
-                          (ensure-expansion! dependency)
-                          (list dependency (expansion-closure dependency))))))))))
+                 #:discover discover-import #:lookup lookup-import)))))
        (define elapsed (- (current-inexact-milliseconds) start (- expansion-time nested-start)))
        (set! expansion-time (+ expansion-time elapsed))
        (event! 'expand file-id (hash-set* result 'milliseconds elapsed 'reason (if old-root "expansion inputs changed" "new file")))
@@ -419,7 +526,9 @@
          (match-define (list report descriptor result) row)
          (define id (hash-ref descriptor 'id))
          (define path (string->path (hash-ref result 'expansionInterface)))
-         (define d (hash-set (hash-remove descriptor 'manifest-hash) 'resolutions (remove-duplicates (reverse (hash-ref resolutions (module-id-base id) '())))))
+         (define d (hash-set* (hash-remove descriptor 'manifest-hash)
+                              'runtime-providers (runtime-providers! report id)
+                              'resolutions (remove-duplicates (reverse (hash-ref resolutions (module-id-base id) '())))))
          (define complete (hash-set d 'manifest-hash (artifact-digest d)))
          (atomic-datum! path complete)
          (define report-file (build-path directory (string-append (module-id-stem id) ".report.rktd")))
@@ -460,7 +569,8 @@
         (hash-set! seen name #t)
         (for ([phase (in-list (hash-ref (exp-data name) 'code-phases '(0)))])
           (hash-set! seen (module-phase-id name phase) #t))
-        (for ([row (in-list (hash-ref (exp-data name) 'requires))]) (visit (cadr row)))))
+        (for ([row (in-list (hash-ref (exp-data name) 'requires))]) (visit (cadr row)))
+        (for ([dependency (in-list (hash-ref (exp-data name) 'runtime-providers '()))]) (visit dependency))))
     (visit (module-id-base id))
     (sort (hash-keys seen) symbol<?))
   ;; expansion-closure : symbol? -> (listof path?)
@@ -584,7 +694,9 @@
           (define external (hash-ref published id #f))
           (cond
             [external
-             (define path (or (hash-ref external 'runtime #f) (generate-published-runtime! id)))
+             (define saved (hash-ref external 'runtime #f))
+             (define path (if (and saved (or compile-only? (file-exists? (artifact-binary-path saved (read-module-interface saved)))))
+                              saved (generate-published-runtime! id)))
              (define d (read-module-interface path))
              (for-each ensure-runtime! (hash-ref d 'initializations))
              (hash-set! runtimes id path)]
@@ -635,9 +747,9 @@
              (set! record (hash-set* record 'runtime path 'compiler-key compiler-key 'runtime-code-hash code-key))
              (hash-set! records id record)
              (hash-set! runtimes id path)])))))
-  ;; publish! : -> path?
+  ;; publish! : [path?] [boolean?] -> path?
   ;;   Package complete artifact sets under content identities, with a relative index.
-  (define (publish!)
+  (define (publish! [destination destination] [libraries? #f]) ; Defaults: publish the complete application.
     (define output (build-path destination "artifact-index.rktd"))
     (define objects (build-path destination "artifacts"))
     ;; relative : path? -> string?
@@ -660,10 +772,26 @@
         (copy-preserving! (expansion-binary-path e-path e) (build-path directory (hash-ref e 'directory))))
       target)
     (define core (copy-interface core-path #f))
+    (define prior-modules
+      (if (and libraries? (file-exists? output))
+          (for/hasheq ([(id entry) (in-hash (hash-ref (call-with-input-file output read) 'modules))]
+                       #:unless (hash-has-key? installed-sources (module-id-file id)))
+            (values id entry))
+          (hasheq)))
     (define modules
-      (for/hasheq ([id (in-list (remove-duplicates (append (hash-keys expansions) (hash-keys runtimes))))])
-        (define r (hash-ref runtimes id #f))
+      (for/fold ([entries prior-modules])
+                ([id (in-list (remove-duplicates (append (hash-keys expansions) (hash-keys runtimes))))]
+                 #:when (or (not libraries?) (eq? id webify-module-protocol-name)
+                            (hash-has-key? installed-sources (module-id-file id))))
         (define e (hash-ref expansions id #f))
+        (define saved (and libraries? (hash-ref (hash-ref records id (hasheq)) 'runtime #f)))
+        (define r
+          (or (hash-ref runtimes id #f)
+              (and saved e
+                   (with-handlers ([exn:fail? (lambda (_) #f)])
+                     (define d (read-module-interface saved))
+                     (and (equal? (hash-ref d 'expansion-manifest-hash #f) (hash-ref (hash-ref e 'data) 'manifest-hash))
+                          (check-artifact-binary! saved d) saved)))))
         (define entry
           (cond [r
                  (define path (copy-interface r #f))
@@ -671,7 +799,7 @@
                  (if e (hasheq 'runtime (relative path) 'expansion (relative (artifact-binary-path path d 'expansion)))
                      (hasheq 'runtime (relative path)))]
                 [else (hasheq 'expansion (relative (copy-interface (hash-ref e 'path) #t)))]))
-        (values id entry)))
+        (hash-set entries id entry)))
     (atomic-datum! output (hasheq 'format 'webracket-build-index 'version 2 'core (relative core) 'modules modules))
     output)
   (define link-result #f)
@@ -714,6 +842,20 @@
     (unless (equal? (car item) (artifact-file-digest path))
       (error 'build-modules "interface changed during build; retry: ~a" path)))
   (unless compile-only? (set! index-path (publish!)))
+  (unless artifact-only?
+    ;; A compile-only invocation is allowed to read interfaces while every
+    ;; dependency binary, including the core, is unavailable.
+    (unless compile-only? (publish! library-package #t))
+    (define library-records
+      (for/fold ([all (hash-ref library-state 'modules (hasheq))])
+                ([(id record) (in-hash records)] #:when (hash-has-key? installed-sources (module-id-file id)))
+        (hash-set all id record)))
+    (define sources
+      (for/fold ([all (hash-ref library-state 'sources (hasheq))]) ([(id path) (in-hash installed-sources)])
+        (hash-set all id path)))
+    (atomic-datum! library-state-file
+      (serialize (hasheq 'version 1 'sdk-key sdk-key 'protocol-key protocol-key 'core core-path 'protocol protocol-path
+                         'modules library-records 'sources sources))))
   (define link-files
     (if link-result
         (for/list ([file (in-list (directory-list (path-only (hash-ref link-result 'host)) #:build? #t))] #:when (file-exists? file))
@@ -733,6 +875,7 @@
             'rootInterface (path->string (hash-ref runtimes root-id))
             'interfaces (map (lambda (id) (path->string (hash-ref runtimes id))) (sort (hash-keys runtimes) symbol<?))
             'artifactIndex (and index-path (path->string index-path)) 'host (and link-result (hash-ref link-result 'host))
+            'libraryIndex (and (file-exists? library-index) (path->string library-index))
             'expansions (sum "expand" 'expansions) 'compilerInvocations (length (filter (lambda (e) (equal? (hash-ref e 'stage) "compile")) ordered))
             'recoveries (sum "recover" 'recoveries) 'recoveryMilliseconds (sum "recover" 'recoveryMilliseconds)
             'compilations (sum "compile" 'compilations) 'assemblies (sum "compile" 'assemblies)
@@ -761,6 +904,7 @@
   (define target "--node")
   (define compile-only? #f)
   (define artifact-cache #f)
+  (define artifact-only? #f)
   (define strip-names? #f)
   (define submodules '())
   (command-line #:program "build-modules.rkt"
@@ -771,7 +915,8 @@
     [("--node") "Node target" (set! target "--node")]
     [("--browser") "Browser target" (set! target "--browser")]
     [("--compile-only") "Compile without reading dependency Wasm or linking" (set! compile-only? #t)]
-    [("--artifact-cache") path "Shared cache for Wasm generated from published directories" (set! artifact-cache path)]
+    [("--artifact-cache") path "Shared installed-library catalog and generated artifact cache" (set! artifact-cache path)]
+    [("--artifact-only") "Resolve installed dependencies from the catalog without reading their sources" (set! artifact-only? #t)]
     [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
     #:multi
     [("--submodule") name "Select a submodule entry; repeat for nested names" (set! submodules (append submodules (list (string->symbol name))))]
@@ -784,5 +929,5 @@
                  (parse-webracket-cli (list->vector (append (list target "--dest" dest)
                                                            (if strip-names? '("--strip-wasm-names") '()) (list source))))))
     (write-json (build-module-graph cfg #:project-root project #:prefix prefix #:indexes (reverse indexes)
-                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache))
+                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only?))
     (newline)))

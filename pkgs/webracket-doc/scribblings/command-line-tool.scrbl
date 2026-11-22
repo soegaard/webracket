@@ -257,6 +257,10 @@ numbers are not part of the Wasm interface. Expansion visits modules without
 running their phase-zero initialization. Compile-time output is captured in
 the JSON report's @tt{expansionOutput} field.
 
+Core primitive re-exports, including renamed exports, retain their canonical
+core bindings. Library operations such as @tt{format} retain their provider
+ownership.
+
 Expansion fingerprints track syntax separately from runtime implementations.
 Integer import shifts compose across dependency paths; label shifts track
 binding metadata without including executable bodies. A body
@@ -309,6 +313,16 @@ another collection name. For example, an owned @tt{webracket/function} provider
 can be selected for @tt{racket/function} with an alias. The driver does not scan
 or compile every file in those directories.
 
+Installed collections are discovered through Racket's active collection and
+package resolver. Ordinary library imports need no collection roots or aliases.
+The existing WebRacket provider substitution policy still applies; explicit
+aliases and artifact indexes take precedence. Host language support stays in
+the host namespace. Runtime adapters introduced by expansion, such as keyword
+procedure support, receive their own artifacts.
+Discovery does not add new provider substitutions or make unsupported library
+behavior compatible. For example, @tt{--alias racket/function webracket/function}
+selects the existing function adapter; its installed source is found automatically.
+
 Discovery happens during expansion, so it also handles imports introduced by
 macros. A missing owned dependency is built before the suspended expansion
 continues. Earlier transformer effects are not replayed. Each containing file
@@ -342,13 +356,38 @@ transformers. Published packages remain unchanged. The manifest preserves
 canonical imports, private bindings, and the lexical context needed to decode
 syntax source locations; that context does not require access to producer files.
 
-Use @tt{--artifact-cache directory} to share recovered reports and generated
-Wasm between consumers. The default is @tt{.build-cache/generated} under the
-destination. Recovery tracks the complete compiled directory and selected
+Use @tt{--artifact-cache directory} to share library expansion artifacts,
+recovered reports, and generated Wasm between applications. The default is
+@tt{.build-cache/generated} under the destination. Live builds recheck the
+selected installation, source and textual include contents, expansion inputs,
+and dependency interfaces. An implementation edit that preserves the interface
+rebuilds its own Wasm; macro changes also invalidate affected expansions.
+Recovery tracks the complete compiled directory and selected
 module identity. Wasm reuse tracks the selected report, dependency interfaces,
 initialization order, compiler options, target, and core ABI. Unused phase or
 submodule edits can require fresh recovery while preserving existing Wasm.
 Input integrity and expansion dependencies are validated before cache reuse.
+
+The shared store contains a @tt{libraries-...} package for each compiler,
+host, target, and option combination. @tt{build.json}'s @tt{libraryIndex} names
+the package index. These packages contain portable relative artifact paths;
+installation locations and extraction reports are kept separately in private
+cache directories. To publish the store, copy its @tt{libraries-...}
+directories. Private caches and library sources are unnecessary.
+
+Pass @tt{--artifact-only} to discover installed dependencies exclusively from
+that published store. The application source and installed Racket language
+support remain necessary. Missing catalog entries report an error instead of
+probing a producer checkout. A missing library Wasm file, previously unused
+phase, or submodule can be generated from its compiled expansion directory,
+without modifying the published package:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --artifact-cache local/library-store --artifact-only --prefix app --dest local/app app/main.rkt
+}
+
+These discovery options belong to the experimental build driver; they are not
+yet integrated into the normal @tt{webracket} command.
 
 The manual @tt{compile-artifact} operation takes a @tt{.wre} input instead
 of source. Supply runtime dependency interfaces with @tt{--interface}, and

@@ -8,6 +8,7 @@
          recover-expansion-artifact)
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
+         (only-in "compiler.rkt" compiler-primitive?)
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
                   webify-module-bundle-entry-key webify-module-bundle-entry-datum compiled-module->extractor-spike webify-module-report/select-phase))
@@ -80,8 +81,9 @@
 ;;   Expand one source using published directories and opaque value declarations.
 (define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths
                                     #:discover [discover #f]
+                                    #:lookup [lookup #f]
                                     #:cache? [cache? #t]
-                                    #:family [family-observer void]) ; Defaults: a closed catalog and local extraction cache.
+                                    #:family [family-observer void]) ; Defaults: a closed catalog, no export-query lookup, and local extraction cache.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define file-id (module-id-file id))
@@ -122,16 +124,25 @@
   ;; logical-name : symbol? -> resolved-module-name?
   ;;   Keep a relocated file and its submodule chain as separate components.
   (define (logical-name name)
-    (define file (simplify-path
-                  (build-path (path-only source-path)
-                              (find-relative-path (path-only logical-source)
-                                                  (build-path logical-root (format "~a.rkt" (module-id-file name))))) #f))
+    ;; Never declare an artifact over an installed host module's physical path.
+    (define file (build-path logical-root (format "~a.rkt" (module-id-file name))))
     (module-id-name file name))
   (define id-paths (for/hasheq ([name (in-list ids)]) (values name (logical-name name))))
   (define path-ids (hash-set (for/hash ([(name path) (in-hash id-paths)]) (values path (module-id-base name))) source-path file-id))
+  ;; relocate-name : resolved-module-name? -> resolved-module-name?
+  ;;   Translate legacy source-relative catalog paths into isolated declarations.
+  (define (relocate-name name)
+    (define file (module-name-file name))
+    (define relocated
+      (and file
+           (module-id-name
+            (simplify-path (build-path (path-only logical-source)
+                                      (find-relative-path (path-only source-path) file)) #f)
+            (module-id file-id (module-name-submodules name)))))
+    (if (and relocated (hash-has-key? path-ids relocated)) relocated name))
   (define aliases
     (for*/fold ([aliases (for/hasheq ([(name path) (in-hash collection-paths)])
-                           (values name (simplify-path (path->complete-path path) #f)))])
+                           (values name (relocate-name (simplify-path (path->complete-path path) #f))))])
                ([(name item) (in-hash catalog)]
                                             [alias (in-list (hash-ref (cdr item) 'module-paths))])
       (when (and (hash-has-key? aliases alias) (not (equal? (hash-ref aliases alias) (hash-ref id-paths name))))
@@ -141,11 +152,24 @@
   (define declared (make-hasheq))
   (define visiting (make-hasheq))
   (define base-resolver (current-module-name-resolver))
+  (define loading-host? (make-parameter #f))
+  (define discovering? #t)
+  (define host-resolutions (make-hash))
+  (define dependency-resolutions (make-hash))
+  ;; register-host-resolutions! : hash? -> void?
+  ;;   Retain the producer's resolved imports while relocating its directory.
+  (define (register-host-resolutions! d)
+    (for ([row (in-list (hash-ref d 'resolutions '()))])
+      (hash-set! dependency-resolutions (list (module-id-base (hash-ref d 'id)) (car row)) (cadr row)))
+    (for ([row (in-list (hash-ref d 'host-resolutions '()))])
+      (hash-set! host-resolutions (list (module-id-base (hash-ref d 'id)) (car row)) (cadr row))))
+  (for ([item (in-hash-values catalog)]) (register-host-resolutions! (cdr item)))
   ;; add-artifacts! : (listof path-string?) -> void?
   ;;   Extend the live declaration catalog while an expansion is suspended.
   (define (add-artifacts! paths)
     (for ([file (in-list paths)])
       (define d (read-expansion-interface file))
+      (register-host-resolutions! d)
       (define name (hash-ref d 'id))
       (when (eq? name id) (error 'expansion-artifact "expansion dependency cycle: ~a" id))
       (define prior (hash-ref catalog name #f))
@@ -173,38 +197,84 @@
   (define resolver
     (case-lambda
       [(spec from stx load?)
-       (define from-name (and from (module-name-normalize (resolved-module-path-name from))))
-       (define from-file (module-name-file from-name))
-       (define owner
-         (or (hash-ref path-ids from-name #f)
-             (and (equal? from-file source-path) (module-id file-id (module-name-submodules from-name)))
-             (and (not from-file) (equal? (current-load-relative-directory) (path-only source-path))
-                  (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '())))))
-       (define internal?
-         (and owner (eq? (module-id-file owner) file-id)
-              (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
-       (define discovered (and discover owner load? (not internal?) (discover spec owner)))
-       (when discovered (add-artifacts! (cadr discovered)))
-       (define requested
-         (match spec
-           [`(submod ,base ,children ...)
-            (define alias (hash-ref aliases (module-path-compile-stub-name base) #f))
-            (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
-           [_ spec]))
-       (define alias (hash-ref aliases (module-path-compile-stub-name spec) #f))
-       (define resolved
-         (cond [discovered (make-resolved-module-path (hash-ref id-paths (car discovered)))]
-               [alias (make-resolved-module-path alias)]
-               [else (base-resolver requested from stx #f)]))
-       (define path (module-name-normalize (resolved-module-path-name resolved)))
-       (define name (hash-ref path-ids path #f))
        (cond
-         [(and name (not (eq? (module-id-file name) file-id)))
-          (when load? (declare! name))
-          resolved]
-         [(and owner load? (not internal?) (or (string? spec) (and (pair? spec) (eq? (car spec) 'file))))
-          (error 'expansion-artifact "local dependency has no published interface: ~a" spec)]
-         [else (base-resolver requested from stx load?)])]
+         [(loading-host?) (base-resolver spec from stx load?)]
+         [else
+           (define from-name (and from (module-name-normalize (resolved-module-path-name from))))
+           (define from-file (module-name-file from-name))
+           (define owner
+             (and (not (loading-host?))
+              (or (hash-ref path-ids from-name #f)
+                 (and (equal? from-file source-path) (module-id file-id (module-name-submodules from-name)))
+                 ;; require transformers query submodule exports without a
+                 ;; syntax argument. Do not claim unrelated dynamic host loads.
+                 (and (or (syntax? stx) (and (syntax-transforming?) (pair? spec) (eq? (car spec) 'submod))
+                          (not discover) (not discovering?)) (not from-file)
+                      (equal? (current-load-relative-directory) (path-only source-path))
+                      (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '()))))))
+           (define internal?
+             (and owner (eq? (module-id-file owner) file-id)
+                  (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
+           (define discovered
+             (or (and discover discovering? owner load? (not internal?) (discover spec owner))
+                 ;; require transformers can query exports before issuing an
+                 ;; import, with neither `from` nor a syntax argument. Consult
+                 ;; only known ownership here; lazy host loads are not new
+                 ;; application dependencies.
+                 (and lookup discovering? (not owner) (not from-file) (syntax-transforming?)
+                      (equal? (current-load-relative-directory) (path-only source-path))
+                      (lookup spec file-id))))
+           (when (and (pair? discovered) (eq? (car discovered) 'host))
+             (hash-set! host-resolutions (list (module-id-base owner) spec) (cadr discovered))
+             (set! discovered #f))
+           (define host-spec (and owner (hash-ref host-resolutions (list (module-id-base owner) spec) #f)))
+           (when discovered
+             (add-artifacts! (cadr discovered))
+             ;; A consumer alias can select an explicit package whose manifest
+             ;; only declares its canonical name. Retain that choice for native
+             ;; recompilation and reflection after discovery has finished.
+             (hash-set! dependency-resolutions (list (module-id-base (or owner file-id)) spec) (car discovered))
+             (define public-name (module-path-compile-stub-name spec))
+             (when public-name
+               (set! aliases (hash-set aliases public-name (hash-ref id-paths (car discovered))))))
+           (define selected
+             (or (and discovered (car discovered))
+                 (and owner (hash-ref dependency-resolutions (list (module-id-base owner) spec) #f))))
+           (define requested
+             (or host-spec (match spec
+               [`(submod ,base ,children ...)
+                (define alias (hash-ref aliases (module-path-compile-stub-name base) #f))
+                (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
+               [_ spec])))
+           (define alias (and (or owner (not discover) (not discovering?))
+                              (hash-ref aliases (module-path-compile-stub-name spec) #f)))
+           (define relative
+             (and owner
+                  (match spec
+                    [(? string? file)
+                     (and (relative-path? file)
+                          (simplify-path (build-path (path-only (logical-name (module-id-file owner))) file) #f))]
+                    [_ #f])))
+           (define initial
+             (cond [selected (make-resolved-module-path (hash-ref id-paths selected))]
+                   [alias (make-resolved-module-path alias)]
+                   [(and relative (hash-has-key? path-ids relative)) (make-resolved-module-path relative)]
+                   [else (base-resolver requested from stx #f)]))
+           (define resolved
+             (if (or owner (not discover) (not discovering?))
+                 (make-resolved-module-path (relocate-name (module-name-normalize (resolved-module-path-name initial))))
+                 initial))
+           (define path (module-name-normalize (resolved-module-path-name resolved)))
+           (define name (hash-ref path-ids path #f))
+           (cond
+             [(and name (not (eq? (module-id-file name) file-id)))
+              (when load? (declare! name))
+              resolved]
+             [(and owner load? (not host-spec) (not internal?) (or (string? spec) (and (pair? spec) (eq? (car spec) 'file))))
+              (error 'expansion-artifact "local dependency has no published interface: ~a" spec)]
+             ;; Loading a host language can recursively call the resolver with no
+             ;; `from` path. Those calls do not belong to the user's source module.
+             [else (parameterize ([loading-host? #t]) (base-resolver requested from stx load?))])])]
       [(resolved other-namespace) (base-resolver resolved other-namespace)]))
   ;; dependency-descriptors : -> hash?
   ;;   Prefer executable expansion metadata, retaining opaque phase-zero interfaces.
@@ -317,11 +387,13 @@
        cached]
       [else
        (define compiled #f)
-       (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
+       ;; Readers belong to the host. The explicit resolver argument below is
+       ;; installed for expansion, after the source's #lang reader has run.
+       (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver]
                       [compile-enforce-module-constants #f] [compile-context-preservation-enabled #t]
                       [current-output-port expansion-output])
          (compile-webracket/base-module-file-report source-path #:namespace namespace #:module-name-resolver resolver
-           #:compiled-observer (lambda (code) (set! compiled code))))
+           #:compiled-observer (lambda (code) (set! compiled code) (set! discovering? #f))))
        (unless (linklet-directory? compiled) (error 'expansion-artifact "host compiler did not produce a linklet directory"))
        (define native
          (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
@@ -353,14 +425,25 @@
        (define syntax-rows (make-hasheq))
        (define hidden-rows (make-hasheq))
        (define code-phases (make-hasheq))
+       ;; Serialized relative MPIs retain the producer's lexical source base.
+       ;; Translate those paths for metadata only; never declare over host files.
+       (define reflection-path-ids
+         (for/fold ([known path-ids]) ([(name _path) (in-hash id-paths)])
+           (define file
+             (simplify-path (build-path (path-only source-path)
+                              (find-relative-path (path-only logical-source)
+                                                  (build-path logical-root (format "~a.rkt" (module-id-file name))))) #f))
+           (hash-set known (module-id-name file name) (module-id-base name))))
        ;; resolve-index : module-path-index? -> resolved-module-name?
        ;;   Reflected MPIs carry their submodule suffix; the base is the containing file.
        (define (resolve-index mpi)
          (define-values (spec parent) (module-path-index-split mpi))
-         (module-name-normalize
+         (define path (module-name-normalize
           (or (and (not (and (pair? spec) (eq? (car spec) 'submod)))
                    (hash-ref aliases (module-path-compile-stub-name spec) #f))
               (parameterize ([current-module-name-resolver resolver]) (resolve-module-path-index mpi source-path)))))
+         (define name (hash-ref reflection-path-ids path #f))
+         (if name (hash-ref id-paths name path) path))
        ;; phase-owner : symbol? integer? -> symbol?
        ;;   Installed providers retain their core mapping; owned code has phase cells.
        (define (phase-owner owner phase)
@@ -373,7 +456,7 @@
                           [current-load-relative-directory (path-only source-path)]
                           [current-write-relative-directory (path-only source-path)])
              (compiled-module->extractor-spike 'expansion-artifact base compiled #:submodule-path (module-id-submodules base))))
-         (define localized (localize-artifact-report raw source-path base (module-compiled-name compiled) path-ids aliases))
+         (define localized (localize-artifact-report raw source-path base (module-compiled-name compiled) reflection-path-ids aliases))
          (hash-set! localized-reports base localized)
          (define phases
            (sort (for/list ([entry (in-list (webify-module-report-bundle-entries raw))]
@@ -407,6 +490,42 @@
        (define members (sort (hash-keys raw-reports) symbol<?))
        (define interfaces (make-hasheq))
        (define exporting (make-hasheq))
+       ;; primitive-origin : any/c symbol? integer? -> (or/c list? #f)
+       ;;   Compare declared binding origins with the host's core primitive surface.
+       (define (primitive-origin origin binding phase)
+         (define seen (make-hash))
+         ;; terminal : any/c symbol? integer? -> (or/c list? #f)
+         ;;   Follow export metadata without instantiating producer modules.
+         (define (terminal path binding phase)
+           (define key (list path binding phase))
+           (cond
+             [(hash-ref seen key #f) #f]
+             [(primitive-module-name? path) key]
+             [(not (module-declared? (make-resolved-module-path path) #f)) #f]
+             [else
+              (hash-set! seen key #t)
+              (define-values (vs _ss) (module->exports (make-resolved-module-path path) 'defined-names))
+              (define row (assoc binding (cdr (or (assoc phase vs) (list phase)))))
+              (cond [(not row) #f]
+                    [(null? (cadr row)) (list path (caddr row) phase)]
+                    [else
+                     (define from (car (cadr row)))
+                     (define next (resolve-module-path-index (if (pair? from) (car from) from) (module-name-file path)))
+                     (terminal (module-name-normalize next) (if (pair? from) (caddr from) binding)
+                               (if (pair? from) (cadddr from) phase))])]))
+         (and (compiler-primitive? binding)
+              (not (memq binding (provider-owned-primitive-alias-symbols
+                                  #:expander-read-provider? #t #:io-format-provider? #t
+                                  #:io-print-provider? #t #:formatting-numbers? #t)))
+              (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
+                (define actual (terminal origin binding phase))
+                (and actual
+                     (or (primitive-module-name? (car actual))
+                         (for/or ([facade '(racket/base webracket/primitives)])
+                           (hash-clear! seen)
+                           (define path (resolve-module-path facade #f))
+                           (equal? actual (terminal path binding 0))))
+                     (list '#%kernel binding)))))
        ;; public-interface : symbol? -> list?
        ;;   Follow canonical re-export owners, including parent and sibling modules.
        (define (public-interface name)
@@ -425,17 +544,22 @@
                     (define path (resolve-index (if (pair? origin) (car origin) origin)))
                     (define owner-base (hash-ref path-ids path #f))
                     (define owner (and owner-base (module-phase-id owner-base (if (pair? origin) (cadddr origin) (module-id-phase name)))))
-                    (unless owner (error 'expansion-artifact "re-export has no published interface: ~a" public))
                     (define binding (if (pair? origin) (caddr origin) public))
-                    (define own? (hash-has-key? names owner))
-                    (define d (and (not own?) (cdr (hash-ref catalog owner (lambda () (hash-ref runtime-catalog owner))))))
-                    (define mapping (if own? (hash-ref (hash-ref names owner) binding #f)
-                                        (cond [(assoc binding (hash-ref d 'binding-map '())) => cdr] [else #f])))
-                    (define exports (if own? (append (public-interface owner) (hash-ref hidden-rows owner))
-                                        (if (hash-has-key? d 'runtime-exports) (expansion-runtime-exports d) (hash-ref d 'exports))))
-                    (define target (assoc (or mapping binding) exports))
-                    (unless target (error 'expansion-artifact "missing re-export binding: ~a from ~a" binding owner))
-                    (cons public (cdr target))])))
+                    (cond
+                      [(not owner)
+                       (define primitive (primitive-origin path binding (if (pair? origin) (cadddr origin) (module-id-phase name))))
+                       (unless primitive (error 'expansion-artifact "re-export has no published interface: ~a" public))
+                       (cons public primitive)]
+                      [else
+                       (define own? (hash-has-key? names owner))
+                       (define d (and (not own?) (cdr (hash-ref catalog owner (lambda () (hash-ref runtime-catalog owner))))))
+                       (define mapping (if own? (hash-ref (hash-ref names owner) binding #f)
+                                           (cond [(assoc binding (hash-ref d 'binding-map '())) => cdr] [else #f])))
+                       (define exports (if own? (append (public-interface owner) (hash-ref hidden-rows owner))
+                                           (if (hash-has-key? d 'runtime-exports) (expansion-runtime-exports d) (hash-ref d 'exports))))
+                       (define target (assoc (or mapping binding) exports))
+                       (unless target (error 'expansion-artifact "missing re-export binding: ~a from ~a" binding owner))
+                       (cons public (cdr target))])])))
              (hash-remove! exporting name)
              result)))
        ;; host-inputs : -> list?
@@ -507,6 +631,8 @@
                      'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
                      'module-paths (if (eq? name file-id) (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?) '())
                      'requires requires 'host-inputs host-files 'source-key source-key
+                     'host-resolutions (sort (for/list ([(key spec) (in-hash host-resolutions)] #:when (eq? (car key) base))
+                                               (list (cadr key) spec)) string<? #:key (lambda (row) (format "~s" row)))
                      'binding-hash (artifact-digest (list (summary (hash-ref public-rows name)) (summary (hash-ref syntax-rows name))))
                      'phase-metadata-hash (artifact-digest (list (filter (lambda (entry) (not (exact-integer? (car entry)))) entries) host-files))
                      'phase-code-hashes (for/list ([entry (in-list entries)] #:when (exact-integer? (car entry)))

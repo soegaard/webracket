@@ -373,9 +373,12 @@
               (for/list ([row (in-list (hash-ref (cdr (hash-ref catalog dependency)) 'exports))])
                 (match-define (list public origin binding) row)
                 (define origin-path
-                  (hash-ref id-paths origin
-                            (lambda () (error 'compile-module "missing re-export origin interface: ~a" origin))))
-                (list public origin-path binding)))))
+                  (if (primitive-module-name? origin) path
+                      (hash-ref id-paths origin
+                                (lambda () (error 'compile-module "missing re-export origin interface: ~a" origin)))))
+                ;; A runtime-only consumer sees the provider's exported cell.
+                ;; Its placeholder must not expose a host primitive to folding.
+                (list public origin-path (if (primitive-module-name? origin) public binding))))))
   (define collection-interfaces
     (and independent?
          (for*/fold ([names (hasheq)]) ([(dependency item) (in-hash catalog)]
@@ -540,7 +543,12 @@
      (define forms
        (append (lower-inputs inputs)
                (for/list ([row (in-list aliases)])
-                 `(define ,(car row) ,(webify-module-cell-id (cadr row) (caddr row))))))
+                 `(define ,(car row)
+                    ,(if (primitive-module-name? (cadr row))
+                         `(let ([cell (module-variable-make ',(caddr row))])
+                            (module-variable-define! cell ,(caddr row) 'constant)
+                            cell)
+                         (webify-module-cell-id (cadr row) (caddr row)))))))
      (define interface (build-path directory (string-append stem ".wri")))
      ;; Expansion runs (or validates its host-input cache) before this lookup.
      ;; Thus macro changes invalidate code, but unrelated provider bodies do not.
