@@ -35,6 +35,7 @@
          current-imported-top-level-global-module-name
          current-imported-top-level-globals
          current-exported-top-level-globals
+         current-module-unit-interface
          current-runtime-timing-rows
          current-runtime-metric-rows)
 
@@ -103,6 +104,8 @@
   (make-parameter #t))                                 ; boolean? allow warm split compiles to reuse boundary metadata only
 (define current-imported-top-level-global-module-name
   (make-parameter "provider"))                         ; string? Wasm module for imported top-level boxes
+(define current-module-unit-interface
+  (make-parameter #f)) ; Internal separate-compilation imports, exports, and entry role.
 (define current-imported-top-level-globals
   (make-parameter (seteq)
     (lambda (names)

@@ -1,6 +1,6 @@
 #lang racket/base
 
-(provide prepare-provider-module)
+(provide prepare-provider-module prepare-module-unit)
 
 (require racket/match
          "split-runtime.rkt"
@@ -30,6 +30,35 @@
   (unless initialized?
     (error 'prepare-provider-module "unrecognized provider entry result-copy suffix"))
   (batch-program-bootstrap provider-module))
+
+;; prepare-module-unit : list? boolean? string? -> list?
+;;   Publish a versioned interface and initialize a separately loaded module once.
+(define (prepare-module-unit module initializer? interface-hash)
+  (match-define `(module ,forms ...)
+    (if initializer?
+        (prepare-provider-module module)
+        (strip-split-runtime-program-entry-init module)))
+  `(module
+     ,@(for/list ([form (in-list forms)])
+         (match form
+           [`(func $entry (export "initialize") ,body ...)
+            (define-values (locals instructions)
+              (let loop ([body body] [locals '()])
+                (match body
+                  [(cons `(local ,parts ...) more) (loop more (cons (car body) locals))]
+                  [_ (values (reverse locals) body)])))
+            `(func $entry (export "initialize")
+                   ,@locals
+                   (if (global.get $separate-module-initialized) (then (return)))
+                   (global.set $separate-module-initialized (i32.const 1))
+                   ,@instructions)]
+           [_ form]))
+     (global $separate-module-abi
+             (export ,(string-append "webracket:module-abi:1:" interface-hash))
+             i32 (i32.const 1))
+     ,@(if initializer?
+           '((global $separate-module-initialized (mut i32) (i32.const 0)))
+           '())))
 
 (module+ test
   (require rackunit)

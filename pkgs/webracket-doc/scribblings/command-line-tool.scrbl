@@ -68,6 +68,39 @@ webracket --browser --dest generated program.rkt
 }
 
 
+@section{Experimental Separate Module Compilation}
+
+The source-tree prototype compiles each local runtime module to its own Wasm
+binary. It uses the shared core runtime and one bundle for library providers.
+From the repository root, run:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/separate-modules.rkt --node --run --dest local/separate test/separate-modules/main.rkt
+}
+
+Use @(flag "--browser") instead of @(flag "--node --run") to generate an HTML
+loader. Serve the output directory over HTTP. Node and browser artifacts have
+separate cache entries.
+
+Each declared runtime export has a stable module-variable cell identity.
+The versioned interface does not expose private generated names or function
+implementations. The loader checks interface fingerprints, shares the runtime
+and value representation, and initializes modules in dependency order.
+
+The output @tt{main.modules.json} records each module's interface fingerprint,
+binary hash, size, compilation and assembly counts, and elapsed time. The
+@tt{.separate-module-cache} directory holds reusable artifacts. An unchanged
+module needs no lowering, compilation, or assembly. Editing an implementation
+keeps its consumers' binaries when their imported bindings still exist.
+An unchanged output binary is left untouched.
+
+This is an opt-in prototype for acyclic runtime dependencies between ordinary
+@tt{#lang webracket/base} modules. Local syntax exports and explicit expansion
+dependencies, including @racket[for-syntax] and @racket[include], are rejected.
+The prototype does not yet support dependency cycles, the console bridge, or
+combining its output with the other provider-module modes. It does not change
+the ordinary compiler entry point.
+
 @section{Quick Start (CLI)}
 
 Minimal compile:

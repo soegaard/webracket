@@ -397,6 +397,8 @@ imports["provider"] = providerInstance.exports;
                         #:core-buffer-name [core-buffer-name #f]
                         #:ffi-buffer-name [ffi-buffer-name #f]
                         #:provider-buffer-name [provider-buffer-name #f]
+                        #:module-artifacts [module-artifacts '()]
+                        #:program-interface [program-interface #f]
                         #:core-provider-imports-from-core?
                         [core-provider-imports-from-core? #f]
                         #:core-initialize? [core-initialize? #f]
@@ -3538,12 +3540,31 @@ let splitRuntimeCoreExports = {};
 @|(split-core-runtime-instantiation
    core-buffer-name
    #:provider-imports-from-core? core-provider-imports-from-core?
-   #:initialize-core? (or core-initialize? provider-buffer-name))|
+   #:initialize-core? (or core-initialize? provider-buffer-name (pair? module-artifacts)))|
 @|(split-ffi-runtime-instantiation ffi-buffer-name)|
 @|(split-provider-module-instantiation provider-buffer-name)|
 @|(split-core-provider-entry-call core-buffer-name core-provider-entry)|
 
+const separateModuleInstances = [];
+const separateModuleSpecs = @|(jsexpr->string module-artifacts)|;
+function checkModuleInterface(module, expected, name) {
+  if (expected && !hostWebAssembly.Module.exports(module).some(
+      item => item.kind === 'global' && item.name === 'webracket:module-abi:1:' + expected)) {
+    throw new Error('Incompatible WebRacket module interface: ' + name);
+  }
+}
+for (const spec of separateModuleSpecs) {
+  const bytes = @|(if browser?
+                      "await fetch(spec.out).then(response => { if (!response.ok) throw new Error('Failed to fetch module ' + spec.id); return response.arrayBuffer(); })"
+                      "await fs.readFile(spec.out)")|;
+  const module = await hostWebAssembly.compile(bytes);
+  checkModuleInterface(module, spec.interface, spec.id);
+  const instance = await hostWebAssembly.instantiate(module, imports);
+  imports[spec.id] = instance.exports;
+  separateModuleInstances.push(instance);
+}
 const programModule = await hostWebAssembly.compile(wasmBuffer);
+checkModuleInterface(programModule, @|(jsexpr->string (or program-interface 'null))|, 'program');
 assert_ffi_exception_bridge_visible_imports(programModule, imports, "program module");
 const wasmModule
       = await hostWebAssembly
@@ -3593,6 +3614,7 @@ const wasmModule
                             @|(if provider-buffer-name
                                   "providerInstance.exports.initialize();"
                                   "")|
+                            for (const module of separateModuleInstances) module.exports.initialize();
                             result = entry();
                           } catch (err) {
                             const isWasmException =
@@ -3696,6 +3718,8 @@ const wasmModule
                       #:core-out [core-out #f]
                       #:ffi-out [ffi-out #f]
                       #:provider-out [provider-out #f]
+                      #:module-artifacts [module-artifacts '()]
+                      #:program-interface [program-interface #f]
                       #:core-provider-imports-from-core?
                       [core-provider-imports-from-core? #f]
                       #:core-initialize? [core-initialize? #f]
@@ -3739,6 +3763,8 @@ const wasmModule
                        #:core-buffer-name (and core-out "coreWasmBuffer")
                        #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
                        #:provider-buffer-name (and provider-out "providerWasmBuffer")
+                       #:module-artifacts module-artifacts
+                       #:program-interface program-interface
                        #:core-provider-imports-from-core?
                        core-provider-imports-from-core?
                        #:core-initialize? core-initialize?
@@ -3777,6 +3803,8 @@ const wasmModule
                          #:core-out [core-out #f]
                          #:ffi-out [ffi-out #f]
                          #:provider-out [provider-out #f]
+                         #:module-artifacts [module-artifacts '()]
+                         #:program-interface [program-interface #f]
                          #:core-provider-imports-from-core?
                          [core-provider-imports-from-core? #f]
                          #:core-initialize? [core-initialize? #f]
@@ -3838,6 +3866,8 @@ const wasmModule
                         #:core-buffer-name (and core-out "coreWasmBuffer")
                         #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
                         #:provider-buffer-name (and provider-out "providerWasmBuffer")
+                        #:module-artifacts module-artifacts
+                        #:program-interface program-interface
                         #:core-provider-imports-from-core?
                         core-provider-imports-from-core?
                         #:core-initialize? core-initialize?
@@ -3851,6 +3881,8 @@ const wasmModule
                  #:core-out [core-out #f]
                  #:ffi-out [ffi-out #f]
                  #:provider-out [provider-out #f]
+                 #:module-artifacts [module-artifacts '()]
+                 #:program-interface [program-interface #f]
                  #:core-provider-imports-from-core?
                  [core-provider-imports-from-core? #f]
                  #:core-initialize? [core-initialize? #f]
@@ -3866,6 +3898,8 @@ const wasmModule
                    #:core-out core-out
                    #:ffi-out ffi-out
                    #:provider-out provider-out
+                   #:module-artifacts module-artifacts
+                   #:program-interface program-interface
                    #:core-provider-imports-from-core?
                    core-provider-imports-from-core?
                    #:core-initialize? core-initialize?
@@ -3878,6 +3912,8 @@ const wasmModule
                       #:core-out core-out
                       #:ffi-out ffi-out
                       #:provider-out provider-out
+                      #:module-artifacts module-artifacts
+                      #:program-interface program-interface
                       #:core-provider-imports-from-core?
                       core-provider-imports-from-core?
                       #:core-initialize? core-initialize?

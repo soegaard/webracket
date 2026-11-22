@@ -89,7 +89,7 @@
                   provider-fragment-splice-info-provider-form-count
                   provider-fragment-splice-info-spliced-form-count
                   splice-provider+program-modules)
-         (only-in "runtime-wasm/provider-module.rkt" prepare-provider-module)
+         (only-in "runtime-wasm/provider-module.rkt" prepare-provider-module prepare-module-unit)
          (only-in "runtime-wasm/provider-fragment-runtime.rkt"
                   merge-provider-fragment-into-runtime
                   provider-runtime-merge-info?
@@ -149,6 +149,7 @@
                                     current-provider-owned-primitive-aliases
                                     current-imported-top-level-globals
                                     current-exported-top-level-globals
+                                    current-module-unit-interface
                                     current-webify-knowns-mode
                                     current-letrec-strategy
                                     current-tree-shake?
@@ -2795,6 +2796,8 @@
   `(local-module-graph-cache
     3
     ,(version)
+    ,(compile-enforce-module-constants)
+    ,(compile-context-preservation-enabled)
     ,(collection-paths-fingerprint)
     ,(source-path-fingerprint 'local-module-graph-source 2 local-source-paths)
     ,(local-module-graph-extractor-fingerprint)))
@@ -3324,6 +3327,8 @@
   `(local-module-report-cache
     3
     ,(version)
+    ,(compile-enforce-module-constants)
+    ,(compile-context-preservation-enabled)
     ,(current-webracket/base-provider-substitutions?)
     ,(collection-paths-fingerprint)
     ,(source-path-fingerprint 'local-module-report-source 2 (list resolved))
@@ -5920,9 +5925,13 @@
                 split-runtime-provider-fragment-timing-rows)))
   (define (compile-top-level stx-to-compile
                              #:imported-top-level-globals [imported-top-level-globals
-                                                           (seteq)]
+                                                           (list->seteq (hash-keys
+                                                            (hash-ref (or (current-module-unit-interface) (hasheq))
+                                                                      'imports (hasheq))))]
                              #:exported-top-level-globals [exported-top-level-globals
-                                                           (seteq)]
+                                                           (list->seteq (hash-keys
+                                                            (hash-ref (or (current-module-unit-interface) (hasheq))
+                                                                      'exports (hasheq))))]
                              #:extra-used-primitives [extra-used-primitives
                                                       '()]
                              #:split-runtime-ffi-in-core?
@@ -6221,9 +6230,14 @@
                #:debug-procedures? debug-procedures?)))))
   (define program-wat
     (batch-program-bootstrap
-     (if split-runtime?
-         (split-runtime-modules-program split-modules)
-         compiled-module)))
+     (let ([module (if split-runtime?
+                       (split-runtime-modules-program split-modules)
+                       compiled-module)])
+       (if (current-module-unit-interface)
+           (prepare-module-unit module
+                                (hash-ref (current-module-unit-interface) 'initializer?)
+                                (hash-ref (current-module-unit-interface) 'fingerprint))
+           module))))
   (define split-ffi-module
     (and split-runtime?
          (split-runtime-modules-ffi-module split-modules)))

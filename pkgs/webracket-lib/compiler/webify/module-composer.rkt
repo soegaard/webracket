@@ -20,9 +20,12 @@
          webify-compose-module-fragments
          webify-compose-module-fragments-syntax
          webify-compose-lowered-first-slices
-         webify-compose-linklet-first-slices)
+         webify-compose-linklet-first-slices
+         webify-lower-independent-linklet
+         webify-module-cell-id)
 
-(require racket/list
+(require file/sha1
+         racket/list
          racket/match
          "../private/parameters.rkt"
          "bridge-stats.rkt"
@@ -46,6 +49,72 @@
 
 (define current-composer-primitive-import-cell-overrides
   (make-parameter (hasheq)))
+
+;; module-binding-id : symbol? any/c -> symbol?
+;;   Name a binding without depending on another module's generated identifiers.
+(define (module-binding-id name binding)
+  (string->symbol
+   (string-append "wr-unit-"
+                  (sha1 (open-input-string (format "~s" (list name binding)))))))
+
+;; webify-module-cell-id : symbol? symbol? -> symbol?
+;;   Give a module/export pair a stable cell identity.
+(define (webify-module-cell-id name export)
+  (module-binding-id name (list 'cell export)))
+
+;; webify-lower-independent-linklet : webify-linklet-slice-spec? -> datum?
+;;   Lower one linklet with opaque cell imports and module-local generated names.
+(define (webify-lower-independent-linklet spec)
+  (define name (webify-linklet-slice-spec-name spec))
+  (define-values (expr importss exports _keys abis _info)
+    (webify-linklet-first-slice
+     (webify-linklet-slice-spec-linklet spec)
+     #:serializable?-box #f #:datum-intern? #f #:target #f
+     #:allow-set!-undefined? #f #:unsafe-mode? #f #:enforce-constant? #t
+     #:allow-inline? #f #:no-prompt? #f #:prim-knowns (hasheq)
+     #:primitives (hasheq) #:compiler-query (lambda (_) #f)
+     #:get-import-knowns (lambda (_) (values #f #f #f)) #:import-keys #f))
+  (define sources
+    (normalize-linklet-import-sources 'webify-lower-independent-linklet name importss
+                                     (webify-linklet-slice-spec-import-sources spec)))
+  (define envs
+    (for/list ([group (in-list sources)] [abi-group (in-list abis)])
+      (for/hasheq ([source (in-list group)] [abi (in-list abi-group)])
+        (match-define (list local dependency export) source)
+        (define argument
+          (cond
+            [(primitive-module-name? dependency)
+             (cdr (import-source->mapping 'webify-lower-independent-linklet
+                                         (hasheq) source abi))]
+            [else
+             (define cell (webify-module-cell-id dependency export))
+             (if abi `(module-variable-ref ,cell) cell)]))
+        (values local argument))))
+  (parameterize ([current-module-bridge-elide-public-cells? #f])
+    (define instance
+      (make-webify-module-instance name exports #:expr expr #:importss importss
+                                  #:imports-abis abis
+                                  #:forced-cell-exports
+                                  (for/hasheq ([export (in-list exports)])
+                                    (values export #t))))
+    (define-values (datum _instance)
+      (first-slice->module-instance-datum/imports
+       name expr importss envs exports #:instance instance #:imports-abis abis
+       #:define-export-aliases? #f))
+    (define renames (make-hasheq))
+    (for ([id (in-list (webify-module-instance-reserved-ids instance))])
+      (hash-set! renames id (module-binding-id name (list 'private id))))
+    (for ([(export id) (in-hash (webify-module-instance-export-cell-ids instance))])
+      (hash-set! renames id (webify-module-cell-id name export)))
+    ;; rename : any/c -> any/c
+    ;;   Rename generated bindings while preserving literal symbol identities.
+    (define (rename value)
+      (match value
+        [(list (or 'quote 'quote-syntax) _) value]
+        [(cons a d) (cons (rename a) (rename d))]
+        [(? symbol?) (hash-ref renames value value)]
+        [_ value]))
+    (rename datum)))
 
 ;; datum-contains-symbol? : any/c symbol? -> boolean?
 ;;   Check whether sym appears anywhere inside datum.

@@ -92,6 +92,7 @@
                   current-imported-top-level-global-module-name
                   current-imported-top-level-globals
                   current-exported-top-level-globals
+                  current-module-unit-interface
                   current-runtime-timing-rows
                   current-runtime-metric-rows)
          (only-in "webify/provider-cache.rkt"
@@ -22099,6 +22100,9 @@
       (current-imported-top-level-global-module-name))
     (define (top-global-export-name x)
       (symbol->string (Var x)))
+    (define unit-interface (or (current-module-unit-interface) (hasheq)))
+    (define import-bindings (hash-ref unit-interface 'imports (hasheq)))
+    (define export-bindings (hash-ref unit-interface 'exports (hasheq)))
     (append*
      (for/list ([x (in-list (id-set->list top-vars))])
        (define sym (syntax-e (variable-id x)))
@@ -22109,12 +22113,19 @@
          (if (and (symbol? sym)
                   (set-member? imported-names sym))
              `(global ,wasm-name
-                      (import ,import-module-name ,(top-global-export-name x))
+                      (import ,(if (hash-has-key? import-bindings sym)
+                                   (car (hash-ref import-bindings sym))
+                                   import-module-name)
+                              ,(if (hash-has-key? import-bindings sym)
+                                   (cadr (hash-ref import-bindings sym))
+                                   (top-global-export-name x)))
                       (mut (ref eq)))
              `(global ,wasm-name (mut (ref eq)) ,(Undefined))))
        (if exported?
            (list global-form
-                 `(export ,(top-global-export-name x) (global ,wasm-name)))
+                 `(export ,(hash-ref export-bindings sym
+                                     (lambda () (top-global-export-name x)))
+                          (global ,wasm-name)))
            (list global-form)))))
   
   (define result #'$result) ; holds result in $entry

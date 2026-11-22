@@ -4669,7 +4669,22 @@
                    [current-module-name-resolver module-name-resolver])
       (parameterize ([current-compile-target-machine #f])
         (compile module-stx))))
-  (compiled-module->extractor-spike who name compiled))
+  (define report (compiled-module->extractor-spike who name compiled))
+  (define-values (value-exports syntax-exports) (module-compiled-exports compiled))
+  ;; Preserve declared exports separately from the private linklet exports.
+  ;; This metadata is also serialized by the existing report cache.
+  ;; phase-zero-names : list? -> (listof symbol?)
+  ;;   Select the declared runtime exports from compiled export metadata.
+  (define (phase-zero-names rows)
+    (define row (assoc 0 rows))
+    (if row (map car (cdr row)) '()))
+  (struct-copy webify-module-extractor-spike report
+    [bundle-entries
+     (cons (webify-module-bundle-entry
+            'source-interface 'metadata '() '()
+            (list (phase-zero-names value-exports)
+                  (phase-zero-names syntax-exports)) #f)
+           (webify-module-extractor-spike-bundle-entries report))]))
 
 ;; webify-compile-module-extractor-spikes/shared-namespace : (listof module-datum) ... -> reports
 ;;   Compile source modules in order while installing earlier declarations for quoted requires.
