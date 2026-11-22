@@ -22,6 +22,17 @@
        (define-values (y) (+ x 1)))
     '((ext-x a x)))))
 
+(test-case "list facade sort resolves identically before and after report caching"
+  (for ([external (in-list (list 'sort (string->uninterned-symbol "sort")))])
+    (define local (string->uninterned-symbol "public-sort-import"))
+    (define imports
+      (webify-resolve-module-linklet-imports
+       `(linklet (((,local ,external))) (value) (define-values (value) ,local))
+       '((racket/private/list (sort.1))
+         (webracket/private/sort-public (sort sort/raw)))
+       #:module-name 'webracket/list))
+    (check-equal? imports (list (list local 'webracket/private/sort-public 'sort)))))
+
 (test-case "module linklet inputs build a registry"
   (define registry
     (webify-module-linklet-inputs->registry extracted-module-inputs))

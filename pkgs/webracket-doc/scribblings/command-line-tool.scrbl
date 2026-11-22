@@ -316,11 +316,20 @@ Runtime output options:
   @item{@(flag "--no-split-runtime-core-url"): Write the browser runtime Wasm file next to the program output (default).}
   @item{@(flag "--split-runtime-core-only"): Split only registered core-runtime helpers into the runtime module.}
   @item{@(flag "--no-split-runtime-core-only"): Use the classified runtime/program split strategy (default).}
+  @item{@(flag "--split-runtime-provider-module"): Experimental: for module-language input,
+        emit a separate, cached @tt{webracket-providers-<fingerprint>.wasm} alongside
+        the runtime and application. The loader initializes the shared runtime once,
+        then the providers, then the application. Application edits that preserve the
+        provider bundle and exported interface reuse the provider binary.
+        Requires @(flag "--split-runtime") and cannot be combined with
+        @(flag "--split-runtime-core-only") or @(flag "--split-runtime-provider-runtime").}
+  @item{@(flag "--no-split-runtime-provider-module"): Disable the separate provider module (default).}
   @item{@(flag "--split-runtime-provider-runtime"): For module-language input, merge cached module-bridge provider fragments into the runtime module.}
   @item{@(flag "--no-split-runtime-provider-runtime"): Keep module-bridge provider fragments in the program module (default).}
   @item{@(flag "--split-runtime-ffi-module"): Explicitly emit active direct FFI
         wrappers as a separate FFI Wasm module. This is the default in compatible split-runtime modes when FFI wrappers are active.}
-  @item{@(flag "--no-split-runtime-ffi-module"): Keep active direct FFI wrappers in the program module.}
+  @item{@(flag "--no-split-runtime-ffi-module"): Keep active direct FFI wrappers in the program module,
+        or in the shared runtime when @(flag "--split-runtime-provider-module") is enabled.}
 ]
 
 

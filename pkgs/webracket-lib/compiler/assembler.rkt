@@ -341,6 +341,8 @@ imports["core"] = splitRuntimeCoreExports;
               @~a{splitRuntimeCoreExports["$initialize-split-runtime-before-constants!"]();
 splitRuntimeCoreExports["$initialize-split-runtime-constants!"]();
 splitRuntimeCoreExports["$initialize-split-runtime-after-constants!"]();
+const initializeCoreFfi = splitRuntimeCoreExports["$initialize-split-runtime-ffi-primitives!"];
+if (typeof initializeCoreFfi === "function") initializeCoreFfi();
 splitRuntimeCoreExports["$initialize-unsafe-ffi-primitive-table"]();
 splitRuntimeCoreExports["$initialize-split-runtime-after-ffi!"]();
 }
@@ -378,14 +380,31 @@ if (typeof splitRuntimeFfiInitializer === "function") {
 }
       ""))
 
+;; split-provider-module-instantiation : (or/c string? #f) -> string?
+;;   Connect a separate provider bundle to the shared runtime and optional FFI.
+(define (split-provider-module-instantiation provider-buffer-name)
+  (if provider-buffer-name
+      @~a{const providerModule = await hostWebAssembly.compile(@|provider-buffer-name|);
+assert_ffi_exception_bridge_visible_imports(providerModule, imports, "provider module");
+const providerInstance = await hostWebAssembly.instantiate(providerModule, imports);
+imports["provider"] = providerInstance.exports;
+
+}
+      ""))
+
 (define (runtime-common #:console-bridge? [console-bridge? #f]
                         #:browser?        [browser? #f]
                         #:core-buffer-name [core-buffer-name #f]
                         #:ffi-buffer-name [ffi-buffer-name #f]
+                        #:provider-buffer-name [provider-buffer-name #f]
                         #:core-provider-imports-from-core?
                         [core-provider-imports-from-core? #f]
                         #:core-initialize? [core-initialize? #f]
                         #:core-provider-entry [core-provider-entry #f])
+  (when (and provider-buffer-name (not core-buffer-name))
+    (error 'runtime "provider module output requires a split runtime core output"))
+  (when (and provider-buffer-name core-provider-imports-from-core?)
+    (error 'runtime "provider module output cannot also import providers from core"))
   (when (and ffi-buffer-name (not core-buffer-name))
     (error 'runtime "FFI sidecar output requires a split runtime core output"))
 	@~a{
@@ -3519,8 +3538,9 @@ let splitRuntimeCoreExports = {};
 @|(split-core-runtime-instantiation
    core-buffer-name
    #:provider-imports-from-core? core-provider-imports-from-core?
-   #:initialize-core? core-initialize?)|
+   #:initialize-core? (or core-initialize? provider-buffer-name))|
 @|(split-ffi-runtime-instantiation ffi-buffer-name)|
+@|(split-provider-module-instantiation provider-buffer-name)|
 @|(split-core-provider-entry-call core-buffer-name core-provider-entry)|
 
 const programModule = await hostWebAssembly.compile(wasmBuffer);
@@ -3570,6 +3590,9 @@ const wasmModule
                           });
                           var result;
                           try {
+                            @|(if provider-buffer-name
+                                  "providerInstance.exports.initialize();"
+                                  "")|
                             result = entry();
                           } catch (err) {
                             const isWasmException =
@@ -3672,6 +3695,7 @@ const wasmModule
 	(define (node-runtime out.wasm
                       #:core-out [core-out #f]
                       #:ffi-out [ffi-out #f]
+                      #:provider-out [provider-out #f]
                       #:core-provider-imports-from-core?
                       [core-provider-imports-from-core? #f]
                       #:core-initialize? [core-initialize? #f]
@@ -3704,12 +3728,17 @@ const wasmModule
             @~a{const ffiWasmBuffer = await fs.readFile("@|ffi-out|");
             }
             "")|
+      @|(if provider-out
+            @~a{const providerWasmBuffer = await fs.readFile(@|(jsexpr->string (if (path? provider-out) (path->string provider-out) provider-out))|);
+            }
+            "")|
       @|(vfs-mount-manifest-assignment vfs-mounts)|
       @|(vfs-preload-manifest-assignment vfs-preloads)|
       
       @(runtime-common #:console-bridge? console-bridge? #:browser? #f
                        #:core-buffer-name (and core-out "coreWasmBuffer")
                        #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
+                       #:provider-buffer-name (and provider-out "providerWasmBuffer")
                        #:core-provider-imports-from-core?
                        core-provider-imports-from-core?
                        #:core-initialize? core-initialize?
@@ -3747,6 +3776,7 @@ const wasmModule
 (define (browser-runtime out.wasm
                          #:core-out [core-out #f]
                          #:ffi-out [ffi-out #f]
+                         #:provider-out [provider-out #f]
                          #:core-provider-imports-from-core?
                          [core-provider-imports-from-core? #f]
                          #:core-initialize? [core-initialize? #f]
@@ -3801,11 +3831,13 @@ const wasmModule
        }
        @|(browser-core-wasm-loader core-out)|
        @|(browser-sidecar-wasm-loader "ffi" ffi-out "ffiWasmBuffer")|
+       @|(browser-sidecar-wasm-loader "provider" provider-out "providerWasmBuffer")|
        @|(vfs-mount-manifest-assignment vfs-mounts)|
        @|(vfs-preload-manifest-assignment vfs-preloads)|
        @(runtime-common #:console-bridge? console-bridge? #:browser? #t
                         #:core-buffer-name (and core-out "coreWasmBuffer")
                         #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
+                        #:provider-buffer-name (and provider-out "providerWasmBuffer")
                         #:core-provider-imports-from-core?
                         core-provider-imports-from-core?
                         #:core-initialize? core-initialize?
@@ -3818,6 +3850,7 @@ const wasmModule
 (define (runtime #:out  [out.wasm "out.wasm"]
                  #:core-out [core-out #f]
                  #:ffi-out [ffi-out #f]
+                 #:provider-out [provider-out #f]
                  #:core-provider-imports-from-core?
                  [core-provider-imports-from-core? #f]
                  #:core-initialize? [core-initialize? #f]
@@ -3832,6 +3865,7 @@ const wasmModule
      (node-runtime out.wasm
                    #:core-out core-out
                    #:ffi-out ffi-out
+                   #:provider-out provider-out
                    #:core-provider-imports-from-core?
                    core-provider-imports-from-core?
                    #:core-initialize? core-initialize?
@@ -3843,6 +3877,7 @@ const wasmModule
      (browser-runtime out.wasm
                       #:core-out core-out
                       #:ffi-out ffi-out
+                      #:provider-out provider-out
                       #:core-provider-imports-from-core?
                       core-provider-imports-from-core?
                       #:core-initialize? core-initialize?
@@ -3871,6 +3906,19 @@ const wasmModule
              #:core-initialize? #t
              #:core-provider-entry "provider-entry"
              #:host 'node))
+  (for ([host (in-list '(node browser))])
+    (define generated
+      (runtime #:out "program.wasm" #:core-out "core.wasm"
+               #:provider-out "providers.wasm" #:host host))
+    (check-true (string-contains? generated "providerWasmBuffer"))
+    (check-true (string-contains? generated "imports[\"provider\"] = providerInstance.exports"))
+    (check-true (string-contains? generated "providerInstance.exports.initialize();"))
+    (check-exn #rx"requires a split runtime core"
+               (lambda () (runtime #:provider-out "providers.wasm" #:host host)))
+    (check-exn #rx"cannot also import providers from core"
+               (lambda ()
+                 (runtime #:core-out "core.wasm" #:provider-out "providers.wasm"
+                          #:core-provider-imports-from-core? #t #:host host))))
   (define browser-runtime/split
     (runtime #:out "program.wasm" #:core-out "runtime.wasm" #:host 'browser))
   (define browser-runtime/ffi-split

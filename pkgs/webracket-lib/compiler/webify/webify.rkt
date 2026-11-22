@@ -229,7 +229,10 @@
   ;; to guard against multiple returns or early references
   (define extra-variables (make-hasheq))
   (define (add-extra-variables l)
-    (append (for/list ([(int-id ex) (in-hash extra-variables)])
+    ;; These allocations have no ordering dependencies. Emit them in source-name
+    ;; order so rebuilding an importer does not change cached provider code.
+    (append (for/list ([int-id (in-list (sort (hash-keys extra-variables) symbol<?))])
+              (define ex (hash-ref extra-variables int-id))
               `(define ,(export-id ex) (make-internal-variable ',int-id)))
             l))
   ;; Keep simple checking efficient by caching results

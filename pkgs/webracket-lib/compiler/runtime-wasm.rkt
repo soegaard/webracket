@@ -708,6 +708,10 @@
                   ,@character-general-category-initializer-forms
                   ,@realm-initializer-forms
                   (call ,split-runtime-primitive-initializer-name))
+            ,@(if (current-split-runtime-ffi-in-core?)
+                  `((func $initialize-split-runtime-ffi-primitives!
+                          ,@(runtime-ffi-state-primitive-initializer-forms ffi-state)))
+                  '())
             (func ,split-runtime-post-ffi-initializer-name
                   ,@security-guard-current-initializer-forms
                   ,@error-value-handler-late-initializer-forms

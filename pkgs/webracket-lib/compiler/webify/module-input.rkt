@@ -1246,7 +1246,7 @@
     [(and (eq? module-name 'racket/private/list)
           (eq? external 'sort))
      '(webracket/private/sort-public sort/raw)]
-    [(and (eq? module-name 'racket/list)
+    [(and (memq module-name '(racket/list webracket/list))
           (symbolic-name=? external 'sort))
      '(webracket/private/sort-public sort)]
     [(and (memq module-name '(racket-src/io/format/main-web

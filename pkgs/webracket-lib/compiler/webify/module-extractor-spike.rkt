@@ -3862,7 +3862,8 @@
                       'racket/private/pico
                       'racket/private/reverse))]
            [(and (memq module-name '(racket/list
-                                     racket/private/list))
+                                     racket/private/list
+                                     webracket/list))
                  (symbolic-name=? external 'sort))
             (list local 'webracket/private/sort-public)]
            [(and (memq module-name '(racket-src/io/format/main-web

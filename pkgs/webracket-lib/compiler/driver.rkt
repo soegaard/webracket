@@ -89,6 +89,7 @@
                   provider-fragment-splice-info-provider-form-count
                   provider-fragment-splice-info-spliced-form-count
                   splice-provider+program-modules)
+         (only-in "runtime-wasm/provider-module.rkt" prepare-provider-module)
          (only-in "runtime-wasm/provider-fragment-runtime.rkt"
                   merge-provider-fragment-into-runtime
                   provider-runtime-merge-info?
@@ -1733,7 +1734,8 @@
 ;;   #:debug-allocations? boolean?
 ;;   #:debug-procedures? boolean?
 ;;   #:split-runtime-ffi-in-core? boolean? #:split-runtime-ffi-module? boolean?
-;;   #:letrec-strategy symbol?
+;;   #:interface-symbols (or/c (set/c symbol?) #f) #:letrec-strategy symbol?
+;;   #:compiler-options any/c
 ;;   #:provider-owned-primitive-aliases (listof symbol?) -> any/c
 ;;   Fingerprint the compiler/runtime options that affect provider-fragment WAT.
 (define (module-bridge-provider-compiled-fragment-cache-key
@@ -1743,6 +1745,8 @@
          #:enable-simplify? [enable-simplify? #f]
          #:debug-allocations? [debug-allocations? #f]
          #:debug-procedures? [debug-procedures? #f]
+         #:interface-symbols [interface-symbols #f]
+         #:compiler-options [compiler-options '()]
          #:split-runtime-reference? [split-runtime-reference? #f]
          #:split-runtime-ffi-in-core? [split-runtime-ffi-in-core? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
@@ -1752,6 +1756,10 @@
     ,module-bridge-provider-compiled-fragment-cache-version
     (provider-fragment ,provider-fragment-fingerprint)
     (runtime-source ,(runtime-source-fingerprint))
+    (compiler ,(compilation-output-cache-compiler-fingerprint))
+    (racket-version ,(version))
+    (compiler-options ,compiler-options)
+    (interface-symbols ,(and interface-symbols (sort (set->list interface-symbols) symbol<?)))
     (browser? ,browser?)
     (enable-cc-analysis? ,enable-cc-analysis?)
     (enable-simplify? ,enable-simplify?)
@@ -5128,102 +5136,127 @@
                             runtime-wasm
                             cache-wasm-path)))])))]))
 
-;; assemble-split-runtime-ffi/cached! :
-;;   list? path-string? path-string? boolean?
+;; assemble-split-runtime-sidecar/cached! :
+;;   (-> list?) path-string? path-string? boolean?
 ;;   (list? path-string? path-string? -> boolean?)
-;;   [#:cache-key any/c]
+;;   [#:kind (or/c 'ffi 'provider)] [#:cache-key any/c]
 ;;   [#:record-timing! (string? real? -> any/c)]
 ;;   -> boolean?
-;;   Assemble or materialize the split FFI sidecar using the runtime cache.
-(define (assemble-split-runtime-ffi/cached! ffi-module
-                                            ffi-wat
-                                            ffi-wasm
-                                            pretty-wat?
-                                            assemble-module!
-                                            #:cache-key [cache-key #f]
-                                            #:record-timing!
-                                            [record-timing! void])
-  (define (time-ffi-cache-step label thunk)
+;;   Assemble or materialize a lazy FFI/provider sidecar using the runtime cache.
+(define (assemble-split-runtime-sidecar/cached! module-thunk
+                                             sidecar-wat
+                                             sidecar-wasm
+                                             pretty-wat?
+                                             assemble-module!
+                                             #:kind [kind 'ffi]
+                                             #:cache-key [cache-key #f]
+                                             #:record-timing!
+                                             [record-timing! void])
+  (define sidecar-module/cache #f)
+  (define (sidecar-module!)
+    (or sidecar-module/cache
+        (let ([module (module-thunk)])
+          (set! sidecar-module/cache module)
+          module)))
+  (define (time-sidecar-cache-step label thunk)
     (define start-ms (now-ms))
     (begin0
       (thunk)
-      (record-timing! label (- (now-ms) start-ms))))
+      (record-timing! (string-append "split-runtime-" (symbol->string kind) ":" label)
+                      (- (now-ms) start-ms))))
   (define fingerprint
     (if cache-key
-        (time-ffi-cache-step
-         "split-runtime-ffi:stable-cache-key"
+        (time-sidecar-cache-step
+         "stable-cache-key"
          (lambda ()
            (split-runtime-core-cache-key-fingerprint cache-key)))
-        (time-ffi-cache-step
-         "split-runtime-ffi:fingerprint"
+        (time-sidecar-cache-step
+         "fingerprint"
          (lambda ()
-           (split-runtime-core-fingerprint ffi-module)))))
-  (define cache-wasm-path (split-runtime-ffi-cache-wasm-path fingerprint))
-  (define cache-wat-path (split-runtime-ffi-cache-wat-path fingerprint
-                                                           pretty-wat?))
+           (split-runtime-core-fingerprint (sidecar-module!))))))
+  (define cache-wasm-path
+    (if (eq? kind 'ffi)
+        (split-runtime-ffi-cache-wasm-path fingerprint)
+        (build-path (current-runtime-cache-dir) "split-runtime-provider-v1"
+                    (format "~a.wasm" fingerprint))))
+  (define cache-wat-path
+    (if (eq? kind 'ffi)
+        (split-runtime-ffi-cache-wat-path fingerprint pretty-wat?)
+        (build-path (current-runtime-cache-dir) "split-runtime-provider-v1"
+                    (format "~a.~a.wat" fingerprint (if pretty-wat? "pretty" "compact")))))
   (define (cache-hit? path)
     (and (not (current-provider-cache-force?))
          (file-exists? path)))
-  (define (cache-ffi-wat!)
+  (define (cache-sidecar-wat!)
     (make-directory* (path-only cache-wat-path))
-    (time-ffi-cache-step
-     "split-runtime-ffi:cache-wat-copy"
+    (time-sidecar-cache-step
+     "cache-wat-copy"
      (lambda ()
-       (copy-file/replace! ffi-wat cache-wat-path))))
-  (define (write-ffi-wat!)
-    (time-ffi-cache-step
-     "split-runtime-ffi:write-wat"
+       (copy-file/replace! sidecar-wat cache-wat-path))))
+  (define (write-sidecar-wat!)
+    (time-sidecar-cache-step
+     "write-wat"
      (lambda ()
-       (write-wat-to-file ffi-wat ffi-module #:pretty? pretty-wat?))))
-  (define (materialize-ffi-wat!)
+       (write-wat-to-file sidecar-wat (sidecar-module!) #:pretty? pretty-wat?))))
+  (define (materialize-sidecar-wat!)
     (cond
       [(cache-hit? cache-wat-path)
-       (time-ffi-cache-step
-        "split-runtime-ffi:materialize-wat-hit"
+       (time-sidecar-cache-step
+        "materialize-wat-hit"
         (lambda ()
-          (copy-file/replace! cache-wat-path ffi-wat)))]
+          (copy-file/replace! cache-wat-path sidecar-wat)))]
       [else
-       (provider-cache-log "split runtime ffi wat miss; writing: ~a"
-                           cache-wat-path)
-       (write-ffi-wat!)
-       (cache-ffi-wat!)]))
-  (define (cached-ffi-hit!)
-    (time-ffi-cache-step
-     "split-runtime-ffi:materialize-wasm-hit"
+       (provider-cache-log "split runtime ~a wat miss; writing: ~a"
+                           kind cache-wat-path)
+       (write-sidecar-wat!)
+       (cache-sidecar-wat!)]))
+  (define (cached-sidecar-hit!)
+    (time-sidecar-cache-step
+     "materialize-wasm-hit"
      (lambda ()
-       (copy-file/replace! cache-wasm-path ffi-wasm)))
-    (materialize-ffi-wat!)
+       (copy-file/replace! cache-wasm-path sidecar-wasm)))
+    (materialize-sidecar-wat!)
     #t)
   (cond
     [(cache-hit? cache-wasm-path)
-     (provider-cache-log "split runtime ffi wasm hit: ~a" cache-wasm-path)
-     (cached-ffi-hit!)]
+     (provider-cache-log "split runtime ~a wasm hit: ~a" kind cache-wasm-path)
+     (cached-sidecar-hit!)]
     [else
      (call-with-provider-cache-lock
       cache-wasm-path
       (lambda ()
         (cond
           [(cache-hit? cache-wasm-path)
-           (provider-cache-log "split runtime ffi wasm hit: ~a"
-                               cache-wasm-path)
-           (cached-ffi-hit!)]
+           (provider-cache-log "split runtime ~a wasm hit: ~a"
+                               kind cache-wasm-path)
+           (cached-sidecar-hit!)]
           [else
-           (provider-cache-log "split runtime ffi wasm miss; assembling: ~a"
-                               cache-wasm-path)
-           (write-ffi-wat!)
+           (provider-cache-log "split runtime ~a wasm miss; assembling: ~a"
+                               kind cache-wasm-path)
+           (write-sidecar-wat!)
            (define assembled?
-             (time-ffi-cache-step
-              "split-runtime-ffi:assemble-wasm"
+             (time-sidecar-cache-step
+              "assemble-wasm"
               (lambda ()
-                (assemble-module! ffi-module ffi-wat ffi-wasm))))
+                (assemble-module! (sidecar-module!) sidecar-wat sidecar-wasm))))
            (when assembled?
              (make-directory* (path-only cache-wasm-path))
-             (time-ffi-cache-step
-              "split-runtime-ffi:cache-wasm-copy"
+             (time-sidecar-cache-step
+              "cache-wasm-copy"
               (lambda ()
-                (copy-file/replace! ffi-wasm cache-wasm-path)))
-             (cache-ffi-wat!))
+                (copy-file/replace! sidecar-wasm cache-wasm-path)))
+             (cache-sidecar-wat!))
            assembled?])))]))
+
+;; assemble-split-runtime-ffi/cached! :
+;;   list? path-string? path-string? boolean? procedure?
+;;   [#:cache-key any/c] [#:record-timing! procedure?] -> boolean?
+;;   Assemble the FFI sidecar through the shared sidecar cache.
+(define (assemble-split-runtime-ffi/cached! module wat wasm pretty? assemble!
+                                             #:cache-key [key #f]
+                                             #:record-timing! [record! void])
+  (assemble-split-runtime-sidecar/cached! (lambda () module) wat wasm pretty? assemble!
+                                         #:cache-key key #:record-timing! record!))
 
 ;; host-wasm-reference : boolean? path-string? path-string? -> path-string?
 ;;   Return the Wasm path as the generated host should reference it.
@@ -5271,6 +5304,7 @@
          #:split-runtime-cache-reference? [split-runtime-cache-reference? #f]
          #:split-runtime-core-url [split-runtime-core-url #f]
          #:split-runtime-core-only? [split-runtime-core-only? #f]
+         #:split-runtime-provider-module? [split-runtime-provider-module? #f]
          #:split-runtime-provider-runtime? [split-runtime-provider-runtime? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
          #:split-runtime-ffi-module-explicit? [split-runtime-ffi-module-explicit? #f]
@@ -5576,7 +5610,8 @@
              (not split-runtime-core-only?))))
   (define output-cache-expected-sidecar-count
     (+ (if (and split-runtime? (not split-runtime-core-url)) 2 0)
-       (if split-runtime-ffi-module/effective? 2 0)))
+       (if (and split-runtime-ffi-module/effective? (pair? ffi-foreigns)) 2 0)
+       (if split-runtime-provider-module? 2 0)))
   (define output-cache-output-paths
     (resolve-compilation-output-paths filename
                                       wat-filename
@@ -5642,6 +5677,7 @@
             (split-runtime? ,split-runtime?)
             (split-runtime-core-url ,split-runtime-core-url)
             (split-runtime-core-only? ,split-runtime-core-only?)
+            (split-runtime-provider-module? ,split-runtime-provider-module?)
             (split-runtime-provider-runtime? ,split-runtime-provider-runtime?)
             (split-runtime-ffi-module? ,split-runtime-ffi-module/effective?)
             (strip-wasm-names? ,strip-wasm-names?)
@@ -5778,6 +5814,13 @@
   (when (and split-runtime-core-only? (not split-runtime?))
     (error 'drive-compilation
            "`--split-runtime-core-only` requires `--split-runtime`"))
+  (when split-runtime-provider-module?
+    (unless (and split-runtime? module-input? (not split-runtime-core-only?))
+      (error 'drive-compilation
+             "`--split-runtime-provider-module` requires module input and a classified split runtime"))
+    (when split-runtime-provider-runtime?
+      (error 'drive-compilation
+             "`--split-runtime-provider-module` cannot be combined with `--split-runtime-provider-runtime`")))
   (when (and split-runtime-provider-runtime? (not split-runtime?))
     (error 'drive-compilation
            "`--split-runtime-provider-runtime` requires `--split-runtime`"))
@@ -5843,6 +5886,8 @@
   (current-alpha-rename-profile? alpha-rename-profile?)
   (current-simplify-profile? simplify-profile?)
   (define split-runtime-provider-fragment-timing-rows '())
+  (define split-provider-module-thunk #f)
+  (define split-provider-cache-key #f)
   (define split-runtime-provider-fragment-splice-info #f)
   (define split-runtime-provider-runtime-merge-info #f)
   (define t-compile-start (now-ms))
@@ -5851,7 +5896,8 @@
          module-input?
          (not split-runtime-core-only?)
          (or split-runtime-cache-reference?
-             split-runtime-provider-runtime?)))
+             split-runtime-provider-runtime?
+             split-runtime-provider-module?)))
   (define (record-provider-fragment-timing! label start-ms)
     (set! split-runtime-provider-fragment-timing-rows
           (cons (list label (- (now-ms) start-ms))
@@ -5931,16 +5977,24 @@
       (module-bridge-provider-program-interface-symbols provider-datum
                                                         program-datum
                                                         provider-owned-primitive-aliases))
+    (define external-providers?
+      (or split-runtime-provider-runtime? split-runtime-provider-module?))
     (define provider-runtime-ffi-primitives
-      (if split-runtime-provider-runtime?
+      (if external-providers?
           (module-bridge-provider-ffi-primitive-symbols provider-datum)
           '()))
     (define provider-fragment-extra-used-primitives
-      (if (and split-runtime-provider-runtime?
+      (if (and external-providers?
                (memq 'unsafe-ffi-primitive provider-runtime-ffi-primitives))
           '(unsafe-ffi-primitive)
           provider-runtime-ffi-primitives))
-    (define provider-runtime-ffi-in-core? #f)
+    ;; Without an FFI sidecar, providers still need the FFI table before their
+    ;; initializers run. Put those wrappers in the shared core, whose key tracks
+    ;; the FFI inputs, instead of leaving them in the later application entry.
+    (define provider-runtime-ffi-in-core?
+      (and split-runtime-provider-module?
+           (not split-runtime-ffi-module/effective?)
+           (pair? ffi-foreigns)))
     (define split-runtime-ffi-module/provider-effective?
       (and split-runtime-ffi-module/effective?
            (not provider-runtime-ffi-in-core?)))
@@ -5958,6 +6012,13 @@
        #:debug-allocations? debug-allocations?
        #:debug-procedures? debug-procedures?
        #:split-runtime-reference? #t
+       #:interface-symbols interface-symbols
+       #:compiler-options
+       `((tree-shake? ,tree-shake?)
+         (print-top-level-results? ,print-top-level-results?)
+         (internal-treelist-debug-shape? ,internal-bind-treelist-debug-shape?)
+         (internal-immutable-hash-debug-shape? ,internal-bind-immutable-hash-debug-shape?)
+         (ffi ,(path-fingerprint 'provider-fragment-ffi 1 resolved-ffi-files)))
        #:split-runtime-ffi-in-core? provider-runtime-ffi-in-core?
        #:split-runtime-ffi-module? provider-fragment-split-runtime-ffi-module?
        #:letrec-strategy letrec-strategy
@@ -6013,13 +6074,29 @@
        #:split-runtime-ffi-module?
        split-runtime-ffi-module/provider-effective?
        #:split-runtime-ffi-program-owned?
-       (not split-runtime-provider-runtime?)))
+       (not external-providers?)))
     (record-provider-fragment-timing! "program-fragment-compile"
                                       program-compile-start)
     (hash-set! (current-webify-bridge-stats)
                'module-bridge-provider-program-interface-symbol-count
                (length (set->list interface-symbols)))
     (cond
+      [split-runtime-provider-module?
+       (unless (split-runtime-modules? program-compiled)
+         (error 'drive-compilation "provider module compilation did not produce split modules"))
+       (set! split-provider-cache-key
+             `(split-runtime-provider-module-cache
+               1
+               (core ,(split-runtime-modules-core-cache-key program-compiled))
+               (compiled-provider ,compiled-cache-key)))
+       ;; A Wasm cache hit must not even read or regenerate provider WAT.
+       (set! split-provider-module-thunk
+             (lambda ()
+               (prepare-provider-module (compiled-provider-wat!))))
+       (split-runtime-modules-with-program
+        program-compiled
+        (strip-split-runtime-program-entry-init
+         (split-runtime-modules-program program-compiled)))]
       [split-runtime-provider-runtime?
        (unless (split-runtime-modules? program-compiled)
          (raise-arguments-error
@@ -6163,11 +6240,27 @@
   (define ffi-wasm
     (and split-ffi-module
          (split-runtime-ffi-wasm-path out-wasm ffi-fingerprint)))
+  (define provider-fingerprint
+    (and split-provider-cache-key
+         (split-runtime-core-cache-key-fingerprint split-provider-cache-key)))
+  (define provider-wat
+    (and provider-fingerprint
+         (content-addressed-sidecar-path
+          out-wat "webracket-providers" provider-fingerprint
+          (if pretty-wat? ".pretty.wat" ".compact.wat"))))
+  (define provider-wasm
+    (and provider-fingerprint
+         (content-addressed-sidecar-path out-wasm "webracket-providers"
+                                          provider-fingerprint ".wasm")))
   (define sidecar-output-files
     (append
      (if split-runtime-sidecar-path-needed?
          (list (cons "split runtime WAT output file" runtime-wat)
                (cons "split runtime Wasm output file" runtime-wasm))
+         '())
+     (if provider-wasm
+         (list (cons "split provider WAT output file" provider-wat)
+               (cons "split provider Wasm output file" provider-wasm))
          '())
      (if split-ffi-module
          (list (cons "split FFI WAT output file" ffi-wat)
@@ -6243,8 +6336,20 @@
                  (cons (list label elapsed-ms)
                        split-runtime-ffi-timing-rows))))
         #t))
+  (define split-provider-success?
+    (or (not split-provider-module-thunk)
+        (assemble-split-runtime-sidecar/cached!
+         split-provider-module-thunk provider-wat provider-wasm pretty-wat? assemble-module!
+         #:kind 'provider
+         #:cache-key split-provider-cache-key
+         #:record-timing!
+         (lambda (label elapsed-ms)
+           (set! split-runtime-provider-fragment-timing-rows
+                 (cons (list label elapsed-ms)
+                       split-runtime-provider-fragment-timing-rows))))))
   (define wat->wasm-success?
     (and split-runtime-core-success?
+         split-provider-success?
          split-runtime-ffi-success?
          (assemble-module! program-wat out-wat out-wasm)))
   (unless wat->wasm-success?
@@ -6260,6 +6365,9 @@
       (strip-wasm-name-section! 'drive-compilation
                                 runtime-wasm
                                 #:exec-path-from-shell? exec-path-from-shell?))
+    (when provider-wasm
+      (strip-wasm-name-section! 'drive-compilation provider-wasm
+                                #:exec-path-from-shell? exec-path-from-shell?))
     (when split-ffi-module
       (strip-wasm-name-section! 'drive-compilation
                                 ffi-wasm
@@ -6272,6 +6380,9 @@
   (when split-ffi-module
     (ensure-generated-file-exists! 'drive-compilation ffi-wat "split FFI WAT output file")
     (ensure-generated-file-exists! 'drive-compilation ffi-wasm "split FFI Wasm bytecode file"))
+  (when provider-wasm
+    (ensure-generated-file-exists! 'drive-compilation provider-wat "split provider WAT output file")
+    (ensure-generated-file-exists! 'drive-compilation provider-wasm "split provider Wasm bytecode file"))
   (define t-assemble-end (now-ms))
 
   ; 7b. Write label map sidecar
@@ -6301,9 +6412,12 @@
            (runtime #:out runtime-wasm-reference
                     #:core-out split-runtime-wasm-reference
                     #:ffi-out split-runtime-ffi-wasm-reference
+                    #:provider-out (and provider-wasm
+                                         (host-wasm-reference browser? out-host provider-wasm))
                     #:core-provider-imports-from-core?
                     split-runtime-provider-runtime?
-                    #:core-initialize? split-runtime-provider-runtime?
+                    #:core-initialize? (or split-runtime-provider-runtime?
+                                           split-runtime-provider-module?)
                     #:core-provider-entry
                     (and split-runtime-provider-runtime? "provider-entry")
                     #:host (if node? 'node 'browser)

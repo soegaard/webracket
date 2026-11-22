@@ -59,6 +59,7 @@
    split-runtime-cache-reference?         ; Node split mode references cached runtime wasm directly
    split-runtime-core-url                  ; browser URL for a prewarmed split runtime wasm, or #f
    split-runtime-core-only?                ; split only registered core-runtime helpers
+   split-runtime-provider-module?          ; emit cached module-bridge providers as a separate Wasm module
    split-runtime-provider-runtime?         ; merge module-bridge providers into the split runtime
    split-runtime-ffi-module?               ; place direct split FFI wrappers in a separate FFI Wasm module
    split-runtime-ffi-module-explicit?      ; user explicitly selected/disabled split FFI module mode
@@ -119,6 +120,7 @@
     (split-runtime-cache-reference? . ,(webracket-compile-config-split-runtime-cache-reference? cfg))
     (split-runtime-core-url . ,(webracket-compile-config-split-runtime-core-url cfg))
     (split-runtime-core-only? . ,(webracket-compile-config-split-runtime-core-only? cfg))
+    (split-runtime-provider-module? . ,(webracket-compile-config-split-runtime-provider-module? cfg))
     (split-runtime-provider-runtime? . ,(webracket-compile-config-split-runtime-provider-runtime? cfg))
     (split-runtime-ffi-module? . ,(webracket-compile-config-split-runtime-ffi-module? cfg))
     (split-runtime-ffi-module-explicit? . ,(webracket-compile-config-split-runtime-ffi-module-explicit? cfg))
@@ -186,6 +188,7 @@
    (ref/default 'split-runtime-cache-reference? #f)
    (ref/default 'split-runtime-core-url #f)
    (ref/default 'split-runtime-core-only? #f)
+   (ref/default 'split-runtime-provider-module? #f)
    (ref/default 'split-runtime-provider-runtime? #f)
    (ref/default 'split-runtime-ffi-module? #f)
    (ref/default 'split-runtime-ffi-module-explicit? #f)
@@ -392,6 +395,7 @@
   (define split-runtime-cache-reference? #f)
   (define split-runtime-core-url #f)
   (define split-runtime-core-only? #f)
+  (define split-runtime-provider-module? #f)
   (define split-runtime-provider-runtime? #f)
   (define split-runtime-ffi-module? #f)
   (define split-runtime-ffi-module-explicit? #f)
@@ -591,6 +595,12 @@
      #:help-labels
      ""
      #:once-each
+     [("--split-runtime-provider-module")
+      "Emit cached module-bridge providers as a separate Wasm module (experimental)"
+      (set! split-runtime-provider-module? #t)]
+     [("--no-split-runtime-provider-module")
+      "Disable the separate provider Wasm module (default)"
+      (set! split-runtime-provider-module? #f)]
      [("--split-runtime-provider-runtime")
       "In module split-runtime mode, merge cached provider fragments into the runtime module"
       (set! split-runtime-provider-runtime? #t)]
@@ -893,6 +903,7 @@
        split-runtime-cache-reference?
        split-runtime-core-url
        split-runtime-core-only?
+       split-runtime-provider-module?
        split-runtime-provider-runtime?
        split-runtime-ffi-module?
        split-runtime-ffi-module-explicit?
@@ -969,6 +980,8 @@
                        (webracket-compile-config-split-runtime-core-url cfg)
                        #:split-runtime-core-only?
                        (webracket-compile-config-split-runtime-core-only? cfg)
+                       #:split-runtime-provider-module?
+                       (webracket-compile-config-split-runtime-provider-module? cfg)
                        #:split-runtime-provider-runtime?
                        (webracket-compile-config-split-runtime-provider-runtime? cfg)
                        #:split-runtime-ffi-module?
@@ -1069,6 +1082,7 @@
     (check-false (webracket-compile-config-split-runtime-cache-reference? cfg))
     (check-false (webracket-compile-config-split-runtime-core-url cfg))
     (check-false (webracket-compile-config-split-runtime-core-only? cfg))
+    (check-false (webracket-compile-config-split-runtime-provider-module? cfg))
     (check-false (webracket-compile-config-split-runtime-provider-runtime? cfg))
     (check-false (webracket-compile-config-split-runtime-ffi-module? cfg))
     (check-false (webracket-compile-config-split-runtime-ffi-module-explicit? cfg))
@@ -1081,6 +1095,7 @@
     (check-false (webracket-compile-config-split-runtime-cache-reference? cfg))
     (check-false (webracket-compile-config-split-runtime-core-url cfg))
     (check-false (webracket-compile-config-split-runtime-core-only? cfg))
+    (check-false (webracket-compile-config-split-runtime-provider-module? cfg))
     (check-false (webracket-compile-config-split-runtime-provider-runtime? cfg))
     (check-false (webracket-compile-config-split-runtime-ffi-module? cfg))
     (check-false (compile-config-effective-split-runtime-ffi-module? cfg)))
@@ -1088,6 +1103,16 @@
   (test-case "compile mode is split-runtime by default"
     (define cfg (parse-compile-config '("source.rkt")))
     (check-split-runtime-defaults cfg))
+
+  (test-case "provider module is opt-in and survives server serialization"
+    (define cfg (parse-compile-config '("--split-runtime-provider-module" "source.rkt")))
+    (check-true (webracket-compile-config-split-runtime-provider-module? cfg))
+    (check-true (webracket-compile-config-split-runtime-provider-module?
+                 (datum->compile-config (compile-config->datum cfg))))
+    (check-false (webracket-compile-config-split-runtime-provider-module?
+                  (parse-compile-config '("--split-runtime-provider-module"
+                                           "--no-split-runtime-provider-module"
+                                           "source.rkt")))))
 
   (test-case "allocation instrumentation is opt-in and survives server serialization"
     (define plain (parse-compile-config '("source.rkt")))
@@ -1239,6 +1264,7 @@
         split-runtime-cache-reference?
         split-runtime-core-url
         split-runtime-core-only?
+        split-runtime-provider-module?
         split-runtime-provider-runtime?
         split-runtime-ffi-module?
         split-runtime-ffi-module-explicit?))
