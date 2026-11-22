@@ -13,6 +13,7 @@ const html = path.resolve(process.argv[2]);
 const root = path.dirname(html);
 const expected = JSON.parse(process.argv[3] ??
   '["counter-init","main-init","2","200","main-edited-ok","#<void>"]');
+const expectedWasmCount = Number(process.argv[4] ?? 4);
 const require = createRequire(import.meta.url);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let playwright;
@@ -60,7 +61,7 @@ try {
   } finally { clearTimeout(timeout); }
   assert.deepEqual(failures, []);
   assert.deepEqual(messages, ['WebRacket browser runtime starting', ...expected]);
-  assert.equal(wasmRequests.length, 4, 'core, library, counter, main must all load');
+  assert.equal(wasmRequests.length, expectedWasmCount, 'all reachable artifacts must load exactly once');
   assert.ok(wasmRequests.every(request => request.status === 200));
   console.log(JSON.stringify({passed: true, browser: browser.version(), messages, wasmRequests}, null, 2));
 } finally {

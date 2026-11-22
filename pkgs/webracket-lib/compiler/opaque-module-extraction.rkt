@@ -94,7 +94,8 @@
 (define (opaque-file->module-reports filename
                                     #:interfaces [interfaces #f] ; Default: discover sources.
                                     #:path->name [path->name #f] ; Default: source-relative names.
-                                    #:provider-interfaces [provider-interfaces #f])
+                                    #:provider-interfaces [provider-interfaces #f]
+                                    #:module-paths [module-paths #f]) ; Default: discover collection providers.
   (define policy (provider-cache-path "opaque-host-generation.rktd"))
   (define generation
     (and (file-exists? policy) (call-with-input-file policy read)))
@@ -110,7 +111,7 @@
                               (current-compiled-file-roots)))]
                    [current-fresh-host-cache? fresh?]
                    [current-installed-host-fallback? (not generation)])
-      (extract-opaque-module-reports filename interfaces path->name provider-interfaces)))
+      (extract-opaque-module-reports filename interfaces path->name provider-interfaces module-paths)))
   (with-handlers ([exn:host-input-change?
                    (lambda (_exn)
                      (make-directory* (current-provider-cache-dir))
@@ -127,7 +128,7 @@
 
 ;; extract-opaque-module-reports : path-string? -> (values symbol? list? list?)
 ;;   Discover interfaces dependency-first and compile each body against placeholders.
-(define (extract-opaque-module-reports filename interfaces path->name provider-interfaces)
+(define (extract-opaque-module-reports filename interfaces path->name provider-interfaces module-paths)
   (define started (current-inexact-milliseconds))
   (define root (canonical-path filename))
   (define name-local (or path->name (make-local-module-namer root)))
@@ -151,10 +152,16 @@
           [(cons (or 'begin '#%module-begin) forms) (append-map requires forms)]
           [(cons 'require _) (local-require-form-paths form (path-only path))]
           [_ '()]))
+      (define collection-deps
+        (if module-paths
+            (for/list ([name (in-list (module-datum-direct-require-symbols (syntax->datum stx)))])
+              (hash-ref module-paths name
+                        (lambda () (error 'compile-module "collection import has no runtime interface: ~a" name))))
+            '()))
       (define deps
         (match (syntax->datum stx)
           [`(module ,_ ,_ ,forms ...)
-           (remove-duplicates (map canonical-path (append-map requires forms)))]))
+           (remove-duplicates (append collection-deps (map canonical-path (append-map requires forms))))]))
       (hash-set! dependencies path deps)
       (cond
         [interfaces
@@ -192,15 +199,30 @@
   ;; digest : path-string? -> (or/c string? #f)
   ;;   Hash host inputs once per build, never retain stale digests between builds.
   (define (digest path) (hash-ref! host-digests path (lambda () (content-digest path))))
+  ;; resolve-index : module-path-index? path? -> any/c
+  ;;   Resolve catalog aliases without looking for an installed collection.
+  (define (resolve-index mpi source)
+    (define-values (spec base) (module-path-index-split mpi))
+    (or (and module-paths (hash-ref module-paths (module-path-compile-stub-name spec) #f))
+        (resolve-module-path-index mpi source)))
   ;; guarded-resolver : resolver arguments -> resolved-module-path?
   ;;   Reject undeclared local imports instead of falling back to a real user .zo.
   (define guarded-resolver
     (case-lambda
       [(module-path source syntax load?)
-       (define resolved (base-resolver module-path source syntax #f))
+       (define importer (and (resolved-module-path? source) (resolved-module-path-name source)))
+       (define catalog-path
+         (and module-paths
+              (or (and (path? importer) (user-path? (canonical-path importer)))
+                  (and (not importer) (active-user-name)
+                       (equal? (current-load-relative-directory) (active-user-directory)))
+                  (and (symbol? importer) (active-user-name)
+                       (string=? (symbol->string importer) (symbol->string (active-user-name)))))
+              (hash-ref module-paths (module-path-compile-stub-name module-path) #f)))
+       (define resolved (if catalog-path (make-resolved-module-path catalog-path)
+                            (base-resolver module-path source syntax #f)))
        (define name (resolved-module-path-name resolved))
        (define path (and (path? name) (canonical-path name)))
-       (define importer (and (resolved-module-path? source) (resolved-module-path-name source)))
        (define user-import?
          (and path
               (or (user-path? path)
@@ -239,7 +261,8 @@
       (set! namespace (make-base-namespace))
       (set! compile-report
             (make-local-module-report-compiler namespace guarded-resolver
-                                               #:provider-interfaces provider-interfaces))
+                                               #:provider-interfaces provider-interfaces
+                                               #:opaque-providers? (and module-paths #t)))
       (unless (null? (use-compiled-file-paths))
         (set! managed-loader
               (parameterize ([current-namespace namespace])
@@ -310,7 +333,7 @@
                           (cdr target) target))))))))
     (parameterize ([current-namespace namespace])
       (for* ([phase (in-list (module-compiled-imports compiled))] [mpi (in-list (cdr phase))])
-        (define path (resolve-module-path-index mpi source))
+        (define path (resolve-index mpi source))
         (define resolved
           (make-resolved-module-path (if (and (pair? path) (eq? (car path) 'submod))
                                          (cdr path) path)))
@@ -343,7 +366,7 @@
           (define imported (if (pair? origin) (caddr origin) public))
           (when (and (pair? origin) (not (and (equal? (cadr origin) 0) (equal? (cadddr origin) 0))))
             (error 'separate-modules "unsupported re-export phase: ~a" public))
-          (define dependency (canonical-path (resolve-module-path-index mpi path)))
+          (define dependency (canonical-path (resolve-index mpi path)))
           (unless (or (hash-has-key? reports dependency)
                       (and interfaces (hash-has-key? interfaces dependency)))
             (error 'separate-modules "re-export requires a local runtime interface: ~a from ~a" public dependency))
@@ -356,7 +379,7 @@
     (define cache (provider-cache-path "opaque-local-reports"
                                        (string-append (provider-cache-string-segment (path->string path)) ".rktd")))
     (define key
-      (list 'opaque-local-report 2 (and interfaces #t) (version) (system-type 'vm)
+      (list 'opaque-local-report 3 (and interfaces #t) (version) (system-type 'vm)
             (getenv "WEBRACKET_BROWSER") (current-webracket/base-provider-substitutions?)
             (collection-paths-fingerprint) (cache-readable-datum (use-compiled-file-paths))
             (cache-readable-datum (current-compiled-file-roots)) (digest policy-source)
@@ -433,7 +456,7 @@
     (for/list ([path (in-list order)])
       (define-values (report extra-paths)
         (localize-module-report (hash-ref reports path) path name-local
-                                #:known-paths interfaces))
+                                #:known-paths interfaces #:collection-interfaces module-paths))
       (for ([extra (in-list extra-paths)])
         (unless (user-path? (canonical-path extra))
           (error 'separate-modules "user dependency was not discovered before compilation: ~a" extra)))

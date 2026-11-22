@@ -11,7 +11,8 @@
   (define started (current-inexact-milliseconds))
   (check-module-id! root)
   (define sdk (read-module-interface runtime-path))
-  (unless (eq? (hash-ref sdk 'kind) 'runtime) (error 'module-link "expected a runtime interface"))
+  (define independent? (eq? (hash-ref sdk 'kind) 'core))
+  (unless (memq (hash-ref sdk 'kind) '(runtime core)) (error 'module-link "expected a runtime interface"))
   (define catalog (module-interface-catalog interface-paths))
   (define active (make-hasheq))
   (define done (make-hasheq))
@@ -23,9 +24,13 @@
     (unless (hash-ref done id #f)
       (define item (hash-ref catalog id (lambda () (error 'module-link "missing module interface: ~a" id))))
       (define descriptor (cdr item))
-      (unless (and (eq? (hash-ref descriptor 'kind) 'module)
+      (unless (and (if independent?
+                       (and (= (hash-ref descriptor 'version) 2)
+                            (memq (hash-ref descriptor 'kind) '(module provider)))
+                       (eq? (hash-ref descriptor 'kind) 'module))
                    (equal? (hash-ref descriptor 'runtime-abi) (hash-ref sdk 'runtime-abi))
-                   (equal? (hash-ref descriptor 'runtime-interface) (hash-ref sdk 'interface-hash))
+                   (or independent?
+                       (equal? (hash-ref descriptor 'runtime-interface) (hash-ref sdk 'interface-hash)))
                    (eq? (hash-ref descriptor 'target) (hash-ref sdk 'target)))
         (error 'module-link "incompatible runtime ABI: ~a" id))
       (hash-set! active id #t)
@@ -53,9 +58,11 @@
   (visit! root)
   (set! order (reverse order))
   ;; Validate every reachable binary before creating an output loader.
-  (define provider-binary (check-artifact-binary! runtime-path sdk))
-  (define core (artifact-binary-path runtime-path sdk 'core))
-  (unless (equal? (artifact-file-digest core) (hash-ref sdk 'core-hash))
+  (define provider-binary (and (not independent?) (check-artifact-binary! runtime-path sdk)))
+  (define core (if independent? (check-artifact-binary! runtime-path sdk)
+                   (artifact-binary-path runtime-path sdk 'core)))
+  (define core-hash (hash-ref sdk (if independent? 'wasm-hash 'core-hash)))
+  (unless (equal? (artifact-file-digest core) core-hash)
     (error 'module-link "core binary digest mismatch"))
   (define binaries
     (for/hasheq ([id (in-list order)])
@@ -72,8 +79,8 @@
     (define target (build-path directory name))
     (materialize-artifact! binary target)
     (if browser? name (path->string target)))
-  (define core-reference (copy! core (hash-ref sdk 'core-hash)))
-  (define provider-reference (copy! provider-binary (hash-ref sdk 'wasm-hash)))
+  (define core-reference (copy! core core-hash))
+  (define provider-reference (and provider-binary (copy! provider-binary (hash-ref sdk 'wasm-hash))))
   (define references
     (for/hasheq ([id (in-list order)])
       (values id (copy! (hash-ref binaries id) (hash-ref (cdr (hash-ref catalog id)) 'wasm-hash)))))
@@ -84,8 +91,9 @@
                 #:host (if browser? 'browser 'node) #:core-initialize? #t
                 #:program-interface (hash-ref (cdr (hash-ref catalog root)) 'interface-hash)
                 #:module-artifacts
-                (cons (hasheq 'id "providers" 'out provider-reference
-                              'interface (hash-ref sdk 'interface-hash))
+                (append (if provider-binary
+                            (list (hasheq 'id "providers" 'out provider-reference
+                                          'interface (hash-ref sdk 'interface-hash))) '())
                       (for/list ([id (in-list (drop-right order 1))])
                         (hasheq 'id (format "module/~a" id) 'out (hash-ref references id)
                                 'interface (hash-ref (cdr (hash-ref catalog id)) 'interface-hash))))) out))
@@ -93,6 +101,9 @@
   (define result
     (hasheq 'operation "link" 'host (path->string host)
             'modules (map symbol->string order)
+            'coreBytes (file-size core)
+            'moduleBytes (for/sum ([binary (in-hash-values binaries)]) (file-size binary))
+            'hostBytes (file-size host)
             'sourceExtractions 0 'compilations 0 'assemblies 0
             'milliseconds (- (current-inexact-milliseconds) started)))
   (call-with-output-file (build-path directory "link.json")

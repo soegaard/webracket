@@ -171,6 +171,60 @@ report their own elapsed milliseconds. The reports exclude process startup.
 This artifact path has the same runtime-only, acyclic scope as the source-tree
 prototype and currently supports relative file imports between user modules.
 
+@subsection{Independent Library Provider Artifacts}
+
+The version 2 artifact path separates the core from library providers. It does
+not use an application profile. Prepare the core and the module protocol in
+separate operations:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --dest local/core prepare-core -
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/core/core.wri --dest local/protocol compile-protocol -
+}
+
+The core package contains @tt{core.wri} and @tt{core.wasm}. Its interface records
+the shared GC types, typed exports, global mutability, value tags, target, and
+semantic ABI version. Function bodies, provider implementations, provider
+inventories, and installation paths do not determine that ABI. Changes to
+calling conventions that preserve Wasm signatures require a semantic ABI
+version change.
+
+Compile a provider with a stable identity and any collection aliases:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/core/core.wri --module-id webracket/bool --module-path racket/bool --interface local/protocol/module-protocol.wri --dest local/bool compile-provider pkgs/webracket/bool.rkt
+}
+
+The interface publishes all public runtime values, including re-export origins.
+Its identity and @tt{--module-path} aliases resolve collection imports from the
+catalog before filesystem lookup. Pass dependency interfaces with repeated
+@tt{--interface} options to either @tt{compile-provider} or @tt{compile}.
+Compilation requires only the core interface, the dependency interfaces, the
+source being compiled, and the installed host language support. Dependency
+sources, bytecode, caches, and Wasm binaries may be unavailable.
+
+Link with @tt{--runtime local/core/core.wri} and the provider and user-module
+interfaces. The linker loads only the graph reachable from @tt{--root}, orders
+initialization, and instantiates each canonical provider once. Modules compiled
+with different provider catalogs can link together when their required
+interfaces and core ABI agree. Side-effect-only imports remain initialization
+dependencies. Relative file imports, collection imports, renamed exports, and
+live mutable re-exports share the same module-cell protocol.
+
+After an implementation edit, compile that provider and relink. A private
+dependency change updates its initialization requirements without changing its
+public fingerprint. Consumer binaries remain reusable while their required
+interfaces match. Repeating a compilation validates the extraction inputs and
+reuses the existing Wasm when the build key matches; unrelated catalog entries
+do not force compilation. Reports separate extraction, compilation, assembly,
+and linking times and include binary and interface sizes.
+
+This remains an experimental acyclic runtime-value interface. Syntax exports,
+explicit expansion-time imports, and dependency cycles are rejected. Use
+@tt{--browser} consistently for a browser artifact set. Version 1 runtime bundles
+remain supported by the earlier @tt{prepare-runtime} workflow; the two interface
+versions cannot be mixed within a graph.
+
 @section{Quick Start (CLI)}
 
 Minimal compile:

@@ -6247,6 +6247,12 @@
   ;; It must neither assemble nor require a cached copy of that runtime binary.
   (define artifact-only?
     (hash-ref (or (current-module-unit-interface) (hasheq)) 'artifact-only? #f))
+  (define core-artifact-only?
+    (hash-ref (or (current-module-unit-interface) (hasheq)) 'core-only? #f))
+  ;; Artifact consumers validate typed imports against the portable core
+  ;; interface. Core preparation captures the generated core without providers.
+  ((hash-ref (or (current-module-unit-interface) (hasheq)) 'observer (lambda () (lambda _ (void))))
+   program-wat (lambda () (split-runtime-modules-core-module split-modules)))
   (define split-runtime-sidecar-path-needed?
     (and split-runtime?
          (not artifact-only?)
@@ -6388,11 +6394,11 @@
     (and split-runtime-core-success?
          split-provider-success?
          split-runtime-ffi-success?
-         (assemble-module! program-wat out-wat out-wasm)))
+         (or core-artifact-only? (assemble-module! program-wat out-wat out-wasm))))
   (unless wat->wasm-success?
     (error 'drive-compilation
            (~a "wat->wasm failed to produce bytecode for " filename)))
-  (when strip-wasm-names?
+  (when (and strip-wasm-names? (not core-artifact-only?))
     (strip-wasm-name-section! 'drive-compilation
                               out-wasm
                               #:exec-path-from-shell? exec-path-from-shell?)
@@ -6409,7 +6415,8 @@
       (strip-wasm-name-section! 'drive-compilation
                                 ffi-wasm
                                 #:exec-path-from-shell? exec-path-from-shell?)))
-  (ensure-generated-file-exists! 'drive-compilation out-wasm "Wasm bytecode file")
+  (unless core-artifact-only?
+    (ensure-generated-file-exists! 'drive-compilation out-wasm "Wasm bytecode file"))
   (when (and split-runtime? (not artifact-only?)
              (not split-runtime-cache-reference?)
              (not split-runtime-core-url))
@@ -6421,6 +6428,9 @@
     (ensure-generated-file-exists! 'drive-compilation provider-wat "split provider WAT output file")
     (ensure-generated-file-exists! 'drive-compilation provider-wasm "split provider Wasm bytecode file"))
   (define t-assemble-end (now-ms))
+  ((hash-ref (or (current-module-unit-interface) (hasheq)) 'timings-observer (lambda () void))
+   (hasheq 'compileMilliseconds (- t-compile-end t-compile-start)
+           'assemblyMilliseconds (- t-assemble-end t-assemble-start)))
 
   ; 7b. Write label map sidecar
   (define t-write-map-start (now-ms))
@@ -6827,7 +6837,8 @@
 ;; localize-module-report : report path? (path? -> symbol?) -> (values report (listof path?))
 ;;   Resolve file imports from their original MPIs and use one bridge name per local source.
 (define (localize-module-report report source-path path->name
-                                #:known-paths [known-paths #f]) ; Default: discover existing files.
+                                #:known-paths [known-paths #f]
+                                #:collection-interfaces [collection-interfaces #f]) ; Default: discover existing files.
   (define collection-root (configured-local-collection-root))
   (define self-name (webify-module-report-name report))
   (define self-mpi (module-path-index-join source-path #f))
@@ -6858,13 +6869,17 @@
                    (module-path-index-join spec (if parent (car parent) (and file-spec? self-mpi)))))
             (define from-local-file? (and file-spec? (or (not parent) (cdr parent))))
             (define target
-              (and mpi
+              (or (and collection-interfaces
+                       (hash-ref collection-interfaces (module-path-compile-stub-name spec) #f))
+                  (and mpi
                    (or from-local-file? collection-root)
                    (with-handlers ([exn:fail? (lambda (_exn) #f)])
-                     (resolved-module-path-name (module-path-index-resolve mpi)))))
+                     (resolved-module-path-name (module-path-index-resolve mpi))))))
             (define local-path
               (and (path? target)
                    (or from-local-file?
+                       (and collection-interfaces
+                            (hash-ref collection-interfaces (module-path-compile-stub-name spec) #f))
                        (and collection-root (path-within? collection-root target)))
                    (if known-paths
                        (hash-has-key? known-paths (simplify-path target))
@@ -7336,6 +7351,7 @@
   (define (spec->symbols spec)
     (match spec
       [(? symbol?) (list spec)]
+      [`(lib ,_ ...) (define name (lib-module-path->symbol spec)) (if name (list name) '())]
       [`(prefix-in ,_prefix ,inner)
        (spec->symbols inner)]
       [`(,(or 'only-in 'except-in 'rename-in) ,inner . ,_rest)
@@ -7354,7 +7370,7 @@
     (match form
       [`(require ,specs ...)
        (append* (map spec->symbols specs))]
-      [`(#%module-begin ,inner ...)
+      [`(,(or '#%module-begin 'begin) ,inner ...)
        (append* (map form->symbols inner))]
       [_ '()]))
   (match module-datum
@@ -7643,7 +7659,8 @@
 ;;   Reuse installed-provider substitution while letting callers guard local imports.
 (define (make-local-module-report-compiler extraction-namespace
                                           [base-module-name-resolver (current-module-name-resolver)]
-                                          #:provider-interfaces [provider-interfaces #f]) ; Default: discover providers.
+                                          #:provider-interfaces [provider-interfaces #f]
+                                          #:opaque-providers? [opaque-providers? #f]) ; Default: discover providers.
   (define (provider-namespace/ref)
     (shared-webify-contract-erasing-namespace/ref))
   (define (provider-module-name-resolver/ref)
@@ -7724,7 +7741,8 @@
                       (provider-compile-stub-exports-phase0-exports stub-exports)))
              (set! compile-stub-names (cons name compile-stub-names))))))))
   (lambda (path #:compiled-observer [observer void])
-    (install-compile-stubs! (syntax->datum (read-webracket/base-module path)))
+    (unless opaque-providers?
+      (install-compile-stubs! (syntax->datum (read-webracket/base-module path))))
     (compile-webracket/base-module-file-report
      path #:namespace extraction-namespace #:module-name-resolver module-name-resolver*
      #:compiled-observer observer)))

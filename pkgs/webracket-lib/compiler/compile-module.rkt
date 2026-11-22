@@ -1,10 +1,13 @@
 #lang racket
 
-;; Experimental artifact compiler. The compile command consumes one source and
-;; declarations only; prepare-runtime is the explicit provider-compilation step.
-(provide prepare-module-runtime compile-module-artifact)
+;; Experimental artifact compiler. Core, provider, and user-module preparation
+;; are separate operations; consumers need only dependency declarations. The
+;; earlier profile-based prepare-runtime command remains available for v1 files.
+(provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol)
 (require json
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
+         "core-interface.rkt"
+         (only-in "assembler.rkt" wat->wasm)
          "opaque-module-extraction.rkt"
          (only-in "separate-modules.rkt" validate-runtime-source!)
          (only-in "private/browser-options.rkt" set-browser-mode!)
@@ -15,19 +18,23 @@
          (only-in "webify/module-extractor-spike.rkt" webify-module-syntax-literal-input))
 
 ;; compiler-identity : webracket-compile-config? -> string?
-;;   Conservatively bind the cell/type ABI to this compiler and FFI configuration.
-(define (compiler-identity cfg)
-  ;; Source content and relative names keep the ABI unchanged when an identical
-  ;; compiler installation moves or its file timestamps change.
-  (define compiler-root (simplify-path webracket-root))
+;;   Fingerprint code-generation inputs, separately from the v2 semantic core ABI.
+(define (compiler-identity cfg #:independent? [independent? #f]
+                           #:implementation-root [implementation-root webracket-root]) ; Default: this installation, legacy identity.
+  ;; Relative names keep the identity stable when an identical installation
+  ;; moves. Only the legacy bundle mode folds provider bodies into this identity.
+  (define compiler-root (simplify-path implementation-root))
   (define implementation
     (sort
-     (for*/list ([package '("webracket-lib" "webracket")]
+     (for*/list ([package (if independent? '("webracket-lib") '("webracket-lib" "webracket"))]
                  [file (in-list (find-files
                                  (lambda (path)
                                    (and (file-exists? path)
                                         (member (path-get-extension path) '(#".rkt" #".rktl" #".js"))))
-                                 (build-path compiler-root "pkgs" package)))])
+                                 (build-path compiler-root "pkgs" package)))]
+                 #:unless (and independent?
+                               (equal? (simplify-path file)
+                                       (build-path compiler-root "pkgs/webracket-lib/compiler/webify/module-protocol.rkt"))))
        (list (path->string (find-relative-path compiler-root file))
              (artifact-file-digest file)))
      string<? #:key car))
@@ -36,26 +43,42 @@
          (webracket-compile-config-browser cfg)
          (webracket-compile-config-debug-allocations? cfg)
          (webracket-compile-config-debug-procedures? cfg)
-         (for/list ([file (in-list (merged-ffi-files 'compile-module
-                                                    (webracket-compile-config-browser cfg)
-                                                    (webracket-compile-config-ffi-files cfg)))])
-           (artifact-file-digest file)))))
+         (for/list ([entry (in-list (compile-config->datum cfg))]
+                     #:when (memq (car entry)
+                                  '(enable-cc-analysis? enable-simplify? letrec-strategy
+                                    tree-shake? strip-wasm-names? print-top-level-results?
+                                    internal-bind-treelist-debug-shape?
+                                    internal-bind-immutable-hash-debug-shape?)))
+           entry)
+         (artifact-ffi-interface cfg))))
+
+;; artifact-ffi-interface : config? -> list?
+;;   Bind the host conversion declarations, without provider implementations.
+(define (artifact-ffi-interface cfg)
+  (for/list ([file (in-list (merged-ffi-files 'compile-module
+                                             (webracket-compile-config-browser cfg)
+                                             (webracket-compile-config-ffi-files cfg)))])
+    (artifact-file-digest file)))
 
 ;; call-with-artifact-config : config? (-> any/c) -> any/c
 ;;   Scope host compilation caches and provider substitution to this operation.
 (define (call-with-artifact-config cfg thunk)
   (set-browser-mode! (webracket-compile-config-browser cfg))
   (parameterize ([current-provider-cache-dir
-                  (path->complete-path (webracket-compile-config-provider-cache-dir cfg))]
+                  (path->complete-path (or (webracket-compile-config-provider-cache-dir cfg)
+                                          (current-provider-cache-dir)))]
                  [current-runtime-cache-dir
-                  (path->complete-path (webracket-compile-config-runtime-provider-cache-dir cfg))]
+                  (and (webracket-compile-config-runtime-provider-cache-dir cfg)
+                       (path->complete-path (webracket-compile-config-runtime-provider-cache-dir cfg)))]
                  [current-webracket/base-provider-substitutions?
                   (webracket-compile-config-provider-substitutions? cfg)])
     (thunk)))
 
 ;; emit-unit! : config? path? list? hash? hash? hash? boolean? -> (values path? any/c)
 ;;   Lowered forms compile once; application artifacts never assemble a core.
-(define (emit-unit! cfg directory forms imports exports descriptor artifact-only?)
+(define (emit-unit! cfg directory forms imports exports descriptor artifact-only?
+                    #:observer [observer (lambda _ (void))]
+                    #:core-only? [core-only? #f]) ; Default: assemble a reusable unit.
   (make-directory* directory)
   (define source (build-path directory "unit.rkt"))
   (call-with-output-file source
@@ -75,15 +98,18 @@
       [split-runtime-cache-reference? #f] [split-runtime-core-url #f]
       [split-runtime-ffi-module? #f] [split-runtime-ffi-module-explicit? #t]
       [compiled-output-cache-max-bytes 0] [compiled-output-cache-max-entries 0]))
+  (define stage-timings #f)
   (define-values (status timings _paths)
     (parameterize ([current-module-unit-interface
                     (hasheq 'imports imports 'exports exports
                             'initializer? (if artifact-only? 'reusable #t)
                             'artifact-only? artifact-only?
+                            'observer observer 'core-only? core-only?
+                            'timings-observer (lambda (value) (set! stage-timings value))
                             'fingerprint (artifact-interface-hash descriptor))])
       (run-webracket-compile unit-cfg)))
   (unless (zero? status) (error 'compile-module "unit compilation failed"))
-  (values (build-path directory "unit.wasm") timings))
+  (values (build-path directory "unit.wasm") stage-timings))
 
 ;; lower-inputs : (listof webify-module-linklet-input?) -> list?
 ;;   Preserve separate module cells while lowering only owned implementations.
@@ -101,6 +127,84 @@
   (call-with-output-file path (lambda (out) (write-json report out) (newline out))
                          #:exists 'truncate/replace)
   report)
+
+;; prepare-module-core : config? -> hash?
+;;   Prepare only the shared core and its typed ABI, without a provider profile.
+(define (prepare-module-core cfg)
+  (define started (current-inexact-milliseconds))
+  (define directory (path->complete-path (webracket-compile-config-dest-dir cfg)))
+  (define target (if (webracket-compile-config-browser cfg) 'browser 'node))
+  (define core #f)
+  (define program #f)
+  (define begin-assembly #f)
+  (call-with-artifact-config
+   cfg
+   (lambda ()
+     (emit-unit! cfg (build-path directory ".core-build") '() (hasheq) (hasheq)
+                 (hasheq 'version 2 'kind 'core 'id 'core 'target target 'runtime-abi "pending" 'exports '()) #t
+                 #:core-only? #t
+                 #:observer (lambda (unit force-core) (set! program unit) (set! core (force-core))))))
+  (define boundary (hash-set (core-interface-boundary core #:program program)
+                             'ffi-declarations (artifact-ffi-interface cfg)))
+  (define abi (core-interface-abi boundary target))
+  (define binary (build-path directory "core.wasm"))
+  (set! begin-assembly (current-inexact-milliseconds))
+  (unless (wat->wasm
+           `(module ,@(cdr core)
+                    (global $artifact-core-abi (export ,(string-append "webracket:core-abi:1:" abi))
+                            i32 (i32.const 1)))
+           #:wat (build-path directory ".core-build/core.wat") #:wasm binary)
+    (error 'prepare-core "core assembly failed"))
+  (define end-assembly (current-inexact-milliseconds))
+  (define interface (build-path directory "core.wri"))
+  (write-module-interface! interface
+                           (hasheq 'version 2 'kind 'core 'id 'core 'target target
+                                   'runtime-abi abi 'boundary boundary 'exports '()
+                                   'wasm "core.wasm" 'wasm-hash (artifact-file-digest binary)))
+  (save-report! (build-path directory "prepare.json")
+                (hasheq 'operation "prepare-core" 'interface (path->string interface) 'coreABI abi
+                        'milliseconds (- (current-inexact-milliseconds) started)
+                        'compileMilliseconds (- begin-assembly started)
+                        'assemblyMilliseconds (- end-assembly begin-assembly)
+                        'coreBytes (file-size binary) 'interfaceBytes (file-size interface))))
+
+;; compile-module-protocol : config? path-string? -> hash?
+;;   Publish the synthetic module protocol as an ordinary standalone provider.
+(define (compile-module-protocol cfg runtime-path)
+  (define started (current-inexact-milliseconds))
+  (define core (read-module-interface runtime-path))
+  (unless (eq? (hash-ref core 'kind) 'core) (error 'compile-protocol "expected a core interface"))
+  (unless (eq? (hash-ref core 'target) (if (webracket-compile-config-browser cfg) 'browser 'node))
+    (error 'compile-protocol "core target mismatch"))
+  (unless (equal? (artifact-ffi-interface cfg) (hash-ref (hash-ref core 'boundary) 'ffi-declarations))
+    (error 'compile-protocol "core host/FFI interface mismatch"))
+  (define directory (path->complete-path (webracket-compile-config-dest-dir cfg)))
+  (define id webify-module-protocol-name)
+  (define public (for/list ([name (in-list (caddr webify-module-protocol-linklet))]) (list name id name)))
+  (define descriptor (hasheq 'version 2 'kind 'provider 'id id 'target (hash-ref core 'target)
+                             'runtime-abi (hash-ref core 'runtime-abi) 'exports public 'imports '()
+                             'requirements '() 'initializations '() 'module-paths '()
+                             'wasm "module-protocol.wasm"))
+  (define-values (binary timings)
+    (call-with-artifact-config
+     cfg
+     (lambda ()
+       (emit-unit! cfg (build-path directory ".build") (lower-inputs (list webify-module-protocol-input))
+                   (hasheq)
+                   (for/hasheq ([row (in-list public)])
+                     (define cell (webify-module-cell-id id (car row)))
+                     (values cell (symbol->string cell)))
+                   descriptor #t #:observer (lambda (program _) (check-core-imports! program core))))))
+  (materialize-artifact! binary (build-path directory "module-protocol.wasm"))
+  (define interface (build-path directory "module-protocol.wri"))
+  (write-module-interface! interface (hash-set descriptor 'wasm-hash (artifact-file-digest binary)))
+  (save-report! (build-path directory "compile.json")
+                (hasheq 'operation "compile-protocol" 'interface (path->string interface)
+                        'milliseconds (- (current-inexact-milliseconds) started)
+                        'compileMilliseconds (hash-ref timings 'compileMilliseconds)
+                        'assemblyMilliseconds (hash-ref timings 'assemblyMilliseconds)
+                        'bytes (file-size binary) 'interfaceBytes (file-size interface)
+                        'compilations 1 'assemblies 1 'dependencyCompilations 0)))
 
 ;; prepare-module-runtime : config? -> hash?
 ;;   Compile installed providers selected by a profile, excluding the profile body.
@@ -161,18 +265,36 @@
 
 ;; compile-module-artifact : config? symbol? path-string? (listof path-string?) -> hash?
 ;;   Compile one source using dependency declarations, never dependency binaries.
-(define (compile-module-artifact cfg id runtime-path interface-paths)
+(define (compile-module-artifact cfg id runtime-path interface-paths
+                                 #:kind [kind 'module]
+                                 #:module-paths [module-paths '()]) ; Default: a user source module.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define runtime (read-module-interface runtime-path))
-  (unless (eq? (hash-ref runtime 'kind) 'runtime)
+  (define independent? (eq? (hash-ref runtime 'kind) 'core))
+  (when (and independent?
+             (not (equal? (core-interface-abi (hash-ref runtime 'boundary) (hash-ref runtime 'target))
+                           (hash-ref runtime 'runtime-abi))))
+    (error 'compile-module "core semantic/type ABI mismatch"))
+  (when (and independent?
+             (not (equal? (artifact-ffi-interface cfg) (hash-ref (hash-ref runtime 'boundary) 'ffi-declarations))))
+    (error 'compile-module "core host/FFI interface mismatch"))
+  (unless (memq (hash-ref runtime 'kind) '(core runtime))
     (error 'compile-module "expected a prepared runtime interface"))
-  (unless (equal? (compiler-identity cfg) (hash-ref runtime 'compiler))
+  (unless (or independent? (equal? (compiler-identity cfg) (hash-ref runtime 'compiler)))
     (error 'compile-module "prepared runtime/compiler ABI mismatch"))
+  (unless (eq? (hash-ref runtime 'target) (if (webracket-compile-config-browser cfg) 'browser 'node))
+    (error 'compile-module "core target mismatch"))
+  (unless (or (eq? kind 'module) (and independent? (eq? kind 'provider)))
+    (error 'compile-module "independent providers require a version 2 core interface"))
   (define catalog (module-interface-catalog interface-paths))
   (when (hash-has-key? catalog id) (error 'compile-module "input catalog contains the module being compiled: ~a" id))
   (for ([(dependency item) (in-hash catalog)])
-    (unless (and (eq? (hash-ref (cdr item) 'kind) 'module)
+    (unless (and (if independent?
+                     (and (= (hash-ref (cdr item) 'version) 2)
+                          (memq (hash-ref (cdr item) 'kind) '(module provider)))
+                     (eq? (hash-ref (cdr item) 'kind) 'module))
+                 (eq? (hash-ref (cdr item) 'target) (hash-ref runtime 'target))
                  (equal? (hash-ref (cdr item) 'runtime-abi) (hash-ref runtime 'runtime-abi)))
       (error 'compile-module "incompatible dependency runtime ABI: ~a" dependency)))
   (define source (simplify-path (path->complete-path (webracket-compile-config-source-filename cfg))))
@@ -199,6 +321,20 @@
                   (hash-ref id-paths origin
                             (lambda () (error 'compile-module "missing re-export origin interface: ~a" origin))))
                 (list public origin-path binding)))))
+  (define collection-interfaces
+    (and independent?
+         (for*/fold ([names (hasheq)]) ([(dependency item) (in-hash catalog)]
+                                       [declared-name (in-list (hash-ref (cdr item) 'module-paths '()))]
+                                       [name (in-list
+                                              (remove-duplicates
+                                               (list declared-name
+                                                     (parameterize ([current-webracket/base-provider-substitutions?
+                                                                     (webracket-compile-config-provider-substitutions? cfg)])
+                                                       (webracket/base-provider-substitute declared-name)))))])
+           (when (and (hash-has-key? names name)
+                      (not (equal? (hash-ref names name) (hash-ref id-paths dependency))))
+             (error 'compile-module "conflicting collection alias: ~a" name))
+           (hash-set names name (hash-ref id-paths dependency)))))
   (call-with-artifact-config
    cfg
    (lambda ()
@@ -208,12 +344,14 @@
          (begin0
            (opaque-file->module-reports
             source #:interfaces interfaces
+            #:module-paths collection-interfaces
             #:path->name (lambda (path)
                            (hash-ref path-names path
                                      (lambda () (error 'compile-module "missing dependency interface: ~a" path))))
             #:provider-interfaces
-            (for/hasheq ([row (in-list (hash-ref runtime 'exports))])
-              (values (car row) (map (lambda (b) (if (pair? b) (cadr b) b)) (cadr row)))))
+            (and (not independent?)
+                 (for/hasheq ([row (in-list (hash-ref runtime 'exports))])
+                   (values (car row) (map (lambda (b) (if (pair? b) (cadr b) b)) (cadr row))))))
            (set! events (reverse (current-opaque-extraction-events))))))
      (define report (car reports))
      (define public (opaque-report-interface report))
@@ -269,39 +407,103 @@
                           (substring (artifact-digest id) 0 8)))
      (define directory (simplify-path (path->complete-path (webracket-compile-config-dest-dir cfg))))
      (make-directory* directory)
-     (define descriptor
-       (hasheq 'kind 'module 'id id 'runtime-abi (hash-ref runtime 'runtime-abi)
+     (define descriptor/base
+       (hasheq 'kind kind 'id id 'runtime-abi (hash-ref runtime 'runtime-abi)
                'runtime-interface (hash-ref runtime 'interface-hash)
                'target (hash-ref runtime 'target) 'exports public 'imports imported
                'requirements requirements 'initializations (map car requirements)
                'wasm (string-append stem ".wasm")))
+     (define descriptor
+       (if independent?
+           (hash-set* (hash-remove descriptor/base 'runtime-interface)
+                      'version 2 'module-paths (sort (remove-duplicates module-paths) symbol<?))
+           descriptor/base))
      (define exports
        (for/hasheq ([row (in-list public)])
          (define cell (webify-module-cell-id id (car row)))
          (values cell (symbol->string cell))))
-     (define-values (binary _timings)
-       (emit-unit! cfg (build-path directory (string-append ".build-" stem))
-                   (append (lower-inputs inputs)
-                           (for/list ([row (in-list aliases)])
-                             `(define ,(car row) ,(webify-module-cell-id (cadr row) (caddr row)))))
-                   imports exports descriptor #t))
-     (materialize-artifact! binary (build-path directory (hash-ref descriptor 'wasm)))
+     (define forms
+       (append (lower-inputs inputs)
+               (for/list ([row (in-list aliases)])
+                 `(define ,(car row) ,(webify-module-cell-id (cadr row) (caddr row))))))
      (define interface (build-path directory (string-append stem ".wri")))
+     ;; Expansion runs (or validates its host-input cache) before this lookup.
+     ;; Thus macro changes invalidate code, but unrelated provider bodies do not.
+     (define build-key
+       (and independent?
+            (artifact-digest (list (compiler-identity cfg #:independent? #t)
+                                   (artifact-file-digest source) forms imports exports
+                                   (artifact-interface-hash descriptor) requirements))))
+     (define cached
+       (and independent? (file-exists? interface)
+            (with-handlers ([exn:fail? (lambda (_) #f)])
+              (define previous (read-module-interface interface))
+              (and (equal? (hash-ref previous 'build-key #f) build-key)
+                   (check-artifact-binary! interface previous) previous))))
+     (define-values (binary timings)
+       (if cached
+           (values (artifact-binary-path interface cached)
+                   (hasheq 'compileMilliseconds 0 'assemblyMilliseconds 0))
+           (emit-unit! cfg (build-path directory (string-append ".build-" stem))
+                       forms imports exports descriptor #t
+                       #:observer (lambda (program _) (when independent? (check-core-imports! program runtime))))))
+     (materialize-artifact! binary (build-path directory (hash-ref descriptor 'wasm)))
      (define complete
-       (write-module-interface! interface (hash-set descriptor 'wasm-hash (artifact-file-digest binary))))
+       (or cached (write-module-interface! interface
+                                           (hash-set* descriptor 'wasm-hash (artifact-file-digest binary)
+                                                      'build-key build-key))))
      (save-report! (build-path directory (string-append stem ".compile.json"))
                    (hasheq 'operation "compile" 'module (symbol->string id)
                            'interface (path->string interface) 'interfaceHash (hash-ref complete 'interface-hash)
                            'wasmHash (hash-ref complete 'wasm-hash) 'bytes (file-size binary)
-                           'compilations 1 'assemblies 1 'dependencyCompilations 0
+                           'interfaceBytes (file-size interface) 'cacheHit (and cached #t)
+                           'compilations (if cached 0 1) 'assemblies (if cached 0 1) 'dependencyCompilations 0
+                           'extractionMilliseconds
+                           (for/sum ([event (in-list events)] #:when (equal? (hash-ref event 'kind) "extraction"))
+                             (hash-ref event 'milliseconds))
+                           'compileMilliseconds (hash-ref timings 'compileMilliseconds)
+                           'assemblyMilliseconds (hash-ref timings 'assemblyMilliseconds)
                            'milliseconds (- (current-inexact-milliseconds) started)
                            'extraction events)))))
+
+(module+ test
+  (require rackunit)
+  (test-case "repro: provider body changes are build inputs only for that provider"
+    (define root (make-temporary-file "provider-identity-~a" 'directory))
+    (define compiler-dir (build-path root "pkgs/webracket-lib"))
+    (define provider-dir (build-path root "pkgs/webracket"))
+    (make-directory* compiler-dir)
+    (make-directory* provider-dir)
+    (define compiler-source (build-path compiler-dir "compiler.rkt"))
+    (define provider-source (build-path provider-dir "string.rkt"))
+    (display-to-file "compiler implementation" compiler-source)
+    (display-to-file "(define (predicate x) (and x #t))" provider-source)
+    (define cfg (webracket-cli-command-payload (parse-webracket-cli #("--node" "unused.rkt"))))
+    (define legacy (compiler-identity cfg #:implementation-root root))
+    (define independent (compiler-identity cfg #:independent? #t #:implementation-root root))
+    (display-to-file "(define (predicate x) (if x #t #f))" provider-source #:exists 'replace)
+    (check-not-equal? legacy (compiler-identity cfg #:implementation-root root))
+    (check-equal? independent (compiler-identity cfg #:independent? #t #:implementation-root root))
+    ;; The synthetic protocol is also a provider implementation, despite living
+    ;; beside the compiler. Its public interface already participates in keys.
+    (define protocol-source (build-path compiler-dir "compiler/webify/module-protocol.rkt"))
+    (make-directory* (path-only protocol-source))
+    (display-to-file "changed protocol implementation" protocol-source)
+    (check-equal? independent (compiler-identity cfg #:independent? #t #:implementation-root root))
+    (check-not-equal? independent
+                      (compiler-identity (struct-copy webracket-compile-config cfg
+                                           [strip-wasm-names? (not (webracket-compile-config-strip-wasm-names? cfg))])
+                                         #:independent? #t #:implementation-root root))
+    (display-to-file "changed compiler implementation" compiler-source #:exists 'replace)
+    (check-not-equal? independent (compiler-identity cfg #:independent? #t #:implementation-root root))
+    (delete-directory/files root)))
 
 (module+ main
   (define dest #f)
   (define runtime-path #f)
   (define id #f)
   (define interfaces '())
+  (define module-paths '())
   (define target "--node")
   (define providers #f)
   (define runtime-cache #f)
@@ -316,6 +518,8 @@
    [("--provider-cache-dir") path "Host extraction cache" (set! providers path)]
    [("--runtime-provider-cache-dir") path "Runtime assembly cache" (set! runtime-cache path)]
    #:multi
+   [("--module-path") name "Collection import alias for this provider (repeatable)"
+    (set! module-paths (cons (string->symbol name) module-paths))]
    [("--interface") path "Dependency interface (repeatable)" (set! interfaces (cons path interfaces))]
    #:args (command source)
    (unless dest (error 'compile-module "--dest is required"))
@@ -329,9 +533,16 @@
                 (list source))))))
    (define report
      (cond
+       [(equal? command "prepare-core") (prepare-module-core cfg)]
+       [(equal? command "compile-protocol")
+        (unless runtime-path (error 'compile-module "--runtime is required"))
+        (compile-module-protocol cfg runtime-path)]
        [(equal? command "prepare-runtime") (prepare-module-runtime cfg)]
-       [(equal? command "compile")
+       [(member command '("compile" "compile-provider"))
         (unless (and runtime-path id) (error 'compile-module "--runtime and --module-id are required"))
-        (compile-module-artifact cfg id runtime-path (reverse interfaces))]
-       [else (error 'compile-module "expected prepare-runtime or compile")]))
+        (define provider? (equal? command "compile-provider"))
+        (compile-module-artifact cfg id runtime-path (reverse interfaces)
+                                 #:kind (if provider? 'provider 'module)
+                                 #:module-paths (if provider? (cons id module-paths) '()))]
+       [else (error 'compile-module "expected prepare-core, compile-protocol, compile-provider, compile, or prepare-runtime")]))
    (write-json report) (newline)))

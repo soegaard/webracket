@@ -38,10 +38,14 @@
 ;;   Exclude implementation imports, binary hashes, and producer locations.
 (define (artifact-interface-hash descriptor)
   (artifact-digest
-   (list 'webracket-module-interface 1 'mutable-eq-module-variable-cell
+   (append (list 'webracket-module-interface (hash-ref descriptor 'version 1) 'mutable-eq-module-variable-cell
          (hash-ref descriptor 'kind) (hash-ref descriptor 'id)
          (hash-ref descriptor 'runtime-abi) (hash-ref descriptor 'target)
-         (sort (hash-ref descriptor 'exports) string<? #:key (lambda (v) (format "~s" v))))))
+         (sort (hash-ref descriptor 'exports) string<? #:key (lambda (v) (format "~s" v))))
+           (if (= (hash-ref descriptor 'version 1) 2)
+               (list (sort (hash-ref descriptor 'module-paths '()) symbol<?)
+                     (hash-ref descriptor 'boundary #f))
+               '()))))
 
 ;; artifact-binary-path : path-string? hash? [symbol?] -> path?
 ;;   Resolve an artifact filename relative to its interface, after relocation.
@@ -58,11 +62,13 @@
   (define descriptor (call-with-input-file path read))
   (unless (and (hash? descriptor)
                (eq? (hash-ref descriptor 'format #f) 'webracket-module-artifact)
-               (equal? (hash-ref descriptor 'version #f) 1)
-               (memq (hash-ref descriptor 'kind #f) '(module runtime)))
+               (or (and (equal? (hash-ref descriptor 'version #f) 1)
+                        (memq (hash-ref descriptor 'kind #f) '(module runtime)))
+                   (and (equal? (hash-ref descriptor 'version #f) 2)
+                        (memq (hash-ref descriptor 'kind #f) '(module provider core)))))
     (error 'module-interface "unsupported interface schema: ~a" path))
   (case (hash-ref descriptor 'kind)
-    [(module) (check-module-id! (hash-ref descriptor 'id))]
+    [(module provider core) (check-module-id! (hash-ref descriptor 'id))]
     [(runtime)
      (unless (eq? (hash-ref descriptor 'id) 'providers)
        (error 'module-interface "invalid runtime identity: ~a" path))])
@@ -75,7 +81,7 @@
 ;;   Publish a complete versioned interface only after its binary is ready.
 (define (write-module-interface! path descriptor)
   (define complete
-    (hash-set* descriptor 'format 'webracket-module-artifact 'version 1
+    (hash-set* descriptor 'format 'webracket-module-artifact 'version (hash-ref descriptor 'version 1)
                'interface-hash (artifact-interface-hash descriptor)))
   (call-with-output-file path (lambda (out) (write complete out) (newline out))
                          #:exists 'truncate/replace)
@@ -144,9 +150,12 @@
   (unless (equal? (artifact-file-digest binary) (hash-ref descriptor 'wasm-hash))
     (error 'module-link "binary digest mismatch: ~a" binary))
   (define exports (wasm-export-names binary))
-  (unless (member (string-append "webracket:module-abi:1:" (hash-ref descriptor 'interface-hash)) exports)
+  (define core? (eq? (hash-ref descriptor 'kind) 'core))
+  (unless (member (if core?
+                      (string-append "webracket:core-abi:1:" (hash-ref descriptor 'runtime-abi))
+                      (string-append "webracket:module-abi:1:" (hash-ref descriptor 'interface-hash))) exports)
     (error 'module-link "binary interface marker mismatch: ~a" binary))
-  (unless (and (member "initialize" exports)
-               (or (eq? (hash-ref descriptor 'kind) 'runtime) (member "entry" exports)))
+  (unless (or core? (and (member "initialize" exports)
+                        (or (eq? (hash-ref descriptor 'kind) 'runtime) (member "entry" exports))))
     (error 'module-link "missing reusable entry points: ~a" binary))
   binary)
