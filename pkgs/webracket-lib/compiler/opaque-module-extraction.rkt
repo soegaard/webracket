@@ -91,7 +91,10 @@
 
 ;; opaque-file->module-reports : path-string? -> (values symbol? list? list?)
 ;;   Keep any rebuilt host bytecode under the provider cache, using installed .zo files.
-(define (opaque-file->module-reports filename)
+(define (opaque-file->module-reports filename
+                                    #:interfaces [interfaces #f] ; Default: discover sources.
+                                    #:path->name [path->name #f] ; Default: source-relative names.
+                                    #:provider-interfaces [provider-interfaces #f])
   (define policy (provider-cache-path "opaque-host-generation.rktd"))
   (define generation
     (and (file-exists? policy) (call-with-input-file policy read)))
@@ -107,7 +110,7 @@
                               (current-compiled-file-roots)))]
                    [current-fresh-host-cache? fresh?]
                    [current-installed-host-fallback? (not generation)])
-      (extract-opaque-module-reports filename)))
+      (extract-opaque-module-reports filename interfaces path->name provider-interfaces)))
   (with-handlers ([exn:host-input-change?
                    (lambda (_exn)
                      (make-directory* (current-provider-cache-dir))
@@ -124,10 +127,10 @@
 
 ;; extract-opaque-module-reports : path-string? -> (values symbol? list? list?)
 ;;   Discover interfaces dependency-first and compile each body against placeholders.
-(define (extract-opaque-module-reports filename)
+(define (extract-opaque-module-reports filename interfaces path->name provider-interfaces)
   (define started (current-inexact-milliseconds))
   (define root (canonical-path filename))
-  (define name-local (make-local-module-namer root))
+  (define name-local (or path->name (make-local-module-namer root)))
   (define sources (make-hash))
   (define dependencies (make-hash))
   (define order '())
@@ -153,7 +156,12 @@
           [`(module ,_ ,_ ,forms ...)
            (remove-duplicates (map canonical-path (append-map requires forms)))]))
       (hash-set! dependencies path deps)
-      (for-each discover! deps)
+      (cond
+        [interfaces
+         (for ([dependency (in-list deps)])
+           (unless (hash-has-key? interfaces dependency)
+             (error 'compile-module "user import has no opaque runtime interface: ~a" dependency)))]
+        [else (for-each discover! deps)])
       (hash-remove! active path)
       (set! order (cons path order))))
   (discover! root)
@@ -170,6 +178,17 @@
   (define base-resolver (current-module-name-resolver))
   (define base-loader (current-load))
   (define host-digests (make-hash))
+  ;; user-path? : path? -> boolean?
+  ;;   Identify declarations without testing for a dependency source on disk.
+  (define (user-path? path)
+    (or (hash-has-key? sources path)
+        (and interfaces (hash-has-key? interfaces path))))
+  ;; interface-for : path? -> list?
+  ;;   Read only public declaration rows for an independently compiled import.
+  (define (interface-for path)
+    (if (and interfaces (hash-has-key? interfaces path))
+        (hash-ref interfaces path)
+        (opaque-report-interface (hash-ref reports path))))
   ;; digest : path-string? -> (or/c string? #f)
   ;;   Hash host inputs once per build, never retain stale digests between builds.
   (define (digest path) (hash-ref! host-digests path (lambda () (content-digest path))))
@@ -184,12 +203,12 @@
        (define importer (and (resolved-module-path? source) (resolved-module-path-name source)))
        (define user-import?
          (and path
-              (or (hash-has-key? sources path)
+              (or (user-path? path)
                   (and (configured-local-collection-root)
                        (path-within? (configured-local-collection-root) path))
                   (and (or (string? module-path)
                            (and (pair? module-path) (eq? (car module-path) 'file)))
-                       (or (and (path? importer) (hash-has-key? sources (canonical-path importer)))
+                       (or (and (path? importer) (user-path? (canonical-path importer)))
                            (and (symbol? importer) (active-user-name)
                                 (equal? (current-load-relative-directory) (active-user-directory))
                                 (equal? (symbol->string importer) (symbol->string (active-user-name)))))))))
@@ -208,7 +227,7 @@
                       (regexp-replace #rx"_([^_.]+)[.]zo$"
                                       (path->string (file-name-from-path path)) ".\\1"))
           path))
-    (when (hash-has-key? sources (canonical-path source))
+    (when (user-path? (canonical-path source))
       (error 'separate-modules "attempted to load a user implementation: ~a" path))
     (record! 'host-load (hasheq 'path (path->string path)))
     (base-loader path module-name))
@@ -218,7 +237,9 @@
     (unless namespace
       (define begin (current-inexact-milliseconds))
       (set! namespace (make-base-namespace))
-      (set! compile-report (make-local-module-report-compiler namespace guarded-resolver))
+      (set! compile-report
+            (make-local-module-report-compiler namespace guarded-resolver
+                                               #:provider-interfaces provider-interfaces))
       (unless (null? (use-compiled-file-paths))
         (set! managed-loader
               (parameterize ([current-namespace namespace])
@@ -228,8 +249,11 @@
   ;;   Publish aliases/re-exports with their original identity, using unknown cells.
   (define (declare! path)
     (unless (hash-ref declared path #f)
-      (for-each declare! (hash-ref dependencies path))
-      (define rows (opaque-report-interface (hash-ref reports path)))
+      (define rows (interface-for path))
+      (for-each declare!
+                (if interfaces
+                    (remove-duplicates (filter (lambda (p) (not (equal? p path))) (map cadr rows)))
+                    (hash-ref dependencies path)))
       (define own
         (sort (remove-duplicates
                (for/list ([row (in-list rows)] #:when (equal? (cadr row) path)) (caddr row)))
@@ -271,7 +295,7 @@
         (hash-set! seen resolved #t)
         (define name (resolved-module-path-name resolved))
         (define path (if (pair? name) (car name) name))
-        (unless (and (path? path) (hash-has-key? sources (canonical-path path)))
+        (unless (and (path? path) (user-path? (canonical-path path)))
           (when (and (path? path) (file-exists? path)) (hash-set! files path #t))
           (when (module-declared? resolved #f)
             (for* ([phase (in-list (module->imports resolved))] [mpi (in-list (cdr phase))])
@@ -320,9 +344,10 @@
           (when (and (pair? origin) (not (and (equal? (cadr origin) 0) (equal? (cadddr origin) 0))))
             (error 'separate-modules "unsupported re-export phase: ~a" public))
           (define dependency (canonical-path (resolve-module-path-index mpi path)))
-          (unless (hash-has-key? reports dependency)
+          (unless (or (hash-has-key? reports dependency)
+                      (and interfaces (hash-has-key? interfaces dependency)))
             (error 'separate-modules "re-export requires a local runtime interface: ~a from ~a" public dependency))
-          (define target (assoc imported (opaque-report-interface (hash-ref reports dependency))))
+          (define target (assoc imported (interface-for dependency)))
           (unless target (error 'separate-modules "missing re-export ~a" imported))
           (cons public (cdr target))]))
      own-names))
@@ -331,13 +356,14 @@
     (define cache (provider-cache-path "opaque-local-reports"
                                        (string-append (provider-cache-string-segment (path->string path)) ".rktd")))
     (define key
-      (list 'opaque-local-report 1 (version) (system-type 'vm)
+      (list 'opaque-local-report 2 (and interfaces #t) (version) (system-type 'vm)
             (getenv "WEBRACKET_BROWSER") (current-webracket/base-provider-substitutions?)
             (collection-paths-fingerprint) (cache-readable-datum (use-compiled-file-paths))
             (cache-readable-datum (current-compiled-file-roots)) (digest policy-source)
             (local-module-graph-extractor-fingerprint) (path->string path) (content-digest path)
             (for/list ([dep (in-list (hash-ref dependencies path))])
-              (list (path->string dep) (cache-readable-datum (opaque-report-interface (hash-ref reports dep)))))))
+              (list (path->string dep) (cache-readable-datum (interface-for dep))))
+            (cache-readable-datum provider-interfaces)))
     (define cached
       (and (not (current-provider-cache-force?)) (file-exists? cache)
            (with-handlers ([exn:fail? (lambda (_) #f)])
@@ -369,7 +395,7 @@
                                 (notify-host-compile candidate))]
                              [manager-skip-file-handler
                               (lambda (candidate)
-                                (when (hash-has-key? sources (canonical-path candidate))
+                                (when (user-path? (canonical-path candidate))
                                   (error 'separate-modules "host dependency requires a user implementation: ~a" candidate))
                                 #f)])
                 (for-each declare! (hash-ref dependencies path))
@@ -405,9 +431,11 @@
                             'milliseconds (- (current-inexact-milliseconds) begin))))
   (define localized
     (for/list ([path (in-list order)])
-      (define-values (report extra-paths) (localize-module-report (hash-ref reports path) path name-local))
+      (define-values (report extra-paths)
+        (localize-module-report (hash-ref reports path) path name-local
+                                #:known-paths interfaces))
       (for ([extra (in-list extra-paths)])
-        (unless (hash-has-key? sources (canonical-path extra))
+        (unless (user-path? (canonical-path extra))
           (error 'separate-modules "user dependency was not discovered before compilation: ~a" extra)))
       ;; The loader uses symbolic identities, while declarations/cache keys use paths.
       (with-metadata report 'opaque-interface

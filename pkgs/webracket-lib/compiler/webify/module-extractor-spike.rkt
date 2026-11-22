@@ -1,6 +1,7 @@
 #lang racket/base
 
-(provide webify-module-extractor-spike
+(provide webify-module-syntax-literal-input
+         webify-module-extractor-spike
          webify-module-extractor-spike?
          webify-module-extractor-spike-name
          webify-module-extractor-spike-directory-keys

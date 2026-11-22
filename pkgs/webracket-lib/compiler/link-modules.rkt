@@ -1,0 +1,114 @@
+#lang racket
+
+;; Deliberately independent of driver, extractor, and compiler. Linking consumes
+;; declarations and finished binaries, and only writes copies and a host loader.
+(provide link-module-artifacts)
+(require json "module-artifact.rkt" (only-in "assembler.rkt" runtime))
+
+;; link-module-artifacts : symbol? path-string? (listof path-string?) path-string? -> hash?
+;;   Validate and order runtime artifacts without reading application sources.
+(define (link-module-artifacts root runtime-path interface-paths destination)
+  (define started (current-inexact-milliseconds))
+  (check-module-id! root)
+  (define sdk (read-module-interface runtime-path))
+  (unless (eq? (hash-ref sdk 'kind) 'runtime) (error 'module-link "expected a runtime interface"))
+  (define catalog (module-interface-catalog interface-paths))
+  (define active (make-hasheq))
+  (define done (make-hasheq))
+  (define order '())
+  ;; visit! : symbol? -> void?
+  ;;   Follow ordered initialization edges, retaining side-effect-only requires.
+  (define (visit! id)
+    (when (hash-ref active id #f) (error 'module-link "module dependency cycle: ~a" id))
+    (unless (hash-ref done id #f)
+      (define item (hash-ref catalog id (lambda () (error 'module-link "missing module interface: ~a" id))))
+      (define descriptor (cdr item))
+      (unless (and (eq? (hash-ref descriptor 'kind) 'module)
+                   (equal? (hash-ref descriptor 'runtime-abi) (hash-ref sdk 'runtime-abi))
+                   (equal? (hash-ref descriptor 'runtime-interface) (hash-ref sdk 'interface-hash))
+                   (eq? (hash-ref descriptor 'target) (hash-ref sdk 'target)))
+        (error 'module-link "incompatible runtime ABI: ~a" id))
+      (hash-set! active id #t)
+      (for ([dependency (in-list (hash-ref descriptor 'initializations))]) (visit! dependency))
+      (for ([row (in-list (hash-ref descriptor 'requirements))])
+        (match-define (list dependency fingerprint) row)
+        (define provider (cdr (hash-ref catalog dependency
+                                        (lambda () (error 'module-link "missing module interface: ~a" dependency)))))
+        (unless (equal? fingerprint (hash-ref provider 'interface-hash))
+          (error 'module-link "dependency interface mismatch: ~a requires ~a" id dependency)))
+      (for ([row (in-list (hash-ref descriptor 'imports))])
+        (match-define (list dependency binding) row)
+        (define names
+          (cond
+            [(hash-has-key? catalog dependency)
+             (map car (hash-ref (cdr (hash-ref catalog dependency)) 'exports))]
+            [else
+             (define provider (assoc dependency (hash-ref sdk 'exports)))
+             (if provider (map (lambda (b) (if (pair? b) (cadr b) b)) (cadr provider)) '())]))
+        (unless (memq binding names)
+          (error 'module-link "missing public export ~a from ~a required by ~a" binding dependency id)))
+      (hash-remove! active id)
+      (hash-set! done id #t)
+      (set! order (cons id order))))
+  (visit! root)
+  (set! order (reverse order))
+  ;; Validate every reachable binary before creating an output loader.
+  (define provider-binary (check-artifact-binary! runtime-path sdk))
+  (define core (artifact-binary-path runtime-path sdk 'core))
+  (unless (equal? (artifact-file-digest core) (hash-ref sdk 'core-hash))
+    (error 'module-link "core binary digest mismatch"))
+  (define binaries
+    (for/hasheq ([id (in-list order)])
+      (define item (hash-ref catalog id))
+      (values id (check-artifact-binary! (car item) (cdr item)))))
+  (define directory (path->complete-path destination))
+  (make-directory* directory)
+  (define browser? (eq? (hash-ref sdk 'target) 'browser))
+  (define host (build-path directory (if browser? "main.html" "main.js")))
+  ;; copy! : path? string? -> string?
+  ;;   Give the loader local copies so linking works after moving an artifact set.
+  (define (copy! binary hash)
+    (define name (string-append hash ".wasm"))
+    (define target (build-path directory name))
+    (materialize-artifact! binary target)
+    (if browser? name (path->string target)))
+  (define core-reference (copy! core (hash-ref sdk 'core-hash)))
+  (define provider-reference (copy! provider-binary (hash-ref sdk 'wasm-hash)))
+  (define references
+    (for/hasheq ([id (in-list order)])
+      (values id (copy! (hash-ref binaries id) (hash-ref (cdr (hash-ref catalog id)) 'wasm-hash)))))
+  (call-with-output-file host
+    (lambda (out)
+      (display
+       (runtime #:out (hash-ref references root) #:core-out core-reference
+                #:host (if browser? 'browser 'node) #:core-initialize? #t
+                #:program-interface (hash-ref (cdr (hash-ref catalog root)) 'interface-hash)
+                #:module-artifacts
+                (cons (hasheq 'id "providers" 'out provider-reference
+                              'interface (hash-ref sdk 'interface-hash))
+                      (for/list ([id (in-list (drop-right order 1))])
+                        (hasheq 'id (format "module/~a" id) 'out (hash-ref references id)
+                                'interface (hash-ref (cdr (hash-ref catalog id)) 'interface-hash))))) out))
+    #:exists 'truncate/replace)
+  (define result
+    (hasheq 'operation "link" 'host (path->string host)
+            'modules (map symbol->string order)
+            'sourceExtractions 0 'compilations 0 'assemblies 0
+            'milliseconds (- (current-inexact-milliseconds) started)))
+  (call-with-output-file (build-path directory "link.json")
+    (lambda (out) (write-json result out) (newline out)) #:exists 'truncate/replace)
+  result)
+
+(module+ main
+  (define root #f)
+  (define sdk #f)
+  (define dest #f)
+  (command-line
+   #:program "link-modules.rkt"
+   #:once-each
+   [("--root") id "Root module identity" (set! root (string->symbol id))]
+   [("--runtime") path "Prepared runtime interface" (set! sdk path)]
+   [("--dest") path "Loader destination" (set! dest path)]
+   #:args interfaces
+   (unless (and root sdk dest) (error 'module-link "--root, --runtime, and --dest are required"))
+   (write-json (link-module-artifacts root sdk interfaces dest)) (newline)))

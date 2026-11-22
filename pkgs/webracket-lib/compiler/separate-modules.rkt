@@ -2,7 +2,7 @@
 
 ;; Experimental runtime-only module compiler. Invoke this file with ordinary
 ;; compiler arguments; the ordinary CLI and its compilation modes are unchanged.
-(provide compile-separate-modules)
+(provide compile-separate-modules validate-runtime-source!)
 
 (require file/sha1
          json
@@ -37,7 +37,8 @@
 
 ;; validate-runtime-source! : path? [hash?] -> void?
 ;;   Reject expansion-time forms until the prototype tracks their dependency ABI.
-(define (validate-runtime-source! path [seen (make-hash)])
+(define (validate-runtime-source! path [seen (make-hash)]
+                                  #:recursive? [recursive? #t]) ; Default: validate the source graph.
   (define datum
     (parameterize ([read-accept-reader #t])
       (call-with-input-file path read)))
@@ -64,7 +65,7 @@
            (validate-runtime-source! dependency seen))]
         [(cons a d) (visit-requires a) (visit-requires d)]
         [_ (void)]))
-    (visit-requires datum)))
+    (when recursive? (visit-requires datum))))
 
 ;; write-datum! : path? any/c -> void?
 ;;   Persist a readable build artifact after successful generation.

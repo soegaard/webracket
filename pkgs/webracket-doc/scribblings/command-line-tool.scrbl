@@ -111,6 +111,66 @@ The prototype does not yet support dependency cycles, the console bridge, or
 combining its output with the other provider-module modes. It does not change
 the ordinary compiler entry point.
 
+@subsection{Compiling and Linking Portable Artifacts}
+
+The artifact entry points separate runtime preparation, module compilation, and
+linking. Prepare a runtime from a profile that exercises the installed provider
+bindings the application needs:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --dest local/sdk prepare-runtime test/separate-modules/runtime-profile.rkt
+}
+
+This profile selects the module protocol and exception-handler helpers. The
+profile body is discarded. The portable runtime package consists of
+@tt{runtime.wri}, @tt{providers.wasm}, and @tt{core.wasm}. A different provider
+profile requires a new runtime package; compilation reports unavailable provider
+bindings instead of discovering and compiling additional providers silently.
+
+Compile each source with an explicit logical module identity and dependency
+interfaces. Identities are project-relative paths without @tt{.rkt}, such as
+@tt{demo/counter}; they must agree with relative file imports within the project.
+They do not depend on the checkout directory or which module is the application
+root.
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/counter --dest local/artifacts compile test/separate-modules/counter.rkt
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/main --interface local/artifacts/counter-*.wri --dest local/artifacts compile test/separate-modules/main.rkt
+}
+
+Each invocation emits one @tt{.wasm} file, its versioned @tt{.wri} interface,
+and a @tt{.compile.json} diagnostic report. Dependency sources, @tt{.zo} files,
+extraction caches, and dependency Wasm binaries are unnecessary during
+compilation. Supply interfaces for re-export origins as well as direct imports.
+Compiled host support for the Racket language and its macros remains available.
+
+Link the finished artifacts in a separate invocation:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/link-modules.rkt --root demo/main --runtime local/sdk/runtime.wri --dest local/linked local/artifacts/*.wri
+node local/linked/main.js
+}
+
+Linking checks interface fingerprints, required exports, binary digests, and
+the shared runtime ABI, then orders initialization and writes a loader. It does
+not extract sources, compile modules, or assemble Wasm. All application sources
+and compilation caches may be unavailable. Artifact packages can be moved before
+linking; each interface locates its binary by a relative filename.
+
+Every module artifact exports both @tt{initialize} and @tt{entry}. Its body runs
+once whether it is used as a dependency or selected as the root. Public
+fingerprints exclude implementation imports and binary contents. After changing
+one module's implementation, compile that module again and relink the existing
+consumer artifacts. The consumer sources are unnecessary, provided their
+required public interfaces still match.
+
+Use @(flag "--browser") for runtime preparation and each module compilation to
+produce a browser artifact set; linking then writes @tt{main.html}. Serve the
+linked directory over HTTP. Runtime preparation, compilation, and linking each
+report their own elapsed milliseconds. The reports exclude process startup.
+This artifact path has the same runtime-only, acyclic scope as the source-tree
+prototype and currently supports relative file imports between user modules.
+
 @section{Quick Start (CLI)}
 
 Minimal compile:

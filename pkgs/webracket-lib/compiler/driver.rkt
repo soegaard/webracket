@@ -5970,7 +5970,9 @@
                    [current-split-runtime-reference-only?
                     (and split-runtime?
                          (not split-runtime-core-only?)
-                         (or split-runtime-cache-reference?
+                         (or (hash-ref (or (current-module-unit-interface) (hasheq))
+                                       'artifact-only? #f)
+                             split-runtime-cache-reference?
                              split-runtime-core-url))]
                    [current-split-runtime-ffi-in-core?
                     split-runtime-ffi-in-core?]
@@ -6241,8 +6243,13 @@
   (define split-ffi-module
     (and split-runtime?
          (split-runtime-modules-ffi-module split-modules)))
+  ;; An independently compiled artifact targets a prepared runtime interface.
+  ;; It must neither assemble nor require a cached copy of that runtime binary.
+  (define artifact-only?
+    (hash-ref (or (current-module-unit-interface) (hasheq)) 'artifact-only? #f))
   (define split-runtime-sidecar-path-needed?
     (and split-runtime?
+         (not artifact-only?)
          (not split-runtime-core-url)))
   (define materialize-split-runtime-sidecar?
     (and split-runtime-sidecar-path-needed?
@@ -6331,7 +6338,7 @@
                  #:exec-path-from-shell? exec-path-from-shell?)))
   (define-values (split-runtime-core-success?
                   split-runtime-core-reference-path)
-    (if split-runtime?
+    (if (and split-runtime? (not artifact-only?))
         (assemble-split-runtime-core/cached!
          (lambda ()
            (split-runtime-modules-core-module split-modules))
@@ -6389,7 +6396,7 @@
     (strip-wasm-name-section! 'drive-compilation
                               out-wasm
                               #:exec-path-from-shell? exec-path-from-shell?)
-    (when (and split-runtime?
+    (when (and split-runtime? (not artifact-only?)
                (not split-runtime-cache-reference?)
                (not split-runtime-core-url))
       (strip-wasm-name-section! 'drive-compilation
@@ -6403,7 +6410,7 @@
                                 ffi-wasm
                                 #:exec-path-from-shell? exec-path-from-shell?)))
   (ensure-generated-file-exists! 'drive-compilation out-wasm "Wasm bytecode file")
-  (when (and split-runtime?
+  (when (and split-runtime? (not artifact-only?)
              (not split-runtime-cache-reference?)
              (not split-runtime-core-url))
     (ensure-generated-file-exists! 'drive-compilation runtime-wasm "split runtime Wasm bytecode file"))
@@ -6428,7 +6435,7 @@
   (define runtime-wasm-reference
     (host-wasm-reference browser? out-host out-wasm))
   (define split-runtime-wasm-reference
-    (and split-runtime?
+    (and split-runtime? (not artifact-only?)
          (or split-runtime-core-url
              (host-wasm-reference
               browser?
@@ -6437,25 +6444,26 @@
   (define split-runtime-ffi-wasm-reference
     (and split-ffi-module
          (host-wasm-reference browser? out-host ffi-wasm)))
-  (with-output-to-file out-host
-    (λ () (displayln
-           (runtime #:out runtime-wasm-reference
-                    #:core-out split-runtime-wasm-reference
-                    #:ffi-out split-runtime-ffi-wasm-reference
-                    #:provider-out (and provider-wasm
-                                         (host-wasm-reference browser? out-host provider-wasm))
-                    #:core-provider-imports-from-core?
-                    split-runtime-provider-runtime?
-                    #:core-initialize? (or split-runtime-provider-runtime?
-                                           split-runtime-provider-module?)
-                    #:core-provider-entry
-                    (and split-runtime-provider-runtime? "provider-entry")
-                    #:host (if node? 'node 'browser)
-                    #:console-bridge? console-bridge?
-                    #:vfs-preloads vfs-preloads
-                    #:vfs-mounts vfs-mounts)))
-    #:exists 'replace)
-  (ensure-generated-file-exists! 'drive-compilation out-host "host output file")
+  (unless artifact-only?
+    (with-output-to-file out-host
+     (λ () (displayln
+            (runtime #:out runtime-wasm-reference
+                     #:core-out split-runtime-wasm-reference
+                     #:ffi-out split-runtime-ffi-wasm-reference
+                     #:provider-out (and provider-wasm
+                                          (host-wasm-reference browser? out-host provider-wasm))
+                     #:core-provider-imports-from-core?
+                     split-runtime-provider-runtime?
+                     #:core-initialize? (or split-runtime-provider-runtime?
+                                            split-runtime-provider-module?)
+                     #:core-provider-entry
+                     (and split-runtime-provider-runtime? "provider-entry")
+                     #:host (if node? 'node 'browser)
+                     #:console-bridge? console-bridge?
+                     #:vfs-preloads vfs-preloads
+                     #:vfs-mounts vfs-mounts)))
+     #:exists 'replace)
+    (ensure-generated-file-exists! 'drive-compilation out-host "host output file"))
   (when output-cache-key
     (define cache-status
       (cache-compilation-output!
@@ -6818,7 +6826,8 @@
 
 ;; localize-module-report : report path? (path? -> symbol?) -> (values report (listof path?))
 ;;   Resolve file imports from their original MPIs and use one bridge name per local source.
-(define (localize-module-report report source-path path->name)
+(define (localize-module-report report source-path path->name
+                                #:known-paths [known-paths #f]) ; Default: discover existing files.
   (define collection-root (configured-local-collection-root))
   (define self-name (webify-module-report-name report))
   (define self-mpi (module-path-index-join source-path #f))
@@ -6857,7 +6866,9 @@
               (and (path? target)
                    (or from-local-file?
                        (and collection-root (path-within? collection-root target)))
-                   (file-exists? target)
+                   (if known-paths
+                       (hash-has-key? known-paths (simplify-path target))
+                       (file-exists? target))
                    (simplify-path target)))
             (when mpi (hash-set! origins i (cons mpi (and local-path #t))))
             (cond
@@ -7631,7 +7642,8 @@
 ;; make-local-module-report-compiler : namespace? [resolver] -> procedure?
 ;;   Reuse installed-provider substitution while letting callers guard local imports.
 (define (make-local-module-report-compiler extraction-namespace
-                                          [base-module-name-resolver (current-module-name-resolver)])
+                                          [base-module-name-resolver (current-module-name-resolver)]
+                                          #:provider-interfaces [provider-interfaces #f]) ; Default: discover providers.
   (define (provider-namespace/ref)
     (shared-webify-contract-erasing-namespace/ref))
   (define (provider-module-name-resolver/ref)
@@ -7665,37 +7677,45 @@
                                name
                                substitute-name)
            (define stub-exports
-             (cached-provider-stub-exports
-              name
-              substitute-name
-              (lambda ()
-                (cond
-                  [(provider-compile-stub-safe? name)
-                   (define use-erased-provider-namespace?
-                     (not (webracket-owned-ffi-provider-name? substitute-name)))
-                   (define report
-                     (if use-erased-provider-namespace?
-                         (parameterize ([current-namespace (provider-namespace/ref)]
-                                        [current-module-name-resolver
-                                         (provider-module-name-resolver/ref)])
-                           (webify-module-path->report substitute-name
-                                                       #:namespace (provider-namespace/ref)))
-                         (webify-module-path->report substitute-name)))
-                   (define public-exports
-                     (provider-public-export-symbols
-                      substitute-name
-                      (if use-erased-provider-namespace?
-                          (make-webify-contract-erasing-namespace)
-                          (make-base-namespace))
-                      (if use-erased-provider-namespace?
-                          (provider-module-name-resolver/ref)
-                          base-module-name-resolver)))
-                   (provider-compile-stub-exports
-                    #t
-                    public-exports
-                    (webify-module-report-phase0-exports report))]
-                  [else
-                   (provider-compile-stub-exports #f '() '())]))))
+             (cond
+               [provider-interfaces
+                (define exports (or (hash-ref provider-interfaces name #f)
+                                    (hash-ref provider-interfaces substitute-name #f)))
+                (unless exports
+                  (error 'compile-module "prepared runtime has no provider interface for ~a" name))
+                (provider-compile-stub-exports #t exports exports)]
+               [else
+                (cached-provider-stub-exports
+                 name
+                 substitute-name
+                 (lambda ()
+                   (cond
+                     [(provider-compile-stub-safe? name)
+                      (define use-erased-provider-namespace?
+                        (not (webracket-owned-ffi-provider-name? substitute-name)))
+                      (define report
+                        (if use-erased-provider-namespace?
+                            (parameterize ([current-namespace (provider-namespace/ref)]
+                                           [current-module-name-resolver
+                                            (provider-module-name-resolver/ref)])
+                              (webify-module-path->report substitute-name
+                                                          #:namespace (provider-namespace/ref)))
+                            (webify-module-path->report substitute-name)))
+                      (define public-exports
+                        (provider-public-export-symbols
+                         substitute-name
+                         (if use-erased-provider-namespace?
+                             (make-webify-contract-erasing-namespace)
+                             (make-base-namespace))
+                         (if use-erased-provider-namespace?
+                             (provider-module-name-resolver/ref)
+                             base-module-name-resolver)))
+                      (provider-compile-stub-exports
+                       #t
+                       public-exports
+                       (webify-module-report-phase0-exports report))]
+                     [else
+                      (provider-compile-stub-exports #f '() '())])))]))
            (when (provider-compile-stub-exports-safe? stub-exports)
              (declare-provider-compile-stub!
               extraction-namespace

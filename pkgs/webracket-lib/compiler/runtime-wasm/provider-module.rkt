@@ -3,6 +3,7 @@
 (provide prepare-provider-module prepare-module-unit)
 
 (require racket/match
+         racket/list
          "split-runtime.rkt"
          "../private/program-bootstrap.rkt")
 
@@ -31,9 +32,18 @@
     (error 'prepare-provider-module "unrecognized provider entry result-copy suffix"))
   (batch-program-bootstrap provider-module))
 
-;; prepare-module-unit : list? boolean? string? -> list?
+;; prepare-module-unit : list? (or/c boolean? 'reusable) string? -> list?
 ;;   Publish a versioned interface and initialize a separately loaded module once.
 (define (prepare-module-unit module initializer? interface-hash)
+  ;; A reusable artifact has both entry points. Only entry copies the application
+  ;; result; initialize preserves shared ports and runs the body exactly once.
+  (define result-copy
+    (and (eq? initializer? 'reusable)
+         (for/first ([form (in-list (cdr module))]
+                     #:when (match form
+                              [`(func $entry (export "entry") (result i32) ,_ ...) #t]
+                              [_ #f]))
+           (take-right form 2))))
   (match-define `(module ,forms ...)
     (if initializer?
         (prepare-provider-module module)
@@ -53,6 +63,10 @@
                    (global.set $separate-module-initialized (i32.const 1))
                    ,@instructions)]
            [_ form]))
+     ,@(if result-copy
+           `((func $module-entry (export "entry") (result i32)
+                   (call $entry) ,@result-copy))
+           '())
      (global $separate-module-abi
              (export ,(string-append "webracket:module-abi:1:" interface-hash))
              i32 (i32.const 1))
