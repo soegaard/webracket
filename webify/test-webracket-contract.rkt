@@ -238,6 +238,58 @@
                             (erased:procedure-arity-includes/c 2)))])
     (check-true (erased:contract? ctc))))
 
+(test-case "nullary contract wrapper makers receive their result projection"
+  (define wrapper
+    (erased:build->*-plus-one-acceptor
+     (lambda (blame range-projection)
+       (check-eq? blame 'provider-blame)
+       (lambda (caller) (range-projection 42 caller)))
+     'provider-blame (erased:-> integer?)))
+  (check-equal? (wrapper 'consumer) 42))
+
+(test-case "unary contract wrapper makers receive domain and result projections"
+  (define wrapper
+    (erased:build->*-plus-one-acceptor
+     (lambda (blame domain-projection range-projection)
+       (check-eq? blame 'provider-blame)
+       (lambda (caller value)
+         (range-projection (add1 (domain-projection value caller)) caller)))
+     'provider-blame (erased:-> integer? integer?)))
+  (check-equal? (wrapper 'consumer 41) 42))
+
+(test-case "variadic compatibility makers retain their blame-only initialization"
+  (define received #f)
+  (define wrapper
+    (erased:build->*-plus-one-acceptor
+     (lambda args
+       (set! received args)
+       (lambda (_caller value) value))
+     'provider-blame #f))
+  (check-equal? received '(provider-blame))
+  (check-equal? (wrapper 'consumer 42) 42)
+  (define popular-wrapper
+    (erased:build->*-plus-one-acceptor
+     (erased:popular-plus-one-key-id +) 'provider-blame #f))
+  (check-equal? (popular-wrapper 'consumer 20 22) 42))
+
+(test-case "macro-generated contract factories accept both Racket calling conventions"
+  (check-equal? (procedure-arity erased:make-apply-contract) '(6 7))
+  (define value (box 'unchanged))
+  (define args (list integer? 'positive 'negative 'queue-expression #f #f))
+  (for ([extra (in-list '(() (#f) (#t)))])
+    (define check-value (apply erased:make-apply-contract (append args extra)))
+    (check-equal? (procedure-arity check-value) 1)
+    (check-eq? (check-value value) value)))
+
+(test-case "expanded listof imports retain the one-argument contract constructor"
+  (check-equal? (procedure-arity erased:listof/proc) 1)
+  (define ctc (erased:listof/proc integer?))
+  (check-equal? (erased:contract-name ctc) '(listof integer?))
+  (check-true (erased:contract-first-order-passes? ctc '()))
+  (check-true (erased:contract-first-order-passes? ctc '(1 2 3)))
+  (check-false (erased:contract-first-order-passes? ctc '(1 bad 3)))
+  (check-false (erased:contract-first-order-passes? ctc "not-a-list")))
+
 (test-case "webracket/contract covers racket/contract and provider compatibility helpers"
   (define-values (racket-values racket-syntax)
     (module->exports 'racket/contract))
@@ -250,7 +302,8 @@
   ;; The erased provider also serves private contract and source-location
   ;; imports, so its public surface deliberately extends racket/contract.
   (for ([name (in-list (append racket-names
-                               '(apply-contract build--> source-location?)))])
+                               '(apply-contract build--> listof/proc make-apply-contract
+                                 source-location?)))])
     (check-not-false (memq name webracket-names) (symbol->string name))))
 
 (test-case "syntax-only contract helpers erase to inert contracts"

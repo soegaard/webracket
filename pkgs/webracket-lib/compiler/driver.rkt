@@ -1550,20 +1550,23 @@
   (list->seteq (hash-keys symbols)))
 
 ;; module-bridge-top-define-symbols : any/c -> (set/c symbol?)
-;;   Collect top-level definition names in a lowered bridge fragment.
+;;   Collect top-level definitions, including those grouped in nested begins.
 (define (module-bridge-top-define-symbols datum)
-  (define names
-    (match datum
+  (define names (make-hasheq))
+  ;; collect! : any/c -> void?
+  ;;   Follow top-level begin groups without entering expression scopes.
+  (define (collect! form)
+    (match form
       [`(begin ,forms ...)
-       (append*
-        (for/list ([form (in-list forms)])
-          (match form
-            [`(define ,(? symbol? name) ,_) (list name)]
-            [`(define-values (,names ...) ,_)
-             (filter symbol? names)]
-            [_ '()])))]
-      [_ '()]))
-  (list->seteq names))
+       (for-each collect! forms)]
+      [`(define ,(? symbol? name) ,_)
+       (hash-set! names name #t)]
+      [`(define-values (,bindings ...) ,_)
+       (for ([name (in-list bindings)] #:when (symbol? name))
+         (hash-set! names name #t))]
+      [_ (void)]))
+  (collect! datum)
+  (list->seteq (hash-keys names)))
 
 ;; module-bridge-provider-program-interface-symbols :
 ;;   any/c any/c (set/c symbol?) -> (set/c symbol?)
@@ -2637,26 +2640,39 @@
       (path->complete-path collection-path)))))
 
 ;; provider-module-source-fingerprint : symbol? -> any/c
-;;   Include provider source metadata in the disk cache key when available.
+;;   Include provider sources and substituted contract code in disk cache keys.
 (define (provider-module-source-fingerprint name)
-  (with-handlers ([exn:fail? (lambda (_exn) `(module-source unresolved ,name))])
-    (define resolved
-      (module-path-index-resolve
-       (module-path-index-join name #f)))
-    (define resolved-name (resolved-module-path-name resolved))
+  (define original-source
+    (with-handlers ([exn:fail? (lambda (_exn) `(module-source unresolved ,name))])
+      (define resolved
+        (module-path-index-resolve
+         (module-path-index-join name #f)))
+      (define resolved-name (resolved-module-path-name resolved))
+      (cond
+        [(and (path? resolved-name) (file-exists? resolved-name))
+         `(module-source
+           path+textual-includes
+           1
+           ,(path->string (simplify-path resolved-name))
+           ,(source-path-fingerprint 'module-source-files 1 (list resolved-name)))]
+        [else
+         `(module-source
+           resolved
+           ,(if (path-string? resolved-name)
+                (path->string resolved-name)
+                resolved-name))])))
+  ;; Reports retain their requested Racket module names after substitution.
+  ;; Their bodies come from these adapters, so graph/result caches track them.
+  (define adapter-name
     (cond
-      [(and (path? resolved-name) (file-exists? resolved-name))
-       `(module-source
-         path+textual-includes
-         1
-         ,(path->string (simplify-path resolved-name))
-         ,(source-path-fingerprint 'module-source-files 1 (list resolved-name)))]
-      [else
-       `(module-source
-         resolved
-         ,(if (path-string? resolved-name)
-              (path->string resolved-name)
-              resolved-name))])))
+      [(webracket/base-erased-contract-provider-name? name) 'webracket/contract]
+      [(eq? name 'syntax/contract) 'webracket/syntax/contract]
+      [else #f]))
+  (if adapter-name
+      `(erased-contract-provider-source
+        ,original-source
+        ,(provider-module-source-fingerprint adapter-name))
+      original-source))
 
 ;; module-path-available? : module-path? -> boolean?
 ;;   Check whether the current host can resolve a module path to an existing source.
@@ -3371,7 +3387,7 @@
      (string-append (provider-cache-symbol-segment name) ".rktd")))
   (define fingerprint
     `(installed-provider-report-cache
-      10
+      11 ; Preserve data/queue's generated contract-boundary exports.
       ,name
       ,(version)
       ,(collection-paths-fingerprint)
@@ -8110,7 +8126,8 @@
            ;; public providers must keep their generated provide/contract
            ;; export names while their contract implementation dependencies
            ;; remain eligible for erased-provider routing.
-           (or (memq name '(racket/dict
+           (or (memq name '(data/queue
+                            racket/dict
                             racket/math
                             racket/private/for
                             racket/private/map

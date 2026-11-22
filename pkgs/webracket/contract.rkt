@@ -57,7 +57,8 @@
          if/c impersonator-contract? impersonator-prop:blame
          impersonator-prop:contracted integer-in invariant-assertion
          invariant-assertion-party keywords-match
-         list*of list-contract? list/c listof make-blame make-chaperone-contract make-contract
+         list*of list-contract? list/c listof listof/proc
+         make-apply-contract make-blame make-chaperone-contract make-contract
          make-exn:fail:contract:blame make-flat-contract make-none/c
          make-->i make-proj-contract matches-arity-exactly? mutable-treelist/c n->th
          natural-number/c new-∀/c new-∃/c non-empty-listof none/c not/c
@@ -237,9 +238,20 @@
 ;; build->*-plus-one-acceptor : procedure? any/c any/c -> procedure?
 ;;   Erase value-first arrow-contract acceptor construction.
 (define (build->*-plus-one-acceptor plus-one-arity-wrapper-maker blame _arrow-contract)
-  (if (procedure? plus-one-arity-wrapper-maker)
-      (plus-one-arity-wrapper-maker blame)
-      (lambda args (if (pair? args) (car args) (void)))))
+  (cond
+    [(procedure? plus-one-arity-wrapper-maker)
+     ;; Generated fixed-arity makers take blame followed by the domain/range
+     ;; projections. Erase those checks while preserving their argument slots.
+     ;; Our variadic compatibility makers continue to receive only blame.
+     (define arity (procedure-arity plus-one-arity-wrapper-maker))
+     (define projection (lambda (value _negative-party) value))
+     (define projections
+       (if (exact-positive-integer? arity)
+           (for/list ([_i (in-range (sub1 arity))]) projection)
+           '()))
+     (apply plus-one-arity-wrapper-maker blame projections)]
+    [else
+     (lambda args (if (pair? args) (car args) (void)))]))
 
 ;; build-very-simple--> : any/c ... -> contract?
 ;;   Erase generated simple arrow-contract helper construction.
@@ -369,6 +381,12 @@
 ;;   Erase contract application by returning the protected value unchanged.
 (define (apply-contract _contract value . _args)
   value)
+
+;; make-apply-contract : any/c any/c any/c any/c any/c any/c [boolean?] -> (any/c -> any/c)
+;;   Erase a delayed contract application while preserving the value's identity.
+(define (make-apply-contract _contract _positive _negative _name _location _context-limit
+                             [_backwards? #f]) ; Optional: default #f.
+  (lambda (value) value))
 
 ;; raise-blame-error : any/c any/c any/c ... -> none/c
 ;;   Report an erased contract blame failure through ordinary `error`.
@@ -884,6 +902,10 @@
 ;;   Build an inert list contract descriptor.
 (define (listof contract)
   (make-erased-contract 'listof (list contract)))
+
+;; listof/proc : contract? -> contract?
+;;   Supply the runtime entry used by Racket's expanded listof syntax.
+(define listof/proc listof)
 
 ;; list/c : contract? ... -> contract?
 ;;   Build an inert fixed-length list contract descriptor.
