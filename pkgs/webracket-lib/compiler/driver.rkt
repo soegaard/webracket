@@ -7564,7 +7564,8 @@
 ;;   Compile one module file from its absolute source path.
 (define (compile-webracket/base-module-file-report filename
                                                   #:namespace [namespace (make-base-namespace)]
-                                                  #:module-name-resolver [module-name-resolver (current-module-name-resolver)])
+                                                  #:module-name-resolver [module-name-resolver (current-module-name-resolver)]
+                                                  #:compiled-observer [compiled-observer void])
   (define resolved (simplify-path (path->complete-path filename)))
   (define module-stx (read-webracket/base-module resolved))
   (define source-dir (or (path-only resolved) (current-directory)))
@@ -7583,11 +7584,12 @@
        (webify-compile-module-report
         module-stx
         #:namespace namespace
-        #:module-name-resolver module-name-resolver)))))
+        #:module-name-resolver module-name-resolver
+        #:compiled-observer compiled-observer)))))
 
-;; webracket/base-file->local-module-reports : path-string? -> values
-;;   Extract local module reports plus the visited source files for the bridge path.
-(define (webracket/base-file->local-module-reports filename)
+;; make-local-module-namer : path-string? -> (path? -> symbol?)
+;;   Share stable local identities between ordinary and opaque extraction.
+(define (make-local-module-namer filename)
   (define root-resolved (simplify-path (path->complete-path filename)))
   (define root-source-dir (or (path-only root-resolved) (current-directory)))
   (define collection-root (configured-local-collection-root))
@@ -7624,8 +7626,12 @@
                    (not (equal? (simplify-path installed-path) path))))
           (webracket/base-local-collision-name name)]
          [else name]))))
-  (define extraction-namespace (make-base-namespace))
-  (define base-module-name-resolver (current-module-name-resolver))
+  name-local-source)
+
+;; make-local-module-report-compiler : namespace? [resolver] -> procedure?
+;;   Reuse installed-provider substitution while letting callers guard local imports.
+(define (make-local-module-report-compiler extraction-namespace
+                                          [base-module-name-resolver (current-module-name-resolver)])
   (define (provider-namespace/ref)
     (shared-webify-contract-erasing-namespace/ref))
   (define (provider-module-name-resolver/ref)
@@ -7697,6 +7703,18 @@
               (append (provider-compile-stub-exports-public-exports stub-exports)
                       (provider-compile-stub-exports-phase0-exports stub-exports)))
              (set! compile-stub-names (cons name compile-stub-names))))))))
+  (lambda (path #:compiled-observer [observer void])
+    (install-compile-stubs! (syntax->datum (read-webracket/base-module path)))
+    (compile-webracket/base-module-file-report
+     path #:namespace extraction-namespace #:module-name-resolver module-name-resolver*
+     #:compiled-observer observer)))
+
+;; webracket/base-file->local-module-reports : path-string? -> values
+;;   Extract local module reports plus the visited source files for the bridge path.
+(define (webracket/base-file->local-module-reports filename)
+  (define root-resolved (simplify-path (path->complete-path filename)))
+  (define name-local-source (make-local-module-namer root-resolved))
+  (define compile-report (make-local-module-report-compiler (make-base-namespace)))
   (define visiting (make-hash))
   (define permanent (make-hash))
   (define reports-reverse '())
@@ -7733,12 +7751,7 @@
                (define source-dir (or (path-only resolved) (current-directory)))
                (define module-stx (read-webracket/base-module resolved))
                (define module-datum (syntax->datum module-stx))
-               (install-compile-stubs! module-datum)
-               (define report
-                 (compile-webracket/base-module-file-report
-                  resolved
-                  #:namespace extraction-namespace
-                  #:module-name-resolver module-name-resolver*))
+               (define report (compile-report resolved))
                (define source-dependency-paths
                  (remove-duplicates
                   (append-map (lambda (form)

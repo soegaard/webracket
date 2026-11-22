@@ -4660,7 +4660,8 @@
 ;;   Probe Racket's compiled-module linklet shape without claiming extraction support.
 (define (webify-compile-module-extractor-spike module-datum
                                                #:namespace [namespace (make-base-namespace)]
-                                               #:module-name-resolver [module-name-resolver (current-module-name-resolver)])
+                                               #:module-name-resolver [module-name-resolver (current-module-name-resolver)]
+                                               #:compiled-observer [compiled-observer void])
   (define who 'webify-compile-module-extractor-spike)
   (define module-stx (source-module->syntax module-datum))
   (define name (validate-source-module! who module-stx))
@@ -4669,6 +4670,7 @@
                    [current-module-name-resolver module-name-resolver])
       (parameterize ([current-compile-target-machine #f])
         (compile module-stx))))
+  (compiled-observer compiled)
   (define report (compiled-module->extractor-spike who name compiled))
   (define-values (value-exports syntax-exports) (module-compiled-exports compiled))
   ;; Preserve declared exports separately from the private linklet exports.

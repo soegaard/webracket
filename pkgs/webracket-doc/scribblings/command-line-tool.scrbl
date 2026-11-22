@@ -94,6 +94,16 @@ module needs no lowering, compilation, or assembly. Editing an implementation
 keeps its consumers' binaries when their imported bindings still exist.
 An unchanged output binary is left untouched.
 
+Source extraction reuses compiled Racket host dependencies. User modules are
+compiled from source against opaque declarations of their dependencies' public
+bindings, so a consumer cannot inline an implementation from a user @tt{.zo}
+file. Renamed exports and local re-exports preserve binding identity and live
+mutation. Extraction reports are cached by source contents, imported interfaces,
+host dependencies, and compiler policy. The @tt{extraction} records in
+@tt{main.modules.json} include report-cache hits, actual host-file loads, and
+phase timings. Changed host dependencies rebuild a private host environment
+under the provider cache before extraction resumes.
+
 This is an opt-in prototype for acyclic runtime dependencies between ordinary
 @tt{#lang webracket/base} modules. Local syntax exports and explicit expansion
 dependencies, including @racket[for-syntax] and @racket[include], are rejected.

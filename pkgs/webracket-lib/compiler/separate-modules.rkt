@@ -8,6 +8,7 @@
          json
          "cli-lib.rkt"
          "driver.rkt"
+         "opaque-module-extraction.rkt"
          (only-in "assembler.rkt" runtime)
          (only-in "private/browser-options.rkt" set-browser-mode!)
          (only-in "private/parameters.rkt"
@@ -144,14 +145,11 @@
                  [current-provider-cache-verbose? (webracket-compile-config-verbose-mode cfg)]
                  [current-webracket/base-provider-substitutions?
                   (webracket-compile-config-provider-substitutions? cfg)])
+    (define extraction-events '())
     (define-values (graph source-paths)
-      ;; Never reuse host bytecode that might expose a dependency's constant
-      ;; implementation to the expander/compiler. These settings apply only to
-      ;; extraction, not to compiling the already independent generated units.
-      (parameterize ([compile-enforce-module-constants #f]
-                     [compile-context-preservation-enabled #t]
-                     [use-compiled-file-paths '()])
-        (webracket/base-file->local-module-graph+sources source)))
+      (parameterize ([current-opaque-extraction-events '()])
+        (begin0 (opaque-file->module-graph+sources source)
+          (set! extraction-events (reverse (current-opaque-extraction-events))))))
     (for-each validate-runtime-source! source-paths)
     (define registry (webracket/base-local-module-graph-registry graph))
     (define root (webracket/base-local-module-graph-root graph))
@@ -163,6 +161,10 @@
       (for/hasheq ([report (in-list (webracket/base-local-module-graph-reports graph))]
                    #:when (memq (webify-module-report-name report) locals))
         (values (webify-module-report-name report) (declared-exports report))))
+    (define public-origins
+      (for/hasheq ([report (in-list (webracket/base-local-module-graph-reports graph))]
+                   #:when (memq (webify-module-report-name report) locals))
+        (values (webify-module-report-name report) (opaque-report-interface report))))
     ;; owner : symbol? -> (or/c symbol? #f)
     ;;   Keep source-owned syntax literals with their source module.
     (define (owner name)
@@ -229,9 +231,17 @@
                                          (webify-module-registry-entry-exports (entry name))))])
           (define cell (webify-module-cell-id name export))
           (values cell (symbol->string cell))))
+      ;; Public aliases share the original ModuleVariable object, including live
+      ;; set! updates. Never copy a re-export's current value into a new cell.
+      (define aliases
+        (for*/list ([name (in-list members)] #:when (memq name locals)
+                    [row (in-list (hash-ref public-origins name))]
+                    #:unless (and (eq? name (cadr row)) (eq? (car row) (caddr row))))
+          (list (webify-module-cell-id name (car row))
+                (cadr row) (caddr row))))
       (define imported
-        (for*/hasheq ([name (in-list members)] [import (in-list (imports name))]
-                     #:unless (or (primitive-module-name? (cadr import))
+        (for/hasheq ([import (in-list (append (append-map imports members) aliases))]
+                    #:unless (or (primitive-module-name? (cadr import))
                                   (eq? unit (owner (cadr import)))))
           (match-define (list _local dependency export) import)
           (define cell (webify-module-cell-id dependency export))
@@ -254,15 +264,15 @@
                   (hasheq 'module (symbol->string name) 'binding (symbol->string binding)
                           'wasm (symbol->string (webify-module-cell-id name binding))))
                 'imports
-                (for*/list ([name (in-list members)] [import (in-list (imports name))]
-                            #:unless (or (primitive-module-name? (cadr import))
-                                         (eq? unit (owner (cadr import)))))
+                (for/list ([import (in-list (append (append-map imports members) aliases))]
+                           #:unless (or (primitive-module-name? (cadr import))
+                                        (eq? unit (owner (cadr import)))))
                   (hasheq 'module (symbol->string (cadr import))
                           'binding (symbol->string (caddr import))))))
       (define key
         (datum-sha1
          (canonical-datum
-          (list 'separate-module-code 1 compiler-key ffi-key option-key interface
+          (list 'separate-module-code 2 compiler-key ffi-key option-key interface aliases
                (for/list ([name (in-list members)])
                  (list name (webify-module-registry-entry-linklet (entry name))
                        (imports name)))))))
@@ -292,6 +302,9 @@
           (lambda (out)
             (displayln "#lang webracket" out)
             (for ([form (in-list forms)]) (write form out) (newline out))
+            (for ([alias (in-list aliases)])
+              (write `(define ,(car alias) ,(webify-module-cell-id (cadr alias) (caddr alias))) out)
+              (newline out))
             (displayln "(void)" out))
           #:exists 'truncate/replace)
         (define unit-cfg
@@ -366,6 +379,7 @@
       #:exists 'truncate/replace)
     (define result
       (hasheq 'version 1 'modules records 'host (path->string out-host)
+              'extraction extraction-events
               'milliseconds (- (current-inexact-milliseconds) started)))
     (call-with-output-file (path-replace-extension out-wasm ".modules.json")
       (lambda (out) (write-json result out) (newline out)) #:exists 'truncate/replace)
