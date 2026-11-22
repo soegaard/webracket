@@ -5,8 +5,12 @@
 (provide artifact-digest artifact-file-digest artifact-interface-hash
          read-module-interface write-module-interface! module-interface-catalog
          check-module-id! artifact-binary-path check-artifact-binary!
-         materialize-artifact! wasm-export-names)
+         materialize-artifact! wasm-export-names current-module-interface-cache)
 (require file/sha1)
+
+;; A serial build scopes this cache to immutable generations and checks their
+;; content digests before publishing. Writers invalidate entries they replace.
+(define current-module-interface-cache (make-parameter #f))
 
 ;; artifact-digest : any/c -> string?
 ;;   Hash canonical metadata independently of hash iteration order and paths.
@@ -59,6 +63,18 @@
 ;; read-module-interface : path-string? -> hash?
 ;;   Validate declarations without consulting dependency sources, caches, or Wasm.
 (define (read-module-interface path)
+  (define cache (current-module-interface-cache))
+  (define key (simplify-path (path->complete-path path) #f))
+  (cond
+    [(and cache (hash-ref cache key #f)) => cdr]
+    [else
+     (define descriptor (read-module-interface/uncached path))
+     (when cache (hash-set! cache key (cons (artifact-file-digest path) descriptor)))
+     descriptor]))
+
+;; read-module-interface/uncached : path-string? -> hash?
+;;   Check the complete schema and public fingerprint before caching declarations.
+(define (read-module-interface/uncached path)
   (define descriptor (call-with-input-file path read))
   (unless (and (hash? descriptor)
                (eq? (hash-ref descriptor 'format #f) 'webracket-module-artifact)
@@ -80,6 +96,8 @@
 ;; write-module-interface! : path-string? hash? -> hash?
 ;;   Publish a complete versioned interface only after its binary is ready.
 (define (write-module-interface! path descriptor)
+  (when (current-module-interface-cache)
+    (hash-remove! (current-module-interface-cache) (simplify-path (path->complete-path path) #f)))
   (define complete
     (hash-set* descriptor 'format 'webracket-module-artifact 'version (hash-ref descriptor 'version 1)
                'interface-hash (artifact-interface-hash descriptor)))

@@ -3,7 +3,8 @@
 ;; Experimental artifact compiler. Core, provider, and user-module preparation
 ;; are separate operations; consumers use declarations and optional expansion artifacts. The
 ;; earlier profile-based prepare-runtime command remains available for v1 files.
-(provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol)
+(provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol
+         compiler-identity call-with-artifact-config current-artifact-compiler-key current-artifact-core-abi-checks)
 (require json racket/hash
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
          "core-interface.rkt"
@@ -18,10 +19,23 @@
          "webify/module-protocol.rkt"
          (only-in "webify/module-extractor-spike.rkt" webify-module-syntax-literal-input))
 
+;; The build driver scopes this to one validated configuration and compiler snapshot.
+(define current-artifact-compiler-key (make-parameter #f))
+
+;; Keys are validated, immutable descriptors returned by the scoped interface cache.
+(define current-artifact-core-abi-checks (make-parameter #f))
+
 ;; compiler-identity : webracket-compile-config? -> string?
 ;;   Fingerprint code-generation inputs, separately from the v2 semantic core ABI.
 (define (compiler-identity cfg #:independent? [independent? #f]
                            #:implementation-root [implementation-root webracket-root]) ; Default: this installation, legacy identity.
+  (if (and independent? (current-artifact-compiler-key) (equal? implementation-root webracket-root))
+      (current-artifact-compiler-key)
+      (compute-compiler-identity cfg independent? implementation-root)))
+
+;; compute-compiler-identity : config? boolean? path? -> string?
+;;   Compute the complete code-generation fingerprint once per build session.
+(define (compute-compiler-identity cfg independent? implementation-root)
   ;; Relative names keep the identity stable when an identical installation
   ;; moves. Only the legacy bundle mode folds provider bodies into this identity.
   (define compiler-root (simplify-path implementation-root))
@@ -270,15 +284,19 @@
                                  #:kind [kind 'module]
                                  #:module-paths [module-paths '()]
                                  #:expansion? [expansion? #f]
-                                 #:expansion-interfaces [expansion-interfaces '()]) ; Defaults: value-only interfaces, no host artifacts.
+                                 #:expansion-interfaces [expansion-interfaces '()]
+                                 #:prepared [prepared #f]
+                                 #:runtime-dependencies [runtime-dependencies void]) ; Defaults: extract here, no scheduling callback.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define runtime (read-module-interface runtime-path))
   (define independent? (eq? (hash-ref runtime 'kind) 'core))
   (when (and independent?
-             (not (equal? (core-interface-abi (hash-ref runtime 'boundary) (hash-ref runtime 'target))
-                           (hash-ref runtime 'runtime-abi))))
-    (error 'compile-module "core semantic/type ABI mismatch"))
+             (not (and (current-artifact-core-abi-checks) (hash-ref (current-artifact-core-abi-checks) runtime #f))))
+    (unless (equal? (core-interface-abi (hash-ref runtime 'boundary) (hash-ref runtime 'target))
+                    (hash-ref runtime 'runtime-abi))
+      (error 'compile-module "core semantic/type ABI mismatch"))
+    (when (current-artifact-core-abi-checks) (hash-set! (current-artifact-core-abi-checks) runtime #t)))
   (when (and independent?
              (not (equal? (artifact-ffi-interface cfg) (hash-ref (hash-ref runtime 'boundary) 'ffi-declarations))))
     (error 'compile-module "core host/FFI interface mismatch"))
@@ -350,15 +368,18 @@
      (define-values (_root reports _sources)
        (if expansion?
            (let-values ([(report descriptor result)
-                         (compile-expansion-artifact
-                          source id directory
-                          (append expansion-interfaces
-                                  (for/list ([(dependency item) (in-hash catalog)]
-                                              #:when (hash-has-key? (cdr item) 'expansion))
-                                    (artifact-binary-path (car item) (cdr item) 'expansion)))
-                          catalog
-                          (for/fold ([names collection-interfaces]) ([name (in-list module-paths)])
-                            (hash-set names name source)))])
+                         (if prepared (apply values prepared)
+                           (compile-expansion-artifact
+                            source id directory
+                            (append expansion-interfaces
+                                    (for/list ([(dependency item) (in-hash catalog)]
+                                                #:when (hash-has-key? (cdr item) 'expansion))
+                                      (artifact-binary-path (car item) (cdr item) 'expansion)))
+                            catalog
+                            (for/fold ([names collection-interfaces]) ([name (in-list module-paths)])
+                              (hash-set names name source))))])
+             (unless (eq? id (hash-ref descriptor 'id))
+               (error 'compile-module "prepared expansion identity mismatch"))
              (set! expansion-result result)
              (set! expansion-descriptor descriptor)
              (values id (list report) (list source)))
@@ -445,6 +466,7 @@
      (define initializations
        (remove-duplicates (append (append-map webify-module-linklet-input-initializations inputs)
                                   (map car imported))))
+     (runtime-dependencies initializations)
      (define requirements
        (for/list ([dependency (in-list initializations)] #:when (hash-has-key? catalog dependency))
          (list dependency (hash-ref (cdr (hash-ref catalog dependency)) 'interface-hash))))

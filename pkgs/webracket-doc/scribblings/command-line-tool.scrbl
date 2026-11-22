@@ -274,6 +274,72 @@ artifacts and sources may be removed before linking. Dependency cycles, user
 submodules, negative phases, and label-phase dependencies remain outside this
 prototype's scope.
 
+@subsection{Automatic Artifact Builds}
+
+The experimental build driver starts with one root source and discovers its
+runtime and expansion dependencies. It uses the artifact compiler and linker
+above; the manual commands remain available.
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --project-root app --dest local/app app/main.rkt
+}
+
+The project root defaults to the source directory. Logical module identities
+combine @tt{--prefix} with the source path relative to that root, without
+@tt{.rkt}. Add owned collections with repeated @tt{--collection name directory}
+options. Use @tt{--alias collection/name module/id} to select a provider under
+another collection name. For example, an owned @tt{webracket/function} provider
+can be selected for @tt{racket/function} with an alias. The driver does not scan
+or compile every file in those directories.
+
+Discovery happens during expansion, so it also handles imports introduced by
+macros. A missing owned dependency is built before the suspended expansion
+continues. Earlier transformer effects are not replayed. Each module expands in
+its own namespace. Dependencies used only at compile time produce expansion
+artifacts but no Wasm. Runtime initialization follows the resolved linklet
+graph, retaining imports needed only for their effects and initializing shared
+dependencies once.
+
+The output contains @tt{artifact-index.rktd}, an @tt{artifacts/} directory, and
+@tt{build.json}. The index uses relative artifact paths and includes transitive
+expansion and runtime dependencies. Copy the index and artifacts directory to
+publish a package; do not copy @tt{.build-cache/} or producer sources.
+Consume packages with repeated @tt{--artifact-index} options:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --artifact-index local/library/artifact-index.rktd --dest local/app app/main.rkt
+}
+
+Published identities take precedence over source lookup. The driver uses their
+compiled artifacts without falling back to a producer checkout. Installed
+Racket language support is still required. A stale published expansion graph
+reports which package module needs rebuilding. @tt{--compile-only} permits
+compilation with dependency Wasm binaries absent. Its report lists the core
+and runtime interfaces to pass to @tt{link-modules.rkt}; that separate link
+operation needs no source or expansion artifacts.
+
+Repeating the root command checks content fingerprints and reuses unchanged
+stages. An unchanged build performs no expansion, compiler invocation, assembly,
+or linking. Runtime implementation edits rebuild the changed module and
+relink. Macro and shifted-dependency edits invalidate affected expansions;
+unchanged generated runtime code retains its Wasm bytes and timestamp.
+Resolution changes, added and removed imports, host inputs, and compiler
+configuration are also tracked. Unreachable source edits do not trigger work.
+
+Builds run serially and write new private artifact generations. A successful
+build publishes a complete runtime and expansion association. Failed builds
+leave the previous published index and successful loader intact. The
+@tt{host} field in @tt{build.json} identifies that loader, which lives in its
+generation directory. Use @tt{--browser} for a browser graph and serve that
+loader's directory. Use separate output directories for concurrent builds.
+
+The JSON report includes per-module stage events, work counts, Wasm sizes,
+and separate expansion, code-generation, assembly, linking, and SDK preparation
+times. Validation and scheduling time includes hashing, lowering, publication,
+and other coordination overhead. Compile-only reports omit dependency binary
+sizes. This driver retains the artifact prototype's acyclic top-level module
+and nonnegative-phase restrictions.
+
 @section{Quick Start (CLI)}
 
 Minimal compile:

@@ -4,12 +4,15 @@
 ;; phase linklets, binding metadata, and language-generated submodules. Wasm
 ;; consumes only the extracted phase-0 report. Neither format embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
-         expansion-host-identity expansion-runtime-exports)
+         expansion-host-identity expansion-runtime-exports current-expansion-host-digests)
 (require racket/linklet syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
                   webify-module-bundle-entry-key webify-module-bundle-entry-datum))
+
+;; A build session shares immutable host input checks across module namespaces.
+(define current-expansion-host-digests (make-parameter #f))
 
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
@@ -44,7 +47,9 @@
 
 ;; compile-expansion-artifact : path? symbol? path? list? hash? hash? -> (values report? hash? hash?)
 ;;   Expand one source using published directories and opaque value declarations.
-(define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths)
+(define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths
+                                    #:discover [discover #f]
+                                    #:cache? [cache? #t]) ; Defaults: a closed catalog and local extraction cache.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define source-path (simplify-path (path->complete-path source) #f))
@@ -59,7 +64,7 @@
       (hash-set catalog name (cons (path->complete-path path) d))))
   (when (hash-has-key? catalog id)
     (error 'expansion-artifact "input catalog contains the module being compiled: ~a" id))
-  (define host-digests (make-hash))
+  (define host-digests (or (current-expansion-host-digests) (make-hash)))
   ;; host-digest : path-string? -> (or/c string? #f)
   ;;   Hash each installed host input once per invocation, including missing files.
   (define (host-digest path)
@@ -100,6 +105,37 @@
   (define declared (make-hasheq))
   (define visiting (make-hasheq))
   (define base-resolver (current-module-name-resolver))
+  ;; add-artifacts! : (listof path-string?) -> void?
+  ;;   Extend the live declaration catalog while an expansion is suspended.
+  (define (add-artifacts! paths)
+    (for ([file (in-list paths)])
+      (define d (read-expansion-interface file))
+      (define name (hash-ref d 'id))
+      (when (eq? name id) (error 'expansion-artifact "expansion dependency cycle: ~a" id))
+      (define prior (hash-ref catalog name #f))
+      (when (and prior (not (equal? d (cdr prior))))
+        (error 'expansion-artifact "conflicting expansion identity: ~a" name))
+      (unless (equal? (artifact-file-digest (expansion-binary-path file d)) (hash-ref d 'directory-hash))
+        (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
+      (unless (for/and ([entry (in-list (hash-ref d 'host-inputs))])
+                (equal? (host-digest (car entry)) (cadr entry)))
+        (error 'expansion-artifact "installed host expansion inputs changed: rebuild ~a" name))
+      (set! catalog (hash-set catalog name (cons (path->complete-path file) d)))
+      (define path
+        (simplify-path
+         (build-path (path-only source-path)
+                     (find-relative-path (path-only logical-source)
+                                         (build-path logical-root (format "~a.rkt" name)))) #f))
+      (set! id-paths (hash-set id-paths name path))
+      (set! path-ids (hash-set path-ids path name))
+      (for ([alias (in-list (hash-ref d 'module-paths))])
+        (when (and (hash-has-key? aliases alias) (not (equal? (hash-ref aliases alias) path)))
+          (error 'expansion-artifact "conflicting collection alias: ~a" alias))
+        (set! aliases (hash-set aliases alias path))))
+    (for ([file (in-list paths)])
+      (define d (read-expansion-interface file))
+      (unless (equal? (dependency-key (hash-ref d 'requires) #f) (hash-ref d 'dependency-key))
+        (error 'expansion-artifact "stale expansion dependency: rebuild ~a" (hash-ref d 'id)))))
   ;; resolve : module-path? (or/c resolved-module-path? #f) syntax? boolean? -> resolved-module-path?
   ;;   Catalog identities win before filesystem lookup, at every phase.
   (define resolver
@@ -110,8 +146,16 @@
          (or (and (path? from-name) (hash-has-key? path-ids (simplify-path from-name #f)))
              (and (or (not from-name) (symbol? from-name))
                   (equal? (current-load-relative-directory) (path-only source-path)))))
+       (define discovered
+         (and discover own-import? load?
+              (discover spec (if (and (path? from-name) (hash-has-key? path-ids (simplify-path from-name #f)))
+                                 (hash-ref path-ids (simplify-path from-name #f)) id))))
+       (when discovered (add-artifacts! (cadr discovered)))
        (define alias (and own-import? (hash-ref aliases (module-path-compile-stub-name spec) #f)))
-       (define resolved (if alias (make-resolved-module-path alias) (base-resolver spec from stx #f)))
+       (define resolved
+         (cond [discovered (make-resolved-module-path (hash-ref id-paths (car discovered)))]
+               [alias (make-resolved-module-path alias)]
+               [else (base-resolver spec from stx #f)]))
        (define path (resolved-module-path-name resolved))
        (define name (and (path? path) (hash-ref path-ids (simplify-path path #f) #f)))
        (cond
@@ -215,7 +259,7 @@
                            (artifact-file-digest (build-path webracket-root "pkgs/webracket-lib/compiler/expansion-artifact.rkt"))
                            (current-webracket/base-provider-substitutions?) (getenv "WEBRACKET_BROWSER"))))
   (define cached
-    (and (file-exists? interface) (file-exists? cache)
+    (and cache? (file-exists? interface) (file-exists? cache)
          (with-handlers ([exn:fail? (lambda (_) #f)])
            (define d (read-expansion-interface interface))
            (and (equal? source-key (hash-ref d 'source-key))
@@ -303,6 +347,7 @@
        ;; not expand or execute macros. No bytecode slot number becomes an ABI.
        (define indirect
          (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
+                        [current-compile-target-machine (system-type 'target-machine)]
                         [current-directory (path-only source-path)]
                         [current-load-relative-directory (path-only source-path)])
            (module-compiled-indirect-exports (compiled-expression-recompile compiled))))
