@@ -192,6 +192,7 @@
                   webify-io-print-export-symbols
                   webify-io-print-reports
                   webify-io-print-registry
+                  webify-io-print-private-cell-symbol
                   webify-io-print-private-alias-forms
                   webify-io-print-public-alias-forms)
          (only-in "webify/regexp-provider.rkt"
@@ -222,6 +223,7 @@
                   bridge-export-entry-kind
                   bridge-export-entry-metadata
                   first-slice-top-level-export-cell-ids
+                  webify-linklet-first-slice-top-level/imports
                   webify-linklet-first-slice-top-level)
          (only-in "webify/module-composer.rkt"
                   current-composer-primitive-import-cell-overrides
@@ -4052,6 +4054,18 @@
      (write-provider-cache! cache-path fingerprint forms)
      forms]))
 
+;; regexp-linklet/with-write-import : list? -> list?
+;;   Bind the regexp custom printer's host primitive reference through io/print.
+(define (regexp-linklet/with-write-import linklet)
+  (match linklet
+    [`(linklet () ,exports . ,body)
+     ;; Host Racket treats `write` as a built-in. WebRacket supplies it through
+     ;; a provider, so this free reference needs an explicit import cell.
+     `(linklet (((write write))) ,exports ,@body)]
+    [_ (raise-arguments-error 'regexp-linklet/with-write-import
+                              "expected an import-free flattened regexp linklet"
+                              "linklet" linklet)]))
+
 ;; regexp-provider-forms : #:public-aliases? boolean? #:cache-context symbol? -> (listof datum?)
 ;;   Compose the cached original-Racket regexp provider and expose export cells,
 ;;   optionally publishing public top-level aliases.
@@ -4068,9 +4082,10 @@
                  (if public-aliases? "public" "private")
                  cache-context))))
   (define fingerprint
-    `(regexp-lowered-provider-cache 2
+    `(regexp-lowered-provider-cache 3
                                     ,public-aliases?
                                     ,cache-context
+                                    ,(io-print-source-fingerprint)
                                     ,(webify-regexp-source-fingerprint)))
   (define cached (read-provider-cache cache-path fingerprint))
   (cond
@@ -4089,12 +4104,16 @@
           [else
            (provider-cache-log "regexp lowered forms miss; rebuilding: ~a" cache-path)
            (define lk
-             (webify-regexp-linklet #:cache-root runtime-cache-root
-                                    #:force? (current-provider-cache-force?)
-                                    #:verbose? (current-provider-cache-verbose?)))
-           (define-values (provider-stx exports _exports-info)
-             (webify-linklet-first-slice-top-level
+             (regexp-linklet/with-write-import
+              (webify-regexp-linklet #:cache-root runtime-cache-root
+                                     #:force? (current-provider-cache-force?)
+                                     #:verbose? (current-provider-cache-verbose?))))
+           (define write-cell (webify-io-print-private-cell-symbol 'write))
+           (define-values (provider-stx _imports exports _exports-info)
+             (webify-linklet-first-slice-top-level/imports
               lk
+              (list write-cell)
+              #:reserved (list write-cell)
               #:define-export-aliases? #f
               #:serializable?-box     #f
               #:datum-intern?         #f
@@ -4118,6 +4137,9 @@
              (first-slice-top-level-export-cell-ids exports))
            (define forms
              (append
+              ;; Supply a private binding in script mode. Public print aliases
+              ;; remain controlled by the program's ordinary provider options.
+              (io-print-provider-forms #:public-aliases? #f)
               (cdr (syntax->datum provider-stx))
               (if public-aliases?
                   (webify-regexp-public-alias-forms export-cells)
@@ -4129,9 +4151,10 @@
 ;;   Present the flattened staged regexp provider as one bridge module.
 (define (regexp-provider-report)
   (define linklet
-    (webify-regexp-linklet #:cache-root (runtime-provider-cache-root)
-                           #:force? (current-provider-cache-force?)
-                           #:verbose? (current-provider-cache-verbose?)))
+    (regexp-linklet/with-write-import
+     (webify-regexp-linklet #:cache-root (runtime-provider-cache-root)
+                            #:force? (current-provider-cache-force?)
+                            #:verbose? (current-provider-cache-verbose?))))
   (match linklet
     [`(linklet ,imports ,exports . ,_body)
      (webify-module-report
@@ -8214,7 +8237,8 @@
          (with-module-bridge-timing
           'module-graph-io-print-closure-demand
           (lambda ()
-            (or needs-io-print-support?
+            (or needs-regexp-support?
+                needs-io-print-support?
                 (member webify-io-print-root-name external-names)
                 (member 'racket-src/io/print/main-web external-names)
                 (member webify-io-print-adapter-name external-names)

@@ -6,7 +6,8 @@
 ;; These fixtures deliberately compose providers. Keep them out of test-basics.
 ;; Each test case runs independently, so a provider failure does not hide others.
 (for ([path (in-list '("test/test-regexp-provider-basics.rkt"
-                      "test/test-regexp-errors.rkt"))])
+                      "test/test-regexp-errors.rkt"
+                      "test/test-regexp-printing.rkt"))])
   (test-case (string-append "regexp provider: " path)
     (check-provider-result-tree path #:provider 'regexp)))
 
