@@ -60,5 +60,5 @@
   (define (dependencies d selected)
     (remove-duplicates
      (append-map (lambda (row) (if (car row) (visit (cadr row) (- selected (car row))) '()))
-                 (hash-ref d 'requires '()))))
+                 (hash-ref d 'initialization-requires (lambda () (hash-ref d 'requires '()))))))
   (dependencies (hash-ref catalog (module-id-base id)) phase))

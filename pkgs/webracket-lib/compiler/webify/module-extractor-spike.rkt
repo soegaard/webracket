@@ -123,6 +123,7 @@
                   io-format-provider-source-path)
          (only-in "primitive-modules.rkt" primitive-module-name?)
          "faslable-linklet.rkt"
+         "handler-normalization.rkt"
          "module-analysis-cache.rkt"
          "module-input.rkt")
 
@@ -3593,8 +3594,8 @@
    inputs
    (reverse timings-reverse)))
 
-;; resolve-extracted-linklet-imports : symbol? linklet-datum ... -> imports
-;;   Classify extracted imports and turn supported ones into flat bridge triples.
+;; resolve-extracted-linklet-imports : symbol? linklet-datum ... -> (values linklet? imports)
+;;   Normalize runtime handlers, then resolve the surviving import bindings.
 (define (resolve-extracted-linklet-imports who
                                            linklet
                                            dependency-exports
@@ -3607,7 +3608,30 @@
                                            phase-link-providers
                                            module-protocol-dependency
                                            reflection-hints
-                                           module-name)
+                                           module-name
+                                           #:linked-imports [linked-imports '()]) ; Default: no proven helper origins.
+  (define-values (runtime-linklet eliminated introduced)
+    (normalize-linklet-handlers linklet linked-imports))
+  ;; Keep empty groups so the compiled phase-link provider positions still agree.
+  ;; Only metadata for bindings actually eliminated by the rewrite is removed.
+  ;; remaining : list? -> list?
+  ;;   Drop only rows whose local import was eliminated by handler normalization.
+  (define (remaining rows)
+    (filter (lambda (row) (not (memq (car row) eliminated))) rows))
+  (set! linklet runtime-linklet)
+  (set! dependencies (remaining dependencies))
+  (set! import-aliases (remaining import-aliases))
+  (set! require-rename-aliases (remaining require-rename-aliases))
+  (set! reflection-hints
+        (append introduced
+                (filter (lambda (row)
+                          (match row
+                            [(list local _ _) (not (memq local eliminated))]
+                            [(list importer local _ _)
+                             (not (and (eq? importer module-name) (memq local eliminated)))]
+                            [_ #t])) reflection-hints)))
+  (unless (null? introduced)
+    (set! phase-link-providers (append phase-link-providers (list '#%kernel))))
   (when module-protocol-dependency
     (unless (symbol? module-protocol-dependency)
       (raise-argument-error who "symbol?" module-protocol-dependency)))
@@ -4391,7 +4415,7 @@
     (for/hasheq ([triple (in-list (append module-protocol-triples module-triples))])
       (values (car triple) triple)))
   (define all-triples (append module-protocol-triples module-triples))
-  (for/list ([binding (in-list bindings)])
+  (values linklet (for/list ([binding (in-list bindings)])
     (define local (car binding))
     (hash-ref triples-by-import
               local
@@ -4404,7 +4428,7 @@
                    (raise-arguments-error who
                                           "resolved import triple is missing or ambiguous"
                                           "import" local
-                                          "matches" matches)])))))
+                                          "matches" matches)]))))))
 
 ;; webify-module-extractor-spike-dependency-exports : report -> dependency-export-row
 ;;   Derive a resolver export row from the extracted provider's compiled phase-0 exports.
@@ -5251,13 +5275,8 @@
     (repair-extracted-linklet-imports
      (webify-module-extractor-spike-name report)
      (webify-normalize-linklet-imports raw-linklet)))
-  (input-with-module-initializations
-   report
-   (route-syntax-literal-import
-    (webify-module-linklet-input
-     (webify-module-extractor-spike-name report)
-     linklet
-     (resolve-extracted-linklet-imports
+  (define-values (runtime-linklet imports)
+    (resolve-extracted-linklet-imports
       who
       linklet
       dependency-exports
@@ -5272,7 +5291,12 @@
       (phase0-linklet-import-providers report import-map)
       module-protocol-dependency
       reflection-hints
-      (webify-module-extractor-spike-name report)))
+      (webify-module-extractor-spike-name report)
+      #:linked-imports (webify-module-extractor-spike-linked-imports report)))
+  (input-with-module-initializations
+   report
+   (route-syntax-literal-import
+    (webify-module-linklet-input (webify-module-extractor-spike-name report) runtime-linklet imports)
     report)
    dependency-exports))
 
@@ -5310,13 +5334,8 @@
         (dependency-exports/merge-missing dependency-exports
                                           provider+self-dependency-exports)
         provider+self-dependency-exports))
-  (input-with-module-initializations
-   report
-   (route-syntax-literal-import
-    (webify-module-linklet-input
-     (webify-module-extractor-spike-name report)
-     linklet
-     (resolve-extracted-linklet-imports
+  (define-values (runtime-linklet imports)
+    (resolve-extracted-linklet-imports
       who
       linklet
       resolved-dependency-exports
@@ -5331,7 +5350,12 @@
       (phase0-linklet-import-providers report import-map)
       module-protocol-dependency
       reflection-hints
-      (webify-module-extractor-spike-name report)))
+      (webify-module-extractor-spike-name report)
+      #:linked-imports (webify-module-extractor-spike-linked-imports report)))
+  (input-with-module-initializations
+   report
+   (route-syntax-literal-import
+    (webify-module-linklet-input (webify-module-extractor-spike-name report) runtime-linklet imports)
     report)
    provider+self-dependency-exports))
 

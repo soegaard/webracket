@@ -2697,6 +2697,7 @@
    2
    (list (build-path webify-root "module-extractor.rkt")
          (build-path webify-root "module-extractor-spike.rkt")
+         (build-path webify-root "handler-normalization.rkt")
          (build-path webify-root "module-input.rkt"))))
 
 ;; local-module-graph-extractor-fingerprint : -> any/c
@@ -2710,6 +2711,7 @@
            (list (build-path webracket-root "pkgs" "webracket-lib" "compiler" "driver.rkt")
                  (build-path webify-root "module-extractor.rkt")
                  (build-path webify-root "module-extractor-spike.rkt")
+                 (build-path webify-root "handler-normalization.rkt")
                  (build-path webify-root "module-input.rkt")
                  (webracket/base-reader-path)
                  (webracket/module-reader-path 'full)))))

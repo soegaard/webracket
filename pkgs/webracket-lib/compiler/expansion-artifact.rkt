@@ -80,6 +80,25 @@
 (define (expansion-runtime-exports d)
   (append (hash-ref d 'runtime-exports) (hash-ref d 'hidden-exports)))
 
+;; native-initialization-imports : compiled-module-expression? report? -> list?
+;;   Preserve native recursion flags separately from the full expansion inventory.
+;;   A false flag can defer a parent until a later module* dependency reaches it.
+(define (native-initialization-imports code report)
+  (define imports (module-compiled-imports code))
+  (define recurs
+    (for*/first ([entry (in-list (webify-module-report-bundle-entries report))]
+                  #:when (eq? (webify-module-bundle-entry-key entry) 'decl)
+                  [form (in-list (cdddr (webify-module-bundle-entry-datum entry)))]
+                  #:when (match form [`(define-values (recur-requires) ',_) #t] [_ #f]))
+      (cadr (caddr form))))
+  (unless (and (list? recurs) (= (length recurs) (length imports))
+               (for/and ([flags (in-list recurs)] [group (in-list imports)])
+                 (and (list? flags) (andmap boolean? flags) (= (length flags) (length (cdr group))))))
+    (error 'expansion-artifact "invalid native initialization import flags: ~a"
+           (webify-module-report-name report)))
+  (for/list ([group (in-list imports)] [flags (in-list recurs)])
+    (cons (car group) (for/list ([mpi (in-list (cdr group))] [recur? (in-list flags)] #:when recur?) mpi))))
+
 ;; compile-expansion-artifact : path? symbol? path? list? hash? hash? -> (values report? hash? hash?)
 ;;   Expand one source using published directories and opaque value declarations.
 (define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths
@@ -670,6 +689,13 @@
                           #:do [(define path (resolve-index mpi))]
                           #:when (hash-has-key? path-ids path))
                 (list (car row) (hash-ref path-ids path)))))
+           (define initialization-requires
+             (remove-duplicates
+              (for*/list ([row (in-list (native-initialization-imports code (hash-ref localized-reports base)))]
+                          [mpi (in-list (cdr row))]
+                          #:do [(define path (resolve-index mpi))]
+                          #:when (hash-has-key? path-ids path))
+                (list (car row) (hash-ref path-ids path)))))
            (define public (public-interface name))
            (define hidden (hash-ref hidden-rows name))
            (define normalized (normalize-module-report-exports raw (hash-ref names name)))
@@ -705,7 +731,8 @@
                      'core-imports primitives
                      'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
                      'module-paths (if (eq? name file-id) (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?) '())
-                     'requires requires 'host-inputs host-files 'source-key source-key
+                     'requires requires 'initialization-requires initialization-requires
+                     'host-inputs host-files 'source-key source-key
                      'host-resolutions (sort (for/list ([(key spec) (in-hash host-resolutions)] #:when (eq? (car key) base))
                                                (list (cadr key) spec)) string<? #:key (lambda (row) (format "~s" row)))
                      'binding-hash (artifact-digest (list (summary (hash-ref public-rows name)) (summary (hash-ref syntax-rows name))))
@@ -802,7 +829,8 @@
            (sort (hash-keys catalog) symbol<?)
            (for/list ([file '("expansion-artifact.rkt" "opaque-module-extraction.rkt" "driver.rkt"
                               "module-artifact.rkt" "module-phase.rkt" "webify/faslable-linklet.rkt"
-                              "webify/module-extractor.rkt" "webify/module-extractor-spike.rkt")])
+                              "webify/module-extractor.rkt" "webify/module-extractor-spike.rkt"
+                              "webify/handler-normalization.rkt")])
              (artifact-file-digest (build-path recovery-root file))))))
   (define cache-file (and cache-directory (build-path cache-directory (string-append key ".rktd"))))
   (define cached

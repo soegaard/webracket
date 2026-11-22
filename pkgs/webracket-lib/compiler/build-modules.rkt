@@ -288,6 +288,11 @@
                    (error 'build-modules "dependency has no published artifact or owned source: ~a requires ~s" owner spec))
                  id])])]
       [(and host-only? name (not (hash-has-key? explicit-aliases name))
+            ;; Published user libraries retain ownership at every phase, even
+            ;; when their collection source no longer exists. Native provider
+            ;; spellings still select the host implementation instead of a
+            ;; runtime substitution (for example racket/list -> webracket/list).
+            (or native-provider? (not (hash-has-key? aliases name)))
             (parameterize ([current-module-name-resolver host-resolver]) (installed-host-module? spec)))
        (list 'host spec)]
       [(and (symbol? name) (hash-has-key? aliases name))
