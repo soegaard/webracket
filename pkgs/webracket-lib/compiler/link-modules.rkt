@@ -25,7 +25,7 @@
       (define item (hash-ref catalog id (lambda () (error 'module-link "missing module interface: ~a" id))))
       (define descriptor (cdr item))
       (unless (and (if independent?
-                       (and (memv (hash-ref descriptor 'version) '(2 3))
+                       (and (memv (hash-ref descriptor 'version) '(2 3 4))
                             (memq (hash-ref descriptor 'kind) '(module provider)))
                        (eq? (hash-ref descriptor 'kind) 'module))
                    (equal? (hash-ref descriptor 'runtime-abi) (hash-ref sdk 'runtime-abi))

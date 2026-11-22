@@ -3,9 +3,30 @@
 ;; Interned encodings keep the existing eq?-based runtime catalogs. The root and
 ;; submodule path remain distinct components; no file identity contains '#'.
 (provide module-id module-id-file module-id-submodules module-id-valid?
+         module-phase-id module-id-base module-id-phase
          module-id-name module-name-normalize module-name-file module-name-submodules
          module-id-stem)
 (require file/sha1)
+
+;; module-id-base : symbol? -> symbol?
+;;   Recover the declaration identity shared by its phase-specific instances.
+(define (module-id-base id)
+  (string->symbol (car (string-split (symbol->string id) "@" #:trim? #f))))
+
+;; module-id-phase : symbol? -> exact-integer?
+;;   Read the selected code phase; existing identities select phase zero.
+(define (module-id-phase id)
+  (match (string-split (symbol->string id) "@" #:trim? #f)
+    [(list _) 0]
+    [(list _ phase) (string->number phase)]
+    [_ #f]))
+
+;; module-phase-id : symbol? exact-integer? -> symbol?
+;;   Give each code phase distinct cells while preserving phase-zero identities.
+(define (module-phase-id id phase)
+  (unless (exact-integer? phase) (raise-argument-error 'module-phase-id "exact-integer?" phase))
+  (define base (module-id-base id))
+  (if (zero? phase) base (string->symbol (format "~a@~a" base phase))))
 
 ;; module-id : symbol? (listof symbol?) -> symbol?
 ;;   Encode a complete identity without collisions with file paths or other names.
@@ -18,12 +39,12 @@
 ;; module-id-file : symbol? -> symbol?
 ;;   Recover the logical identity of the containing source file.
 (define (module-id-file id)
-  (string->symbol (car (string-split (symbol->string id) "#" #:trim? #f))))
+  (string->symbol (car (string-split (symbol->string (module-id-base id)) "#" #:trim? #f))))
 
 ;; module-id-submodules : symbol? -> (listof symbol?)
 ;;   Decode the sequence of submodule names, including empty or Unicode symbols.
 (define (module-id-submodules id)
-  (match (string-split (symbol->string id) "#" #:trim? #f)
+  (match (string-split (symbol->string (module-id-base id)) "#" #:trim? #f)
     [(list _) '()]
     [(list _ names)
      (map (lambda (name) (string->symbol (bytes->string/utf-8 (hex-string->bytes name))))
@@ -38,7 +59,8 @@
          (define file (module-id-file id))
          (and (regexp-match? #px"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$" (symbol->string file))
               (not (eq? file 'providers))
-              (eq? (module-id file (module-id-submodules id)) id)))))
+              (exact-integer? (module-id-phase id))
+              (eq? (module-phase-id (module-id file (module-id-submodules id)) (module-id-phase id)) id)))))
 
 ;; module-name-normalize : any/c -> any/c
 ;;   Normalize reflected and resolved paths without consulting the filesystem.

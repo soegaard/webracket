@@ -1,6 +1,7 @@
 #lang racket/base
 
 (provide compiled-module->extractor-spike
+         webify-module-report/select-phase
          webify-module-syntax-literal-input
          webify-module-extractor-spike
          webify-module-extractor-spike?
@@ -1122,6 +1123,102 @@
             [_ '()]))]
        [_ '()])]
     [else '()]))
+
+;; webify-module-report/select-phase : report integer? symbol? (symbol? integer? -> symbol?) -> report
+;;   Present one native code phase to the runtime backend with exact import owners.
+(define (webify-module-report/select-phase report phase name phase-owner)
+  (define selected (webify-module-bundle-entry-ref report phase))
+  (define data (webify-module-bundle-entry-ref report 'data))
+  (define decl (webify-module-bundle-entry-ref report 'decl))
+  (define data-datum (webify-module-bundle-entry-datum data))
+  (define indexes (data-linklet-module-path-indexes data-datum))
+  (define order (data-linklet-module-path-index-order data-datum))
+  (define decl-datum (webify-module-bundle-entry-datum decl))
+  (define table (linklet-body-definition-expression decl-datum 'phase-to-link-modules))
+  (define selected-uses
+    (match table
+      [`(hasheqv ,rows ...)
+       (let loop ([rows rows])
+         (match rows
+           [(list* p `(list ,uses ...) rest) (if (equal? p phase) uses (loop rest))]
+           [_ '()]))]
+      [_ (error 'phase-artifact "unsupported phase-to-link-modules metadata: ~a" name)]))
+  (define extra-seeds '())
+  ;; reference! : symbol? -> exact-nonnegative-integer?
+  ;;   Append synthetic identities without changing syntax-literal MPI indexes.
+  (define (reference! owner)
+    (define index (+ (vector-length order) (length extra-seeds)))
+    (set! extra-seeds (append extra-seeds (list (vector owner))))
+    index)
+  ;; dependency : integer? -> (or/c symbol? #f)
+  ;;   Decode the native MPI permutation before assigning any phase identity.
+  (define (dependency i)
+    (define seed (vector-ref order i))
+    (or (mpi-index->dependency-name indexes seed (webify-module-extractor-spike-name report))
+        (match (vector-ref indexes seed)
+          [(vector spec) (module-path->dependency-name spec)]
+          [_ #f])))
+  (define unavailable-phases '())
+  (define uses
+    (for/list ([use (in-list selected-uses)])
+      (match use
+        [`(module-use (unsafe-vector*-ref .mpi-vector ,i) ,(? exact-integer? p))
+         (define owner (dependency i))
+         (unless owner (error 'phase-artifact "unresolved phase import: ~s in ~a" use name))
+         (define selected-owner (phase-owner owner p))
+         (when (and (not (zero? p)) (eq? owner selected-owner))
+           (set! unavailable-phases (cons (list owner p) unavailable-phases)))
+         `(module-use (unsafe-vector*-ref .mpi-vector ,(reference! selected-owner)) 0)]
+        [_ (error 'phase-artifact "unsupported phase import: ~s in ~a" use name)])))
+  ;; Owned initialization is scheduled across the complete phase graph. Retain
+  ;; direct installed-host initialization here; language facades are filtered by
+  ;; the existing runtime provider policy.
+  (define requires (serialized-module-requires (linklet-body-definition-expression decl-datum 'requires)))
+  (define host-references
+    (for*/list ([group (in-list (or requires '()))] #:when (equal? (car group) phase)
+                [reference (in-list (cdr group))]
+                #:do [(define owner (dependency (vector-ref reference 1)))]
+                #:when (and owner (eq? (phase-owner owner 1) owner)))
+      (reference! owner)))
+  (define tokens
+    (list->vector (append (list '#:list 1 '#:list (add1 (length host-references)) 0)
+                         (append-map (lambda (i) (list '#:mpi i)) host-references))))
+  (define requires-expression
+    `(let-values (((data) ',(vector '#() '#() '#() tokens)))
+       (deserialize .mpi-vector #f #f '0 (unsafe-vector*-ref data 0) '0
+                    (unsafe-vector*-ref data 1) (unsafe-vector*-ref data 2) (unsafe-vector*-ref data 3))))
+  ;; replace-definitions : bundle-entry? hash? -> bundle-entry?
+  ;;   Rewrite only protocol definitions that select the runtime phase.
+  (define (replace-definitions entry replacements)
+    (match-define `(linklet ,imports ,exports ,body ...) (webify-module-bundle-entry-datum entry))
+    (struct-copy webify-module-bundle-entry entry
+      [datum `(linklet ,imports ,exports
+                ,@(for/list ([form (in-list body)])
+                    (match form
+                      [`(define-values (,id) ,rhs)
+                       `(define-values (,id) ,(hash-ref replacements id rhs))]
+                      [_ form])))]))
+  (define new-data
+    (replace-definitions data
+      (hasheq '.mpi-vector
+              `(deserialize-module-path-indexes
+                ',(list->vector (append (vector->list indexes) extra-seeds))
+                ',(list->vector (append (vector->list order)
+                                       (range (vector-length indexes) (+ (vector-length indexes) (length extra-seeds)))))))))
+  (define new-decl
+    (replace-definitions decl (hasheq 'phase-to-link-modules `(hasheqv 0 (list ,@uses)) 'requires requires-expression)))
+  (define entry (struct-copy webify-module-bundle-entry selected [key 0]))
+  (define repaired (repaired-phase0-bundle-entry name entry))
+  (define entries
+    (list* entry (webify-module-bundle-entry 'unavailable-phase-imports 'metadata '() '() unavailable-phases #f)
+          (for/list ([e (in-list (webify-module-extractor-spike-bundle-entries report))]
+                      #:unless (exact-integer? (webify-module-bundle-entry-key e)))
+            (case (webify-module-bundle-entry-key e) [(data) new-data] [(decl) new-decl] [else e]))))
+  (struct-copy webify-module-extractor-spike report
+    [name name] [bundle-entries (replace-repaired-phase0-entry entries entry repaired)]
+    [phase0-imports (webify-module-bundle-entry-imports repaired)]
+    [phase0-exports (webify-module-bundle-entry-exports repaired)]
+    [phase0-linklet-datum (webify-module-bundle-entry-datum repaired)]))
 
 ;; webify-module-extractor-spike/map-module-path-indexes : report (vector? -> vector?) -> report
 ;;   Map path identities in the decompiled metadata used for bridge reflection.

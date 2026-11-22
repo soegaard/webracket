@@ -5,7 +5,7 @@
 (provide build-module-graph read-build-index)
 (require json racket/runtime-path racket/serialize syntax/modresolve
          "cli-lib.rkt" "compile-module.rkt" "expansion-artifact.rkt"
-         "module-artifact.rkt" "link-modules.rkt"
+         "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt"
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
                   module-path-compile-stub-name webracket/base-provider-substitute webracket/base-provider-substitution-pairs
                   collection-paths-fingerprint)
@@ -275,23 +275,10 @@
   ;; exp-data : symbol? -> hash?
   ;;   Read the completed generation's declaration.
   (define (exp-data id) (hash-ref (hash-ref expansions id) 'data))
-  (define implementation-keys (make-hasheq))
-  ;; implementation-key : symbol? [list?] -> string?
-  ;;   Include transitive executable inputs when a dependency is phase-shifted.
-  (define (implementation-key id [seen '()]) ; Default: empty traversal.
-    (when (memq id seen) (error 'build-modules "expansion dependency cycle: ~a" id))
-    (hash-ref! implementation-keys id
-      (lambda ()
-        (define d (exp-data id))
-        (artifact-digest (list (hash-ref d 'own-implementation-hash)
-                               (for/list ([row (in-list (hash-ref d 'requires))])
-                                 (list (car row) (cadr row) (implementation-key (cadr row) (cons id seen)))))))))
   ;; dependency-key : list? -> list?
-  ;;   Match the expansion artifact's phase-sensitive input contract.
+  ;;   Match the expansion artifact's composed phase-sensitive input contract.
   (define (dependency-key requires)
-    (for/list ([row (in-list requires)])
-      (define id (cadr row))
-      (list (car row) id (if (equal? (car row) 0) (hash-ref (exp-data id) 'expansion-hash) (implementation-key id)))))
+    (phase-dependency-key requires (external-data)))
   (define completed-files (make-hasheq))
   ;; ensure-expansion! : symbol? -> void?
   ;;   Expand a containing file once, then select its requested module view.
@@ -430,7 +417,7 @@
          (match-define (list report descriptor result) row)
          (define id (hash-ref descriptor 'id))
          (define path (string->path (hash-ref result 'expansionInterface)))
-         (define d (hash-set (hash-remove descriptor 'manifest-hash) 'resolutions (remove-duplicates (reverse (hash-ref resolutions id '())))))
+         (define d (hash-set (hash-remove descriptor 'manifest-hash) 'resolutions (remove-duplicates (reverse (hash-ref resolutions (module-id-base id) '())))))
          (define complete (hash-set d 'manifest-hash (artifact-digest d)))
          (atomic-datum! path complete)
          (define report-file (build-path directory (string-append (module-id-stem id) ".report.rktd")))
@@ -469,8 +456,10 @@
     (define (visit name)
       (unless (hash-has-key? seen name)
         (hash-set! seen name #t)
+        (for ([phase (in-list (hash-ref (exp-data name) 'code-phases '(0)))])
+          (hash-set! seen (module-phase-id name phase) #t))
         (for ([row (in-list (hash-ref (exp-data name) 'requires))]) (visit (cadr row)))))
-    (visit id)
+    (visit (module-id-base id))
     (sort (hash-keys seen) symbol<?))
   ;; expansion-closure : symbol? -> (listof path?)
   ;;   Supply complete families and their native dependencies for host declaration.
@@ -501,7 +490,7 @@
                (copy-preserving! (expansion-binary-path expansion d) (build-path directory (hash-ref d 'directory)))
                (define path (build-path directory "declaration.wri"))
                (write-module-interface! path
-                 (hasheq 'version (if (null? (module-id-submodules id)) 2 3) 'kind 'module 'id id 'target target
+                 (hasheq 'version (cond [(not (zero? (module-id-phase id))) 4] [(null? (module-id-submodules id)) 2] [else 3]) 'kind 'module 'id id 'target target
                          'runtime-abi (hash-ref (read-module-interface core-path) 'runtime-abi)
                          'module-paths (hash-ref d 'module-paths) 'exports (expansion-runtime-exports d)
                          'public-exports (hash-ref d 'runtime-exports) 'hidden-exports (hash-ref d 'hidden-exports)
@@ -526,11 +515,13 @@
              (ensure-expansion! id)
              (define record (hash-ref records id))
              (define d (exp-data id))
+             (define phase-initializations (phase-runtime-dependencies id (module-id-phase id) (external-data)))
+             (define code-key (artifact-digest (list (hash-ref record 'report-hash) phase-initializations)))
              (define old (hash-ref old-modules id #f))
              (define path (hash-ref record 'runtime #f))
              (define reused
                (and path old (equal? (hash-ref old 'compiler-key #f) compiler-key)
-                    (equal? (hash-ref old 'runtime-code-hash #f) (hash-ref record 'report-hash))
+                    (equal? (hash-ref old 'runtime-code-hash #f) code-key)
                     (with-handlers ([exn:fail? (lambda (_) #f)])
                       (define prior (read-module-interface path))
                       (for-each ensure-runtime! (hash-ref prior 'initializations))
@@ -557,14 +548,14 @@
                 (define inputs (cons protocol-path (map declaration! deps)))
                 (define result
                   (compile-module-artifact (stage-config (path-only (hash-ref record 'expansion)) (source-for id))
-                    id core-path inputs #:expansion? #t #:module-paths (hash-ref d 'module-paths)
+                    id core-path inputs #:expansion? #t #:initializations phase-initializations #:module-paths (hash-ref d 'module-paths)
                     #:prepared (list report d
                                      (hasheq 'expansionInterface (path->string (hash-ref record 'expansion))
                                              'expansionMilliseconds 0 'expansions 0))
                     #:runtime-dependencies (lambda (names) (for-each ensure-runtime! names))))
                 (set! path (string->path (hash-ref result 'interface)))
                 (event! 'compile id result)])
-             (set! record (hash-set* record 'runtime path 'compiler-key compiler-key 'runtime-code-hash (hash-ref record 'report-hash)))
+             (set! record (hash-set* record 'runtime path 'compiler-key compiler-key 'runtime-code-hash code-key))
              (hash-set! records id record)
              (hash-set! runtimes id path)])))))
   ;; publish! : -> path?

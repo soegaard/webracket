@@ -258,7 +258,8 @@ running their phase-zero initialization. Compile-time output is captured in
 the JSON report's @tt{expansionOutput} field.
 
 Expansion fingerprints track syntax separately from runtime implementations.
-Shifted imports additionally track the executable dependency closure. A body
+Integer import shifts compose across dependency paths; label shifts track
+binding metadata without including executable bodies. A body
 edit can therefore change a directory's bytes without invalidating ordinary
 consumers. Changed macro source locations remain observable expansion inputs;
 they can require re-expansion even when the generated runtime code is
@@ -270,9 +271,25 @@ Host compatibility records Racket's version and VM separately from the core
 Wasm ABI. Reports include expansion, code-generation, and assembly times,
 cache counts, and separate directory, manifest, interface, and Wasm sizes.
 Linking still needs only runtime interfaces and Wasm binaries: all expansion
-artifacts and sources may be removed before linking. Dependency cycles,
-negative phases, and label-phase dependencies remain outside this
-prototype's scope.
+artifacts and sources may be removed before linking. Dependency cycles remain
+outside this prototype's scope.
+
+The build driver supports @tt{for-template}, @tt{for-label}, and integer
+@tt{for-meta} shifts. A negative shift can bring a @tt{begin-for-syntax}
+value into runtime: the compiler emits the corresponding code-phase linklet
+as a separate Wasm artifact. Each module and code phase has distinct cells
+and initializes once. Re-exports retain the defining phase's cells.
+Dependencies reached through a phase with no code are still followed, so
+runtime side effects behind a transformer helper are preserved.
+
+Phase-zero identities remain unchanged. Other code phases append
+@tt["@"] and the integer phase to the complete module identity, for example
+@tt["demo/library@1"]. Their runtime interfaces use version 4; expansion
+manifests use version 3 and retain individual phase fingerprints. The core
+ABI is unchanged. Only runtime-reachable phases produce Wasm. Publish those
+artifacts with the complete expansion family; a consumer that needs an
+unpublished runtime phase reports a missing Wasm artifact. Label-only
+dependencies produce no runtime artifact.
 
 @subsection{Automatic Artifact Builds}
 
@@ -338,7 +355,7 @@ and separate expansion, code-generation, assembly, linking, and SDK preparation
 times. Validation and scheduling time includes hashing, lowering, publication,
 and other coordination overhead. Compile-only reports omit dependency binary
 sizes. This driver retains the artifact prototype's acyclic dependency
-and nonnegative-phase restrictions.
+restriction.
 
 @subsection{Submodule Artifacts}
 
@@ -356,8 +373,8 @@ Imports can use @tt{(submod "library.rkt" child)}, relative @tt{"."} and
 file identity and a sequence of submodule names. Artifact catalogs encode the
 names separately from file paths, so a child named @tt{tools} cannot collide
 with a file named @tt{library/tools.rkt}. Top-level identities are unchanged;
-submodule runtime interfaces use version 3, expansion manifests and build
-indexes use version 2. The core Wasm ABI is unchanged.
+phase-zero submodule runtime interfaces use version 3, expansion manifests
+use version 3, and build indexes use version 2. The core Wasm ABI is unchanged.
 
 Select an entry with @tt{--submodule}; repeat the option for nested names:
 

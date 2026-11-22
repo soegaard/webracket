@@ -286,6 +286,7 @@
                                  #:expansion? [expansion? #f]
                                  #:expansion-interfaces [expansion-interfaces '()]
                                  #:prepared [prepared #f]
+                                 #:initializations [phase-initializations #f] ; Default: use the expansion manifest's initialization graph.
                                  #:runtime-dependencies [runtime-dependencies void]) ; Defaults: extract here, no scheduling callback.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
@@ -312,7 +313,7 @@
   (when (hash-has-key? catalog id) (error 'compile-module "input catalog contains the module being compiled: ~a" id))
   (for ([(dependency item) (in-hash catalog)])
     (unless (and (if independent?
-                     (and (memv (hash-ref (cdr item) 'version) '(2 3))
+                     (and (memv (hash-ref (cdr item) 'version) '(2 3 4))
                           (memq (hash-ref (cdr item) 'kind) '(module provider)))
                      (eq? (hash-ref (cdr item) 'kind) 'module))
                  (eq? (hash-ref (cdr item) 'target) (hash-ref runtime 'target))
@@ -398,6 +399,14 @@
                    (values (car row) (map (lambda (b) (if (pair? b) (cadr b) b)) (cadr row))))))
            (set! events (reverse (current-opaque-extraction-events)))))))
      (define report (car reports))
+     ;; Host-only code phases can remain in an expansion directory without Wasm.
+     ;; Diagnose missing runtime phase providers only if this unit is demanded.
+     (define unavailable
+       (for/first ([entry (in-list (webify-module-report-bundle-entries report))]
+                   #:when (eq? (webify-module-bundle-entry-key entry) 'unavailable-phase-imports))
+         (webify-module-bundle-entry-datum entry)))
+     (when (pair? unavailable)
+       (error 'compile-module "shifted host bindings require phase artifacts: ~s in ~a" unavailable id))
      (define public (opaque-report-interface report))
      ;; host-exports : hash? -> list?
      ;;   Resolve native import names before translating to stable runtime cells.
@@ -442,7 +451,8 @@
             (define item (hash-ref catalog dependency #f))
             (define mapping (and expansion? item (assoc binding (hash-ref (cdr item) 'binding-map '()))))
             (list local dependency (if mapping (cdr mapping) binding)))])
-        (webify-module-linklet-input-initializations host-input)))
+        (remove-duplicates (append (or phase-initializations (and expansion-descriptor (hash-ref expansion-descriptor 'runtime-initializations '())) '())
+                                           (webify-module-linklet-input-initializations host-input)))))
      (define inputs (append (if stx-input (list stx-input) '()) (list input)))
      (define owned (map webify-module-linklet-input-name inputs))
      (define aliases
@@ -482,7 +492,7 @@
      (define runtime-descriptor
        (if independent?
            (hash-set* (hash-remove descriptor/base 'runtime-interface)
-                      'version (if (null? (module-id-submodules id)) 2 3) 'module-paths (sort (remove-duplicates module-paths) symbol<?))
+                      'version (cond [(not (zero? (module-id-phase id))) 4] [(null? (module-id-submodules id)) 2] [else 3]) 'module-paths (sort (remove-duplicates module-paths) symbol<?))
            descriptor/base))
      (define descriptor
        (if expansion-result

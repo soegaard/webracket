@@ -76,14 +76,16 @@
   (check-exn #rx"local dependency has no published interface"
              (lambda () (expand! source 'demo/missing '()))))
 
-(test-case "user submodules are published; negative phases retain explicit diagnostics"
+(test-case "user submodules and negative phases retain their compiled declarations"
   (define source (fixture! "submodules" "#lang racket/base\n(module nested racket/base)\n"))
   (define-values (_ d result) (expand! source 'demo/submodules '()))
   (check-equal? (hash-ref d 'family-members)
                 (list 'demo/submodules (module-id 'demo/submodules '(nested))))
   (check-equal? (hash-ref result 'expansions) 1)
   (define negative (fixture! "negative" "#lang racket/base\n(require (for-template racket/base))\n"))
-  (check-exn #rx"unsupported dependency phase" (lambda () (expand! negative 'demo/negative '()))))
+  (define-values (_negative negative-d negative-result) (expand! negative 'demo/negative '()))
+  (check-equal? (hash-ref negative-result 'expansions) 1)
+  (check-equal? (hash-ref negative-d 'runtime-initializations) '()))
 
 (test-case "submodule metadata rejects mixed file identities even with a valid manifest hash"
   (define source (fixture! "family" "#lang racket/base\n(module child racket/base (provide n) (define n 1))\n"))
