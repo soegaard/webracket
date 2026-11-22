@@ -4,6 +4,7 @@
          check-no-stdlib-result-tree/chunked
          bootstrap-result-tree-arguments
          check-result-tree-output
+         check-legacy-stdlib-result-tree
          check-provider-result-tree
          env-positive-integer/default
          make-no-stdlib-result-tree-fixture
@@ -391,6 +392,16 @@
                              (read-bootstrap-program test-path)
                              bootstrap-result-tree-arguments
                              timeout-seconds))
+
+;; check-legacy-stdlib-result-tree : path-string? [#:timeout-seconds exact-positive-integer?] -> void?
+;;   Run fixtures that require library-owned helpers from the legacy standard library.
+(define (check-legacy-stdlib-result-tree test-path #:timeout-seconds [timeout-seconds 240])
+  (define forms (call-with-input-file (resolve-test-path test-path)
+                  (lambda (in) (port->list read in))))
+  (check-result-tree-program
+   test-path forms
+   (lambda (path) (list "--stdlib" "-r" (path->string path)))
+   timeout-seconds))
 
 ;; check-provider-result-tree : path-string? #:provider (or/c 'regexp 'io-format) [#:timeout-seconds exact-positive-integer?] -> void?
 ;;   Run provider assertions separately, with explicit formatting-provider selection.

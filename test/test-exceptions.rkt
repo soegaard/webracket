@@ -1,3 +1,5 @@
+;; Requires --stdlib for the library-owned error-message->adjusted-string helper.
+;; Run through test-exceptions-runner.rkt, outside the bootstrap suite.
 (list
  (list "error"
        (with-handlers ([exn:fail? (λ (e)
