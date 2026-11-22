@@ -1,6 +1,7 @@
 #lang racket/base
 
-(provide webify-module-syntax-literal-input
+(provide compiled-module->extractor-spike
+         webify-module-syntax-literal-input
          webify-module-extractor-spike
          webify-module-extractor-spike?
          webify-module-extractor-spike-name

@@ -270,8 +270,8 @@ Host compatibility records Racket's version and VM separately from the core
 Wasm ABI. Reports include expansion, code-generation, and assembly times,
 cache counts, and separate directory, manifest, interface, and Wasm sizes.
 Linking still needs only runtime interfaces and Wasm binaries: all expansion
-artifacts and sources may be removed before linking. Dependency cycles, user
-submodules, negative phases, and label-phase dependencies remain outside this
+artifacts and sources may be removed before linking. Dependency cycles,
+negative phases, and label-phase dependencies remain outside this
 prototype's scope.
 
 @subsection{Automatic Artifact Builds}
@@ -294,8 +294,8 @@ or compile every file in those directories.
 
 Discovery happens during expansion, so it also handles imports introduced by
 macros. A missing owned dependency is built before the suspended expansion
-continues. Earlier transformer effects are not replayed. Each module expands in
-its own namespace. Dependencies used only at compile time produce expansion
+continues. Earlier transformer effects are not replayed. Each containing file
+expands once in its own namespace. Dependencies used only at compile time produce expansion
 artifacts but no Wasm. Runtime initialization follows the resolved linklet
 graph, retaining imports needed only for their effects and initializing shared
 dependencies once.
@@ -337,8 +337,51 @@ The JSON report includes per-module stage events, work counts, Wasm sizes,
 and separate expansion, code-generation, assembly, linking, and SDK preparation
 times. Validation and scheduling time includes hashing, lowering, publication,
 and other coordination overhead. Compile-only reports omit dependency binary
-sizes. This driver retains the artifact prototype's acyclic top-level module
+sizes. This driver retains the artifact prototype's acyclic dependency
 and nonnegative-phase restrictions.
+
+@subsection{Submodule Artifacts}
+
+Expansion artifacts and the build driver support @tt{module}, @tt{module*}, and
+@tt{module+}, including nested submodules. Racket expands the containing file
+once; each reachable runtime submodule then has its own interface and Wasm artifact.
+The expansion manifests refer to the complete native linklet directory, which
+preserves lexical bindings and compile-time code. Publish the complete artifact
+index so consumers can declare the family without reading its source. Manual
+compilation requires the @tt{.wre} interfaces for the complete dependency
+family, including its containing module and siblings.
+
+Imports can use @tt{(submod "library.rkt" child)}, relative @tt{"."} and
+@tt{".."} paths, and collection aliases. A module identity consists of a logical
+file identity and a sequence of submodule names. Artifact catalogs encode the
+names separately from file paths, so a child named @tt{tools} cannot collide
+with a file named @tt{library/tools.rkt}. Top-level identities are unchanged;
+submodule runtime interfaces use version 3, expansion manifests and build
+indexes use version 2. The core Wasm ABI is unchanged.
+
+Select an entry with @tt{--submodule}; repeat the option for nested names:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --submodule main --dest local/app app/library.rkt
+}
+
+The manual compiler accepts the same selector with @tt{--expansion} or
+@tt{compile-expansion}; the standalone linker accepts it with @tt{--root}.
+Selecting an independent child does not initialize its parent merely because
+they share a file. A @tt{module*} with @tt{#f} shares the parent's private
+bindings through canonical module cells. Racket combines repeated @tt{module+}
+fragments in source order. Unselected @tt{main} and @tt{test} bodies remain
+dormant, and only the runtime modules reachable from the selected entry are
+linked. Expansion still processes the containing file and its compile-time
+dependencies, including those of unused children.
+
+An edit re-expands the containing file, then compares each module separately.
+Changing one child's runtime body emits only that child's Wasm when other
+modules' generated code and interfaces remain unchanged. Macro and shifted
+dependency changes invalidate affected consumers. Editing an unused
+@tt{module+ test} body updates expansion artifacts without emitting application
+Wasm or relinking. A no-op build performs none of those stages. Containment
+alone creates no dependency edge; actual dependency cycles remain unsupported.
 
 @section{Quick Start (CLI)}
 

@@ -4,12 +4,12 @@
 ;; phase linklets, binding metadata, and language-generated submodules. Wasm
 ;; consumes only the extracted phase-0 report. Neither format embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
-         expansion-host-identity expansion-runtime-exports current-expansion-host-digests)
+         expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family)
 (require racket/linklet syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
-                  webify-module-bundle-entry-key webify-module-bundle-entry-datum))
+                  webify-module-bundle-entry-key webify-module-bundle-entry-datum compiled-module->extractor-spike))
 
 ;; A build session shares immutable host input checks across module namespaces.
 (define current-expansion-host-digests (make-parameter #f))
@@ -29,9 +29,19 @@
 (define (read-expansion-interface path)
   (define d (call-with-input-file path read))
   (unless (and (hash? d) (eq? (hash-ref d 'format #f) 'webracket-expansion-artifact)
-               (equal? (hash-ref d 'version #f) 1))
+               (memv (hash-ref d 'version #f) '(1 2)))
     (error 'expansion-artifact "unsupported expansion interface: ~a" path))
   (check-module-id! (hash-ref d 'id))
+  (when (= (hash-ref d 'version) 2)
+    (define id (hash-ref d 'id))
+    (define members (hash-ref d 'family-members))
+    (unless (and (eq? (hash-ref d 'file-id) (module-id-file id))
+                 (equal? (hash-ref d 'submodule-path) (module-id-submodules id))
+                 (list? members) (member id members) (member (module-id-file id) members)
+                 (= (length members) (length (remove-duplicates members)))
+                 (for/and ([name (in-list members)])
+                   (and (module-id-valid? name) (eq? (module-id-file name) (module-id-file id)))))
+      (error 'expansion-artifact "inconsistent module family identity: ~a" path)))
   (unless (equal? (hash-ref d 'host) (expansion-host-identity))
     (error 'expansion-artifact "incompatible Racket expansion host: ~a" path))
   (unless (equal? (hash-ref d 'manifest-hash)
@@ -49,12 +59,14 @@
 ;;   Expand one source using published directories and opaque value declarations.
 (define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths
                                     #:discover [discover #f]
-                                    #:cache? [cache? #t]) ; Defaults: a closed catalog and local extraction cache.
+                                    #:cache? [cache? #t]
+                                    #:family [family-observer void]) ; Defaults: a closed catalog and local extraction cache.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
+  (define file-id (module-id-file id))
   (define source-path (simplify-path (path->complete-path source) #f))
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-logical-module-root"))
-  (define logical-source (build-path logical-root (format "~a.rkt" id)))
+  (define logical-source (build-path logical-root (format "~a.rkt" file-id)))
   (define catalog
     (for/fold ([catalog (hasheq)]) ([path (in-list expansion-interfaces)])
       (define d (read-expansion-interface path))
@@ -86,13 +98,16 @@
                       (sort (hash-ref (cdr (hash-ref runtime-catalog name)) 'exports) symbol<? #:key car))
         (error 'expansion-artifact "runtime/expansion binding interface mismatch: ~a" name))))
   (define ids (remove-duplicates (append (hash-keys catalog) (hash-keys runtime-catalog))))
-  (define id-paths
-    (for/hasheq ([name (in-list ids)])
-      (values name (simplify-path
-                    (build-path (path-only source-path)
-                                (find-relative-path (path-only logical-source)
-                                                    (build-path logical-root (format "~a.rkt" name)))) #f))))
-  (define path-ids (hash-set (for/hash ([(name path) (in-hash id-paths)]) (values path name)) source-path id))
+  ;; logical-name : symbol? -> resolved-module-name?
+  ;;   Keep a relocated file and its submodule chain as separate components.
+  (define (logical-name name)
+    (define file (simplify-path
+                  (build-path (path-only source-path)
+                              (find-relative-path (path-only logical-source)
+                                                  (build-path logical-root (format "~a.rkt" (module-id-file name))))) #f))
+    (module-id-name file name))
+  (define id-paths (for/hasheq ([name (in-list ids)]) (values name (logical-name name))))
+  (define path-ids (hash-set (for/hash ([(name path) (in-hash id-paths)]) (values path name)) source-path file-id))
   (define aliases
     (for*/fold ([aliases (for/hasheq ([(name path) (in-hash collection-paths)])
                            (values name (simplify-path (path->complete-path path) #f)))])
@@ -121,11 +136,7 @@
                 (equal? (host-digest (car entry)) (cadr entry)))
         (error 'expansion-artifact "installed host expansion inputs changed: rebuild ~a" name))
       (set! catalog (hash-set catalog name (cons (path->complete-path file) d)))
-      (define path
-        (simplify-path
-         (build-path (path-only source-path)
-                     (find-relative-path (path-only logical-source)
-                                         (build-path logical-root (format "~a.rkt" name)))) #f))
+      (define path (logical-name name))
       (set! id-paths (hash-set id-paths name path))
       (set! path-ids (hash-set path-ids path name))
       (for ([alias (in-list (hash-ref d 'module-paths))])
@@ -141,30 +152,38 @@
   (define resolver
     (case-lambda
       [(spec from stx load?)
-       (define from-name (and from (resolved-module-path-name from)))
-       (define own-import?
-         (or (and (path? from-name) (hash-has-key? path-ids (simplify-path from-name #f)))
-             (and (or (not from-name) (symbol? from-name))
-                  (equal? (current-load-relative-directory) (path-only source-path)))))
-       (define discovered
-         (and discover own-import? load?
-              (discover spec (if (and (path? from-name) (hash-has-key? path-ids (simplify-path from-name #f)))
-                                 (hash-ref path-ids (simplify-path from-name #f)) id))))
+       (define from-name (and from (module-name-normalize (resolved-module-path-name from))))
+       (define from-file (module-name-file from-name))
+       (define owner
+         (or (hash-ref path-ids from-name #f)
+             (and (equal? from-file source-path) (module-id file-id (module-name-submodules from-name)))
+             (and (not from-file) (equal? (current-load-relative-directory) (path-only source-path))
+                  (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '())))))
+       (define internal?
+         (and owner (eq? (module-id-file owner) file-id)
+              (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
+       (define discovered (and discover owner load? (not internal?) (discover spec owner)))
        (when discovered (add-artifacts! (cadr discovered)))
-       (define alias (and own-import? (hash-ref aliases (module-path-compile-stub-name spec) #f)))
+       (define requested
+         (match spec
+           [`(submod ,base ,children ...)
+            (define alias (and owner (hash-ref aliases (module-path-compile-stub-name base) #f)))
+            (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
+           [_ spec]))
+       (define alias (and owner (hash-ref aliases (module-path-compile-stub-name spec) #f)))
        (define resolved
          (cond [discovered (make-resolved-module-path (hash-ref id-paths (car discovered)))]
                [alias (make-resolved-module-path alias)]
-               [else (base-resolver spec from stx #f)]))
-       (define path (resolved-module-path-name resolved))
-       (define name (and (path? path) (hash-ref path-ids (simplify-path path #f) #f)))
+               [else (base-resolver requested from stx #f)]))
+       (define path (module-name-normalize (resolved-module-path-name resolved)))
+       (define name (hash-ref path-ids path #f))
        (cond
-         [(and name (not (eq? name id)))
+         [(and name (not (eq? (module-id-file name) file-id)))
           (when load? (declare! name))
           resolved]
-         [(and own-import? load? (or (string? spec) (and (pair? spec) (eq? (car spec) 'file))))
+         [(and owner load? (not internal?) (or (string? spec) (and (pair? spec) (eq? (car spec) 'file))))
           (error 'expansion-artifact "local dependency has no published interface: ~a" spec)]
-         [else (base-resolver spec from stx load?)])]
+         [else (base-resolver requested from stx load?)])]
       [(resolved other-namespace) (base-resolver resolved other-namespace)]))
   ;; dependency-key : list? boolean? -> list?
   ;;   Ordinary imports observe syntax; shifted imports also execute runtime code.
@@ -197,6 +216,8 @@
   ;; declare! : symbol? -> void?
   ;;   Declare dependencies before visiting them; never instantiate phase zero here.
   (define (declare! name)
+    (define requested name)
+    (set! name (module-id-file name))
     (when (hash-ref visiting name #f)
       (error 'expansion-artifact "expansion dependency cycle: ~a" name))
     (unless (hash-ref declared name #f)
@@ -209,7 +230,10 @@
            (define d (cdr item))
            (unless (equal? (dependency-key (hash-ref d 'requires) #f) (hash-ref d 'dependency-key))
              (error 'expansion-artifact "stale expansion dependency: rebuild ~a" name))
-           (for ([row (in-list (hash-ref d 'requires))]) (declare! (cadr row)))
+           (for* ([member (in-list (hash-ref d 'family-members (list name)))]
+                  [row (in-list (hash-ref (cdr (hash-ref catalog member)) 'requires))]
+                  #:unless (eq? (module-id-file (cadr row)) name))
+             (declare! (cadr row)))
            (define binary (expansion-binary-path (car item) d))
            (unless (equal? (artifact-file-digest binary) (hash-ref d 'directory-hash))
              (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
@@ -245,203 +269,310 @@
         (eval code))
       (hash-remove! visiting name)
       (hash-set! declared name #t)))
-  (define stem (format "~a-~a" (last (string-split (symbol->string id) "/")) (substring (artifact-digest id) 0 8)))
+  (define stem (module-id-stem file-id))
   (make-directory* destination)
-  (define interface (build-path destination (string-append stem ".wre")))
   (define binary (build-path destination (string-append stem ".zo")))
-  (define cache (build-path destination (string-append "." stem ".expansion.rktd")))
+  ;; interface-path / report-path : symbol? -> path?
+  ;;   Store per-module metadata next to the shared complete native directory.
+  (define (interface-path name) (build-path destination (string-append (module-id-stem name) ".wre")))
+  (define (report-path name) (build-path destination (string-append "." (module-id-stem name) ".expansion.rktd")))
+  ;; dependency-descriptors : -> hash?
+  ;;   Prefer executable expansion metadata, retaining opaque phase-zero interfaces.
+  (define (dependency-descriptors)
+    (for/fold ([descriptors (for/hasheq ([(name item) (in-hash runtime-catalog)]) (values name (cdr item)))])
+              ([(name item) (in-hash catalog)])
+      (hash-set descriptors name (cdr item))))
   (define source-key
-    (artifact-digest (list (expansion-host-identity) id (path->string source-path) (artifact-file-digest source-path)
-                           (sort (for/list ([(name path) (in-hash aliases)])
-                                   (list name (hash-ref path-ids (simplify-path path #f)))) symbol<? #:key car)
-                           (collection-paths-fingerprint)
-                           (local-module-graph-extractor-fingerprint)
+    (artifact-digest (list (expansion-host-identity) file-id (path->string source-path) (artifact-file-digest source-path)
+                           (sort (hash->list collection-paths) symbol<? #:key car)
+                           (collection-paths-fingerprint) (local-module-graph-extractor-fingerprint)
                            (artifact-file-digest (build-path webracket-root "pkgs/webracket-lib/compiler/expansion-artifact.rkt"))
                            (current-webracket/base-provider-substitutions?) (getenv "WEBRACKET_BROWSER"))))
   (define cached
-    (and cache? (file-exists? interface) (file-exists? cache)
+    (and cache? (file-exists? (interface-path file-id))
          (with-handlers ([exn:fail? (lambda (_) #f)])
-           (define d (read-expansion-interface interface))
-           (and (equal? source-key (hash-ref d 'source-key))
-                (equal? (dependency-key (hash-ref d 'requires) #f) (hash-ref d 'dependency-key))
-                (for/and ([entry (in-list (hash-ref d 'host-inputs))])
-                  (equal? (host-digest (car entry)) (cadr entry)))
-                (equal? (artifact-file-digest binary) (hash-ref d 'directory-hash))
-                (list d (cache-datum->provider-report (call-with-input-file cache read)))))))
+           (define root (read-expansion-interface (interface-path file-id)))
+           (define members (hash-ref root 'family-members))
+           (define old (for/hasheq ([name (in-list members)]) (values name (read-expansion-interface (interface-path name)))))
+           (define updated (refresh-expansion-family old (dependency-descriptors)))
+           (and (for/and ([(name d) (in-hash old)])
+                  (and (equal? source-key (hash-ref d 'source-key))
+                       (equal? (hash-ref d 'expansion-hash) (hash-ref (hash-ref updated name) 'expansion-hash))
+                       (equal? (artifact-file-digest binary) (hash-ref d 'directory-hash))
+                       (for/and ([entry (in-list (hash-ref d 'host-inputs))]) (equal? (host-digest (car entry)) (cadr entry)))
+                       (file-exists? (report-path name))))
+                updated))))
   (define expansion-output (open-output-string))
-  (define-values (report descriptor)
+  (define reports (make-hasheq))
+  (define descriptors
     (cond
       [cached
-       ;; A phase-0 dependency's body can change without re-expanding this
-       ;; module. Refresh its executable closure fingerprint for future shifted
-       ;; imports while retaining the directory and extracted runtime report.
-       (define d (hash-remove (car cached) 'manifest-hash))
-       (define refreshed
-         (hash-set d 'implementation-hash
-                   (artifact-digest (list (hash-ref d 'own-implementation-hash)
-                                          (dependency-key (hash-ref d 'requires) #t)))))
-       (define complete (hash-set refreshed 'manifest-hash (artifact-digest refreshed)))
-       (call-with-output-file interface (lambda (out) (write complete out) (newline out)) #:exists 'replace)
-       (values (cadr cached) complete)]
+       (for ([(name d) (in-hash cached)])
+         (hash-set! reports name (cache-datum->provider-report (call-with-input-file (report-path name) read))))
+       cached]
       [else
        (define compiled #f)
-       (define raw
-         (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
-                        [compile-enforce-module-constants #f] [compile-context-preservation-enabled #t]
-                        [current-output-port expansion-output])
-           (compile-webracket/base-module-file-report
-            source-path #:namespace namespace #:module-name-resolver resolver
-            #:compiled-observer (lambda (code) (set! compiled code)))))
-       (unless (linklet-directory? compiled)
-         (error 'expansion-artifact "host compiler did not produce a linklet directory"))
-       (unless (and (null? (module-compiled-submodules compiled #f))
-                    (for/and ([child (in-list (module-compiled-submodules compiled #t))])
-                      (define name (module-compiled-name child))
-                      (eq? (if (list? name) (last name) name) 'configure-runtime)))
-         (error 'expansion-artifact "user submodules are not supported by this prototype"))
-       ;; resolve-index : module-path-index? path? -> any/c
-       ;;   Resolve paths using the same declaration aliases as compilation.
-       (define (resolve-index mpi base)
-         (define-values (spec parent) (module-path-index-split mpi))
-         (or (hash-ref aliases (module-path-compile-stub-name spec) #f)
-             (resolve-module-path-index mpi base)))
-       (define requires
-         (sort (remove-duplicates
-                (for*/list ([entry (in-list (module-compiled-imports compiled))]
-                            #:do [(unless (exact-nonnegative-integer? (car entry))
-                                    (error 'expansion-artifact "unsupported dependency phase: ~a" (car entry)))]
-                            [mpi (in-list (cdr entry))]
-                            #:do [(define path (resolve-index mpi source-path))]
-                            #:when (and (path? path) (hash-has-key? path-ids (simplify-path path #f))))
-                  (list (car entry) (hash-ref path-ids (simplify-path path #f)))))
-               string<? #:key (lambda (v) (format "~s" v))))
-       (define dep-key (dependency-key requires #f))
-       (define-values (value-exports syntax-exports) (module-compiled-exports compiled 'defined-names))
-       (define own-names (make-hasheq))
-       (define rows (cdr (or (assoc 0 value-exports) '(0))))
-       (for ([row (in-list (sort rows symbol<? #:key car))] #:when (null? (cadr row)))
-         (hash-ref! own-names (caddr row) (lambda () (car row))))
-       ;; export-row : list? -> list?
-       ;;   Preserve canonical defining bindings across public re-exports.
-       (define (export-row row)
-         (match-define (list public origins internal) row)
-         (cond
-           [(null? origins) (list public id (hash-ref own-names internal))]
-           [else
-            (define origin (car origins))
-            (define path (resolve-index (if (pair? origin) (car origin) origin) source-path))
-            (define name (and (path? path) (hash-ref path-ids (simplify-path path #f) #f)))
-            (unless name (error 'expansion-artifact "re-export has no published interface: ~a" public))
-            (define binding (if (pair? origin) (caddr origin) public))
-            (define exports (if (hash-has-key? catalog name)
-                                (expansion-runtime-exports (cdr (hash-ref catalog name)))
-                                (hash-ref (cdr (hash-ref runtime-catalog name)) 'exports)))
-            (define mapping (and (hash-has-key? catalog name)
-                                 (assoc binding (hash-ref (cdr (hash-ref catalog name)) 'binding-map))))
-            (define target (assoc (if mapping (cdr mapping) binding) exports))
-            (unless target (error 'expansion-artifact "missing re-export binding: ~a from ~a" binding name))
-            (cons public (cdr target))]))
-       (define public (map export-row rows))
-       ;; Racket CS's indirect-export reflection needs machine code, while the
-       ;; directory we publish remains machine-independent. Recompilation does
-       ;; not expand or execute macros. No bytecode slot number becomes an ABI.
-       (define indirect
+       (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
+                      [compile-enforce-module-constants #f] [compile-context-preservation-enabled #t]
+                      [current-output-port expansion-output])
+         (compile-webracket/base-module-file-report source-path #:namespace namespace #:module-name-resolver resolver
+           #:compiled-observer (lambda (code) (set! compiled code))))
+       (unless (linklet-directory? compiled) (error 'expansion-artifact "host compiler did not produce a linklet directory"))
+       (define native
          (parameterize ([current-namespace namespace] [current-module-name-resolver resolver]
                         [current-compile-target-machine (system-type 'target-machine)]
-                        [current-directory (path-only source-path)]
-                        [current-load-relative-directory (path-only source-path)])
-           (module-compiled-indirect-exports (compiled-expression-recompile compiled))))
-       ;; Indirect-export reflection can name the public binding's internal
-       ;; name when a public alias also names a private definition. Keep the
-       ;; actual phase-0 linklet export declarations as binding evidence too;
-       ;; matching source-level export spellings alone loses that distinction.
-       (define runtime-bindings
-         (remove-duplicates
-          (append (cdr (or (assoc 0 indirect) '(0)))
-                  (map (lambda (binding) (if (pair? binding) (cadr binding) binding))
-                       (webify-module-report-phase0-exports raw)))))
-       (define hidden
-         (for/list ([binding (in-list runtime-bindings)]
-                    #:unless (hash-has-key? own-names binding))
-           ;; Use a separate cell namespace. Source bindings can be private
-           ;; even when their name is also another binding's public alias.
-           (define canonical
-             (for/first ([suffix (in-naturals)]
-                         #:do [(define candidate (string->symbol (format "webracket-private:~a:~a" binding suffix)))]
-                         #:unless (member candidate (hash-values own-names)))
-               candidate))
-           (hash-set! own-names binding canonical)
-           (list canonical id canonical)))
-       (define normalized (normalize-module-report-exports raw own-names))
-       (define-values (localized _) (localize-module-report normalized source-path
-                                      (lambda (path) (hash-ref path-ids (simplify-path path #f)))
-                                      #:known-paths path-ids #:collection-interfaces aliases))
-       (define result (module-report-with-metadata localized 'opaque-interface (append public hidden)))
+                        [current-directory (path-only source-path)] [current-load-relative-directory (path-only source-path)])
+           (compiled-expression-recompile compiled)))
+       (define nodes (make-hasheq))
+       (define native-nodes (make-hasheq))
+       ;; inventory! : compiled-module? compiled-module? list? -> void?
+       ;;   Register all user modules before resolving their inter-module bindings.
+       (define (inventory! code machine children)
+         (define name (module-id file-id children))
+         (hash-set! nodes name code)
+         (hash-set! native-nodes name machine)
+         (define path (module-id-name source-path name))
+         (set! path-ids (hash-set path-ids path name))
+         (set! id-paths (hash-set id-paths name path))
+         (for ([child (in-list (append (module-compiled-submodules code #t) (module-compiled-submodules code #f)))]
+               [n (in-list (append (module-compiled-submodules machine #t) (module-compiled-submodules machine #f)))])
+           (define child-name (last (module-compiled-name child)))
+           (unless (eq? child-name 'configure-runtime) (inventory! child n (append children (list child-name))))))
+       (inventory! compiled native '())
+       (unless (hash-has-key? nodes id) (error 'expansion-artifact "source has no requested submodule: ~a" id))
+       (define members (sort (hash-keys nodes) symbol<?))
+       (define names (make-hasheq))
+       (define raw-reports (make-hasheq))
+       (define public-rows (make-hasheq))
+       (define syntax-rows (make-hasheq))
+       (define hidden-rows (make-hasheq))
+       ;; resolve-index : module-path-index? -> resolved-module-name?
+       ;;   Reflected MPIs carry their submodule suffix; the base is the containing file.
+       (define (resolve-index mpi)
+         (define-values (spec parent) (module-path-index-split mpi))
+         (module-name-normalize
+          (or (and (not (and (pair? spec) (eq? (car spec) 'submod)))
+                   (hash-ref aliases (module-path-compile-stub-name spec) #f))
+              (parameterize ([current-module-name-resolver resolver]) (resolve-module-path-index mpi source-path)))))
+       (for ([name (in-list members)])
+         (define code (hash-ref nodes name))
+         (define raw
+           (parameterize ([current-directory (path-only source-path)]
+                          [current-load-relative-directory (path-only source-path)]
+                          [current-write-relative-directory (path-only source-path)])
+             (compiled-module->extractor-spike 'expansion-artifact name compiled #:submodule-path (module-id-submodules name))))
+         (hash-set! raw-reports name raw)
+         (define-values (vs ss) (module-compiled-exports code 'defined-names))
+         (hash-set! public-rows name vs)
+         (hash-set! syntax-rows name ss)
+         (define own (make-hasheq))
+         (for ([row (in-list (sort (cdr (or (assoc 0 vs) '(0))) symbol<? #:key car))] #:when (null? (cadr row)))
+           (hash-ref! own (caddr row) (lambda () (car row))))
+         (define indirect (module-compiled-indirect-exports (hash-ref native-nodes name)))
+         (define runtime-bindings
+           (remove-duplicates (append (cdr (or (assoc 0 indirect) '(0)))
+                                     (map (lambda (b) (if (pair? b) (cadr b) b)) (webify-module-report-phase0-exports raw)))))
+         (define hidden
+           (for/list ([binding (in-list runtime-bindings)] #:unless (hash-has-key? own binding))
+             (define canonical
+               (for/first ([suffix (in-naturals)]
+                           #:do [(define candidate (string->symbol (format "webracket-private:~a:~a" binding suffix)))]
+                           #:unless (member candidate (hash-values own))) candidate))
+             (hash-set! own binding canonical)
+             (list canonical name canonical)))
+         (hash-set! names name own)
+         (hash-set! hidden-rows name hidden))
+       (define interfaces (make-hasheq))
+       (define exporting (make-hasheq))
+       ;; public-interface : symbol? -> list?
+       ;;   Follow canonical re-export owners, including parent and sibling modules.
+       (define (public-interface name)
+         (hash-ref! interfaces name
+           (lambda ()
+             (when (hash-ref exporting name #f) (error 'expansion-artifact "cyclic re-export: ~a" name))
+             (hash-set! exporting name #t)
+             (define rows (cdr (or (assoc 0 (hash-ref public-rows name)) '(0))))
+             (define result
+               (for/list ([row (in-list rows)])
+                 (match-define (list public origins internal) row)
+                 (cond
+                   [(null? origins) (list public name (hash-ref (hash-ref names name) internal))]
+                   [else
+                    (define origin (car origins))
+                    (define path (resolve-index (if (pair? origin) (car origin) origin)))
+                    (define owner (hash-ref path-ids path #f))
+                    (unless owner (error 'expansion-artifact "re-export has no published interface: ~a" public))
+                    (define binding (if (pair? origin) (caddr origin) public))
+                    (define own? (hash-has-key? nodes owner))
+                    (define d (and (not own?) (cdr (hash-ref catalog owner (lambda () (hash-ref runtime-catalog owner))))))
+                    (define mapping (if own? (hash-ref (hash-ref names owner) binding #f)
+                                        (cond [(assoc binding (hash-ref d 'binding-map '())) => cdr] [else #f])))
+                    (define exports (if own? (append (public-interface owner) (hash-ref hidden-rows owner))
+                                        (if (hash-has-key? d 'runtime-exports) (expansion-runtime-exports d) (hash-ref d 'exports))))
+                    (define target (assoc (or mapping binding) exports))
+                    (unless target (error 'expansion-artifact "missing re-export binding: ~a from ~a" binding owner))
+                    (cons public (cdr target))])))
+             (hash-remove! exporting name)
+             result)))
        ;; host-inputs : -> list?
-       ;;   Track installed support transitively, including bytecode and macros.
+       ;;   Track host support for every bundle without traversing owned directories.
        (define (host-inputs)
          (define seen (make-hash))
          (define files (make-hash))
          ;; visit : any/c -> void?
-         ;;   Stop at artifact identities and traverse only installed host support.
-         (define (visit path)
-           (unless (hash-has-key? seen path)
-             (hash-set! seen path #t)
-             (when (and (path? path) (not (hash-has-key? path-ids (simplify-path path #f))))
-               (for ([file (in-list (list path (get-compilation-bytecode-file path)))])
-                 (hash-set! files (path->string file) (and (file-exists? file) (artifact-file-digest file))))
-               (when (module-declared? path #f)
-                 (for* ([entry (in-list (module->imports path))] [mpi (in-list (cdr entry))])
-                   (visit (resolve-module-path-index mpi path)))))))
+         ;;   Visit installed host declarations and their phase dependencies once.
+         (define (visit name)
+           (define normalized (module-name-normalize name))
+           (unless (hash-ref seen normalized #f)
+             (hash-set! seen normalized #t)
+             (define file (module-name-file normalized))
+             (unless (or (not file) (hash-has-key? path-ids normalized) (hash-has-key? path-ids file))
+               (for ([path (in-list (list file (get-compilation-bytecode-file file)))])
+                 (hash-set! files (path->string path) (host-digest (path->string path))))
+               (when (module-declared? (make-resolved-module-path normalized) #f)
+                 (for* ([row (in-list (module->imports (make-resolved-module-path normalized)))] [mpi (in-list (cdr row))])
+                   (visit (resolve-module-path-index mpi file)))))))
          (parameterize ([current-namespace namespace])
-           (for* ([entry (in-list (module-compiled-imports compiled))] [mpi (in-list (cdr entry))])
-             (visit (resolve-index mpi source-path))))
-         (sort (hash->list files) string<? #:key car))
-       (define host-files (for/list ([item (in-list (host-inputs))]) (list (car item) (cdr item))))
-       ;; Persist the original directory, never a decompiled/reconstructed copy.
+           (for* ([code (in-hash-values nodes)] [row (in-list (module-compiled-imports code))] [mpi (in-list (cdr row))])
+             (visit (resolve-index mpi))))
+         (for/list ([row (in-list (sort (hash->list files) string<? #:key car))]) (list (car row) (cdr row))))
+       (define host-files (host-inputs))
        (parameterize ([current-write-relative-directory (path-only source-path)])
          (call-with-output-file binary (lambda (out) (write compiled out)) #:exists 'replace))
-       (define entries
-         (for/list ([entry (in-list (webify-module-report-bundle-entries localized))]
-                    #:when (webify-module-bundle-entry-datum entry))
-           (list (webify-module-bundle-entry-key entry) (webify-module-bundle-entry-datum entry))))
-       (define expansion-entries (filter (lambda (entry) (not (equal? (car entry) 0))) entries))
-       ;; Preserve phases/origins in the native directory; expose readable names
-       ;; for tooling without serializing opaque module-path-index objects.
-       ;; export-summary : list? -> list?
-       ;;   List exported names and their defining names at each phase.
-       (define (export-summary exports)
-         (for/list ([entry (in-list exports)])
-           (list (car entry)
-                 (for/list ([row (in-list (cdr entry))])
-                   (list (car row) (caddr row)
-                         (for/list ([origin (in-list (cadr row))])
-                           (define path (resolve-index (if (pair? origin) (car origin) origin) source-path))
-                           (define owner (or (and (path? path) (hash-ref path-ids (simplify-path path #f) #f))
-                                             (list 'host (format "~s" path))))
-                           (if (pair? origin)
-                               (list owner (cadr origin) (caddr origin) (cadddr origin))
-                               (list owner (car entry) (car row) (car entry)))))))))
-       (define d
-         (hasheq 'format 'webracket-expansion-artifact 'version 1 'id id 'host (expansion-host-identity)
-                 'directory (path->string (file-name-from-path binary)) 'directory-hash (artifact-file-digest binary)
-                 'runtime-exports public 'hidden-exports hidden
-                 'binding-map (sort (hash->list own-names) symbol<? #:key car)
-                 'value-exports (export-summary value-exports) 'syntax-exports (export-summary syntax-exports)
-                 'module-paths (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?)
-                 'requires requires 'dependency-key dep-key 'host-inputs host-files 'source-key source-key
-                 'expansion-hash (artifact-digest (list expansion-entries public hidden dep-key host-files))
-                 'own-implementation-hash (artifact-digest (list entries host-files))
-                 'implementation-hash (artifact-digest (list (artifact-digest (list entries host-files))
-                                                            (dependency-key requires #t)))))
-       (define complete (hash-set d 'manifest-hash (artifact-digest d)))
-       (call-with-output-file cache (lambda (out) (write (provider-report->cache-datum result) out)) #:exists 'replace)
-       (call-with-output-file interface (lambda (out) (write complete out) (newline out)) #:exists 'replace)
-       (values result complete)]))
-  (values report descriptor
-          (hasheq 'expansionInterface (path->string interface)
-                  'expansionMilliseconds (- (current-inexact-milliseconds) started)
-                  'expansions (if cached 0 1) 'expansionCacheHit (and cached #t)
-                  'expansionOutput (get-output-string expansion-output)
-                  'expansionBytes (file-size binary) 'expansionInterfaceBytes (file-size interface)
-                  'expansionHash (hash-ref descriptor 'expansion-hash))))
+       (define directory-hash (artifact-file-digest binary))
+       (define base-descriptors
+         (for/hasheq ([name (in-list members)])
+           (define code (hash-ref nodes name))
+           (define raw (hash-ref raw-reports name))
+           (define requires
+             (sort (remove-duplicates
+                    (for*/list ([row (in-list (module-compiled-imports code))]
+                                #:do [(unless (exact-nonnegative-integer? (car row))
+                                        (error 'expansion-artifact "unsupported dependency phase: ~a" (car row)))]
+                                [mpi (in-list (cdr row))]
+                                #:do [(define path (resolve-index mpi))]
+                                #:when (hash-has-key? path-ids path))
+                      (list (car row) (hash-ref path-ids path)))) string<? #:key (lambda (v) (format "~s" v))))
+           (define public (public-interface name))
+           (define hidden (hash-ref hidden-rows name))
+           (define normalized (normalize-module-report-exports raw (hash-ref names name)))
+           (define localized (localize-artifact-report normalized source-path name (module-compiled-name compiled) path-ids aliases))
+           (hash-set! reports name (module-report-with-metadata localized 'opaque-interface (append public hidden)))
+           (define entries (for/list ([entry (in-list (webify-module-report-bundle-entries localized))]
+                                      #:when (webify-module-bundle-entry-datum entry))
+                             (list (webify-module-bundle-entry-key entry) (webify-module-bundle-entry-datum entry))))
+           ;; summary : list? -> list?
+           ;;   Retain phase and binding origins as portable module identities.
+           (define (summary exports)
+             (for/list ([row (in-list exports)])
+               (list (car row)
+                     (for/list ([binding (in-list (cdr row))])
+                       (list (car binding) (caddr binding)
+                             (for/list ([origin (in-list (cadr binding))])
+                               (define owner (hash-ref path-ids (resolve-index (if (pair? origin) (car origin) origin))
+                                                       (lambda () (list 'host (format "~s" (resolve-index (if (pair? origin) (car origin) origin)))))))
+                               (if (pair? origin) (list owner (cadr origin) (caddr origin) (cadddr origin))
+                                   (list owner (car row) (car binding) (car row)))))))))
+           (values name
+             (hasheq 'format 'webracket-expansion-artifact 'version 2 'id name 'file-id file-id
+                     'submodule-path (module-id-submodules name) 'family-members members 'host (expansion-host-identity)
+                     'directory (path->string (file-name-from-path binary)) 'directory-hash directory-hash
+                     'runtime-exports public 'hidden-exports hidden 'binding-map (sort (hash->list (hash-ref names name)) symbol<? #:key car)
+                     'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
+                     'module-paths (if (eq? name file-id) (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?) '())
+                     'requires requires 'host-inputs host-files 'source-key source-key
+                     'own-expansion-hash (artifact-digest (list (filter (lambda (entry) (not (equal? (car entry) 0))) entries) public hidden host-files))
+                     'own-implementation-hash (artifact-digest (list entries host-files))))))
+       (refresh-expansion-family base-descriptors (dependency-descriptors))]))
+  (define elapsed (- (current-inexact-milliseconds) started))
+  (define family
+    (for/list ([name (in-list (sort (hash-keys descriptors) symbol<?))])
+      (define d (hash-ref descriptors name))
+      (define report (hash-ref reports name))
+      (call-with-output-file (interface-path name) (lambda (out) (write d out) (newline out)) #:exists 'replace)
+      (call-with-output-file (report-path name) (lambda (out) (write (provider-report->cache-datum report) out)) #:exists 'replace)
+      (list report d
+            (hasheq 'expansionInterface (path->string (interface-path name))
+                    'expansionMilliseconds (if (eq? name id) elapsed 0)
+                    'expansions (if (and (not cached) (eq? name id)) 1 0) 'expansionCacheHit (and cached #t)
+                    'expansionOutput (if (eq? name id) (get-output-string expansion-output) "")
+                    'expansionBytes (file-size binary) 'expansionInterfaceBytes (file-size (interface-path name))
+                    'expansionHash (hash-ref d 'expansion-hash)))))
+  (family-observer family)
+  (apply values (findf (lambda (entry) (eq? (hash-ref (cadr entry) 'id) id)) family)))
+
+;; refresh-expansion-family : hash? hash? -> hash?
+;;   Recompute phase-sensitive dependencies without expanding unchanged native code.
+(define (refresh-expansion-family family external)
+  (define done (make-hasheq))
+  (define active (make-hasheq))
+  ;; fingerprint : hash? integer? boolean? -> string?
+  ;;   Opaque value interfaces are sufficient only for unshifted dependencies.
+  (define (fingerprint d phase implementation?)
+    (define key (if (or implementation? (positive? phase)) 'implementation-hash 'expansion-hash))
+    (hash-ref d key
+              (lambda ()
+                (unless (zero? phase)
+                  (error 'expansion-artifact "shifted import requires an expansion artifact: ~a" (hash-ref d 'id #f)))
+                (hash-ref d 'interface-hash))))
+  ;; visit : symbol? -> hash?
+  ;;   Follow semantic dependencies, not containment edges, once per module.
+  (define (visit id)
+    (cond
+      [(hash-ref done id #f) => values]
+      [(not (hash-has-key? family id)) (hash-ref external id (lambda () (error 'expansion-artifact "missing expansion dependency: ~a" id)))]
+      [else
+       (when (hash-ref active id #f) (error 'expansion-artifact "expansion dependency cycle: ~a" id))
+       (hash-set! active id #t)
+       (define d (hash-remove (hash-ref family id) 'manifest-hash))
+       (define requires (hash-ref d 'requires))
+       (define key (for/list ([row (in-list requires)])
+                     (define target (visit (cadr row)))
+                     (list (car row) (cadr row) (fingerprint target (car row) #f))))
+       (define updated
+         (hash-set* d 'dependency-key key
+                    'expansion-hash (artifact-digest (list (hash-ref d 'own-expansion-hash) key))
+                    'implementation-hash (artifact-digest (list (hash-ref d 'own-implementation-hash)
+                                                               (for/list ([row (in-list requires)])
+                                                                 (list (car row) (cadr row) (fingerprint (visit (cadr row)) (car row) #t)))))))
+       (define complete (hash-set updated 'manifest-hash (artifact-digest updated)))
+       (hash-set! done id complete)
+       (hash-remove! active id)
+       complete]))
+  (for ([id (in-hash-keys family)]) (visit id))
+  (for/hasheq ([id (in-hash-keys family)]) (values id (hash-ref done id))))
+
+;; localize-artifact-report : report? path? symbol? symbol? hash? hash? -> report?
+;;   Resolve serialized MPIs with their native self/submodule context intact.
+(define (localize-artifact-report report source id root-name known aliases)
+  (define localized
+    (webify-module-report/map-module-path-indexes report
+      (lambda (indexes)
+        (define origins (make-hasheqv))
+        (for/vector ([entry (in-vector indexes)] [i (in-naturals)])
+          (match entry
+            [(box name)
+             (define head (if (pair? name) (car name) name))
+             (when (and (symbol? head)
+                        (member (symbol->string head) (list (symbol->string root-name) "expanded module" "self")))
+               (define children (if (pair? name) (cdr name) (if (eq? name 'self) (module-id-submodules id) '())))
+               (hash-set! origins i (module-path-index-join (if (null? children) source `(submod (file ,(path->string source)) ,@children)) #f)))
+             entry]
+            [(or (vector (? module-path? spec)) (vector (? module-path? spec) (? exact-nonnegative-integer?)))
+             (define parent (and (= (vector-length entry) 2) (hash-ref origins (vector-ref entry 1) #f)))
+             (define relocated-spec
+               (match spec
+                 [`(submod ,base ,children ...)
+                  (define file (hash-ref aliases (module-path-compile-stub-name base) #f))
+                  (if file `(submod (file ,(path->string (module-name-file file))) ,@children) spec)]
+                 [_ spec]))
+             (define mpi (and (or (= (vector-length entry) 1) parent) (module-path-index-join relocated-spec parent)))
+             (when mpi (hash-set! origins i mpi))
+             (define target
+               (or (hash-ref aliases (module-path-compile-stub-name spec) #f)
+                   (and mpi (with-handlers ([exn:fail? (lambda (_) #f)])
+                              (module-name-normalize (resolve-module-path-index mpi source))))))
+             (define name (hash-ref known target #f))
+             (if (and name (not (eq? name id))) (vector name) entry)]
+            [_ entry])))))
+  (webify-module-report/rename localized id))

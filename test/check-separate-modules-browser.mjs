@@ -45,7 +45,8 @@ try {
   page.on('console', msg => {
     if (msg.type() === 'error') failures.push(msg.text());
     else messages.push(msg.text());
-    if (msg.text() === '#<void>' || msg.type() === 'error') finish();
+    // displayln is buffered into the final result; js-log emits separate messages.
+    if (msg.text() === expected.at(-1) || msg.type() === 'error') finish();
   });
   page.on('pageerror', error => { failures.push(String(error)); finish(); });
   page.on('requestfailed', req => failures.push(req.url() + ': ' + req.failure()?.errorText));
@@ -56,7 +57,8 @@ try {
   let timeout;
   try {
     await Promise.race([completed, new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('Browser result timed out')), 30000);
+      timeout = setTimeout(() => reject(new Error('Browser result timed out: ' +
+        JSON.stringify({messages, failures, wasmRequests}))), 30000);
     })]);
   } finally { clearTimeout(timeout); }
   assert.deepEqual(failures, []);

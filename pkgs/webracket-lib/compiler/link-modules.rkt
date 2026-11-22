@@ -25,7 +25,7 @@
       (define item (hash-ref catalog id (lambda () (error 'module-link "missing module interface: ~a" id))))
       (define descriptor (cdr item))
       (unless (and (if independent?
-                       (and (= (hash-ref descriptor 'version) 2)
+                       (and (memv (hash-ref descriptor 'version) '(2 3))
                             (memq (hash-ref descriptor 'kind) '(module provider)))
                        (eq? (hash-ref descriptor 'kind) 'module))
                    (equal? (hash-ref descriptor 'runtime-abi) (hash-ref sdk 'runtime-abi))
@@ -114,12 +114,17 @@
   (define root #f)
   (define sdk #f)
   (define dest #f)
+  (define submodules '())
   (command-line
    #:program "link-modules.rkt"
    #:once-each
    [("--root") id "Root module identity" (set! root (string->symbol id))]
    [("--runtime") path "Prepared runtime interface" (set! sdk path)]
    [("--dest") path "Loader destination" (set! dest path)]
+   #:multi
+   [("--submodule") name "Select a submodule entry; repeat for nested names"
+    (set! submodules (append submodules (list (string->symbol name))))]
    #:args interfaces
    (unless (and root sdk dest) (error 'module-link "--root, --runtime, and --dest are required"))
+   (set! root (module-id (module-id-file root) (append (module-id-submodules root) submodules)))
    (write-json (link-module-artifacts root sdk interfaces dest)) (newline)))

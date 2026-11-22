@@ -312,7 +312,7 @@
   (when (hash-has-key? catalog id) (error 'compile-module "input catalog contains the module being compiled: ~a" id))
   (for ([(dependency item) (in-hash catalog)])
     (unless (and (if independent?
-                     (and (= (hash-ref (cdr item) 'version) 2)
+                     (and (memv (hash-ref (cdr item) 'version) '(2 3))
                           (memq (hash-ref (cdr item) 'kind) '(module provider)))
                      (eq? (hash-ref (cdr item) 'kind) 'module))
                  (eq? (hash-ref (cdr item) 'target) (hash-ref runtime 'target))
@@ -325,14 +325,15 @@
   ;; Logical IDs are project-relative paths without .rkt. Resolve relative file
   ;; requires from the importer's logical directory, independent of its checkout.
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-logical-module-root"))
-  (define logical-source (build-path logical-root (string-append (symbol->string id) ".rkt")))
+  (define logical-source (build-path logical-root (string-append (symbol->string (module-id-file id)) ".rkt")))
   (define id-paths
     (for/hasheq ([dependency (in-list (hash-keys catalog))])
-      (values dependency
-              (simplify-path
-               (build-path (path-only source)
-                           (find-relative-path (path-only logical-source)
-                                               (build-path logical-root (string-append (symbol->string dependency) ".rkt"))))))))
+      (define dependency-file
+        (build-path logical-root (string-append (symbol->string (module-id-file dependency)) ".rkt")))
+      (define path
+        (simplify-path (build-path (path-only source)
+                                  (find-relative-path (path-only logical-source) dependency-file))))
+      (values dependency (module-id-name path dependency))))
   (define path-names
     (hash-set (for/hash ([(dependency path) (in-hash id-paths)]) (values path dependency)) source id))
   (define interfaces
@@ -470,8 +471,7 @@
      (define requirements
        (for/list ([dependency (in-list initializations)] #:when (hash-has-key? catalog dependency))
          (list dependency (hash-ref (cdr (hash-ref catalog dependency)) 'interface-hash))))
-     (define stem (format "~a-~a" (last (string-split (symbol->string id) "/"))
-                          (substring (artifact-digest id) 0 8)))
+     (define stem (module-id-stem id))
      (make-directory* directory)
      (define descriptor/base
        (hasheq 'kind kind 'id id 'runtime-abi (hash-ref runtime 'runtime-abi)
@@ -482,7 +482,7 @@
      (define runtime-descriptor
        (if independent?
            (hash-set* (hash-remove descriptor/base 'runtime-interface)
-                      'version 2 'module-paths (sort (remove-duplicates module-paths) symbol<?))
+                      'version (if (null? (module-id-submodules id)) 2 3) 'module-paths (sort (remove-duplicates module-paths) symbol<?))
            descriptor/base))
      (define descriptor
        (if expansion-result
@@ -586,6 +586,7 @@
   (define runtime-cache #f)
   (define expansion? #f)
   (define expansion-interfaces '())
+  (define submodules '())
   (command-line
    #:program "compile-module.rkt"
    #:once-each
@@ -598,6 +599,8 @@
    [("--runtime-provider-cache-dir") path "Runtime assembly cache" (set! runtime-cache path)]
    [("--expansion") "Publish and consume compiled expansion directories" (set! expansion? #t)]
    #:multi
+   [("--submodule") name "Select a submodule; repeat for nested names (requires expansion artifacts)"
+    (set! submodules (append submodules (list (string->symbol name))))]
    [("--module-path") name "Collection import alias for this provider (repeatable)"
     (set! module-paths (cons (string->symbol name) module-paths))]
    [("--interface") path "Dependency interface (repeatable)" (set! interfaces (cons path interfaces))]
@@ -605,6 +608,10 @@
     (set! expansion-interfaces (cons path expansion-interfaces))]
    #:args (command source)
    (unless dest (error 'compile-module "--dest is required"))
+   (when (pair? submodules)
+     (unless (and id (or expansion? (equal? command "compile-expansion")))
+       (error 'compile-module "--submodule requires --module-id and --expansion or compile-expansion"))
+     (set! id (module-id (module-id-file id) (append (module-id-submodules id) submodules))))
    (define cfg
      (webracket-cli-command-payload
       (parse-webracket-cli
@@ -623,7 +630,7 @@
              (compile-expansion-artifact
               (path->complete-path source) id (path->complete-path dest)
               (reverse expansion-interfaces) (module-interface-catalog (reverse interfaces))
-              (for/hasheq ([name (in-list (cons id module-paths))]) (values name (path->complete-path source)))))))
+              (for/hasheq ([name (in-list (cons (module-id-file id) module-paths))]) (values name (path->complete-path source)))))))
         (hash-set* result 'operation "compile-expansion" 'milliseconds (hash-ref result 'expansionMilliseconds)
                    'compilations 0 'assemblies 0 'dependencyCompilations 0)]
        [(equal? command "prepare-core") (prepare-module-core cfg)]

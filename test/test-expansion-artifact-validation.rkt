@@ -76,11 +76,39 @@
   (check-exn #rx"local dependency has no published interface"
              (lambda () (expand! source 'demo/missing '()))))
 
-(test-case "user submodules and negative phases have explicit diagnostics"
+(test-case "user submodules are published; negative phases retain explicit diagnostics"
   (define source (fixture! "submodules" "#lang racket/base\n(module nested racket/base)\n"))
-  (check-exn #rx"user submodules are not supported" (lambda () (expand! source 'demo/submodules '())))
+  (define-values (_ d result) (expand! source 'demo/submodules '()))
+  (check-equal? (hash-ref d 'family-members)
+                (list 'demo/submodules (module-id 'demo/submodules '(nested))))
+  (check-equal? (hash-ref result 'expansions) 1)
   (define negative (fixture! "negative" "#lang racket/base\n(require (for-template racket/base))\n"))
   (check-exn #rx"unsupported dependency phase" (lambda () (expand! negative 'demo/negative '()))))
+
+(test-case "submodule metadata rejects mixed file identities even with a valid manifest hash"
+  (define source (fixture! "family" "#lang racket/base\n(module child racket/base (provide n) (define n 1))\n"))
+  (define-values (_ d result) (expand! source 'demo/family '()))
+  (define path (string->path (hash-ref result 'expansionInterface)))
+  (define invalid (build-path (path-only path) "invalid.wre"))
+  (define bad-descriptors
+    (list (hash-set d 'file-id 'other/file)
+          (hash-set d 'submodule-path '(child))
+          (hash-set d 'family-members (list 'demo/family (module-id 'other/file '(child))))))
+  (for ([bad (in-list bad-descriptors)])
+    (rewrite! invalid bad)
+    (check-exn #rx"inconsistent module family identity" (lambda () (read-expansion-interface invalid)))))
+
+(test-case "runtime submodule interfaces validate their structured identity without reading binaries"
+  (define path (build-path work "child.wri"))
+  (define id (module-id 'demo/family '(child)))
+  (define d (write-module-interface! path
+                (hasheq 'version 3 'kind 'module 'id id 'runtime-abi "core" 'target 'node
+                        'exports '() 'wasm "unavailable.wasm")))
+  (check-equal? (read-module-interface path) d)
+  (check-equal? (hash-ref d 'file-id) 'demo/family)
+  (check-equal? (hash-ref d 'submodule-path) '(child))
+  (display-to-file (format "~s" (hash-set d 'submodule-path '(different))) path #:exists 'replace)
+  (check-exn #rx"inconsistent submodule identity" (lambda () (read-module-interface path))))
 
 (test-case "phase dependency cycles are rejected before evaluating artifacts"
   (define saved-a (file->bytes a-path))

@@ -5,8 +5,9 @@
 (provide artifact-digest artifact-file-digest artifact-interface-hash
          read-module-interface write-module-interface! module-interface-catalog
          check-module-id! artifact-binary-path check-artifact-binary!
-         materialize-artifact! wasm-export-names current-module-interface-cache)
-(require file/sha1)
+         materialize-artifact! wasm-export-names current-module-interface-cache
+         (all-from-out "module-identity.rkt"))
+(require file/sha1 "module-identity.rkt")
 
 ;; A serial build scopes this cache to immutable generations and checks their
 ;; content digests before publishing. Writers invalidate entries they replace.
@@ -33,9 +34,7 @@
 ;; check-module-id! : any/c -> void?
 ;;   Require a stable logical identity, without file extensions or checkout paths.
 (define (check-module-id! id)
-  (unless (and (symbol? id)
-               (regexp-match? #px"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$" (symbol->string id))
-               (not (eq? id 'providers)))
+  (unless (module-id-valid? id)
     (error 'module-interface "invalid module identity: ~s" id)))
 
 ;; artifact-interface-hash : hash? -> string?
@@ -46,7 +45,7 @@
          (hash-ref descriptor 'kind) (hash-ref descriptor 'id)
          (hash-ref descriptor 'runtime-abi) (hash-ref descriptor 'target)
          (sort (hash-ref descriptor 'exports) string<? #:key (lambda (v) (format "~s" v))))
-           (if (= (hash-ref descriptor 'version 1) 2)
+           (if (>= (hash-ref descriptor 'version 1) 2)
                (list (sort (hash-ref descriptor 'module-paths '()) symbol<?)
                      (hash-ref descriptor 'boundary #f))
                '()))))
@@ -80,7 +79,7 @@
                (eq? (hash-ref descriptor 'format #f) 'webracket-module-artifact)
                (or (and (equal? (hash-ref descriptor 'version #f) 1)
                         (memq (hash-ref descriptor 'kind #f) '(module runtime)))
-                   (and (equal? (hash-ref descriptor 'version #f) 2)
+                   (and (memv (hash-ref descriptor 'version #f) '(2 3))
                         (memq (hash-ref descriptor 'kind #f) '(module provider core)))))
     (error 'module-interface "unsupported interface schema: ~a" path))
   (case (hash-ref descriptor 'kind)
@@ -88,6 +87,13 @@
     [(runtime)
      (unless (eq? (hash-ref descriptor 'id) 'providers)
        (error 'module-interface "invalid runtime identity: ~a" path))])
+  (when (= (hash-ref descriptor 'version) 3)
+    (define id (hash-ref descriptor 'id))
+    (unless (and (memq (hash-ref descriptor 'kind) '(module provider))
+                 (pair? (module-id-submodules id))
+                 (eq? (hash-ref descriptor 'file-id #f) (module-id-file id))
+                 (equal? (hash-ref descriptor 'submodule-path #f) (module-id-submodules id)))
+      (error 'module-interface "inconsistent submodule identity: ~a" path)))
   (unless (equal? (hash-ref descriptor 'interface-hash #f) (artifact-interface-hash descriptor))
     (error 'module-interface "interface fingerprint mismatch: ~a" path))
   (artifact-binary-path path descriptor)
@@ -96,6 +102,9 @@
 ;; write-module-interface! : path-string? hash? -> hash?
 ;;   Publish a complete versioned interface only after its binary is ready.
 (define (write-module-interface! path descriptor)
+  (when (= (hash-ref descriptor 'version 1) 3)
+    (define id (hash-ref descriptor 'id))
+    (set! descriptor (hash-set* descriptor 'file-id (module-id-file id) 'submodule-path (module-id-submodules id))))
   (when (current-module-interface-cache)
     (hash-remove! (current-module-interface-cache) (simplify-path (path->complete-path path) #f)))
   (define complete
