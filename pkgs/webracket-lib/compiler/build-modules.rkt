@@ -272,7 +272,9 @@
        (cond [(and logical (or (hash-has-key? published logical) (source-for logical))) logical]
              [else
               (define owner-source (source-for owner))
-              (define actual (and owner-source (canonical-path (build-path (path-only owner-source) file-spec))))
+              (define actual (and owner-source
+                                  (canonical-path (if (absolute-path? file-spec) file-spec
+                                                      (build-path (path-only owner-source) file-spec)))))
               (define id (and actual (or (identify actual) (installed-source-identity actual))))
               (define routed (and id (webracket/base-provider-substitute id)))
               (cond
@@ -281,7 +283,11 @@
                           (parameterize ([current-module-name-resolver host-resolver])
                             (installed-host-module? `(file ,(path->string actual))))))
                  (list 'host (or id `(file ,(path->string actual))))]
-                [(and (not host-only?) routed (not (eq? routed id))) (resolve-request routed owner)]
+                [(and (not host-only?) routed (not (eq? routed id)))
+                 (if (parameterize ([current-module-name-resolver host-resolver])
+                       (provider-needs-native-expansion? `(file ,(path->string actual))))
+                     (list 'host id)
+                     (resolve-request routed owner))]
                 [else
                  (when (and id (not (identify actual))) (register-installed! actual))
                  (unless (and id (source-for id))
@@ -518,7 +524,9 @@
        ;; discover-import : module-path? symbol? -> (or/c list? #f)
        ;;   Suspend expansion until the selected dependency's directory is ready.
        (define (discover-import spec owner [host-only? #f]) ; Default: a runtime import/export query.
-         (define dependency (resolve-request spec owner host-only?))
+         ;; Installed dependencies of a submodule are host expansion inputs.
+         ;; Its selected runtime report discovers them only if that unit runs.
+         (define dependency (resolve-request spec owner (or host-only? (pair? (module-id-submodules owner)))))
          (cond [(and (pair? dependency) (eq? (car dependency) 'host)) dependency]
                [else
                 (and dependency
@@ -586,8 +594,32 @@
   (define (relocate-record record directory)
     (for/fold ([r record]) ([field '(expansion report runtime)] #:when (hash-ref record field #f))
       (hash-set r field (build-path directory (file-name-from-path (hash-ref record field))))))
-  ;; expansion-closure : symbol? -> (listof path?)
-  ;;   Return only the requested declaration's transitive expansion catalog.
+  (define selected-native-dependencies (make-hasheq))
+  ;; select-native-dependencies! : symbol? -> (listof symbol?)
+  ;;   Demand recorded native imports only when their code phase will execute.
+  (define (select-native-dependencies! id)
+    (hash-ref! selected-native-dependencies id
+      (lambda ()
+        (for/list ([name (in-list (hash-ref (exp-data id) 'deferred-runtime-requires '()))])
+          (define base (module-id-file name))
+          (define dependency
+            (if (or (hash-has-key? expansions base) (hash-has-key? published base)) base
+                (resolve-request base id)))
+          (unless (symbol? dependency) (error 'build-modules "missing native runtime artifact: ~a" name))
+          (define selected (module-phase-id (module-id dependency (module-id-submodules name)) (module-id-phase name)))
+          (ensure-expansion! selected)
+          selected))))
+  ;; runtime-initializations : symbol? -> (listof symbol?)
+  ;;   Preserve native require order while filling deferred installed declarations.
+  (define (runtime-initializations id)
+    (select-native-dependencies! id)
+    (define d (exp-data id))
+    (define ordered
+      (hash-set d 'initialization-requires
+                (hash-ref d 'runtime-require-order (lambda () (hash-ref d 'initialization-requires)))))
+    (phase-runtime-dependencies id (module-id-phase id) (hash-set (external-data) (module-id-base id) ordered)))
+  ;; semantic-closure : symbol? -> (listof symbol?)
+  ;;   Return the selected declaration's expansion and demanded runtime catalog.
   (define (semantic-closure id)
     (define seen (make-hasheq))
     ;; visit : symbol? -> void?
@@ -598,8 +630,9 @@
         (for ([phase (in-list (hash-ref (exp-data name) 'code-phases '(0)))])
           (hash-set! seen (module-phase-id name phase) #t))
         (for ([row (in-list (hash-ref (exp-data name) 'requires))]) (visit (cadr row)))
-        (for ([dependency (in-list (hash-ref (exp-data name) 'runtime-providers '()))]) (visit dependency))))
-    (visit (module-id-base id))
+        (for ([dependency (in-list (hash-ref (exp-data name) 'runtime-providers '()))]) (visit dependency))
+        (for ([dependency (in-list (hash-ref selected-native-dependencies name '()))]) (visit dependency))))
+    (visit id)
     (sort (hash-keys seen) symbol<?))
   ;; expansion-closure : symbol? -> (listof path?)
   ;;   Supply complete families and their native dependencies for host declaration.
@@ -646,7 +679,8 @@
       (recover-expansion-artifact expansion (expansion-closure id)
                                   #:cache-directory (build-path generated "reports")))
     (event! 'recover id recovery)
-    (define initializations (phase-runtime-dependencies id (module-id-phase id) (external-data)))
+    (define initializations (runtime-initializations id))
+    (for-each ensure-runtime! initializations)
     (define deps (remove id (semantic-closure id)))
     (define inputs (cons protocol-path (map declaration! deps)))
     (define key
@@ -732,7 +766,8 @@
              (ensure-expansion! id)
              (define record (hash-ref records id))
              (define d (exp-data id))
-             (define phase-initializations (phase-runtime-dependencies id (module-id-phase id) (external-data)))
+             (define phase-initializations (runtime-initializations id))
+             (for-each ensure-runtime! phase-initializations)
              (define code-key (artifact-digest (list (hash-ref record 'report-hash) phase-initializations)))
              (define old (hash-ref old-modules id #f))
              (define path (hash-ref record 'runtime #f))

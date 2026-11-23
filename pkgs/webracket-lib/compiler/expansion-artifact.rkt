@@ -5,10 +5,10 @@
 ;; consumes a selected code phase through the runtime report. Neither embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
          expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family
-         recover-expansion-artifact)
+         recover-expansion-artifact provider-needs-native-expansion?)
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
-         (only-in "installed-modules.rkt" installed-host-module?)
+         (only-in "installed-modules.rkt" installed-host-module? installed-source-identity host-support-module?)
          (only-in "compiler.rkt" compiler-primitive?)
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
@@ -16,13 +16,32 @@
 
 ;; A build session shares immutable host input checks across module namespaces.
 (define current-expansion-host-digests (make-parameter #f))
+(define current-expansion-provider-inputs (make-parameter #f))
+
+;; provider-needs-native-expansion? : module-path? -> boolean?
+;;   Preserve mixed-phase exports and the identities shared by their transformers.
+(define (provider-needs-native-expansion? spec)
+  (module-declared? spec #t)
+  (define inputs (current-expansion-provider-inputs))
+  (when inputs (hash-set! inputs (resolve-module-path spec #f) #t))
+  (define-values (values syntaxes) (module->exports spec))
+  (for/or ([row (in-list (append values syntaxes))])
+    (and (not (eqv? (car row) 0)) (pair? (cdr row)))))
+
+;; runtime-provider-binding : symbol? symbol? -> list?
+;;   Translate a proven native binding origin, including private macro helpers.
+(define (runtime-provider-binding provider binding)
+  (define routed (webracket/base-provider-substitute provider))
+  (list routed
+        (if (and (not (eq? routed provider)) (eq? provider 'racket/private/promise) (eq? binding 'delay))
+            'make-delayed-promise binding)))
 
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 2 preserves native expansion providers separately from runtime
-  ;; adapters. Older directories can contain globally substituted host imports.
-  (list 'racket-expansion-directory 2 (version) (system-type 'vm)))
+  ;; Version 3 preserves mixed-phase providers and records dormant native imports.
+  ;; Older directories can contain substituted higher-phase bindings.
+  (list 'racket-expansion-directory 3 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -177,6 +196,7 @@
   (define base-loader (current-load))
   (define loading-host? (make-parameter #f))
   (define host-source-loads (make-hash))
+  (define provider-policy-inputs (make-hash))
   ;; observe-host-load : path? any/c -> any/c
   ;;   Distinguish source fallbacks from reusable installed host bytecode.
   (define (observe-host-load path expected)
@@ -193,7 +213,15 @@
     (for ([row (in-list (module-datum-require-uses (syntax->datum stx)))])
       (match-define (list children spec phase selected?) row)
       (define key (list (module-id file-id children) spec))
-      (hash-update! source-uses key (lambda (runtime?) (or runtime? (and selected? (eqv? phase 0)))) #f)))
+      (hash-update! source-uses key
+                    (lambda (runtime?) (or runtime? (and (null? children) selected? (eqv? phase 0)))) #f)))
+  ;; runtime-source-use? : symbol? module-path? -> boolean?
+  ;;   A module+ resolver query can name the enclosing file before its child exists.
+  (define (runtime-source-use? owner spec)
+    (hash-ref source-uses (list (module-id-base owner) spec)
+      (lambda ()
+        (define uses (for/list ([(key runtime?) (in-hash source-uses)] #:when (equal? (cadr key) spec)) runtime?))
+        (or (null? uses) (ormap values uses)))))
   ;; register-host-resolutions! : hash? -> void?
   ;;   Retain the producer's resolved imports while relocating its directory.
   (define (register-host-resolutions! d)
@@ -256,7 +284,7 @@
            (define discovered
              (or (and discover discovering? owner load? (not internal?)
                       (not (hash-has-key? host-resolutions (list (module-id-base owner) spec)))
-                      (discover spec owner (not (hash-ref source-uses (list (module-id-base owner) spec) #t))))
+                      (discover spec owner (not (runtime-source-use? owner spec))))
                  ;; require transformers can query exports before issuing an
                  ;; import, with neither `from` nor a syntax argument. Consult
                  ;; only known ownership here; lazy host loads are not new
@@ -437,6 +465,12 @@
        ;; installed for expansion, after the source's #lang reader has run.
        (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver]
                       [compile-enforce-module-constants #f] [compile-context-preservation-enabled #t]
+                      [current-load observe-host-load]
+                      [current-expansion-provider-inputs provider-policy-inputs]
+                      [current-provider-expansion-substitute
+                       (lambda (name phase)
+                         (define routed (webracket/base-provider-substitute name phase))
+                         (if (and (not (eq? routed name)) (provider-needs-native-expansion? name)) name routed))]
                       [current-output-port expansion-output])
          (compile-webracket/base-module-file-report source-path #:namespace namespace #:module-name-resolver resolver
            #:source-observer observe-source!
@@ -628,9 +662,18 @@
                     (define binding (if (pair? origin) (caddr origin) public))
                     (cond
                       [(not owner)
-                       (define primitive (primitive-origin path binding (if (pair? origin) (cadddr origin) (module-id-phase name))))
-                       (unless primitive (error 'expansion-artifact "re-export has no published interface: ~a" public))
-                       (cons public primitive)]
+                       (define phase (if (pair? origin) (cadddr origin) (module-id-phase name)))
+                       (define primitive (primitive-origin path binding phase))
+                       (define native-id (and (path? path) (installed-source-identity path)))
+                       (cond [primitive (cons public primitive)]
+                             [(and native-id (zero? phase)
+                                   (not (eq? native-id (webracket/base-provider-substitute native-id))))
+                              (cons public (runtime-provider-binding native-id binding))]
+                             [(and native-id (not (zero? phase)))
+                              ;; Native expansion re-exports retain their phase
+                              ;; identity; no Wasm is demanded by this declaration.
+                              (list public (module-phase-id native-id phase) binding)]
+                             [else (error 'expansion-artifact "re-export has no published interface: ~a" public)])]
                       [else
                        (define own? (hash-has-key? names owner))
                        (define d (and (not own?) (cdr (hash-ref catalog owner (lambda () (hash-ref runtime-catalog owner))))))
@@ -671,7 +714,10 @@
                    (visit (resolve-module-path-index mpi file)))))))
          (parameterize ([current-namespace namespace])
            (for* ([code (in-hash-values nodes)] [row (in-list (module-compiled-imports code))] [mpi (in-list (cdr row))])
-             (visit (resolve-index mpi))))
+             (visit (resolve-index mpi)))
+           ;; A native export table can select an adapter, leaving no native
+           ;; import in the compiled directory. It is still an expansion input.
+           (for ([path (in-hash-keys provider-policy-inputs)]) (visit path)))
          (for/list ([row (in-list (sort (hash->list files) string<? #:key car))]) (list (car row) (cdr row))))
        (define host-files (host-inputs))
        (parameterize ([current-write-relative-directory (path-only source-path)])
@@ -697,13 +743,38 @@
                           #:when (hash-has-key? path-ids path))
                 (list (car row) (hash-ref path-ids path)))))
            (define public (public-interface name))
+           ;; Retain native initialization edges for later runtime selection.
+           ;; Expanding a dormant child does not demand these Wasm artifacts.
+           (define runtime-require-order
+             (remove-duplicates
+              (for*/list ([row (in-list (native-initialization-imports code (hash-ref localized-reports base)))]
+                          [mpi (in-list (cdr row))]
+                          #:do [(define path (resolve-index mpi))
+                                (define owned (hash-ref path-ids path #f))
+                                (define native-id
+                                  (and (not owned) (pair? (module-id-submodules base))
+                                       (car row) (<= (car row) (module-id-phase name))
+                                       (path? path) (installed-source-identity path)))]
+                          #:when (or owned (and native-id (not (host-support-module? native-id)))))
+                (list (car row)
+                      (or owned (if (= (car row) (module-id-phase name))
+                                    (webracket/base-provider-substitute native-id) native-id))))))
+           (define deferred-runtime-requires
+             (for/list ([row (in-list runtime-require-order)] #:unless (member row initialization-requires))
+               (module-phase-id (cadr row) (- (module-id-phase name) (car row)))))
            (define hidden (hash-ref hidden-rows name))
            (define normalized (normalize-module-report-exports raw (hash-ref names name)))
            (define localized normalized)
            (define primitives (core-imports raw))
+           (define provider-imports
+             (for/list ([row (in-list (webify-module-report-linked-imports raw))]
+                        #:unless (eq? (cadr (runtime-provider-binding (cadr row) (caddr row))) (caddr row)))
+               (cons (car row) (runtime-provider-binding (cadr row) (caddr row)))))
            (hash-set! reports name
                       (module-report-with-metadata
-                       (module-report-with-metadata localized 'core-imports primitives)
+                       (module-report-with-metadata
+                        (module-report-with-metadata localized 'core-imports primitives)
+                        'runtime-provider-imports provider-imports)
                        'opaque-interface (append public hidden)))
            (define entries (for/list ([entry (in-list (webify-module-report-bundle-entries (hash-ref localized-reports base)))]
                                       #:when (webify-module-bundle-entry-datum entry))
@@ -729,9 +800,12 @@
                      'directory (path->string (file-name-from-path binary)) 'directory-hash directory-hash
                      'runtime-exports public 'hidden-exports hidden 'binding-map (sort (hash->list (hash-ref names name)) symbol<? #:key car)
                      'core-imports primitives
+                     'runtime-provider-imports provider-imports
                      'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
                      'module-paths (if (eq? name file-id) (sort (for/list ([(alias path) (in-hash aliases)] #:when (equal? path source-path)) alias) symbol<?) '())
                      'requires requires 'initialization-requires initialization-requires
+                     'deferred-runtime-requires deferred-runtime-requires
+                     'runtime-require-order runtime-require-order
                      'host-inputs host-files 'source-key source-key
                      'host-resolutions (sort (for/list ([(key spec) (in-hash host-resolutions)] #:when (eq? (car key) base))
                                                (list (cadr key) spec)) string<? #:key (lambda (row) (format "~s" row)))
@@ -890,8 +964,10 @@
               (lambda (owner phase) (if (hash-has-key? catalog owner) (module-phase-id owner phase) owner))))
           (module-report-with-metadata
            (module-report-with-metadata
-            (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
-            'core-imports (hash-ref d 'core-imports '()))
+            (module-report-with-metadata
+             (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
+             'core-imports (hash-ref d 'core-imports '()))
+            'runtime-provider-imports (hash-ref d 'runtime-provider-imports '()))
            'opaque-interface (expansion-runtime-exports d)))))
   (unless (or cached (not cache-file))
     (make-directory* cache-directory)
@@ -936,7 +1012,10 @@
                (or (hash-ref aliases (module-path-compile-stub-name spec) #f)
                    (and mpi (with-handlers ([exn:fail? (lambda (_) #f)])
                               (module-name-normalize (resolve-module-path-index mpi source))))))
-             (define name (hash-ref known target #f))
+             (define name
+               (or (hash-ref known target #f)
+                   (and (pair? (module-id-submodules id)) (path? target)
+                        (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-source-identity target)))))
              (if (and name (not (eq? name id))) (vector name) entry)]
             [_ entry])))))
   (webify-module-report/rename localized id))

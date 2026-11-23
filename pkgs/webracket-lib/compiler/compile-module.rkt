@@ -368,7 +368,7 @@
   (define path-names
     (hash-set (for/hash ([(dependency path) (in-hash id-paths)]) (values path dependency)) source id))
   (define interfaces
-    (for/hash ([(dependency path) (in-hash id-paths)])
+    (for/hash ([(dependency path) (in-hash id-paths)] #:unless expansion?)
       (values path
               (for/list ([row (in-list (hash-ref (cdr (hash-ref catalog dependency)) 'exports))])
                 (match-define (list public origin binding) row)
@@ -474,7 +474,9 @@
        (webify-module-report->resolved-linklet-input/providers
         report '() #:provider-dependency-exports defining-exports
         #:dependency-exports host-dependency-exports
-        #:reflection-hints (if expansion? (hash-ref expansion-descriptor 'core-imports '()) '())
+        #:reflection-hints (if expansion?
+                               (append (hash-ref expansion-descriptor 'core-imports '())
+                                       (hash-ref expansion-descriptor 'runtime-provider-imports '())) '())
         #:module-protocol-dependency webify-module-protocol-dependency))
      (define input
        (webify-module-linklet-input/with-initializations

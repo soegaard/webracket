@@ -7112,11 +7112,15 @@
             name))
       name))
 
+;; A separate build supplies an export-aware policy in its native namespace.
+;; Ordinary compilation retains its existing provider selection policy.
+(define current-provider-expansion-substitute (make-parameter webracket/base-provider-substitute))
+
 ;; substitute-require-module-path : any/c [phase?] -> any/c
 ;;   Rewrite selected source-level require paths to WebRacket-owned providers.
 (define (substitute-require-module-path module-path [phase 0]) ; Default: runtime imports.
   (define name (module-path-compile-stub-name module-path))
-  (define routed (and name (webracket/base-provider-substitute name phase)))
+  (define routed (and name ((current-provider-expansion-substitute) name phase)))
   (if (and routed (not (eq? routed name))) routed module-path))
 
 ;; require-phase+ : phase? phase? -> phase?
