@@ -47,6 +47,7 @@ SUITES = {
         "pkgs/webracket-lib/compiler/expansion-artifact.rkt",
     ],
     "providers": [
+        "test/test-native-runtime-discovery.rkt",
         "test/test-phase-provider-substitutions.rkt",
         "test/test-mixed-phase-providers.rkt",
         "test/test-provider-submodule-identity.rkt",

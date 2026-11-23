@@ -11,7 +11,7 @@
          (only-in "installed-modules.rkt" installed-host-module? installed-source-identity host-support-module?)
          (only-in "compiler.rkt" compiler-primitive? constants non-literal-constant?)
          (only-in "webify/primitive-modules.rkt" primitive-module-names)
-         (only-in "webify/handler-normalization.rkt" linklet-free-variables)
+         (only-in "webify/handler-normalization.rkt" linklet-free-variables normalize-linklet-handlers)
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
                   webify-module-bundle-entry-key webify-module-bundle-entry-datum compiled-module->extractor-spike webify-module-report/select-phase))
@@ -268,6 +268,40 @@
   ;; observe-source! : syntax? -> void?
   ;;   Racket's resolver has no phase argument; retain import roles before expansion.
   (define (observe-source! stx)
+    ;; language! : list? any/c -> void?
+    ;;   A relative host language is first resolved before its source owner is
+    ;;   known. Retain that native choice for later recompilation and reflection.
+    (define (language! children language)
+      (when (file-module-path? language)
+        (define path
+          (parameterize ([current-module-name-resolver base-resolver])
+            (resolve-module-path language source-path)))
+        (when (and (path? path) (installed-host-module? `(file ,(path->string path))))
+          (define name (installed-source-identity path))
+          (when (host-support-module? name)
+            (hash-set! host-resolutions (list (module-id file-id children) language) name)))))
+    ;; languages! : list? list? any/c -> void?
+    ;;   Inspect module declarations only, leaving quoted data and expressions alone.
+    (define (languages! forms children inherited)
+      (for ([form (in-list forms)])
+        (match form
+          [`(,(or 'begin '#%module-begin '#%plain-module-begin 'begin-for-syntax) ,body ...)
+           (languages! body children inherited)]
+          [`(,(or 'module 'module*) ,(? symbol? child) ,language ,body ...)
+           (define nested (append children (list child)))
+           (define selected (or language inherited))
+           (language! nested selected)
+           (languages! body nested selected)]
+          [`(module+ ,(? symbol? child) ,body ...)
+           (define nested (append children (list child)))
+           (language! nested inherited)
+           (languages! body nested inherited)]
+          [_ (void)])))
+    (match (syntax->datum stx)
+      [`(module ,_ ,language ,body ...)
+       (language! '() language)
+       (languages! body '() language)]
+      [_ (void)])
     (for ([row (in-list (module-datum-require-uses (syntax->datum stx)))])
       (match-define (list children spec phase selected?) row)
       (define key (list (module-id file-id children) spec))
@@ -814,10 +848,49 @@
                        (cond [(and (eq? provider 'racket/private/pico) (eq? binding 'reverse)) 'reverse]
                              [(and (eq? provider 'racket/private/for)
                                    (memq binding '(check-list check-naturals check-range check-range-generic))) binding]
+                             [(and (eq? provider 'syntax/location)
+                                   (memq binding '(variable-reference->module-source/submod
+                                                   module-name-fixup module-path-fixup))) binding]
                              [else #f]))
                      (cond [primitive (cons local primitive)]
                            [(and internal (installed-host-module? provider)) (list local '#%kernel internal)]
                            [else #f])))))))
+       ;; native-runtime-providers : report? list? list? -> (listof symbol?)
+       ;;   Record real library procedures re-exported by host language facades.
+       ;;   Discovery is deferred until this code phase is selected for execution.
+       (define (native-runtime-providers report primitives initialized)
+         (define imports (webify-module-report-linked-imports report))
+         (define phase (module-id-phase (webify-module-report-name report)))
+         (define candidates
+           (for/list ([row (in-list imports)]
+                     #:unless (or (assoc (car row) primitives)
+                                  ;; Availability in the catalog does not make
+                                  ;; an owner part of this module's runtime graph.
+                                  (member (list (- phase (module-id-phase (cadr row)))
+                                                (module-id-base (cadr row))) initialized)
+                                  (hash-has-key? nodes (cadr row))
+                                  (primitive-module-name? (cadr row))
+                                  (host-support-module? (cadr row))
+                                  ;; Existing erased-contract adapters supply
+                                  ;; the helpers introduced by native macros.
+                                  (and (current-webracket/base-provider-substitutions?)
+                                       (webracket/base-erased-contract-provider-name? (cadr row)))
+                                  ;; Hash-loop helpers already have a dedicated adapter.
+                                  (and (eq? (cadr row) 'racket/private/for)
+                                       (regexp-match? #rx"^check-in-(immutable-|mutable-)?hash(-keys|-values|-pairs)?$"
+                                                      (symbol->string (caddr row))))))
+             row))
+         (cond
+           [(null? candidates) '()]
+           [else
+            ;; Only inspect the body when an otherwise undiscovered import
+            ;; might survive handler normalization.
+            (define-values (_linklet eliminated _introduced)
+              (normalize-linklet-handlers
+               (webify-normalize-linklet-imports (webify-module-report-phase0-linklet-datum report)) imports))
+            (remove-duplicates
+             (for/list ([row (in-list candidates)] #:unless (memq (car row) eliminated))
+               (webracket/base-provider-substitute (cadr row))))]))
        ;; public-interface : symbol? -> list?
        ;;   Follow canonical re-export owners, including parent and sibling modules.
        (define (public-interface name)
@@ -914,6 +987,7 @@
            (define base (module-id-base name))
            (define code (hash-ref nodes base))
            (define raw (hash-ref raw-reports name))
+           (define primitives (core-imports raw))
            (define requires
              (remove-duplicates
               (for*/list ([row (in-list (module-compiled-imports code))]
@@ -935,25 +1009,27 @@
            ;; Expanding a dormant child does not demand these Wasm artifacts.
            (define runtime-require-order
              (remove-duplicates
-              (for*/list ([row (in-list (native-initialization-imports code (hash-ref localized-reports base)))]
-                          [mpi (in-list (cdr row))]
-                          #:do [(define path (resolve-index mpi))
-                                (define owned (hash-ref path-ids path #f))
-                                (define native-id
-                                  (and (not owned)
-                                       (car row) (<= (car row) (module-id-phase name))
-                                       (installed-module-name path)))]
-                          #:when (or owned (and native-id (not (host-support-module? native-id)))))
-                (list (car row)
-                      (or owned (if (= (car row) (module-id-phase name))
-                                    (webracket/base-provider-substitute native-id) native-id))))))
+              (append
+               (for*/list ([row (in-list (native-initialization-imports code (hash-ref localized-reports base)))]
+                           [mpi (in-list (cdr row))]
+                           #:do [(define path (resolve-index mpi))
+                                 (define owned (hash-ref path-ids path #f))
+                                 (define native-id
+                                   (and (not owned)
+                                        (car row) (<= (car row) (module-id-phase name))
+                                        (installed-module-name path)))]
+                           #:when (or owned (and native-id (not (host-support-module? native-id)))))
+                 (list (car row)
+                       (or owned (if (= (car row) (module-id-phase name))
+                                     (webracket/base-provider-substitute native-id) native-id))))
+               (for/list ([provider (in-list (native-runtime-providers raw primitives initialization-requires))])
+                 (list (- (module-id-phase name) (module-id-phase provider)) (module-id-base provider))))))
            (define deferred-runtime-requires
              (for/list ([row (in-list runtime-require-order)] #:unless (member row initialization-requires))
                (module-phase-id (cadr row) (- (module-id-phase name) (car row)))))
            (define hidden (hash-ref hidden-rows name))
            (define normalized (normalize-module-report-exports raw (hash-ref names name)))
            (define localized normalized)
-           (define primitives (core-imports raw))
            (define provider-imports
              (for/list ([row (in-list (webify-module-report-linked-imports raw))]
                         #:unless (eq? (cadr (runtime-provider-binding (cadr row) (caddr row))) (caddr row)))
