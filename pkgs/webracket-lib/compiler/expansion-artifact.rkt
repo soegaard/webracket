@@ -49,14 +49,21 @@
     (cons binding (hash-ref declared binding))))
 
 ;; provider-needs-native-expansion? : module-path? -> boolean?
-;;   Preserve mixed-phase exports and the identities shared by their transformers.
+;;   Preserve mixed-phase exports and shared native contract-family bindings.
 (define (provider-needs-native-expansion? spec)
   (module-declared? spec #t)
+  (define source (resolve-module-path spec #f))
   (define inputs (current-expansion-provider-inputs))
-  (when inputs (hash-set! inputs (resolve-module-path spec #f) #t))
+  (when inputs (hash-set! inputs source #t))
   (define-values (values syntaxes) (module->exports spec))
-  (for/or ([row (in-list (append values syntaxes))])
-    (and (not (eqv? (car row) 0)) (pair? (cdr row)))))
+  ;; Contract facades share native bindings, but the erased adapter exports a
+  ;; larger union of names. Substituting only one facade changes both the import
+  ;; surface and shared binding identity. Keep the family native for expansion;
+  ;; runtime-provider-binding routes its proven runtime imports after expansion.
+  (or (and (path? source) (installed-host-module? spec)
+           (webracket/base-erased-contract-provider-name? (installed-source-identity source)) #t)
+      (for/or ([row (in-list (append values syntaxes))])
+        (and (not (eqv? (car row) 0)) (pair? (cdr row))))))
 
 ;; runtime-provider-binding : symbol? symbol? -> list?
 ;;   Translate a proven native binding origin, including private macro helpers.
@@ -83,9 +90,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 5 separates native re-export declarations from usable Wasm cells.
-  ;; Older manifests cannot preserve unsupported native aliases during recovery.
-  (list 'racket-expansion-directory 5 (version) (system-type 'vm)))
+  ;; Version 6 retains native contract-family imports before runtime erasure.
+  ;; Older directories may contain widened imports or mixed contract identities.
+  (list 'racket-expansion-directory 6 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -990,6 +997,30 @@
   (unless indexes (error 'expansion-artifact "compiled module has no module path indexes"))
   indexes)
 
+;; recover-binding-map : list? list? symbol? -> hash?
+;;   Reconnect serialized export names to their recovered symbol identities.
+(define (recover-binding-map exports bindings id)
+  ;; Reading a manifest interns its symbol keys. Schemifying a compiled linklet
+  ;; can instead produce uninterned export symbols, including contract wrappers.
+  ;; Match only unique external names; internal definitions keep their identity.
+  (define saved (make-hash))
+  (for ([row (in-list bindings)])
+    (hash-update! saved (symbol->string (car row)) (lambda (rows) (cons row rows)) '()))
+  (define actual (make-hash))
+  (for ([export (in-list exports)])
+    (define external (if (pair? export) (cadr export) export))
+    (hash-update! actual (symbol->string external)
+                  (lambda (names) (if (memq external names) names (cons external names))) '()))
+  (define names (make-hasheq bindings))
+  (for ([(text symbols) (in-hash actual)])
+    (define rows (hash-ref saved text '()))
+    (unless (pair? rows)
+      (error 'expansion-artifact "missing recovered export binding: ~a in ~a; republish the module" text id))
+    (unless (and (= (length symbols) 1) (= (length rows) 1))
+      (error 'expansion-artifact "ambiguous recovered export binding: ~a in ~a; republish the module" text id))
+    (hash-set! names (car symbols) (cdar rows)))
+  names)
+
 ;; recover-expansion-artifact : path-string? (listof path-string?) -> (values report? hash? hash?)
 ;;   Recover one code phase from a validated directory, without evaluating user code.
 (define (recover-expansion-artifact interface interfaces #:cache-directory [cache-directory #f]) ; Default: no report cache.
@@ -1095,7 +1126,8 @@
           (module-report-with-metadata
            (module-report-with-metadata
             (module-report-with-metadata
-             (normalize-module-report-exports selected (make-hasheq (hash-ref d 'binding-map)))
+             (normalize-module-report-exports selected
+               (recover-binding-map (webify-module-report-phase0-exports selected) (hash-ref d 'binding-map) id))
              'core-imports (hash-ref d 'core-imports '()))
             'runtime-provider-imports (hash-ref d 'runtime-provider-imports '()))
            'opaque-interface (expansion-runtime-exports d)))))
@@ -1148,3 +1180,29 @@
              (if (and name (not (eq? name id))) (vector name) entry)]
             [_ entry])))))
   (webify-module-report/rename localized id))
+
+(module+ test
+  (require rackunit)
+
+  (test-case "recovery reconnects generated exports without interning internal bindings"
+    (define external (string->uninterned-symbol "answer.4"))
+    (define internal (string->uninterned-symbol "answer.4"))
+    (define names
+      (recover-binding-map `((,internal ,external) plain)
+                           '((answer.4 . canonical-answer) (plain . public-plain)) 'fixture))
+    (check-eq? (hash-ref names external) 'canonical-answer)
+    (check-eq? (hash-ref names 'plain) 'public-plain)
+    (check-false (hash-has-key? names internal))
+    (check-false (symbol-interned? external)))
+
+  (test-case "recovery rejects ambiguous external identities and serialized mappings"
+    (define one (string->uninterned-symbol "same"))
+    (define two (string->uninterned-symbol "same"))
+    (check-exn #rx"ambiguous recovered export binding"
+      (lambda () (recover-binding-map (list one two) '((same . canonical)) 'fixture)))
+    (check-exn #rx"ambiguous recovered export binding"
+      (lambda () (recover-binding-map (list one) '((same . first) (same . second)) 'fixture))))
+
+  (test-case "recovery rejects an export missing from the published binding map"
+    (check-exn #rx"missing recovered export binding"
+      (lambda () (recover-binding-map '(missing) '() 'fixture)))))
