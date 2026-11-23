@@ -141,7 +141,7 @@
     (define b (build! (string-append label "-browser") main (build-path work (string-append label "-browser")) '("--browser")))
     (browser! label b expected)))
 
-(test-case "math repro publishes native re-exports before reaching the missing formatting provider"
+(test-case "math repro publishes native re-exports before reaching unsupported flvectors"
   (define main (build-path source "math.rkt"))
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
   (check-equal? status 0 err)
@@ -152,7 +152,7 @@
   ;; math build or evidence that pi executes in separate mode.
   (define dest (build-path work "math"))
   (build! "math-runtime-limit" main dest '() '() store
-          #rx"import dependency has no export table entry\n  dependency: 'racket-src/io/format/main-web")
+          #rx"unsupported native runtime binding flvector-length from #%flfxnum")
   (define unsafe
     (for*/first ([directory (in-list (list dest store))]
                   [path (in-directory directory)] #:when (equal? (path-get-extension path) #".wre")

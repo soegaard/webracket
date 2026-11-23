@@ -26,6 +26,35 @@
 ;; Keys are validated, immutable descriptors returned by the scoped interface cache.
 (define current-artifact-core-abi-checks (make-parameter #f))
 
+;; artifact-import-hints : list? hash? list? -> list?
+;;   Preserve compiled import owners verified against published native bindings.
+(define (artifact-import-hints imports catalog overrides)
+  (define known (for/hasheq ([row (in-list overrides)]) (values (car row) #t)))
+  (define owners (make-hasheq))
+  (append
+   overrides
+   (filter
+    values
+    (for/list ([row (in-list imports)] #:unless (hash-has-key? known (car row)))
+      (match-define (list local owner binding) row)
+      (define item (hash-ref catalog owner #f))
+      (and item
+           (let ([exports
+                  (hash-ref! owners owner
+                    (lambda ()
+                      (define descriptor (cdr item))
+                      (define names
+                        (if (hash-has-key? descriptor 'binding-map)
+                            (append (map car (hash-ref descriptor 'binding-map))
+                                    (map car (hash-ref descriptor 'public-exports)))
+                            (map car (hash-ref descriptor 'exports))))
+                      (for/hash ([name (in-list names)])
+                        (values (symbol->string name) name))))])
+             ;; Compare exact published names. Generated-suffix matching could
+             ;; merge distinct private helpers or contract-wrapper bindings.
+             (define export (hash-ref exports (symbol->string binding) #f))
+             (and export (list local owner export))))))))
+
 ;; compiler-identity : webracket-compile-config? -> string?
 ;;   Fingerprint code-generation inputs, separately from the v2 semantic core ABI.
 (define (compiler-identity cfg #:independent? [independent? #f]
@@ -476,9 +505,13 @@
        (webify-module-report->resolved-linklet-input/providers
         report '() #:provider-dependency-exports defining-exports
         #:dependency-exports host-dependency-exports
-        #:reflection-hints (if expansion?
-                               (append (hash-ref expansion-descriptor 'core-imports '())
-                                       (hash-ref expansion-descriptor 'runtime-provider-imports '())) '())
+        #:reflection-hints
+        (if expansion?
+            (artifact-import-hints
+             (webify-module-report-linked-imports report) catalog
+             (append (hash-ref expansion-descriptor 'core-imports '())
+                     (hash-ref expansion-descriptor 'runtime-provider-imports '())))
+            '())
         #:module-protocol-dependency webify-module-protocol-dependency))
      (define input
        (webify-module-linklet-input/with-initializations
@@ -618,6 +651,36 @@
 
 (module+ test
   (require rackunit)
+  (test-case "artifact import owners distinguish public exports and private native names"
+    (define catalog
+      (hasheq 'fixture/ast
+              (cons #f (hasheq 'binding-map '((operator . operator))
+                              'public-exports '((operator fixture/ast operator))))
+              'fixture/lower
+              (cons #f (hasheq 'binding-map '((operator . private-operator)
+                                             (helper.1 . private-helper))
+                              'public-exports '((lower fixture/lower lower))))))
+    (define imports '((accessor fixture/ast operator)
+                      (macro-helper fixture/lower operator)
+                      (renamed fixture/lower lower)))
+    (check-equal? (artifact-import-hints imports catalog '()) imports)
+    (check-equal? (artifact-import-hints (reverse imports) catalog '()) (reverse imports))
+    (check-equal? (artifact-import-hints '((missing fixture/unknown operator)
+                                          (distinct fixture/lower helper.2)) catalog '()) '())
+    (check-equal? (artifact-import-hints '((generated fixture/lower helper.1)) catalog '())
+                  '((generated fixture/lower helper.1)))
+    (check-equal? (artifact-import-hints imports catalog '((accessor #%kernel car)))
+                  '((accessor #%kernel car) (macro-helper fixture/lower operator)
+                    (renamed fixture/lower lower))))
+  (test-case "unproven duplicate exports still report an ambiguity"
+    (define report
+      (webify-module-report 'fixture/consumer '() '(0) '()
+                            '((operator)) '() '(linklet ((operator)) () (operator 1)) #t '()))
+    (check-exn #rx"ambiguous"
+      (lambda ()
+        (webify-module-report->resolved-linklet-input/providers
+         report '() #:provider-dependency-exports '((fixture/ast (operator))
+                                                   (fixture/lower (operator)))))))
   (test-case "repro: provider body changes are build inputs only for that provider"
     (define root (make-temporary-file "provider-identity-~a" 'directory))
     (define compiler-dir (build-path root "pkgs/webracket-lib"))

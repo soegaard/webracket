@@ -178,11 +178,14 @@
   (check-equal? out "(0 1 2)\n")
   (check-equal? err "")
   ;; The keyword cycle is fixed. This larger dependency graph now reaches a
-  ;; separate unsupported six-argument call in racket/private/kw-file.
+  ;; separate unsupported output/copy-file calls in racket/private/kw-file.
+  ;; Their traversal order does not guarantee which arity error appears first.
   ;; Keep that limitation explicit; this is not a successful sequence build.
   (void (build! "sequence-runtime-limit" main (build-path work "sequence") '() '()
                 (build-path work "sequence-store")
-                #rx"primapp: too many arguments\n  in: \\(#%plain-app call-with-output-file"))
+                #rx"primapp: too many arguments\n  in: \\(#%plain-app (call-with-output-file|open-output-file|with-output-to-file|copy-file) "))
+  (check-regexp-match #rx"runtime racket/private/kw-file"
+                      (file->string (build-path work "sequence-runtime-limit.log")))
   (check-false (regexp-match? #rx"expansion dependency cycle"
                              (file->string (build-path work "sequence-runtime-limit.log")))))
 

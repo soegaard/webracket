@@ -20,6 +20,19 @@
 ;;   Normalize lexical paths without consulting unavailable dependency sources.
 (define (canonical-path path) (simplify-path (path->complete-path path) #f))
 
+;; cached-installed-source : symbol? path-string? -> path?
+;;   Resolve a cached library with its recorded extension under current collection ownership.
+(define (cached-installed-source id previous)
+  (define extension (path-get-extension previous))
+  (define spec
+    (if (and extension (not (equal? extension #".rkt")))
+        `(lib ,(string-append (symbol->string id) (bytes->string/utf-8 extension)))
+        id))
+  (define source (installed-module-source spec))
+  (unless (eq? (installed-source-identity source) id)
+    (error 'build-modules "cached source resolves to a different module: ~a" id))
+  source)
+
 ;; atomic-datum! : path? any/c -> void?
 ;;   Preserve unchanged metadata and replace complete files atomically.
 (define (atomic-datum! path value)
@@ -224,7 +237,9 @@
                (canonical-path path))
              (and (not artifact-only?) (hash-has-key? (hash-ref library-state 'sources (hasheq)) (module-id-file id))
                   (let ([path (parameterize ([current-module-name-resolver host-resolver])
-                                (installed-module-source (module-id-file id)))])
+                                (cached-installed-source
+                                 (module-id-file id)
+                                 (hash-ref (hash-ref library-state 'sources) (module-id-file id))))])
                     (register-installed! path)
                     path)))))
   (define logical-root (build-path (find-system-path 'temp-dir) "webracket-build-identities"))

@@ -57,6 +57,8 @@ SUITES = {
         "test/test-contract-provider-imports.rkt",
     ],
     "interfaces": [
+        "test/test-import-ownership.rkt",
+        "pkgs/webracket-lib/compiler/compile-module.rkt",
         "test/test-provider-require-phases.rkt",
         "test/test-expansion-artifact-validation.rkt",
         "test/test-artifact-recovery.rkt",
