@@ -171,15 +171,20 @@
   (define b (build! "pair-browser" main (build-path work "pair-browser") '("--browser")))
   (browser! "pair" b out))
 
-(test-case "sequence fixture retains the independently confirmed dependency-cycle receipt"
+(test-case "sequence fixture clears the keyword cycle and reports its independent file-port limitation"
   (define main (build-path source "sequence.rkt"))
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
   (check-equal? status 0 err)
   (check-equal? out "(0 1 2)\n")
-  ;; This is not a successful sequence build: its earlier, independent cycle
-  ;; prevents the direct client from reaching sequence's contract imports.
+  (check-equal? err "")
+  ;; The keyword cycle is fixed. This larger dependency graph now reaches a
+  ;; separate unsupported six-argument call in racket/private/kw-file.
+  ;; Keep that limitation explicit; this is not a successful sequence build.
   (void (build! "sequence-runtime-limit" main (build-path work "sequence") '() '()
-                (build-path work "sequence-store") #rx"expansion dependency cycle: webracket/private/kw")))
+                (build-path work "sequence-store")
+                #rx"primapp: too many arguments\n  in: \\(#%plain-app call-with-output-file"))
+  (check-false (regexp-match? #rx"expansion dependency cycle"
+                             (file->string (build-path work "sequence-runtime-limit.log")))))
 
 ;; library-text : integer? -> string?
 ;;   Include a runtime contract, a native macro helper, and an unused test child.

@@ -120,7 +120,7 @@
          (only-in "../private/parameters.rkt"
                   current-module-bridge-local-report-names)
          (only-in "io-format-provider.rkt"
-                  io-format-provider-source-path)
+                  io-format-provider-source-path io-format-provider-symbols io-format-provider-name)
          (only-in "primitive-modules.rkt" primitive-module-name?)
          "faslable-linklet.rkt"
          "handler-normalization.rkt"
@@ -2628,7 +2628,7 @@
     chaperone-struct-unsafe-undefined))
 
 (define provider-owned-missing-import-names
-  '(format))
+  io-format-provider-symbols)
 
 ;; provider-owned-repaired-import-binding? : any/c -> boolean?
 ;;   Recognize same-name provider imports added by repair-extracted-linklet-imports.
@@ -4138,8 +4138,8 @@
             (list local 'racket/private/generic)]
            [(symbolic-name=? external 'arity-includes?)
             (list local 'racket/private/arity)]
-           [(symbolic-name=? external 'format)
-            (list local 'racket-src/io/format/main-web)]
+           [(symbolic-member? external io-format-provider-symbols)
+            (list local io-format-provider-name)]
            [(syntax-srcloc-export-name? external)
             (list local 'racket/contract/private/guts)]
            [(symbolic-name=? external 'find-method/who)

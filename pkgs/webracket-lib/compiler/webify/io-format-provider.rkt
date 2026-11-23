@@ -6,20 +6,24 @@
 ;;; reimplementing formatting. The staged provider lives in `racket-src/io/`.
 
 (provide io-format-provider-symbols
+         io-format-provider-name
          io-format-current-primitive-symbols
          io-format-provider-module
          io-format-provider-source-path
+         io-format-provider-source-identity
          io-format-provider-ready?
          io-format-provider-status
          io-format-bootstrap-retirement-blockers
          io-format-bootstrap-retirement-ready?
          check-io-format-bootstrap-retirement-ready!)
 
-(require racket/list
+(require racket/list racket/path
          racket/runtime-path)
 
 (define io-format-provider-symbols
   '(format fprintf printf eprintf))
+
+(define io-format-provider-name 'racket-src/io/format/main-web)
 
 (define io-format-current-primitive-symbols
   '())
@@ -46,6 +50,15 @@
     [(racket-src/racket/format-web racket-src/racket/format-web.rkt)
      racket-format-provider-module]
     [else #f]))
+
+;; io-format-provider-source-identity : path? -> (or/c symbol? #f)
+;;   Preserve portable provider ownership for relative imports outside collections.
+;;   This lookup never probes source files, which may be unavailable after publication.
+(define (io-format-provider-source-identity source)
+  (define path (simplify-path (path->complete-path source) #f))
+  (for/first ([id '(racket-src/io/format/main-web racket-src/io/format/printf-web
+                   racket-src/io/format/printf-adapter racket-src/racket/format-web)]
+              #:when (equal? path (simplify-path (io-format-provider-source-path id) #f))) id))
 
 ;; io-format-provider-ready? : -> boolean?
 ;;   Check whether the staged provider can be loaded by the host-side adapter.

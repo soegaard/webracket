@@ -39,6 +39,7 @@
          "../private/primitives-db.rkt"
          "../private/parameters.rkt"
          "primitive-modules.rkt"
+         "io-format-provider.rkt"
          "module-analysis-cache.rkt"
          "module-registry.rkt"
          "read-provider.rkt"
@@ -1259,8 +1260,8 @@
      '(racket-src/io/format/printf-adapter print-boolean-long-form)]
     [(symbolic-name=? external 'real->decimal-string)
      '(webracket/private/decimal-string real->decimal-string)]
-    [(symbolic-name=? external 'format)
-     '(racket-src/io/format/main-web format)]
+    [(for/or ([name (in-list io-format-provider-symbols)]) (symbolic-name=? external name))
+     (list io-format-provider-name external)]
     [(and (eq? module-name 'racket/private/kw)
           (memq external '(make-keyword-procedure
                            keyword-apply

@@ -744,53 +744,68 @@
            (global.get $void))
 
      ;; current-input-port : [input-port?] -> input-port? or void?
-     ;;   Get or set the runtime current input port.
+     ;;   Get or set the dynamically scoped input port, falling back to the root.
      (func $current-input-port (type $Prim01)
-           (param $p (ref eq)) ;; optional input-port?
+           (param $p (ref eq)) ;; optional input-port?; defaults to $missing (read)
            (result   (ref eq))
 
            (if (ref.eq (local.get $p) (global.get $missing))
-               (then (return (global.get $current-input-port-value))))
+               (then (return (call $parameter-value-or-global
+                                   (global.get $prim:current-input-port)
+                                   (global.get $current-input-port-value)))))
            (if (i32.eqz (ref.test (ref $InputPort) (local.get $p)))
                (then (call $raise-argument-error1
                            (global.get $symbol:current-input-port)
                            (global.get $string:input-port?)
                            (local.get $p))
                      (unreachable)))
+           (if (i32.eqz (ref.eq (global.get $current-parameterization-value) (global.get $false)))
+               (then (return (call $extend-current-parameterization!
+                                   (global.get $prim:current-input-port) (local.get $p)))))
            (global.set $current-input-port-value (local.get $p))
            (global.get $void))
 
      ;; current-output-port : [output-port?] -> output-port? or void?
-     ;;   Get or set the runtime current output port.
+     ;;   Get or set the dynamically scoped output port, falling back to the root.
      (func $current-output-port (type $Prim01)
-           (param $p (ref eq)) ;; optional output-port?
+           (param $p (ref eq)) ;; optional output-port?; defaults to $missing (read)
            (result   (ref eq))
 
            (if (ref.eq (local.get $p) (global.get $missing))
-               (then (return (global.get $current-output-port-value))))
+               (then (return (call $parameter-value-or-global
+                                   (global.get $prim:current-output-port)
+                                   (global.get $current-output-port-value)))))
            (if (i32.eqz (ref.test (ref $OutputPort) (local.get $p)))
                (then (call $raise-argument-error1
                            (global.get $symbol:current-output-port)
                            (global.get $string:output-port?)
                            (local.get $p))
                      (unreachable)))
+           (if (i32.eqz (ref.eq (global.get $current-parameterization-value) (global.get $false)))
+               (then (return (call $extend-current-parameterization!
+                                   (global.get $prim:current-output-port) (local.get $p)))))
            (global.set $current-output-port-value (local.get $p))
            (global.get $void))
 
      ;; current-error-port : [output-port?] -> output-port? or void?
-     ;;   Get or set the runtime current error port.
+     ;;   Get or set the dynamically scoped error port, falling back to the root.
      (func $current-error-port (type $Prim01)
-           (param $p (ref eq)) ;; optional output-port?
+           (param $p (ref eq)) ;; optional output-port?; defaults to $missing (read)
            (result   (ref eq))
 
            (if (ref.eq (local.get $p) (global.get $missing))
-               (then (return (global.get $current-error-port-value))))
+               (then (return (call $parameter-value-or-global
+                                   (global.get $prim:current-error-port)
+                                   (global.get $current-error-port-value)))))
            (if (i32.eqz (ref.test (ref $OutputPort) (local.get $p)))
                (then (call $raise-argument-error1
                            (global.get $symbol:current-error-port)
                            (global.get $string:output-port?)
                            (local.get $p))
                      (unreachable)))
+           (if (i32.eqz (ref.eq (global.get $current-parameterization-value) (global.get $false)))
+               (then (return (call $extend-current-parameterization!
+                                   (global.get $prim:current-error-port) (local.get $p)))))
            (global.set $current-error-port-value (local.get $p))
            (global.get $void))
 

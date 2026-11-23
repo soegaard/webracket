@@ -29,6 +29,22 @@
                  needles))))
 
 (list
+ (list "current ports honor the bootstrap parameterization protocol"
+       (let ([original (current-output-port)]
+             [out (open-output-string)]
+             [other (open-output-string)]
+             [input (open-input-string "x")])
+         (and (call-with-parameterization
+               (extend-parameterization (current-parameterization)
+                                        current-output-port out current-input-port input)
+               (lambda ()
+                 (display "a")
+                 (current-output-port other)
+                 (display "b")
+                 (eq? (read-char) #\x)))
+              (eq? (current-output-port) original)
+              (equal? (get-output-string out) "a")
+              (equal? (get-output-string other) "b"))))
  (list "parameterize current-namespace/basic"
        (let ([ns (make-empty-namespace)])
          (and (namespace? (current-namespace))

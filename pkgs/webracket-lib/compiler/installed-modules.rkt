@@ -4,7 +4,7 @@
 ;; checkout. Published identities do not contain the installation directory.
 (provide installed-module-source installed-source-identity host-support-module? installed-host-module?)
 (require setup/collects setup/dirs syntax/modresolve
-         "module-identity.rkt"
+         "module-identity.rkt" "webify/io-format-provider.rkt"
          (only-in "driver.rkt" webracket/base-language-provider-name? path-within?))
 
 ;; installed-host-module? : module-path? -> boolean?
@@ -24,7 +24,7 @@
 ;; installed-module-source : module-path? -> path?
 ;;   Use the active collection/package resolver without instantiating a module.
 (define (installed-module-source spec)
-  (define resolved (resolve-module-path spec #f))
+  (define resolved (or (io-format-provider-source-path spec) (resolve-module-path spec #f)))
   (unless (path? resolved)
     (error 'build-modules "installed module has no source file: ~s" spec))
   (simplify-path (path->complete-path resolved) #f))
@@ -32,6 +32,12 @@
 ;; installed-source-identity : path? -> symbol?
 ;;   Derive a portable, unambiguous identity using the selected collection owner.
 (define (installed-source-identity source)
+  (or (io-format-provider-source-identity source)
+      (collection-source-identity source)))
+
+;; collection-source-identity : path? -> symbol?
+;;   Identify ordinary installed dependencies through the active collection roots.
+(define (collection-source-identity source)
   (define spec
     (parameterize ([current-library-collection-paths
                     (map (lambda (path) (simplify-path (path->complete-path path) #f)) (current-library-collection-paths))])

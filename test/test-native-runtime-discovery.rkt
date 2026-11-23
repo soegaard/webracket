@@ -105,25 +105,31 @@
     (check-equal? status 0 err)
     (check-equal? err "")
     (check-equal? out expected))
-  (define start (current-inexact-milliseconds))
-  (define-values (status out err)
-    (invoke (find-system-path 'exec-file)
-      (list "-y" driver "--dest" (build-path work "trim") "--artifact-cache" store
-            "--prefix" "app" (build-path source "trim.rkt"))))
-  (put! (build-path work "trim-runtime-limit.log") (string-append out err))
-  ;; Discovery and expansion now succeed. The installed provider has a
-  ;; separate formatting dependency that cannot yet be linked in this mode.
-  ;; This is deliberately not a claim that the complete trim program runs.
-  (check-not-equal? status 0)
-  (check-regexp-match #rx"import dependency has no export table entry\n  dependency: 'racket-src/io/format/main-web" err)
+  (for ([name '("trim" "quote")] [expected '("ready" "a\\+b")])
+    (define args
+      (list "--dest" (build-path work name) "--artifact-cache" store
+            "--prefix" "app" (build-path source (string-append name ".rkt"))))
+    (define result
+      (operation! (string-append name "-runtime") driver args))
+    (check-run! result expected)
+    (define warm (operation! (string-append name "-runtime-no-op") driver args))
+    (no-work! warm)
+    (check-run! warm expected)
+    (define browser
+      (operation! (string-append name "-browser") driver
+        (list "--browser" "--dest" (build-path work (string-append name "-browser"))
+              "--artifact-cache" (build-path work "repro-browser-store")
+              "--prefix" "app" (build-path source (string-append name ".rkt")))))
+    (set! browsers (append browsers
+      (list (hasheq 'case (string-append "native-runtime-" name) 'host (hash-ref browser 'host)
+                    'expected (list (string-append expected "\n#<void>"))
+                    'wasmRequests (add1 (length (hash-ref browser 'interfaces))))))))
   (set! trim-catalog (expansions store))
   (define trim (read-expansion-interface (hash-ref trim-catalog 'webracket/private/string-trim-public)))
   (check-not-false (member 'racket/private/string (hash-ref trim 'deferred-runtime-requires)))
   (define provider (read-expansion-interface (hash-ref trim-catalog 'racket/private/string)))
   (check-equal? (assoc "pre-base.rkt" (hash-ref provider 'host-resolutions)) '("pre-base.rkt" racket/private/pre-base))
-  (check-equal? (assoc 'regexp-quote (hash-ref provider 'runtime-exports)) '(regexp-quote racket/private/string regexp-quote))
-  (set! operations (append operations (list (hasheq 'case "trim-runtime-limit" 'exitCode status
-    'diagnostic err 'wallMilliseconds (- (current-inexact-milliseconds) start))))))
+  (check-equal? (assoc 'regexp-quote (hash-ref provider 'runtime-exports)) '(regexp-quote racket/private/string regexp-quote)))
 
 (define dormant #f)
 (test-case "an unused test retains the dependency without demanding its artifacts"
@@ -149,8 +155,8 @@
                  (hash-ref event 'module)) '("app/dormant"))
   (define browser (operation! "dormant-browser" driver
     (list "--browser" "--dest" (build-path work "browser") "--artifact-cache" (build-path work "browser-store") "--prefix" "app" main)))
-  (set! browsers (list (hasheq 'case "native-runtime-dormant" 'host (hash-ref browser 'host)
-                              'expected '("43\n#<void>") 'wasmRequests (add1 (length (hash-ref browser 'interfaces)))))))
+  (set! browsers (append browsers (list (hasheq 'case "native-runtime-dormant" 'host (hash-ref browser 'host)
+                              'expected '("43\n#<void>") 'wasmRequests (add1 (length (hash-ref browser 'interfaces))))))))
 
 (test-case "both consumers compile from published interfaces with provider sources and Wasm unavailable"
   (define quote-source (build-path source "quote.rkt"))

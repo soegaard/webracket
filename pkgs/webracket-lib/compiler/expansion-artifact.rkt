@@ -8,7 +8,11 @@
          recover-expansion-artifact provider-needs-native-expansion?)
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
-         (only-in "installed-modules.rkt" installed-host-module? installed-source-identity host-support-module?)
+         (only-in "webify/io-format-provider.rkt"
+                  [io-format-provider-name format-provider-name]
+                  [io-format-provider-symbols format-provider-exports]
+                  io-format-provider-source-identity)
+         (only-in "installed-modules.rkt" installed-host-module? installed-module-source installed-source-identity host-support-module?)
          (only-in "compiler.rkt" compiler-primitive? constants non-literal-constant?)
          (only-in "webify/primitive-modules.rkt" primitive-module-names)
          (only-in "webify/handler-normalization.rkt" linklet-free-variables normalize-linklet-handlers)
@@ -380,6 +384,9 @@
                  ;; require transformers query submodule exports without a
                  ;; syntax argument. Do not claim unrelated dynamic host loads.
                  (and (or (syntax? stx) (and (syntax-transforming?) (pair? spec) (eq? (car spec) 'submod))) (not from-file)
+                      ;; Kernel declarations also use symbolic resolved names.
+                      ;; They never belong to the transient source module.
+                      (not (primitive-module-name? from-name))
                       (equal? (current-load-relative-directory) (path-only source-path))
                       (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '()))))))
            ;; module* replays its enclosing module's requires with the same
@@ -387,10 +394,19 @@
            ;; learned from the original require instead of loading native source.
            (when (and owner from-name (not from-file))
              (set! path-ids (hash-set path-ids from-name (module-id-base owner))))
+           ;; The WebRacket language can lazily request a staged provider by
+           ;; its physical path before the user's require is expanded. Consult
+           ;; published ownership before the host loader probes that source.
+           (define staged-id
+             (and (not owner) (file-module-path? spec)
+                  (let ([file (module-name-file (resolved-module-path-name (base-resolver spec from stx #f)))])
+                    (and file (io-format-provider-source-identity file)))))
            (define queried
-             (and lookup discovering? (not owner) (not from-file) (syntax-transforming?)
-                  (equal? (current-load-relative-directory) (path-only source-path))
-                  (lookup spec file-id)))
+             (and lookup discovering?
+                  (or (and staged-id (lookup staged-id file-id))
+                      (and (not owner) (not from-file) (syntax-transforming?)
+                           (equal? (current-load-relative-directory) (path-only source-path))
+                           (lookup spec file-id)))))
            ;; Unqualified host lookups retain native ownership. Artifact MPIs
            ;; are anchored to their declaring module before they are evaluated.
            (define native-context
@@ -837,7 +853,7 @@
                    (not (hash-has-key? catalog provider))
                    (not (hash-has-key? runtime-catalog provider))
                    (not (hash-has-key? nodes provider))
-                   (let* ([path (if (primitive-module-name? provider) provider (resolve-module-path provider #f))]
+                   (let* ([path (if (primitive-module-name? provider) provider (installed-module-source provider))]
                           [primitive (primitive-origin path binding 0)])
                      ;; These private bindings are already core primitives.
                      ;; They are not public racket/base exports: pico's reverse
@@ -855,6 +871,29 @@
                      (cond [primitive (cons local primitive)]
                            [(and internal (installed-host-module? provider)) (list local '#%kernel internal)]
                            [else #f])))))))
+       ;; staged-format-imports : report? -> (listof list?)
+       ;;   Retain repaired primitive imports as runtime dependencies, including
+       ;;   their binding provenance for portable recovery and import resolution.
+       (define (staged-format-imports report)
+         (define reflected (webify-module-report-linked-imports report))
+         (for/list ([binding (in-list (webify-linklet-import-bindings
+                                      (webify-module-report-phase0-linklet-datum report)))]
+                     #:do [(define local (car binding))
+                           (define external (cadr binding))
+                           (define origin (assoc local reflected))]
+                     #:when (and (memq external format-provider-exports)
+                                 (cond
+                                   [origin #t]
+                                   [else
+                                    ;; Import repair adds same-name formatting
+                                    ;; imports. Real module imports
+                                    ;; retain their reflected binding owner.
+                                    (eq? local external)])))
+           ;; Preserve real library bindings with these names. A formatting
+           ;; provider in the same graph must never capture a user's `format`.
+           (if (and origin (not (primitive-module-name? (cadr origin))))
+               origin
+               (list local format-provider-name external))))
        ;; native-runtime-providers : report? list? list? -> (listof symbol?)
        ;;   Record real library procedures re-exported by host language facades.
        ;;   Discovery is deferred until this code phase is selected for execution.
@@ -916,6 +955,9 @@
                        (define primitive (primitive-origin path binding phase))
                        (define native-id (and (path? path) (installed-source-identity path)))
                        (cond [primitive (cons public primitive)]
+                             [(and (memq binding format-provider-exports)
+                                   (native-primitive-origin path binding phase))
+                              (list public format-provider-name binding)]
                              [(and native-id (zero? phase)
                                    (not (eq? native-id (webracket/base-provider-substitute native-id))))
                               (cons public (runtime-provider-binding native-id binding))]
@@ -953,7 +995,12 @@
            (unless (hash-ref seen normalized #f)
              (hash-set! seen normalized #t)
              (define file (module-name-file normalized))
-             (unless (or (not file) (hash-has-key? path-ids normalized) (hash-has-key? path-ids file))
+             (define staged (and file (io-format-provider-source-identity file)))
+             (unless (or (not file) (hash-has-key? path-ids normalized) (hash-has-key? path-ids file)
+                         ;; A host language's original MPI can still name the
+                         ;; physical staged source after resolution selected its
+                         ;; published directory. Its manifest supplies the input.
+                         (and staged (hash-has-key? catalog staged)))
                (define bytecode (get-compilation-bytecode-file file))
                ;; Installed .zo files are the expansion toolchain inputs. Do not
                ;; require their sources merely to validate a published artifact.
@@ -988,6 +1035,7 @@
            (define code (hash-ref nodes base))
            (define raw (hash-ref raw-reports name))
            (define primitives (core-imports raw))
+           (define staged-imports (staged-format-imports raw))
            (define requires
              (remove-duplicates
               (for*/list ([row (in-list (module-compiled-imports code))]
@@ -1022,7 +1070,13 @@
                  (list (car row)
                        (or owned (if (= (car row) (module-id-phase name))
                                      (webracket/base-provider-substitute native-id) native-id))))
-               (for/list ([provider (in-list (native-runtime-providers raw primitives initialization-requires))])
+               (for/list ([provider (in-list (remove-duplicates
+                                             (append (native-runtime-providers raw primitives initialization-requires)
+                                                     (map cadr staged-imports)
+                                                     (for/list ([row (in-list public)]
+                                                                #:when (and (not (eq? name format-provider-name))
+                                                                            (eq? (cadr row) format-provider-name)))
+                                                       format-provider-name))))])
                  (list (- (module-id-phase name) (module-id-phase provider)) (module-id-base provider))))))
            (define deferred-runtime-requires
              (for/list ([row (in-list runtime-require-order)] #:unless (member row initialization-requires))
@@ -1031,9 +1085,10 @@
            (define normalized (normalize-module-report-exports raw (hash-ref names name)))
            (define localized normalized)
            (define provider-imports
-             (for/list ([row (in-list (webify-module-report-linked-imports raw))]
-                        #:unless (eq? (cadr (runtime-provider-binding (cadr row) (caddr row))) (caddr row)))
-               (cons (car row) (runtime-provider-binding (cadr row) (caddr row)))))
+             (append staged-imports
+                     (for/list ([row (in-list (webify-module-report-linked-imports raw))]
+                                #:unless (eq? (cadr (runtime-provider-binding (cadr row) (caddr row))) (caddr row)))
+                       (cons (car row) (runtime-provider-binding (cadr row) (caddr row))))))
            (hash-set! reports name
                       (module-report-with-metadata
                        (module-report-with-metadata
