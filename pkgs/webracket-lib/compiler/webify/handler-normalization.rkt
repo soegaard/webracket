@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/list racket/match racket/set)
-(provide normalize-linklet-handlers)
+(provide normalize-linklet-handlers linklet-free-variables)
 
 ;; formal-names : any/c -> (listof symbol?)
 ;;   Include dotted and rest arguments when tracking lexical scope.
@@ -50,6 +50,17 @@
     (map-expression e bound walk))
   (walk expr (seteq))
   names)
+
+;; linklet-free-variables : linklet? [#:normalized? boolean?] -> (listof symbol?)
+;;   Find intrinsic references, excluding imports, definitions, and lexical binders.
+(define (linklet-free-variables linklet #:normalized? [normalized? #f]) ; Default: native external/local import pairs.
+  (match-define `(linklet ,groups ,_exports ,body ...) linklet)
+  (define bound
+    (list->seteq
+     (append (definition-names body)
+             (for*/list ([group (in-list groups)] [binding (in-list group)])
+               (match binding [(list first second) (if normalized? first second)] [(? symbol? local) local])))))
+  (sort (for/list ([name (in-set (free-names `(begin ,@body)))] #:unless (set-member? bound name)) name) symbol<?))
 
 ;; normalize-linklet-handlers : normalized-linklet? list? -> (values linklet? list? list?)
 ;;   Lower complete native handler scaffolding before resolving private imports.

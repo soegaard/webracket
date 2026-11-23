@@ -16,6 +16,7 @@
          (only-in "private/parameters.rkt" current-module-unit-interface current-runtime-cache-dir)
          "webify/module-composer.rkt" "webify/module-registry.rkt"
          "webify/module-input.rkt" "webify/module-extractor.rkt"
+         (only-in "webify/handler-normalization.rkt" linklet-free-variables)
          "webify/module-protocol.rkt"
          (only-in "webify/module-extractor-spike.rkt" webify-module-syntax-literal-input))
 
@@ -446,7 +447,8 @@
      (define (host-exports descriptor)
        (if (and expansion? (hash-has-key? descriptor 'binding-map))
            (remove-duplicates (append (map car (hash-ref descriptor 'binding-map))
-                                       (map car (hash-ref descriptor 'public-exports))))
+                                       (map car (hash-ref descriptor 'public-exports))
+                                       (map car (hash-ref descriptor 'unavailable-runtime-exports '()))))
            (map car (hash-ref descriptor 'exports))))
      (define dependency-exports
        (append (hash-ref runtime 'exports)
@@ -489,6 +491,24 @@
             (list local dependency (if mapping (cdr mapping) binding)))])
         (remove-duplicates (append (or phase-initializations (and expansion-descriptor (hash-ref expansion-descriptor 'runtime-initializations '())) '())
                                            (webify-module-linklet-input-initializations host-input)))))
+     ;; Normalization can remove native helper references. Diagnose only the
+     ;; bindings still demanded by the selected runtime linklet, never its
+     ;; host-only phases or unused re-export declarations.
+     (when expansion-descriptor
+       (define free (linklet-free-variables (webify-module-linklet-input-linklet input) #:normalized? #t))
+       (for ([row (in-list (hash-ref expansion-descriptor 'unavailable-runtime-imports))]
+              #:when (memq (car row) free))
+         (match-define (list local owner binding phase) row)
+         (error 'compile-module "unsupported native runtime binding ~a from ~a at phase ~a in ~a (reference ~a)"
+                binding owner phase id local)))
+     (for ([row (in-list (webify-module-linklet-input-imports input))])
+       (match-define (list local dependency binding) row)
+       (define item (hash-ref catalog dependency #f))
+       (define unavailable (and item (assoc binding (hash-ref (cdr item) 'unavailable-runtime-exports '()))))
+       (when unavailable
+         (match-define (list _public owner original phase) unavailable)
+         (error 'compile-module "unsupported native runtime binding ~a from ~a at phase ~a in ~a (import ~a from ~a)"
+                original owner phase id local dependency)))
      (define inputs (append (if stx-input (list stx-input) '()) (list input)))
      (define owned (map webify-module-linklet-input-name inputs))
      (define aliases
@@ -537,6 +557,8 @@
                       'expansion-manifest-hash (hash-ref expansion-descriptor 'manifest-hash)
                       'public-exports (hash-ref expansion-descriptor 'runtime-exports)
                       'hidden-exports (hash-ref expansion-descriptor 'hidden-exports)
+                      'native-export-version 1
+                      'unavailable-runtime-exports (hash-ref expansion-descriptor 'unavailable-runtime-exports)
                       'binding-map (hash-ref expansion-descriptor 'binding-map))
            runtime-descriptor))
      (define exports

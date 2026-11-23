@@ -5,7 +5,7 @@
 (provide artifact-digest artifact-file-digest artifact-interface-hash
          read-module-interface write-module-interface! module-interface-catalog
          check-module-id! artifact-binary-path check-artifact-binary!
-         materialize-artifact! wasm-export-names current-module-interface-cache
+         materialize-artifact! wasm-export-names current-module-interface-cache check-unavailable-exports!
          (all-from-out "module-identity.rkt"))
 (require file/sha1 "module-identity.rkt")
 
@@ -48,7 +48,27 @@
            (if (>= (hash-ref descriptor 'version 1) 2)
                (list (sort (hash-ref descriptor 'module-paths '()) symbol<?)
                      (hash-ref descriptor 'boundary #f))
+               '())
+           (if (hash-has-key? descriptor 'unavailable-runtime-exports)
+               (list 'native-exports (hash-ref descriptor 'native-export-version #f)
+                     (sort (hash-ref descriptor 'unavailable-runtime-exports) symbol<? #:key car))
                '()))))
+
+;; check-unavailable-exports! : hash? list? -> void?
+;;   Validate native declarations separately from the concrete Wasm export cells.
+(define (check-unavailable-exports! descriptor exports)
+  (when (or (hash-has-key? descriptor 'native-export-version)
+            (hash-has-key? descriptor 'unavailable-runtime-exports))
+    (define rows (hash-ref descriptor 'unavailable-runtime-exports #f))
+    (unless (and (eqv? (hash-ref descriptor 'native-export-version #f) 1)
+                 (list? rows)
+                 (for/and ([row (in-list rows)])
+                   (match row
+                     [(list (? symbol? public) (? symbol?) (? symbol?) (? exact-integer?))
+                      (not (assoc public exports))]
+                     [_ #f]))
+                 (= (length rows) (length (remove-duplicates (map car rows)))))
+      (error 'module-interface "invalid native re-export metadata: ~a" (hash-ref descriptor 'id)))))
 
 ;; artifact-binary-path : path-string? hash? [symbol?] -> path?
 ;;   Resolve an artifact filename relative to its interface, after relocation.
@@ -105,6 +125,7 @@
                  (eq? (hash-ref descriptor 'file-id #f) (module-id-file id))
                  (equal? (hash-ref descriptor 'submodule-path #f) (module-id-submodules id)))
       (error 'module-interface "inconsistent phase identity: ~a" path)))
+  (check-unavailable-exports! descriptor (hash-ref descriptor 'exports))
   (unless (equal? (hash-ref descriptor 'interface-hash #f) (artifact-interface-hash descriptor))
     (error 'module-interface "interface fingerprint mismatch: ~a" path))
   (artifact-binary-path path descriptor)

@@ -667,6 +667,7 @@
                          'runtime-abi (hash-ref (read-module-interface core-path) 'runtime-abi)
                          'module-paths (hash-ref d 'module-paths) 'exports (expansion-runtime-exports d)
                          'public-exports (hash-ref d 'runtime-exports) 'hidden-exports (hash-ref d 'hidden-exports)
+                         'native-export-version 1 'unavailable-runtime-exports (hash-ref d 'unavailable-runtime-exports)
                          'binding-map (hash-ref d 'binding-map) 'expansion (path->string (file-name-from-path expansion))
                          'expansion-manifest-hash (hash-ref d 'manifest-hash) 'wasm "pending.wasm"))
                path]))))

@@ -1171,6 +1171,10 @@
          (when (and (not (zero? p)) (eq? owner selected-owner))
            (set! unavailable-phases (cons (list owner p) unavailable-phases)))
          `(module-use (unsafe-vector*-ref .mpi-vector ,(reference! selected-owner)) 0)]
+        ;; Import repair retains an unknown provenance slot for a missing native
+        ;; intrinsic such as format. Keep its position for the ordinary provider
+        ;; resolver; removing it would assign later groups to the wrong module.
+        [#f #f]
         [_ (error 'phase-artifact "unsupported phase import: ~s in ~a" use name)])))
   ;; Owned initialization is scheduled across the complete phase graph. Retain
   ;; direct installed-host initialization here; language facades are filtered by
@@ -5508,6 +5512,31 @@
      `(linklet () ()
         (define-values (phase-to-link-modules)
           (hasheqv 0 (list #f) 1 (list ,use))))))
+
+  (test-case "phase selection preserves repaired import slots between known providers"
+    (define imports '((.get-syntax-literal!) (.set-transformer!) (left) ((format format)) (right)))
+    (define data
+      (webify-module-bundle-entry
+       'data 'linklet '() '()
+       '(linklet () ()
+          (define-values (.mpi-vector)
+            (deserialize-module-path-indexes '#(#(dep/left) #(dep/right)) '#(0 1)))) #f))
+    (define uses '((module-use (unsafe-vector*-ref .mpi-vector 0) 1)
+                   #f (module-use (unsafe-vector*-ref .mpi-vector 1) 0)))
+    (for ([phase '(0 1)])
+      (define code `(linklet ,imports (answer) (define-values (answer) (lambda (x) (list left (format "~a" x) right)))))
+      (define entry (webify-module-bundle-entry phase 'linklet imports '(answer) code #f))
+      (define decl
+        (webify-module-bundle-entry 'decl 'linklet '() '()
+          `(linklet () () (define-values (phase-to-link-modules) (hasheqv ,phase (list ,@uses)))) #f))
+      (define report (webify-module-extractor-spike 'repair '() '() (list entry data decl) imports '(answer) code #t '()))
+      (define selected
+        (webify-module-report/select-phase report phase 'repair
+          (lambda (owner phase) (if (zero? phase) owner (string->symbol (format "~a@~a" owner phase))))))
+      (check-equal? (webify-module-extractor-spike-phase0-imports selected) imports)
+      (check-equal? (webify-module-extractor-spike-phase0-linklet-datum selected) code)
+      (check-equal? (phase0-linklet-import-providers selected (webify-module-extractor-spike-import-map selected))
+                    '(dep/left@1 #f dep/right))))
 
   (test-case "initializer pruning preserves effects, arity failures, and early reads"
     (check-true

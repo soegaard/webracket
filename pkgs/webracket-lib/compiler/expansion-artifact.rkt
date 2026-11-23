@@ -9,7 +9,9 @@
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          (only-in "installed-modules.rkt" installed-host-module? installed-source-identity host-support-module?)
-         (only-in "compiler.rkt" compiler-primitive?)
+         (only-in "compiler.rkt" compiler-primitive? constants non-literal-constant?)
+         (only-in "webify/primitive-modules.rkt" primitive-module-names)
+         (only-in "webify/handler-normalization.rkt" linklet-free-variables)
          "webify/module-extractor.rkt"
          (only-in "webify/module-extractor-spike.rkt"
                   webify-module-bundle-entry-key webify-module-bundle-entry-datum compiled-module->extractor-spike webify-module-report/select-phase))
@@ -17,6 +19,34 @@
 ;; A build session shares immutable host input checks across module namespaces.
 (define current-expansion-host-digests (make-parameter #f))
 (define current-expansion-provider-inputs (make-parameter #f))
+
+;; native-primitive-owners : promise?
+;;   Catalog predefined value bindings without loading any library source.
+(define native-primitive-owners
+  (delay
+    (for/fold ([owners (hasheq)]) ([name (in-list (append primitive-module-names '(#%flfxnum #%extfl)))]
+                                  #:when (module-predefined? (make-resolved-module-path name)))
+      (define-values (vs _ss) (module->exports (make-resolved-module-path name)))
+      (for/fold ([known owners]) ([row (in-list (cdr (or (assoc 0 vs) '(0))))])
+        (if (hash-has-key? known (car row)) known (hash-set known (car row) name))))))
+
+;; unavailable-native-imports : report? list? -> list?
+;;   Track unavailable re-exports that native compilation has turned into intrinsics.
+(define (unavailable-native-imports report declarations)
+  (define owners (force native-primitive-owners))
+  ;; The primitive table alone is not a runtime-availability test: bootstrap
+  ;; expansion also supplies procedures such as make-parameter. Restrict this
+  ;; boundary check to the unavailable exports recorded in module interfaces.
+  (define declared
+    (for/hasheq ([row (in-list declarations)]
+                 #:when (and (zero? (cadddr row)) (eq? (cadr row) (hash-ref owners (caddr row) #f))))
+      (values (caddr row) (cdr row))))
+  (for/list ([binding (in-list (linklet-free-variables (webify-module-report-phase0-linklet-datum report)))]
+              #:when (and (hash-has-key? declared binding)
+                          (not (compiler-primitive? binding))
+                          (not (memq binding constants))
+                          (not (non-literal-constant? binding))))
+    (cons binding (hash-ref declared binding))))
 
 ;; provider-needs-native-expansion? : module-path? -> boolean?
 ;;   Preserve mixed-phase exports and the identities shared by their transformers.
@@ -53,9 +83,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 4 preserves replayed import ownership and installed submodule MPIs.
-  ;; Older directories can contain unresolved or misidentified dependency paths.
-  (list 'racket-expansion-directory 4 (version) (system-type 'vm)))
+  ;; Version 5 separates native re-export declarations from usable Wasm cells.
+  ;; Older manifests cannot preserve unsupported native aliases during recovery.
+  (list 'racket-expansion-directory 5 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -102,6 +132,10 @@
     (error 'expansion-artifact "missing source location decoding context: ~a" path))
   (unless (equal? (hash-ref d 'host) (expansion-host-identity))
     (error 'expansion-artifact "incompatible Racket expansion host: ~a" path))
+  (unless (hash-has-key? d 'unavailable-runtime-exports)
+    (error 'expansion-artifact "missing native re-export metadata: ~a" path))
+  (check-unavailable-exports! d (expansion-runtime-exports d))
+  (check-unavailable-exports! (hash-set d 'unavailable-runtime-exports (hash-ref d 'unavailable-runtime-imports #f)) '())
   (unless (equal? (hash-ref d 'manifest-hash)
                   (artifact-digest (hash-remove d 'manifest-hash)))
     (error 'expansion-artifact "expansion manifest fingerprint mismatch: ~a" path))
@@ -174,7 +208,10 @@
         (error 'expansion-artifact "runtime/expansion binding map mismatch: ~a" name))
       (unless (equal? (sort (expansion-runtime-exports d) symbol<? #:key car)
                       (sort (hash-ref (cdr (hash-ref runtime-catalog name)) 'exports) symbol<? #:key car))
-        (error 'expansion-artifact "runtime/expansion binding interface mismatch: ~a" name))))
+        (error 'expansion-artifact "runtime/expansion binding interface mismatch: ~a" name))
+      (unless (equal? (hash-ref d 'unavailable-runtime-exports)
+                      (hash-ref (cdr (hash-ref runtime-catalog name)) 'unavailable-runtime-exports '()))
+        (error 'expansion-artifact "runtime/expansion native export mismatch: ~a" name))))
   (define ids (remove-duplicates (append (hash-keys catalog) (hash-keys runtime-catalog))))
   ;; logical-name : symbol? -> resolved-module-name?
   ;;   Keep a relocated file and its submodule chain as separate components.
@@ -282,8 +319,15 @@
          [else
            (define from-name (and from (module-name-normalize (resolved-module-path-name from))))
            (define from-file (module-name-file from-name))
+           ;; A lazy host instantiation can use the same physical filename as
+           ;; the installed module currently being compiled. Its already-declared
+           ;; native instance is not the transient source/artifact instance.
+           (define native-from?
+             (and from-file (not stx) (module-declared? from #f)
+                  (parameterize ([current-module-name-resolver base-resolver])
+                    (installed-host-module? `(file ,(path->string from-file))))))
            (define owner
-             (and (not (loading-host?))
+             (and (not native-from?) (not (loading-host?))
               (or (hash-ref path-ids from-name #f)
                  (and (equal? from-file source-path) (module-id file-id (module-name-submodules from-name)))
                  ;; require transformers query submodule exports without a
@@ -297,11 +341,24 @@
            ;; learned from the original require instead of loading native source.
            (when (and owner from-name (not from-file))
              (set! path-ids (hash-set path-ids from-name (module-id-base owner))))
+           ;; Host transformers can resolve a collection MPI with no `from`
+           ;; module or source syntax. A host instance already declared in this
+           ;; namespace must retain its identity instead of acquiring the alias
+           ;; of a separately declared runtime artifact.
+           (define native-context
+             (or (and native-from? (base-resolver spec from stx #f))
+              (and (not owner) (not stx)
+                  (with-handlers ([exn:fail? (lambda (_) #f)])
+                    (define native (base-resolver spec from stx #f))
+                    (define file (module-name-file (resolved-module-path-name native)))
+                    (and file (module-declared? native #f)
+                         (installed-host-module? `(file ,(path->string file))) native)))))
            (define internal?
              (and owner (eq? (module-id-file owner) file-id)
                   (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
            (define discovered
-             (or (and discover discovering? owner load? (not internal?)
+             (and (not native-context)
+              (or (and discover discovering? owner load? (not internal?)
                       (not (hash-has-key? host-resolutions (list (module-id-base owner) spec)))
                       (discover spec owner (not (runtime-source-use? owner spec))))
                  ;; require transformers can query exports before issuing an
@@ -310,7 +367,7 @@
                  ;; application dependencies.
                  (and lookup discovering? (not owner) (not from-file) (syntax-transforming?)
                       (equal? (current-load-relative-directory) (path-only source-path))
-                      (lookup spec file-id))))
+                      (lookup spec file-id)))))
            (when (and (pair? discovered) (eq? (car discovered) 'host))
              (hash-set! host-resolutions (list (module-id-base owner) spec) (cadr discovered))
              (set! discovered #f))
@@ -347,7 +404,8 @@
                           (simplify-path (build-path (path-only (logical-name (module-id-file owner))) file) #f))]
                     [_ #f])))
            (define initial
-             (cond [host-spec (base-resolver host-spec from stx #f)]
+             (cond [native-context native-context]
+                   [host-spec (base-resolver host-spec from stx #f)]
                    [selected (make-resolved-module-path (hash-ref id-paths selected))]
                    [alias (make-resolved-module-path alias)]
                    [(and relative (hash-has-key? path-ids relative)) (make-resolved-module-path relative)]
@@ -359,6 +417,9 @@
            (define path (module-name-normalize (resolved-module-path-name resolved)))
            (define name (hash-ref path-ids path #f))
            (cond
+             [native-context
+              (parameterize ([loading-host? #t] [current-load observe-host-load])
+                (base-resolver spec from stx load?))]
              [(and name (not (eq? (module-id-file name) file-id)))
               (when load? (declare! name))
               resolved]
@@ -401,6 +462,13 @@
         (cond
           [item
            (define d (cdr item))
+           ;; Reserve the native declaration before an artifact's macro phase
+           ;; can lazily request the same installed module. Declaration loads
+           ;; host bytecode but does not instantiate its phase-zero body.
+           (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver]
+                          [current-load observe-host-load])
+             (define native-name (hash-ref d 'native-declaration #f))
+             (when native-name (module-declared? native-name #t)))
            (unless (equal? (dependency-key (hash-ref d 'requires) #f) (hash-ref d 'dependency-key))
              (error 'expansion-artifact "stale expansion dependency: rebuild ~a" name))
            (for* ([member (in-list (hash-ref d 'family-members (list name)))]
@@ -609,9 +677,9 @@
        (define members (sort (hash-keys raw-reports) symbol<?))
        (define interfaces (make-hasheq))
        (define exporting (make-hasheq))
-       ;; primitive-origin : any/c symbol? integer? -> (or/c list? #f)
-       ;;   Compare declared binding origins with the host's core primitive surface.
-       (define (primitive-origin origin binding phase)
+       ;; binding-origin : any/c symbol? integer? -> (or/c list? #f)
+       ;;   Follow native re-exports without requiring a Wasm implementation.
+       (define (binding-origin origin binding phase)
          (define seen (make-hash))
          ;; terminal : any/c symbol? integer? -> (or/c list? #f)
          ;;   Follow export metadata without instantiating producer modules.
@@ -619,7 +687,8 @@
            (define key (list path binding phase))
            (cond
              [(hash-ref seen key #f) #f]
-             [(primitive-module-name? path) key]
+             [(or (primitive-module-name? path)
+                  (and (symbol? path) (module-predefined? (make-resolved-module-path path)))) key]
              [(not (module-declared? (make-resolved-module-path path) #f)) #f]
              [else
               (hash-set! seen key #t)
@@ -632,18 +701,32 @@
                      (define next (resolve-module-path-index (if (pair? from) (car from) from) (module-name-file path)))
                      (terminal (module-name-normalize next) (if (pair? from) (caddr from) binding)
                                (if (pair? from) (cadddr from) phase))])]))
+         (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
+           (terminal origin binding phase)))
+       ;; native-primitive-origin : any/c symbol? integer? -> (or/c list? #f)
+       ;;   Prove that an export terminates at a predefined host primitive module.
+       (define (native-primitive-origin origin binding phase)
+         (define actual (binding-origin origin binding phase))
+         (and actual
+              (or (primitive-module-name? (car actual))
+                  (and (symbol? (car actual))
+                       (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
+                         (module-predefined? (make-resolved-module-path (car actual))))))
+              actual))
+       ;; primitive-origin : any/c symbol? integer? -> (or/c list? #f)
+       ;;   Compare declared binding origins with the supported core primitive surface.
+       (define (primitive-origin origin binding phase)
          (and (compiler-primitive? binding)
               (not (memq binding (provider-owned-primitive-alias-symbols
                                   #:expander-read-provider? #t #:io-format-provider? #t
                                   #:io-print-provider? #t #:formatting-numbers? #t)))
               (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
-                (define actual (terminal origin binding phase))
+                (define actual (binding-origin origin binding phase))
                 (and actual
-                     (or (primitive-module-name? (car actual))
+                     (or (native-primitive-origin origin binding phase)
                          (for/or ([facade '(racket/base webracket/primitives)])
-                           (hash-clear! seen)
                            (define path (resolve-module-path facade #f))
-                           (equal? actual (terminal path binding 0))))
+                           (equal? actual (binding-origin path binding 0))))
                      (list '#%kernel binding)))))
        ;; core-imports : report? -> (listof list?)
        ;;   Prove native binding ownership before routing an import to a core primitive.
@@ -703,6 +786,10 @@
                               ;; Native expansion re-exports retain their phase
                               ;; identity; no Wasm is demanded by this declaration.
                               (list public (module-phase-id native-id phase) binding)]
+                             [(native-primitive-origin path binding phase)
+                              => (lambda (origin) (cons public origin))]
+                             [(and native-id (installed-host-module? `(file ,(path->string path))))
+                              (list public native-id binding phase)]
                              [else (error 'expansion-artifact "re-export has no published interface: ~a" public)])]
                       [else
                        (define own? (hash-has-key? names owner))
@@ -710,7 +797,8 @@
                        (define mapping (if own? (hash-ref (hash-ref names owner) binding #f)
                                            (cond [(assoc binding (hash-ref d 'binding-map '())) => cdr] [else #f])))
                        (define exports (if own? (append (public-interface owner) (hash-ref hidden-rows owner))
-                                           (if (hash-has-key? d 'runtime-exports) (expansion-runtime-exports d) (hash-ref d 'exports))))
+                                           (append (if (hash-has-key? d 'runtime-exports) (expansion-runtime-exports d) (hash-ref d 'exports))
+                                                   (hash-ref d 'unavailable-runtime-exports '()))))
                        (define target (assoc (or mapping binding) exports))
                        (unless target (error 'expansion-artifact "missing re-export binding: ~a from ~a" binding owner))
                        (cons public (cdr target))])])))
@@ -753,6 +841,10 @@
        (parameterize ([current-write-relative-directory (path-only source-path)])
          (call-with-output-file binary (lambda (out) (write compiled out)) #:exists 'replace))
        (define directory-hash (artifact-file-digest binary))
+       (define unavailable-declarations
+         (append
+          (append-map (lambda (name) (filter (lambda (row) (= (length row) 4)) (public-interface name))) members)
+          (append-map (lambda (d) (hash-ref d 'unavailable-runtime-exports '())) (hash-values (dependency-descriptors)))))
        (define base-descriptors
          (for/hasheq ([name (in-list members)])
            (define base (module-id-base name))
@@ -772,7 +864,9 @@
                           #:do [(define path (resolve-index mpi))]
                           #:when (hash-has-key? path-ids path))
                 (list (car row) (hash-ref path-ids path)))))
-           (define public (public-interface name))
+           (define declared (public-interface name))
+           (define public (filter (lambda (row) (= (length row) 3)) declared))
+           (define unavailable (filter (lambda (row) (= (length row) 4)) declared))
            ;; Retain native initialization edges for later runtime selection.
            ;; Expanding a dormant child does not demand these Wasm artifacts.
            (define runtime-require-order
@@ -782,7 +876,7 @@
                           #:do [(define path (resolve-index mpi))
                                 (define owned (hash-ref path-ids path #f))
                                 (define native-id
-                                  (and (not owned) (pair? (module-id-submodules base))
+                                  (and (not owned)
                                        (car row) (<= (car row) (module-id-phase name))
                                        (installed-module-name path)))]
                           #:when (or owned (and native-id (not (host-support-module? native-id)))))
@@ -827,8 +921,12 @@
                      'module-path-indexes (report-module-path-indexes (hash-ref localized-reports base))
                      'source-location-base (path->string (path-only source-path))
                      'submodule-path (module-id-submodules name) 'family-members members 'host (expansion-host-identity)
+                     'native-declaration (and (installed-host-module? `(file ,(path->string source-path)))
+                                              (installed-source-identity source-path))
                      'directory (path->string (file-name-from-path binary)) 'directory-hash directory-hash
                      'runtime-exports public 'hidden-exports hidden 'binding-map (sort (hash->list (hash-ref names name)) symbol<? #:key car)
+                     'native-export-version 1 'unavailable-runtime-exports unavailable
+                     'unavailable-runtime-imports (unavailable-native-imports raw unavailable-declarations)
                      'core-imports primitives
                      'runtime-provider-imports provider-imports
                      'value-exports (summary (hash-ref public-rows name)) 'syntax-exports (summary (hash-ref syntax-rows name))
@@ -839,11 +937,11 @@
                      'host-inputs host-files 'source-key source-key
                      'host-resolutions (sort (for/list ([(key spec) (in-hash host-resolutions)] #:when (eq? (car key) base))
                                                (list (cadr key) spec)) string<? #:key (lambda (row) (format "~s" row)))
-                     'binding-hash (artifact-digest (list (summary (hash-ref public-rows name)) (summary (hash-ref syntax-rows name))))
+                     'binding-hash (artifact-digest (list (summary (hash-ref public-rows name)) (summary (hash-ref syntax-rows name)) unavailable))
                      'phase-metadata-hash (artifact-digest (list (filter (lambda (entry) (not (exact-integer? (car entry)))) entries) host-files))
                      'phase-code-hashes (for/list ([entry (in-list entries)] #:when (exact-integer? (car entry)))
                                           (list (car entry) (artifact-digest (cadr entry))))
-                     'own-expansion-hash (artifact-digest (list (filter (lambda (entry) (not (equal? (car entry) 0))) entries) public hidden host-files))
+                     'own-expansion-hash (artifact-digest (list (filter (lambda (entry) (not (equal? (car entry) 0))) entries) public hidden unavailable host-files))
                      'own-implementation-hash (artifact-digest (list entries host-files))))))
        (refresh-expansion-family base-descriptors (dependency-descriptors))]))
   (define elapsed (- (current-inexact-milliseconds) started))
@@ -928,6 +1026,8 @@
     (artifact-digest
      (list 'recovery 1 (expansion-host-identity) (hash-ref d 'directory-hash) id (hash-ref d 'binding-map)
            (hash-ref d 'module-path-indexes #f) (expansion-runtime-exports d)
+           (hash-ref d 'unavailable-runtime-exports)
+           (hash-ref d 'unavailable-runtime-imports)
            (hash-ref d 'phase-code-hashes #f) (hash-ref d 'phase-metadata-hash #f)
            (hash-ref d 'source-location-base #f)
            (sort (hash-keys catalog) symbol<?)
@@ -1044,8 +1144,7 @@
                               (module-name-normalize (resolve-module-path-index mpi source))))))
              (define name
                (or (hash-ref known target #f)
-                   (and (pair? (module-id-submodules id))
-                        (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-module-name target)))))
+                   (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-module-name target))))
              (if (and name (not (eq? name id))) (vector name) entry)]
             [_ entry])))))
   (webify-module-report/rename localized id))
