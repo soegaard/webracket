@@ -36,12 +36,26 @@
         (if (and (not (eq? routed provider)) (eq? provider 'racket/private/promise) (eq? binding 'delay))
             'make-delayed-promise binding)))
 
+;; installed-module-name : resolved-module-name? -> (or/c symbol? #f)
+;;   Preserve an installed module's submodule chain in its portable identity.
+(define (installed-module-name name)
+  (define file (module-name-file name))
+  (and file (module-id (installed-source-identity file) (module-name-submodules name))))
+
+;; file-module-path? : module-path? -> boolean?
+;;   Recognize paths that reflection can resolve without consulting collections.
+(define (file-module-path? spec)
+  (match spec
+    [(or (? string?) (? path?) `(file ,_)) #t]
+    [`(submod ,base ,_ ...) (file-module-path? base)]
+    [_ #f]))
+
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 3 preserves mixed-phase providers and records dormant native imports.
-  ;; Older directories can contain substituted higher-phase bindings.
-  (list 'racket-expansion-directory 3 (version) (system-type 'vm)))
+  ;; Version 4 preserves replayed import ownership and installed submodule MPIs.
+  ;; Older directories can contain unresolved or misidentified dependency paths.
+  (list 'racket-expansion-directory 4 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -278,6 +292,11 @@
                           (not discover) (not discovering?)) (not from-file)
                       (equal? (current-load-relative-directory) (path-only source-path))
                       (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '()))))))
+           ;; module* replays its enclosing module's requires with the same
+           ;; transient resolved name but no syntax argument. Keep the owner
+           ;; learned from the original require instead of loading native source.
+           (when (and owner from-name (not from-file))
+             (set! path-ids (hash-set path-ids from-name (module-id-base owner))))
            (define internal?
              (and owner (eq? (module-id-file owner) file-id)
                   (match spec [`(submod ,(or "." "..") . ,_) #t] [`(quote ,_) #t] [_ #f])))
@@ -516,13 +535,24 @@
        (define code-phases (make-hasheq))
        ;; Serialized relative MPIs retain the producer's lexical source base.
        ;; Translate those paths for metadata only; never declare over host files.
-       (define reflection-path-ids
-         (for/fold ([known path-ids]) ([(name _path) (in-hash id-paths)])
-           (define file
-             (simplify-path (build-path (path-only source-path)
-                              (find-relative-path (path-only logical-source)
-                                                  (build-path logical-root (format "~a.rkt" (module-id-file name))))) #f))
-           (hash-set known (module-id-name file name) (module-id-base name))))
+        (define reflection-path-ids
+         (let ([relocated
+                (for/fold ([known path-ids]) ([(name _path) (in-hash id-paths)])
+                  (define file
+                    (simplify-path (build-path (path-only source-path)
+                                     (find-relative-path (path-only logical-source)
+                                                         (build-path logical-root (format "~a.rkt" (module-id-file name))))) #f))
+                  (hash-set known (module-id-name file name) (module-id-base name)))])
+           ;; Reflection retains the source spelling of relative imports, even
+           ;; when the artifact identity has a different prefix or file suffix.
+           ;; Use the proven resolution, not a guessed logical .rkt filename.
+           (for/fold ([known relocated]) ([(key name) (in-hash dependency-resolutions)]
+                                         #:when (and (eq? (module-id-file (car key)) file-id)
+                                                     (file-module-path? (cadr key))))
+             (define path
+               (parameterize ([current-module-name-resolver base-resolver])
+                 (module-name-normalize (resolve-module-path (cadr key) source-path))))
+             (hash-set known path (module-id-base name)))))
        ;; resolve-index : module-path-index? -> resolved-module-name?
        ;;   Reflected MPIs carry their submodule suffix; the base is the containing file.
        (define (resolve-index mpi)
@@ -754,7 +784,7 @@
                                 (define native-id
                                   (and (not owned) (pair? (module-id-submodules base))
                                        (car row) (<= (car row) (module-id-phase name))
-                                       (path? path) (installed-source-identity path)))]
+                                       (installed-module-name path)))]
                           #:when (or owned (and native-id (not (host-support-module? native-id)))))
                 (list (car row)
                       (or owned (if (= (car row) (module-id-phase name))
@@ -1014,8 +1044,8 @@
                               (module-name-normalize (resolve-module-path-index mpi source))))))
              (define name
                (or (hash-ref known target #f)
-                   (and (pair? (module-id-submodules id)) (path? target)
-                        (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-source-identity target)))))
+                   (and (pair? (module-id-submodules id))
+                        (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-module-name target)))))
              (if (and name (not (eq? name id))) (vector name) entry)]
             [_ entry])))))
   (webify-module-report/rename localized id))
