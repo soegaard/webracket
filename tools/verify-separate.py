@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Run separate-compilation checks without temporary shell wrappers.
+
+Start with `tests FILE ...` or `build SOURCE`, then run `tests --suite full`
+when a compiler fix is stable. Browser execution is a separate command so only
+the browser subcommand needs a reusable browser approval. For that approval,
+invoke `python3` with this script's absolute path and then `browser`, without
+shell redirection or a temporary wrapper, so the rule is checkout-specific.
+All runner outputs and caches live in local/verify-separate. Existing compiler
+fingerprints and Racket's compilation manager decide whether caches are valid.
+The regression suites retain their own cold-cache and source-free checks.
+
+Examples (from the repository root):
+  python3 tools/verify-separate.py tests test/test-expansion-artifact-validation.rkt
+  python3 tools/verify-separate.py tests --suite focused --racket /path/to/racket
+  python3 tools/verify-separate.py build test/separate-modules/main.rkt --browser
+  python3 tools/verify-separate.py browser local/.../browser-cases.json
+
+Use --racket (or WEBRACKET_TEST_RACKET) to select the installed Racket version.
+Use --fresh for an isolated cache; it never deletes previous runs. To reuse that
+build cache, pass its printed path back with --cache. Editor integration remains
+an explicit `build` invocation with its own --project-root and --prefix.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+REPO = Path(__file__).resolve().parent.parent
+LOCAL = REPO / "local"
+WORK = LOCAL / "verify-separate"
+SUITES = {
+    "focused": [
+        "test/test-host-reexport-ownership.rkt",
+        "test/test-submodule-artifacts.rkt",
+        "pkgs/webracket-lib/compiler/expansion-artifact.rkt",
+    ],
+    "providers": [
+        "test/test-phase-provider-substitutions.rkt",
+        "test/test-mixed-phase-providers.rkt",
+        "test/test-provider-submodule-identity.rkt",
+        "test/test-native-reexports.rkt",
+        "test/test-repaired-phase-imports.rkt",
+        "test/test-contract-provider-imports.rkt",
+    ],
+    "interfaces": [
+        "test/test-provider-require-phases.rkt",
+        "test/test-expansion-artifact-validation.rkt",
+        "test/test-artifact-recovery.rkt",
+        "test/test-module-artifacts.rkt",
+        "test/test-handler-normalization.rkt",
+        "pkgs/webracket-lib/compiler/webify/module-extractor-spike.rkt",
+        "test/test-phase-artifacts.rkt",
+        "test/test-expansion-artifacts.rkt",
+        "test/test-build-modules.rkt",
+        "test/test-module-cli.rkt",
+    ],
+    "discovery": ["test/test-installed-modules.rkt", "test/test-missing-artifacts.rkt"],
+}
+
+
+# save : Path, object -> None
+#   Write a complete receipt without leaving a partially written JSON file.
+def save(path, value):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    temporary.replace(path)
+
+
+# local_path : str | Path -> Path
+#   Restrict runner writes and browser inputs to the repository's local directory.
+def local_path(value):
+    path = Path(value).resolve()
+    if not path.is_relative_to(LOCAL.resolve()):
+        raise ValueError(f"expected a path under {LOCAL}: {path}")
+    return path
+
+
+# executable : str -> str
+#   Select an installed tool without depending on a sibling source checkout.
+def executable(name):
+    found = shutil.which(name)
+    if not found:
+        raise ValueError(f"executable not found: {name}")
+    return str(Path(found).resolve())
+
+
+# stop : Popen -> None
+#   Stop only this runner's child process group, including compiler subprocesses.
+def stop(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    # The direct child can exit before its descendants do.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
+# invoke : Path, str, list[str], dict, float -> tuple[dict, str, str]
+#   Save commands, output, timing, and failure status; clean up on interruption.
+def invoke(run, label, command, env, timeout):
+    stdout = run / f"{label}.stdout.log"
+    stderr = run / f"{label}.stderr.log"
+    receipt = {
+        "command": command, "cwd": str(REPO),
+        "environment": {k: env.get(k) for k in
+                        ("PATH", "PLTCOLLECTS", "PLTCOMPILEDROOTS", "WEBRACKET_COMPILE_SERVER")},
+        "stdout": str(stdout), "stderr": str(stderr), "status": "running",
+    }
+    save(run / f"{label}.json", receipt)
+    print(f"RUN {label}\n  log: {stdout}", flush=True)
+    started = time.monotonic()
+    process = None
+    next_progress = 30
+    try:
+        with stdout.open("w") as out, stderr.open("w") as err:
+            process = subprocess.Popen(command, cwd=REPO, env=env, stdout=out,
+                                       stderr=err, start_new_session=True)
+            while process.poll() is None:
+                elapsed = time.monotonic() - started
+                if elapsed >= timeout:
+                    raise TimeoutError(f"{label} exceeded {timeout:g} seconds")
+                if elapsed >= next_progress:
+                    print(f"  {label}: running, {elapsed:.0f}s", flush=True)
+                    next_progress += 30
+                time.sleep(0.2)
+        receipt.update(exitCode=process.returncode, status="finished")
+    except BaseException as error:
+        if process is not None:
+            stop(process)
+        receipt.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "error",
+                       error=str(error), exitCode=process.returncode if process else None)
+        raise
+    finally:
+        receipt["elapsedSeconds"] = time.monotonic() - started
+        save(run / f"{label}.json", receipt)
+    out, err = stdout.read_text(errors="replace"), stderr.read_text(errors="replace")
+    if receipt["exitCode"] != 0:
+        print((out + err)[-6000:], file=sys.stderr)
+        raise ValueError(f"{label}: exit {receipt['exitCode']}; see saved logs")
+    return receipt, out, err
+
+
+# racket_environment : Namespace, Path -> tuple[str, dict]
+#   Reuse host bytecode while keeping all new cache writes in local/.
+def racket_environment(args, run):
+    racket = executable(args.racket)
+    version = subprocess.check_output([racket, "--version"], text=True).strip()
+    key = hashlib.sha256((racket + version).encode()).hexdigest()[:16]
+    cache = run / "host-cache" if args.fresh else WORK / "host-cache" / key
+    local_path(cache).mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.update(PATH=str(Path(racket).parent) + os.pathsep + env.get("PATH", ""),
+               PLTCOLLECTS=str(REPO / "pkgs") + os.pathsep,
+               PLTCOMPILEDROOTS=str(cache) + os.pathsep,
+               WEBRACKET_COMPILE_SERVER="0")
+    save(run / "toolchain.json", {"racket": racket, "version": version, "hostCache": str(cache)})
+    return racket, env
+
+
+# browser_cases : Path -> list[dict]
+#   Normalize the result formats already produced by the separate-module tests.
+def browser_cases(source):
+    data = json.loads(local_path(source).read_text())
+    if isinstance(data, list):
+        entries = data
+    elif "browsers" in data:
+        entries = data["browsers"]
+    elif "browser" in data:
+        entries = [{"result": data["browser"], "expected": data["expectedBrowser"]}]
+    else:
+        entries = []
+    cases = []
+    for index, entry in enumerate(entries):
+        result = entry.get("result", entry)
+        host = local_path(result["host"])
+        expected = entry["expected"]
+        count = entry.get("wasmRequests", entry.get("count"))
+        if count is None:
+            modules = result.get("interfaces", result.get("modules"))
+            if not isinstance(modules, list):
+                raise ValueError(f"missing expected Wasm count in {source}")
+            count = 1 + len(modules)
+        if not host.is_file() or host.suffix != ".html":
+            raise ValueError(f"missing browser fixture: {host}")
+        if not isinstance(expected, list) or not expected or not all(isinstance(v, str) for v in expected):
+            raise ValueError(f"missing exact expected browser messages in {source}")
+        if type(count) is not int or count <= 0:
+            raise ValueError(f"invalid expected Wasm count in {source}")
+        cases.append({"case": entry.get("case", f"{source.parent.name}-{index}"),
+                      "host": str(host), "expected": expected, "wasmRequests": count,
+                      "source": str(source)})
+    return cases
+
+
+# tests : Namespace, Path -> dict
+#   Stop on the first failing suite and require a positive RackUnit result count.
+def tests(args, run):
+    files = list(args.files)
+    suites = list(SUITES) if args.suite == "full" else [args.suite] if args.suite else []
+    for suite in suites:
+        files.extend(SUITES[suite])
+    if not files:
+        raise ValueError("select test files or --suite; broad suites are never implicit")
+    racket, env = racket_environment(args, run)
+    results, browsers = [], []
+    for index, filename in enumerate(dict.fromkeys(files)):
+        source = Path(filename).resolve()
+        if not source.is_relative_to(REPO) or not source.is_file() or source.suffix != ".rkt":
+            raise ValueError(f"expected a repository Racket test file: {source}")
+        label = f"{index:02d}-{source.stem}"
+        receipt, out, err = invoke(run, label, [racket, "-y", "-l", "raco", "--", "test", str(source)], env, args.timeout)
+        transcript = out + "\n" + err
+        counts = re.findall(r"^(\d+) tests? passed\s*$", transcript, re.M)
+        failed = re.search(r"^(?:FAILURE|ERROR)\s*$|^\d+/\d+ test failures", transcript, re.M)
+        if failed or not counts or sum(map(int, counts)) == 0:
+            raise ValueError(f"{label}: no clean, nonempty RackUnit result; inspect {receipt['stdout']} and {receipt['stderr']}")
+        count = sum(map(int, counts))
+        results.append({"file": str(source), "passed": count, "elapsedSeconds": receipt["elapsedSeconds"]})
+        for match in re.finditer(r"(?:RESULTS |results: )(/[^\n]+/results\.json)\s*$", transcript, re.M):
+            browsers.extend(browser_cases(Path(match[1])))
+        print(f"PASS {source.name}: {count} tests, {receipt['elapsedSeconds']:.2f}s", flush=True)
+        save(run / "browser-cases.json", browsers)
+    return {"passed": True, "testsPassed": sum(r["passed"] for r in results), "tests": results,
+            "browserCases": str(run / "browser-cases.json"), "browserChecksPending": len(browsers)}
+
+
+# build : Namespace, Path -> dict
+#   Run the normal CLI with persistent artifact/output directories or fresh ones.
+def build(args, run):
+    source = Path(args.source).resolve()
+    project = Path(args.project_root).resolve() if args.project_root else source.parent
+    if not source.is_file() or not source.is_relative_to(project):
+        raise ValueError("source must be a file inside --project-root")
+    racket, env = racket_environment(args, run)
+    roots = [project, *(Path(p).resolve() for p in args.collection_root), REPO / "pkgs"]
+    env["PLTCOLLECTS"] = os.pathsep.join(map(str, roots)) + os.pathsep
+    key = hashlib.sha256(json.dumps([str(source), str(project), list(map(str, roots)),
+                                    args.prefix, args.browser, racket]).encode()).hexdigest()[:20]
+    cache = local_path(args.cache) if args.cache else run / "build-cache" if args.fresh else WORK / "build-cache" / key
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = cache / "output"
+    command = [racket, "-y", str(REPO / "webracket.rkt"), "--separate-modules",
+               "--project-root", str(project), "--prefix", args.prefix,
+               "--artifact-cache", str(cache / "artifacts"), "--dest", str(dest),
+               "--strip-wasm-names", "--timings"]
+    if args.browser:
+        command.append("--browser")
+    command.append(str(source))
+    print(f"Build cache: {cache}", flush=True)
+    receipt, _, _ = invoke(run, "build", command, env, args.timeout)
+    manifest = dest / "build.json"
+    data = json.loads(manifest.read_text())
+    host = local_path(data["host"])
+    if not host.is_file():
+        raise ValueError(f"build did not publish its loader: {host}")
+    save(run / "build-result.json", data)
+    return {"passed": True, "buildCompleted": True, "runtimeChecked": False,
+            "elapsedSeconds": receipt["elapsedSeconds"], "buildCache": str(cache),
+            "manifest": str(manifest), "host": str(host),
+            "metrics": {k: v for k, v in data.items() if k.endswith("Milliseconds") or k.endswith("Bytes") or
+                        k in ("expansions", "recoveries", "compilations", "assemblies", "links")}}
+
+
+# browser : Namespace, Path -> dict
+#   Batch exact-output Chrome checks without compiling or accepting shell commands.
+def browser(args, run):
+    cases = [case for source in args.results for case in browser_cases(Path(source).resolve())]
+    if args.case:
+        cases = [case for case in cases if case["case"] in args.case]
+        missing = set(args.case) - {case["case"] for case in cases}
+        if missing:
+            raise ValueError(f"unknown browser cases: {sorted(missing)}")
+    if not cases:
+        raise ValueError("no browser checks selected")
+    node = executable("node")
+    results = []
+    for index, case in enumerate(cases):
+        receipt, out, err = invoke(run, f"{index:02d}-browser", [node, str(REPO / "test/check-separate-modules-browser.mjs"),
+            case["host"], json.dumps(case["expected"]), str(case["wasmRequests"])], os.environ.copy(), args.timeout)
+        data = json.loads(out)
+        requests = data.get("wasmRequests", [])
+        if (err or data.get("passed") is not True or
+                data.get("messages") != ["WebRacket browser runtime starting", *case["expected"]] or
+                len(requests) != case["wasmRequests"] or any(r["status"] != 200 for r in requests)):
+            raise ValueError(f"browser result mismatch for {case['case']}; inspect {receipt['stdout']}")
+        results.append({**case, "result": data, "elapsedSeconds": receipt["elapsedSeconds"]})
+        save(run / "browser-results.json", results)
+        print(f"PASS {case['case']}: {len(requests)} Wasm responses, exact output", flush=True)
+    return {"passed": True, "browserChecksPassed": len(results), "results": str(run / "browser-results.json")}
+
+
+# interrupted : int, frame -> None
+#   Route termination through the normal child cleanup and receipt-writing path.
+def interrupted(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+# main : -> int
+#   Keep permissions for browser execution separate from compilation and testing.
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("tests", "build"):
+        command = commands.add_parser(name)
+        command.add_argument("--racket", default=os.environ.get("WEBRACKET_TEST_RACKET", "racket"))
+        command.add_argument("--fresh", action="store_true", help="use new caches without deleting old runs")
+        command.add_argument("--timeout", type=float, default=1800, help="seconds per subprocess (default: 1800)")
+        if name == "tests":
+            command.add_argument("files", nargs="*")
+            command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")
+        else:
+            command.add_argument("source")
+            command.add_argument("--project-root")
+            command.add_argument("--prefix", default="app")
+            command.add_argument("--browser", action="store_true")
+            command.add_argument("--collection-root", action="append", default=[])
+            command.add_argument("--cache", help="reuse a build-cache directory under local/; incompatible with --fresh")
+    command = commands.add_parser("browser")
+    command.add_argument("results", nargs="+", help="test results.json or browser-cases.json under local/")
+    command.add_argument("--case", action="append", help="run only named cases (repeatable)")
+    command.add_argument("--timeout", type=float, default=60)
+    args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    if getattr(args, "cache", None) and args.fresh:
+        parser.error("--cache and --fresh cannot be combined")
+    runs = local_path(WORK / "runs")
+    runs.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S-") + args.action + "-", dir=runs))
+    print(f"Receipts: {run}", flush=True)
+    signal.signal(signal.SIGTERM, interrupted)
+    started = time.monotonic()
+    result = {"passed": False, "action": args.action, "receiptDirectory": str(run)}
+    status = 1
+    try:
+        result.update({"tests": tests, "build": build, "browser": browser}[args.action](args, run))
+        status = 0
+    except (ValueError, OSError, KeyError, TypeError, TimeoutError, subprocess.SubprocessError) as error:
+        result["error"] = str(error)
+        print(f"FAIL: {error}", file=sys.stderr)
+    except KeyboardInterrupt:
+        result["error"] = "interrupted"
+        status = 130
+    finally:
+        result["totalSeconds"] = time.monotonic() - started
+        save(run / "summary.json", result)
+    print(json.dumps(result, indent=2), flush=True)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

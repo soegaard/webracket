@@ -33,6 +33,15 @@ Racket primitives** faithfully.
   `raco scribble --htmls --dest html pkgs/webracket-doc/scribblings/webracket.scrbl`
   so generated docs go into `html/`, which is ignored by git.
 
+### Separate-Compilation Verification
+
+- Use `tools/verify-separate.py` for builds, host regression tests, and browser batches instead of creating task-specific shell wrappers.
+- Iterate on the smallest repro and focused tests first. Run broader suites and external application integration after the candidate fix is stable.
+- Reuse valid caches during iteration; use `--fresh` for explicit cold-cache verification. Keep the suites' source-free and incremental checks enabled.
+- Select the installed Racket version with `--racket` or `WEBRACKET_TEST_RACKET`; do not assume the executable on `PATH` is the intended version.
+- Run browser checks separately. For a reusable approval, invoke `python3` followed by the runner's absolute path and `browser`, without shell redirection or a temporary wrapper.
+- Inspect assertions and actual output in the saved receipts, not only process exit codes. The runner's `--suite full` covers separate-compilation suites, not every repository test.
+
 ---
 
 ## Implementing new WebRacket primitives
