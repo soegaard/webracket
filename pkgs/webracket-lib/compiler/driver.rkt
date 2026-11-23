@@ -7637,16 +7637,19 @@
   (and (not (memq name '(racket/match racket/match/runtime racket/match/gen-match)))
        (not (provider-has-phase0-syntax-exports? name))))
 
-;; compile-webracket/base-module-file-report : path-string? [#:namespace namespace?] [#:module-name-resolver procedure?] -> webify-module-report?
+;; compile-webracket/base-module-file-report : path-string? [#:namespace namespace?] [#:module-name-resolver procedure?]
+;;   [#:source-observer procedure?] [#:source-transformer procedure?] [#:compiled-observer procedure?] -> webify-module-report?
 ;;   Compile one module file from its absolute source path.
 (define (compile-webracket/base-module-file-report filename
                                                   #:namespace [namespace (make-base-namespace)]
                                                   #:module-name-resolver [module-name-resolver (current-module-name-resolver)]
                                                   #:source-observer [source-observer void]
+                                                  #:source-transformer [source-transformer values] ; Optional source rewrite; default: identity.
                                                   #:compiled-observer [compiled-observer void])
   (define resolved (simplify-path (path->complete-path filename)))
   (define module-stx (read-webracket/base-module resolved))
   (source-observer module-stx)
+  (define selected-stx (source-transformer module-stx))
   (define source-dir (or (path-only resolved) (current-directory)))
   ;; Read with the normal resolver so #lang webracket/base itself is found,
   ;; then compile with the erased-contract resolver for provider imports. The
@@ -7661,7 +7664,7 @@
                     [current-load-relative-directory source-dir]
                     [current-write-relative-directory source-dir])
        (webify-compile-module-report
-        module-stx
+        selected-stx
         #:namespace namespace
         #:module-name-resolver module-name-resolver
         #:compiled-observer compiled-observer)))))

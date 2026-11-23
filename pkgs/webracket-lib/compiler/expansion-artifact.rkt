@@ -90,9 +90,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 6 retains native contract-family imports before runtime erasure.
-  ;; Older directories may contain widened imports or mixed contract identities.
-  (list 'racket-expansion-directory 6 (version) (system-type 'vm)))
+  ;; Version 7 preserves artifact ownership in serialized imports and source aliases.
+  ;; Older directories can mix native host instances with artifact re-exports.
+  (list 'racket-expansion-directory 7 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -321,7 +321,13 @@
   (define resolver
     (case-lambda
       [(spec from stx load?)
+       (define artifact (artifact-import-id spec))
        (cond
+         [artifact
+          (define path (hash-ref id-paths artifact
+                         (lambda () (error 'expansion-artifact "unknown artifact import: ~a" artifact))))
+          (when load? (declare! artifact))
+          (make-resolved-module-path path)]
          [(loading-host?) (base-resolver spec from stx load?)]
          [else
            (define from-name (and from (module-name-normalize (resolved-module-path-name from))))
@@ -339,8 +345,7 @@
                  (and (equal? from-file source-path) (module-id file-id (module-name-submodules from-name)))
                  ;; require transformers query submodule exports without a
                  ;; syntax argument. Do not claim unrelated dynamic host loads.
-                 (and (or (syntax? stx) (and (syntax-transforming?) (pair? spec) (eq? (car spec) 'submod))
-                          (not discover) (not discovering?)) (not from-file)
+                 (and (or (syntax? stx) (and (syntax-transforming?) (pair? spec) (eq? (car spec) 'submod))) (not from-file)
                       (equal? (current-load-relative-directory) (path-only source-path))
                       (module-id file-id (if (and (pair? from-name) (symbol? (car from-name))) (cdr from-name) '()))))))
            ;; module* replays its enclosing module's requires with the same
@@ -348,17 +353,19 @@
            ;; learned from the original require instead of loading native source.
            (when (and owner from-name (not from-file))
              (set! path-ids (hash-set path-ids from-name (module-id-base owner))))
-           ;; Host transformers can resolve a collection MPI with no `from`
-           ;; module or source syntax. A host instance already declared in this
-           ;; namespace must retain its identity instead of acquiring the alias
-           ;; of a separately declared runtime artifact.
+           (define queried
+             (and lookup discovering? (not owner) (not from-file) (syntax-transforming?)
+                  (equal? (current-load-relative-directory) (path-only source-path))
+                  (lookup spec file-id)))
+           ;; Unqualified host lookups retain native ownership. Artifact MPIs
+           ;; are anchored to their declaring module before they are evaluated.
            (define native-context
              (or (and native-from? (base-resolver spec from stx #f))
-              (and (not owner) (not stx)
+              (and (not owner) (not stx) (not queried)
                   (with-handlers ([exn:fail? (lambda (_) #f)])
                     (define native (base-resolver spec from stx #f))
                     (define file (module-name-file (resolved-module-path-name native)))
-                    (and file (module-declared? native #f)
+                    (and file
                          (installed-host-module? `(file ,(path->string file))) native)))))
            (define internal?
              (and owner (eq? (module-id-file owner) file-id)
@@ -372,11 +379,9 @@
                  ;; import, with neither `from` nor a syntax argument. Consult
                  ;; only known ownership here; lazy host loads are not new
                  ;; application dependencies.
-                 (and lookup discovering? (not owner) (not from-file) (syntax-transforming?)
-                      (equal? (current-load-relative-directory) (path-only source-path))
-                      (lookup spec file-id)))))
+                 queried)))
            (when (and (pair? discovered) (eq? (car discovered) 'host))
-             (hash-set! host-resolutions (list (module-id-base owner) spec) (cadr discovered))
+             (hash-set! host-resolutions (list (module-id-base (or owner file-id)) spec) (cadr discovered))
              (set! discovered #f))
            (define host-spec (and owner (hash-ref host-resolutions (list (module-id-base owner) spec) #f)))
            (when discovered
@@ -397,11 +402,9 @@
                 (define alias (hash-ref aliases (module-path-compile-stub-name base) #f))
                 (if alias `(submod (file ,(path->string (module-name-file alias))) ,@children) spec)]
                [_ spec])))
-           ;; Compiled macro bindings can request an already-declared artifact
-           ;; with neither a `from` module nor an active transformer. Preserve
-           ;; that identity instead of loading its original installed source.
-           ;; Explicit host resolutions below still win, and recursive host
-           ;; loads were handled by loading-host? before consulting this catalog.
+           ;; Known source aliases still apply to owned imports and export
+           ;; queries. Explicit host resolutions and unqualified native loads
+           ;; retain the host identity selected above.
            (define alias (hash-ref aliases (module-path-compile-stub-name spec) #f))
            (define relative
              (and owner
@@ -486,7 +489,9 @@
            (define binary (expansion-binary-path (car item) d))
            (unless (equal? (artifact-file-digest binary) (hash-ref d 'directory-hash))
              (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
-           (parameterize ([read-accept-compiled #t]) (call-with-input-file binary read))]
+           (anchor-directory-imports
+            (parameterize ([read-accept-compiled #t]) (call-with-input-file binary read))
+            name (lambda (id) (define entry (hash-ref catalog id #f)) (and entry (cdr entry))))]
           [else
            (define d (cdr (hash-ref runtime-catalog name)))
            (define rows (hash-ref d 'exports))
@@ -547,6 +552,51 @@
                 updated))))
   (define expansion-output (open-output-string))
   (define reports (make-hasheq))
+  ;; select-source-imports : syntax? -> syntax?
+  ;;   Pin known source aliases before module* replays requires without their original context.
+  (define (select-source-imports stx)
+    ;; select : module-path? symbol? -> module-path?
+    ;;   Consult explicit or published ownership; ordinary discovery stays demand driven.
+    (define (select spec owner)
+      (define known (and lookup (lookup spec owner)))
+      (cond
+        [(and (pair? known) (eq? (car known) 'host))
+         (hash-set! host-resolutions (list owner spec) (cadr known))
+         spec]
+        [else
+         (when known (add-artifacts! (cadr known)))
+         (define alias (hash-ref aliases (module-path-compile-stub-name spec) #f))
+         (define target (or (and known (car known)) (and (not discover) alias (hash-ref path-ids alias #f))))
+         (cond
+           [(and target (not (eq? (module-id-file target) file-id)))
+            (hash-set! dependency-resolutions (list owner spec) target)
+            (artifact-import-path target)]
+           [else spec])]))
+    ;; walk : any/c list? phase? -> any/c
+    ;;   Change only selected runtime require paths in declaration contexts.
+    (define (walk form children phase)
+      (match form
+        [`(,(and head (or 'require '#%require)) ,specs ...)
+         `(,head ,@(for/list ([spec (in-list specs)])
+                     (map-require-spec-paths
+                      (lambda (path at selected?)
+                        (if (and selected? (eqv? at 0))
+                            (select path (module-id file-id children)) path)) spec phase)))]
+        [`(,(and head (or 'begin '#%module-begin)) ,body ...)
+         `(,head ,@(map (lambda (part) (walk part children phase)) body))]
+        [`(begin-for-syntax ,body ...)
+         `(begin-for-syntax ,@(map (lambda (part) (walk part children (require-phase+ phase 1))) body))]
+        [`(,(and head (or 'module 'module*)) ,name ,language ,body ...)
+         `(,head ,name ,language ,@(map (lambda (part) (walk part (append children (list name)) 0)) body))]
+        [`(module+ ,name ,body ...)
+         `(module+ ,name ,@(map (lambda (part) (walk part (append children (list name)) 0)) body))]
+        [_ form]))
+    (define datum (syntax->datum stx))
+    (define selected
+      (match datum
+        [`(module ,name ,language ,body ...)
+         `(module ,name ,language ,@(map (lambda (part) (walk part '() 0)) body))]))
+    (if (equal? selected datum) stx (datum->syntax stx selected stx)))
   (define descriptors
     (cond
       [cached
@@ -568,6 +618,7 @@
                       [current-output-port expansion-output])
          (compile-webracket/base-module-file-report source-path #:namespace namespace #:module-name-resolver resolver
            #:source-observer observe-source!
+           #:source-transformer select-source-imports
            #:compiled-observer (lambda (code) (set! compiled code) (set! discovering? #f))))
        ;; Kernel-language modules with no submodules can compile to one bundle.
        ;; The directory's #f entry is exactly that module's bundle; wrapping it
@@ -650,7 +701,9 @@
                           [current-load-relative-directory (path-only source-path)]
                           [current-write-relative-directory (path-only source-path)])
              (compiled-module->extractor-spike 'expansion-artifact base compiled #:submodule-path (module-id-submodules base))))
-         (define localized (localize-artifact-report raw source-path base (module-compiled-name compiled) reflection-path-ids aliases))
+         (define localized
+           (localize-artifact-report raw source-path base (module-compiled-name compiled)
+                                     reflection-path-ids aliases id-paths))
          (hash-set! localized-reports base localized)
          (define phases
            (sort (for/list ([entry (in-list (webify-module-report-bundle-entries raw))]
@@ -987,6 +1040,78 @@
                                                                  (phase-dependency-key (hash-ref d 'requires) catalog 0))))))
     (values id (hash-set updated 'manifest-hash (artifact-digest updated)))))
 
+;; artifact-import-path : symbol? -> module-path?
+;;   Encode an explicit artifact reference without embedding a machine-specific root.
+(define (artifact-import-path id)
+  (define base `(lib ,(format "~a.rkt" (module-id-file id)) "webracket-artifact"))
+  (define children (module-id-submodules id))
+  (if (null? children) base `(submod ,base ,@children)))
+
+;; artifact-import-id : module-path? -> (or/c symbol? #f)
+;;   Distinguish serialized artifact references from native collection imports.
+(define (artifact-import-id spec)
+  (match spec
+    [`(lib ,(? string? file) "webracket-artifact")
+     (cond
+       [(string-suffix? file ".rkt")
+        (define id (string->symbol (substring file 0 (- (string-length file) 4))))
+        (and (module-id-valid? id) id)]
+       [else #f])]
+    [`(submod ,base ,(? symbol? children) ...)
+     (define id (artifact-import-id base))
+     (and id (module-id id children))]
+    [_ #f]))
+
+;; anchor-directory-imports : linklet-directory? symbol? procedure? -> linklet-directory?
+;;   Retain each artifact's recorded ownership in unqualified serialized import MPIs.
+(define (anchor-directory-imports directory file-id descriptor-ref)
+  ;; visit : linklet-directory? (listof symbol?) -> linklet-directory?
+  ;;   Each submodule retains its own dependency choices and native host references.
+  (define (visit directory children)
+    (define id (module-id file-id children))
+    (define d (descriptor-ref id))
+    (hash->linklet-directory
+     (for/hasheq ([(key value) (in-hash (linklet-directory->hash directory))])
+       (values key
+        (cond
+          [(and (not key) d)
+           (define entries (linklet-bundle->hash value))
+           (define data (hash-ref entries 'data #f))
+           (define resolutions
+             (for/hash ([row (in-list (hash-ref d 'resolutions '()))]
+                        #:unless (eq? (module-id-file (cadr row)) file-id))
+               (values (car row) (cadr row))))
+           (define datum (and data (positive? (hash-count resolutions))
+                              (correlated->datum (decompile-linklet data))))
+           (define changed? #f)
+           ;; rewrite : any/c -> any/c
+           ;;   Preserve index positions and the output permutation used by all other linklets.
+           (define (rewrite datum)
+             (match datum
+               [`(deserialize-module-path-indexes ',(? vector? indexes) ',order)
+                (define anchored
+                  (for/vector ([entry (in-vector indexes)])
+                    (match entry
+                      [(vector spec)
+                       (define target (hash-ref resolutions spec #f))
+                       (cond [target
+                              (set! changed? #t)
+                              (vector (artifact-import-path target))]
+                             [else entry])]
+                      [_ entry])))
+                `(deserialize-module-path-indexes ',anchored ',order)]
+               [(? pair?) (cons (rewrite (car datum)) (rewrite (cdr datum)))]
+               [_ datum]))
+           (define rewritten (and datum (rewrite datum)))
+           (if changed?
+               (hash->linklet-bundle
+                (hash-set entries 'data
+                  (parameterize ([current-compile-target-machine #f]) (compile-linklet rewritten))))
+               value)]
+          [(symbol? key) (visit value (append children (list key)))]
+          [else value])))))
+  (visit directory '()))
+
 (define-runtime-path recovery-root ".")
 
 ;; report-module-path-indexes : report? -> vector?
@@ -1144,9 +1269,9 @@
                   'reportHash (artifact-digest (provider-report->cache-datum report))
                   'expansionBytes (file-size (expansion-binary-path interface d)) 'expansionInterfaceBytes (file-size interface))))
 
-;; localize-artifact-report : report? path? symbol? symbol? hash? hash? -> report?
+;; localize-artifact-report : report? path? symbol? symbol? hash? hash? [hash?] -> report?
 ;;   Resolve serialized MPIs with their native self/submodule context intact.
-(define (localize-artifact-report report source id root-name known aliases)
+(define (localize-artifact-report report source id root-name known aliases [artifact-paths (hasheq)]) ; Default: no explicit artifact references.
   (define localized
     (webify-module-report/map-module-path-indexes report
       (lambda (indexes)
@@ -1162,12 +1287,23 @@
              entry]
             [(or (vector (? module-path? spec)) (vector (? module-path? spec) (? exact-nonnegative-integer?)))
              (define parent (and (= (vector-length entry) 2) (hash-ref origins (vector-ref entry 1) #f)))
+             (define artifact (artifact-import-id spec))
+             (define artifact-name (and artifact (hash-ref artifact-paths artifact #f)))
              (define relocated-spec
-               (match spec
-                 [`(submod ,base ,children ...)
-                  (define file (hash-ref aliases (module-path-compile-stub-name base) #f))
-                  (if file `(submod (file ,(path->string (module-name-file file))) ,@children) spec)]
-                 [_ spec]))
+               (cond
+                 [artifact-name
+                  ;; Later MPIs can be relative to this import, including a
+                  ;; macro's private parent or sibling submodule. Preserve the
+                  ;; logical file base as well as the direct canonical identity.
+                  (define file `(file ,(path->string (module-name-file artifact-name))))
+                  (define children (module-name-submodules artifact-name))
+                  (if (null? children) file `(submod ,file ,@children))]
+                 [else
+                  (match spec
+                    [`(submod ,base ,children ...)
+                     (define file (hash-ref aliases (module-path-compile-stub-name base) #f))
+                     (if file `(submod (file ,(path->string (module-name-file file))) ,@children) spec)]
+                    [_ spec])]))
              (define mpi (and (or (= (vector-length entry) 1) parent) (module-path-index-join relocated-spec parent)))
              (when mpi (hash-set! origins i mpi))
              (define target
@@ -1175,7 +1311,7 @@
                    (and mpi (with-handlers ([exn:fail? (lambda (_) #f)])
                               (module-name-normalize (resolve-module-path-index mpi source))))))
              (define name
-               (or (hash-ref known target #f)
+               (or artifact (hash-ref known target #f)
                    (with-handlers ([exn:fail? (lambda (_) #f)]) (installed-module-name target))))
              (if (and name (not (eq? name id))) (vector name) entry)]
             [_ entry])))))

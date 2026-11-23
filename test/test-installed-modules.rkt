@@ -187,8 +187,18 @@
 (test-case "provider-owned re-exports never select the bootstrap format primitive"
   (define main (build-path work "format-export/main.rkt"))
   (put! main "#lang racket/base\n(provide format)\n")
-  (check-exn #rx"re-export has no published interface: format"
-             (lambda () (build! "format-export" main (build-path work "format-export-out")))))
+  ;; Native re-exports can be published for host expansion without promising
+  ;; a Wasm implementation. Diagnose an unsupported binding only when used.
+  (define result (build! "format-export" main (build-path work "format-export-out")))
+  (define descriptor (read-module-interface (hash-ref result 'rootInterface)))
+  (check-false (assoc 'format (hash-ref descriptor 'exports)))
+  (check-equal? (hash-ref descriptor 'unavailable-runtime-exports)
+                '((format #%kernel format 0)))
+  (check-run! result "")
+  (define consumer (build-path work "format-export/consumer.rkt"))
+  (put! consumer "#lang webracket/base\n(require (rename-in \"main.rkt\" [format exported-format]))\n(displayln (exported-format \"~a\" 42))\n")
+  (check-exn #rx"unsupported native runtime binding format from #%kernel"
+             (lambda () (build! "format-use" consumer (build-path work "format-use-out")))))
 
 (test-case "repro: installed runtime and macro dependencies are automatically built"
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list "-y" root)))
