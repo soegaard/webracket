@@ -9,6 +9,7 @@
 (define-runtime-path repro "repro-host-reexport-ownership")
 (define driver (build-path repo "pkgs/webracket-lib/compiler/build-modules.rkt"))
 (define worker (build-path repo "test/module-artifact-worker.rkt"))
+(define host-worker (build-path repo "test/native-host-resolution-worker.rkt"))
 (define work (simplify-path (make-temporary-file "host-reexport-ownership-~a" 'directory (build-path repo "local"))))
 (define source (build-path work "source"))
 (define output (build-path work "output"))
@@ -105,7 +106,50 @@
     (define d (read-expansion-interface p))
     (hash-set catalog (hash-ref d 'id) p)))
 
-(for ([name '("facade" "planet")])
+;; expansion-closure : hash? symbol? -> (listof path?)
+;;   Select dependency families without unrelated consumers of the target module.
+(define (expansion-closure catalog root)
+  (define seen (make-hasheq))
+  ;; visit : symbol? -> void?
+  ;;   Include each dependency and its compiled-directory family exactly once.
+  (define (visit id)
+    (unless (hash-ref seen id #f)
+      (hash-set! seen id #t)
+      (define d (read-expansion-interface (hash-ref catalog id)))
+      (for-each visit (hash-ref d 'family-members))
+      (for ([row (in-list (hash-ref d 'requires))]) (visit (cadr row)))))
+  (visit root)
+  (map (lambda (id) (hash-ref catalog id)) (sort (hash-keys seen) symbol<?)))
+
+;; publish-expansions! : (listof path?) path? -> (listof path?)
+;;   Copy only portable interfaces and compiled directories, excluding private reports.
+(define (publish-expansions! paths directory)
+  (make-directory* directory)
+  (for/list ([path (in-list paths)])
+    (define d (read-expansion-interface path))
+    (define target (build-path directory (file-name-from-path path)))
+    (copy-file path target #t)
+    (copy-file (expansion-binary-path path d) (build-path directory (hash-ref d 'directory)) #t)
+    target))
+
+;; host-operation! : string? hash? (listof path?) list? -> hash?
+;;   Check recorded native ownership with unavailable producers in a fresh process.
+(define (host-operation! label config denied bytecode)
+  (define config-file (build-path work (string-append label ".config.rktd")))
+  (define guard-file (build-path work (string-append label ".guard.rktd")))
+  (put! config-file (format "~s" config))
+  (put! guard-file (format "~s" (hasheq 'entry 'body 'denied (map path->string denied) 'compiled-host bytecode)))
+  (define-values (status out err)
+    (invoke (find-system-path 'exec-file) (list worker host-worker guard-file config-file)))
+  (put! (build-path work (string-append label ".log")) (string-append out err))
+  (unless (zero? status) (error 'host-operation! "~a: ~a~a" label out err))
+  (check-equal? err "")
+  (define result (string->jsexpr out))
+  (set! expansion-checks (append expansion-checks (list (hash-set result 'case label))))
+  result)
+
+(for ([name '("facade" "planet" "blame")]
+      [module-name '(setup/dirs planet/config racket/contract/private/blame)])
   (test-case (format "the exact ~a repro publishes a valid expansion artifact" name)
     (define main (build-path source (string-append name ".rkt")))
     (define-values (native-status native-out native-err) (invoke (find-system-path 'exec-file) (list main)))
@@ -119,7 +163,7 @@
       (invoke (find-system-path 'exec-file)
               (list "-y" driver "--dest" dest "--artifact-cache" cache "--prefix" "app" main)))
     (put! (build-path work (string-append name ".log")) (string-append out err))
-    ;; These installed configuration libraries have separate runtime limitations.
+    ;; These installed libraries have separate runtime limitations.
     ;; This check requires successful expansion, not a successful Wasm build.
     (define catalog
       (for/fold ([catalog (expansion-catalog cache)]) ([(id path) (in-hash (expansion-catalog dest))])
@@ -128,7 +172,7 @@
     (check-true (hash-has-key? catalog id) (string-append out err))
     (when (hash-has-key? catalog id)
       (define d (read-expansion-interface (hash-ref catalog id)))
-      (check-not-false (member (list 0 (if (equal? name "facade") 'setup/dirs 'planet/config))
+      (check-not-false (member (list 0 module-name)
                               (hash-ref d 'requires)))
       (define-values (report descriptor metrics)
         (compile-expansion-artifact main (string->symbol (string-append "fresh/" name))
@@ -140,7 +184,51 @@
         (append expansion-checks (list (hasheq 'case name 'nativeOutput native-out 'expanded #t
           'closedCatalogExpanded #t 'fullBuildExitCode status 'fullBuildDiagnostic err
           'wallMilliseconds (- (current-inexact-milliseconds) started)
-          'expansionMilliseconds (hash-ref metrics 'expansionMilliseconds))))))))
+          'expansionMilliseconds (hash-ref metrics 'expansionMilliseconds)))))
+      (when (equal? name "blame")
+        ;; The original CLI repro reaches a separate formatting-provider limit.
+        ;; Verify canonical-name expansion directly, including the native host
+        ;; dependency that previously got relocated to an uninstantiated artifact.
+        (define dependencies (expansion-closure catalog 'racket/pretty))
+        (define for-data (read-expansion-interface (hash-ref catalog 'racket/private/for)))
+        (check-equal? (assoc "fixnum.rkt" (hash-ref for-data 'host-resolutions))
+                      '("fixnum.rkt" racket/private/fixnum))
+        (check-not-false (member (hash-ref catalog 'racket/private/fixnum) dependencies))
+        (define published (publish-expansions! dependencies (build-path work "blame-dependencies")))
+        (define native-source (resolve-module-path module-name #f))
+        (define native-helpers (map (lambda (name) (resolve-module-path name #f))
+                                    '(racket/private/for racket/private/fixnum)))
+        (define bytecode
+          ;; The compiler itself imports blame while loading its host libraries.
+          ;; Allow that native bytecode when recovery denies the producer source.
+          (for/list ([path (in-list (cons native-source native-helpers))])
+            (define compiled (get-compilation-bytecode-file path))
+            (check-true (file-exists? compiled))
+            (list (path->string path) (path->string compiled))))
+        (define denied (append (list source cache dest) native-helpers))
+        (define canonical-output (build-path work "blame-canonical"))
+        (define config (hasheq 'operation 'expand 'source (path->string native-source) 'id module-name
+                               'dest (path->string canonical-output) 'interfaces (map path->string published)))
+        (define fresh (host-operation! "blame-canonical-source-free" config denied bytecode))
+        (check-equal? (hash-ref fresh 'expansions) 1)
+        (check-equal? (hash-ref fresh 'expansionOutput) "")
+        (define warm (host-operation! "blame-canonical-cached" config denied bytecode))
+        (check-equal? (hash-ref warm 'expansions) 0)
+        (check-equal? (hash-ref warm 'reportHash) (hash-ref fresh 'reportHash))
+        (define family (publish-expansions! (hash-values (expansion-catalog canonical-output))
+                                            (build-path work "blame-published")))
+        (define interface
+          (findf (lambda (p) (eq? (hash-ref (read-expansion-interface p) 'id) module-name)) family))
+        (define recovery (hasheq 'operation 'recover 'interface (path->string interface)
+                                 'interfaces (map path->string (append family published))
+                                 'dest (path->string (build-path work "blame-recovery-cache"))))
+        (define recovery-denied (append (list native-source canonical-output) denied))
+        (define recovered (host-operation! "blame-report-source-free" recovery recovery-denied bytecode))
+        (check-equal? (hash-ref recovered 'recoveries) 1)
+        (check-equal? (hash-ref recovered 'reportHash) (hash-ref fresh 'reportHash))
+        (define cached (host-operation! "blame-report-cached" recovery recovery-denied bytecode))
+        (check-equal? (hash-ref cached 'recoveries) 0)
+        (check-equal? (hash-ref cached 'reportHash) (hash-ref fresh 'reportHash))))))
 
 (define diamond (build-path source "diamond"))
 (define main (build-path diamond "main.rkt"))

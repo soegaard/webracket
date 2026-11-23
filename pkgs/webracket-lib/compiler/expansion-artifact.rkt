@@ -421,15 +421,19 @@
                    [(and relative (hash-has-key? path-ids relative)) (make-resolved-module-path relative)]
                    [else (base-resolver requested from stx #f)]))
            (define resolved
-             (if (or owner (not discover) (not discovering?))
-                 (make-resolved-module-path (relocate-name (module-name-normalize (resolved-module-path-name initial))))
-                 initial))
+             (cond
+               ;; Recorded host imports remain native even when a runtime
+               ;; artifact with the same collection identity is in the catalog.
+               [(or native-context host-spec) initial]
+               [(or owner (not discover) (not discovering?))
+                (make-resolved-module-path (relocate-name (module-name-normalize (resolved-module-path-name initial))))]
+               [else initial]))
            (define path (module-name-normalize (resolved-module-path-name resolved)))
            (define name (hash-ref path-ids path #f))
            (cond
-             [native-context
+             [(or native-context host-spec)
               (parameterize ([loading-host? #t] [current-load observe-host-load])
-                (base-resolver spec from stx load?))]
+                (base-resolver (or host-spec spec) from stx load?))]
              [(and name (not (eq? (module-id-file name) file-id)))
               (when load? (declare! name))
               resolved]
