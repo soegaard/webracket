@@ -2523,6 +2523,10 @@
             (if (ref.test (ref $Box) (local.get $v))
                 (then (return_call $equal-hash/box
                                    (ref.cast (ref $Box) (local.get $v)))))
+            ;; flvector contents are mutable; do not cache the structural hash.
+            (if (ref.test (ref $FlVector) (local.get $v))
+                (then (return_call $flvector-hash/i32
+                                   (ref.cast (ref $FlVector) (local.get $v)))))
             ;; vector
             (if (ref.test (ref $Vector) (local.get $v))
                 (then (return_call $equal-hash/vector

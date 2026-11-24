@@ -126,6 +126,10 @@
     $fl+
     $fl-
     $fl*
+    $unsafe-fl</2
+    $unsafe-fl>/2
+    $unsafe-fl<
+    $unsafe-fl>
     $unsafe-fl/
     $fl//checked
     $raise-check-flonum
@@ -644,6 +648,70 @@
    (function-forms->runtime-helpers
     'flonum-arithmetic-runtime-only-helpers
     '(
+      ;; unsafe-fl</2 : flonum? flonum? -> boolean?
+      ;;   Compare caller-validated doubles using IEEE ordered comparison.
+      (func $unsafe-fl</2 (type $Prim2)
+            (param $x (ref eq)) ; flonum?
+            (param $y (ref eq)) ; flonum?
+            (result (ref eq))
+            (if (result (ref eq))
+                (f64.lt (struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get $x)))
+                          (struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get $y))))
+                (then (global.get $true))
+                (else (global.get $false))))
+
+      ;; unsafe-fl>/2 : flonum? flonum? -> boolean?
+      ;;   Compare caller-validated doubles using IEEE ordered comparison.
+      (func $unsafe-fl>/2 (type $Prim2)
+            (param $x (ref eq)) ; flonum?
+            (param $y (ref eq)) ; flonum?
+            (result (ref eq))
+            (if (result (ref eq))
+                (f64.gt (struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get $x)))
+                          (struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get $y))))
+                (then (global.get $true))
+                (else (global.get $false))))
+
+      ;; unsafe-fl< : flonum? flonum? ... -> boolean?
+      ;;   Compare consecutive values; a singleton satisfies the comparison.
+      (func $unsafe-fl< (type $Prim>=1)
+            (param $first (ref eq)) ; flonum?
+            (param $rest (ref eq))  ; proper list of flonums
+            (result (ref eq))
+            (local $node (ref $Pair))
+            (local $next (ref eq))
+            (block $done
+              (loop $loop
+                (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                (local.set $next (struct.get $Pair $a (local.get $node)))
+                (if (ref.eq (call $unsafe-fl</2 (local.get $first) (local.get $next)) (global.get $false))
+                    (then (return (global.get $false))))
+                (local.set $first (local.get $next))
+                (local.set $rest (struct.get $Pair $d (local.get $node)))
+                (br $loop)))
+            (global.get $true))
+
+      ;; unsafe-fl> : flonum? flonum? ... -> boolean?
+      ;;   Compare consecutive values; a singleton satisfies the comparison.
+      (func $unsafe-fl> (type $Prim>=1)
+            (param $first (ref eq)) ; flonum?
+            (param $rest (ref eq))  ; proper list of flonums
+            (result (ref eq))
+            (local $node (ref $Pair))
+            (local $next (ref eq))
+            (block $done
+              (loop $loop
+                (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                (local.set $next (struct.get $Pair $a (local.get $node)))
+                (if (ref.eq (call $unsafe-fl>/2 (local.get $first) (local.get $next)) (global.get $false))
+                    (then (return (global.get $false))))
+                (local.set $first (local.get $next))
+                (local.set $rest (struct.get $Pair $d (local.get $node)))
+                (br $loop)))
+            (global.get $true))
+
       (func $unsafe-fl/ (type $Prim2)
             (param $x (ref eq))
             (param $y (ref eq))
@@ -888,6 +956,10 @@
     $fl+
     $fl-
     $fl*
+    $unsafe-fl</2
+    $unsafe-fl>/2
+    $unsafe-fl<
+    $unsafe-fl>
     $unsafe-fl/
     $fl//checked
     $raise-check-flonum

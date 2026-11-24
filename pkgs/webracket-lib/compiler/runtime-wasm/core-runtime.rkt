@@ -47,6 +47,7 @@
          "core/filesystem.rkt"
          "core/fixnums.rkt"
          "core/flonums.rkt"
+         "core/flvectors.rkt"
          "core/formatter-error-closure.rkt"
          "core/formatting.rkt"
          "core/growable-arrays.rkt"
@@ -118,6 +119,7 @@
    filesystem-core-runtime-helpers
    fixnum-core-runtime-helpers
    flonum-core-runtime-helpers
+   flvector-core-runtime-helpers
    formatting-core-runtime-helpers
    growable-array-core-runtime-helpers
    growable-bytes-core-runtime-helpers

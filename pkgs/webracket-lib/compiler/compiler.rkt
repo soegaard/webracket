@@ -1,7 +1,8 @@
 #lang racket/base
 (module+ test (require rackunit))
 (provide (all-defined-out))
-(require racket/set
+(require (only-in racket/flonum flvector? in-flvector)
+         racket/set
          racket/list
          racket/promise
          racket/runtime-path
@@ -1497,7 +1498,7 @@
       fx-/wraparound     
       unsafe-fx+ unsafe-fx* unsafe-fx- unsafe-fx-/wraparound
       unsafe-fxand unsafe-fxior unsafe-fxxor       
-      unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax            
+      unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
       append* apply compose compose1 cartesian-product vector-count map andmap ormap
       append-map count for-each foldl foldr vector-map vector-map! filter-map      
       min max flmin flmax fxmin fxmax gcd lcm
@@ -1524,7 +1525,7 @@
         [(+ * unsafe-fx+ unsafe-fx* compose compose1 cartesian-product string-append-immutable gcd lcm hash hasheq hasheqv hashalw) 0]
         [(error format) 1]
         [(- / unsafe-fx- fx-/wraparound unsafe-fx-/wraparound min max
-             flmin flmax unsafe-flmin unsafe-flmax
+             flmin flmax unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax
              fxmin fxmax unsafe-fxmin unsafe-fxmax
              append* string-append* bytes-append* list*) 1]
         [(sync) 0]
@@ -1722,6 +1723,7 @@
        write-string
        make-thread-cell
        make-vector
+       make-flvector
        make-string
        make-bytes
        get-installation-name
@@ -2680,7 +2682,9 @@
   fxvector?
 
   flonum?
-  flvector?
+  flvector? flvector make-flvector flvector-length flvector-ref flvector-set!
+  unsafe-flvector-length unsafe-flvector-ref unsafe-flvector-set!
+  unsafe-fl< unsafe-fl>
   double-flonum?
   single-flonum?
   single-flonum-available?
@@ -8671,6 +8675,7 @@
           [(? pair? p)     `(app ,h ,(var:cons) ,(loop (car p)) ,(loop (cdr p)))]
           [(? vector? v)   (let ([vs (map loop (vector->list v))])
                              `(app ,h ,(var:vector-immutable) ,vs ...))]
+          [(? flvector? v) `(app ,h ,(var:flvector) ,(for/list ([x (in-flvector v)]) (loop x)) ...)]
           [(? box? b)       `(app ,h ,(var:box-immutable) ,(loop (unbox b)))]
           [(? keyword? kw) (let ([s (loop (keyword->string kw))])
                              `(app ,h ,(var:string->keyword) ,s))]
@@ -20692,6 +20697,8 @@
               [(list* vs)    `(call $bytes-append ,(build-rest-args aes))]) )]
 
          ;;; Arrays : bytes, string, vector, vector-immutable
+         [(flvector)
+          `(call $flvector ,(build-rest-args/args (AExpr* ae1)))]
          [(bytes)
           ;; Route through the runtime primitive so each element is validated as a byte.
           `(call $bytes ,(build-rest-args/args (AExpr* ae1)))]

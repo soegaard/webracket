@@ -1344,6 +1344,9 @@
                (if (ref.test (ref $MPair) (local.get $v))
                    (then (return (call $format/display:mpair
                                        (ref.cast (ref $MPair) (local.get $v))))))
+               (if (ref.test (ref $FlVector) (local.get $v))
+                   (then (return (call $format/flvector
+                                       (ref.cast (ref $FlVector) (local.get $v)) (i32.const 0)))))
                ;; --- Case: vector ---
                (if (ref.test (ref $Vector) (local.get $v))
                    (then (return (call $format/display:vector
@@ -1976,6 +1979,9 @@
                (if (ref.test (ref $MPair) (local.get $v))
                    (then (return (call $format/print:mpair
                                        (ref.cast (ref $MPair) (local.get $v))))))
+               (if (ref.test (ref $FlVector) (local.get $v))
+                   (then (return (call $format/flvector
+                                       (ref.cast (ref $FlVector) (local.get $v)) (local.get $quote?)))))
                (local.set $text (call $format/write (local.get $v)))
                (if (i32.and
                     (local.get $quote?)

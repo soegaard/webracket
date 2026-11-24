@@ -104,6 +104,8 @@
                   bignum-core-runtime-helper-forms)
          (only-in "runtime-wasm/core/rationals.rkt"
                   rational-core-runtime-helper-forms)
+         (only-in "runtime-wasm/core/flvectors.rkt"
+                  flvector-core-runtime-helper-forms)
          (only-in "runtime-wasm/core/boxes.rkt"
                   box-runtime-helper-forms
                   box-mutability-runtime-helper-forms)
@@ -1247,6 +1249,10 @@
 
          ;; Flonum helpers are implemented in runtime-wasm/core/flonums.rkt.
          ,@(flonum-runtime-helper-forms runtime-helper-index core-runtime-helper-index)
+
+         ;; Ordinary flvectors are mutable f64 arrays. Place-shared flvector
+         ;; constructors are not supported by this runtime.
+         ,@(flvector-core-runtime-helper-forms core-runtime-helper-index)
 
 
 

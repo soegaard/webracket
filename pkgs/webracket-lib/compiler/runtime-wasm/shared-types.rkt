@@ -14,6 +14,7 @@
          (type $Array    (array (mut (ref eq))))
          (type $I32Array (array (mut i32)))
          (type $I8Array  (array (mut i8)))
+         (type $F64Array (array (mut f64)))
 
          (type $GrowableArray
                (struct
@@ -596,6 +597,10 @@
                                   (field $hash      (mut i32))
                                   (field $immutable i32)                        ;; 0 or 1
                                   (field $arr       (ref $Array)))))
+          (type $FlVector (sub $Heap
+                               (struct
+                                 (field $hash (mut i32))
+                                 (field $arr (ref $F64Array)))))
           (type $TreelistNode (sub $Heap
                                    (struct
                                      (field $hash     (mut i32))

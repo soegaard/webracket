@@ -141,18 +141,15 @@
     (define b (build! (string-append label "-browser") main (build-path work (string-append label "-browser")) '("--browser")))
     (browser! label b expected)))
 
-(test-case "math repro publishes native re-exports before reaching unsupported flvectors"
+(test-case "math repro executes after native re-export and flvector support"
   (define main (build-path source "math.rkt"))
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
   (check-equal? status 0 err)
   (check-equal? out "3.141592653589793\n")
   (check-equal? err "")
-  ;; The original failure happened during publication of unsafe/ops. The next
-  ;; provider limitation is deliberately visible here; this is not a successful
-  ;; math build or evidence that pi executes in separate mode.
   (define dest (build-path work "math"))
-  (build! "math-runtime-limit" main dest '() '() store
-          #rx"unsupported native runtime binding flvector-length from #%flfxnum")
+  (define math-result (build! "math" main dest))
+  (check-run! math-result "3.141592653589793\n")
   (define unsafe
     (for*/first ([directory (in-list (list dest store))]
                   [path (in-directory directory)] #:when (equal? (path-get-extension path) #".wre")

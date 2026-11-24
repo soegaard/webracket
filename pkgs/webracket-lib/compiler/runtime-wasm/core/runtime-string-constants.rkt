@@ -2,7 +2,8 @@
 
 (provide core-runtime-string-constants)
 
-(require (only-in "booleans.rkt"
+(require (only-in "flvectors.rkt" flvector-runtime-string-constants)
+         (only-in "booleans.rkt"
                   boolean-runtime-string-constants)
          (only-in "bignums.rkt"
                   bignum-runtime-string-constants)
@@ -135,6 +136,7 @@
           bignum-runtime-string-constants
           fixnum-runtime-string-constants
           flonum-runtime-string-constants
+          flvector-runtime-string-constants
           bytes-runtime-string-constants
           vector-runtime-string-constants
           stencil-vector-runtime-string-constants

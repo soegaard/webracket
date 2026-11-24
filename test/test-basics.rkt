@@ -276,14 +276,14 @@
                     (equal? (equal? (make-vector 5 'a) (make-vector 5 'a)) #t)
                     (equal? (equal? (box "a") (box "a")) #t)
 
-                    ;; TODO: flvector/fxvector are not implemented yet, and
+                    ;; TODO: fxvectors are not implemented yet, and
                     ;; stencil-vector equal?/hash-code support is still pending.
-                    ;; (equal? (equal? (make-flvector 5 0.0) (make-flvector 5 0.0)) #t)
+                    (equal? (equal? (make-flvector 5 0.0) (make-flvector 5 0.0)) #t)
                     ;; (equal? (equal? (make-fxvector 5 0) (make-fxvector 5 0)) #t)
                     ;; (equal? (equal? (stencil-vector #b10010 'a 'b)
                     ;;                 (stencil-vector #b10010 'a 'b)) #t)
-                    ;; (eq? (equal-hash-code (make-flvector 5 0.0))
-                    ;;      (equal-hash-code (make-flvector 5 0.0)))
+                    (eq? (equal-hash-code (make-flvector 5 0.0))
+                         (equal-hash-code (make-flvector 5 0.0)))
                     ;; (eq? (equal-hash-code (make-fxvector 5 0))
                     ;;      (equal-hash-code (make-fxvector 5 0)))
                     ;; (eq? (equal-hash-code (stencil-vector #b10010 'a 'b))
@@ -1459,8 +1459,18 @@
                                (equal? (single-flonum? 1) #f)
                                (equal? (procedure-arity single-flonum?) 1)))
                     (list "flvector?"
-                          (and (equal? (flvector? 1.0) #f)
+                          (and (flvector? (flvector 1.0))
+                               (equal? (flvector? 1.0) #f)
                                (equal? (procedure-arity flvector?) 1)))
+                    (list "flvector operations"
+                          (let ([v (make-flvector 2)])
+                            (and (equal? v (flvector 0.0 0.0))
+                                 (= (flvector-length v) 2)
+                                 (void? (flvector-set! v 1 3.0))
+                                 (eqv? (flvector-ref v 1) 3.0)
+                                 (= (unsafe-flvector-length v) 2)
+                                 (void? (unsafe-flvector-set! v 0 -0.0))
+                                 (eqv? (unsafe-flvector-ref v 0) -0.0))))
                     (list "single-flonum-available?"
                           (and (equal? (single-flonum-available?) #f)
                                (equal? (procedure-arity single-flonum-available?) 0)))

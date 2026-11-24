@@ -199,6 +199,12 @@
                    (then (return_call $equal?/box
                                       (ref.cast (ref $Box) (local.get $v1))
                                       (ref.cast (ref $Box) (local.get $v2)))))
+               ;; --- Flvector ---
+               (if (i32.and (ref.test (ref $FlVector) (local.get $v1))
+                            (ref.test (ref $FlVector) (local.get $v2)))
+                   (then (return_call $flvector-equal?
+                                      (ref.cast (ref $FlVector) (local.get $v1))
+                                      (ref.cast (ref $FlVector) (local.get $v2)))))
                ;; --- Vector ---
                (if (i32.and (ref.test (ref $Vector) (local.get $v1))
                             (ref.test (ref $Vector) (local.get $v2)))

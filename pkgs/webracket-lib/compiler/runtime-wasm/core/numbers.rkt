@@ -468,12 +468,13 @@
                (global.get $false))
 
          ;; flvector? : any/c -> boolean?
-         ;;   WebRacket does not have flvector values yet, so this predicate
-         ;;   is always false until a concrete flvector representation exists.
+         ;;   Recognize the distinct mutable flvector representation.
          (func $flvector? (type $Prim1)
                (param $v (ref eq)) ;; any/c
                (result (ref eq))
-               (global.get $false))
+               (if (result (ref eq)) (ref.test (ref $FlVector) (local.get $v))
+                   (then (global.get $true))
+                   (else (global.get $false))))
 
          (func $inexact-real? (type $Prim1)
                ;; Returns #t for inexact real numbers (flonums that are not NaN)

@@ -9090,7 +9090,15 @@
     (webracket-module-lang-line? first-line))
   (define (read-forms port)
     (let loop ([forms '()])
-      (define stx (read-syntax filename port))
+      ;; Internal units serialize already-expanded datums. Unlike source syntax,
+      ;; those datums may contain flvector constants introduced by a macro.
+      (define stx
+        (cond [(current-module-unit-interface)
+               (define-values (line column position) (port-next-location port))
+               (define value (read port))
+               (if (eof-object? value) value
+                   (datum->syntax #f value (list filename line column position #f)))]
+              [else (read-syntax filename port)]))
       (if (eof-object? stx)
           (reverse forms)
           (loop (cons stx forms)))))

@@ -661,7 +661,9 @@
  flbit-field
  
  ;; 4.3.3.2 Flonum Vectors
- flvector?
+ flvector? flvector make-flvector flvector-length flvector-ref flvector-set!
+ unsafe-flvector-length unsafe-flvector-ref unsafe-flvector-set!
+  unsafe-fl< unsafe-fl>
 
  ;; 4.3.4 Fixnums (racket/fixnum)
  ;; 4.3.4.1 Fixnum Arithmetic
