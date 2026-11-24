@@ -8,6 +8,7 @@
 
 (define-runtime-path repo "..")
 (define-runtime-path fixtures "repro-file-permissions")
+(define-runtime-path keyword-fixtures "repro-keyword-workers")
 (define driver (build-path repo "pkgs/webracket-lib/compiler/build-modules.rkt"))
 (define linker (build-path repo "pkgs/webracket-lib/compiler/link-modules.rkt"))
 (define worker (build-path repo "test/module-artifact-worker.rkt"))
@@ -23,6 +24,7 @@
 (define native-host-bytecode '())
 (define expected "(one 384 416)\n#t\n")
 (copy-directory/files fixtures source)
+(copy-directory/files keyword-fixtures (build-path source "workers"))
 
 ;; put! : path? string? -> void?
 ;;   Save controlled sources and complete diagnostics below this run directory.
@@ -139,6 +141,100 @@
     (check-equal? out "#t\n")
     (check-equal? err "")
     (check-run! (build! name entry (build-path work name)) "#t\n")))
+
+(test-case "repros: native positional calls retain their keyword workers"
+  (for ([name '("open-output" "call-input")] [expected '("#t\n" "one\n")])
+    (define entry (build-path source "workers" (string-append name ".rkt")))
+    (define native (build-path work (string-append "native-" name ".rkt")))
+    (put! native (string-replace (file->string entry) "/tmp/keyword-worker"
+                                 (path->string (build-path work (string-append "native-" name)))))
+    (define-values (status out err) (invoke (find-system-path 'exec-file) (list native)))
+    (check-equal? status 0 (string-append out err))
+    (check-equal? err "")
+    (check-equal? out expected)
+    (define dest (build-path work (string-append "worker-" name)))
+    (define r (build! (string-append "worker-" name) entry dest))
+    (check-run! r expected)
+    (define before (snapshot r))
+    (no-work! (build! (string-append "worker-" name "-no-op") entry dest))
+    (check-equal? (snapshot r) before)))
+
+(test-case "keyword workers survive publication, source-free recovery, and browser linking"
+  (define text "#t\none\n((first default left right) (first second L R) one)\n")
+  (define entry (build-path source "workers/main.rkt"))
+  (define r (build! "keyword-calls" entry (build-path work "keyword-calls")))
+  (check-run! r text)
+  (define package (build-path work "keyword-published"))
+  (define index (package! r package))
+  (define modules (hash-ref (read-build-index index) 'modules))
+  (define kw-expansion (hash-ref (hash-ref modules 'racket/private/kw-file) 'expansion))
+  (check-equal? (hash-ref (read-expansion-interface kw-expansion) 'compilation-policy) 'native-module-constants)
+  (define own-expansion (hash-ref (hash-ref modules 'app/workers/library) 'expansion))
+  (check-equal? (hash-ref (read-expansion-interface own-expansion) 'compilation-policy) 'opaque-module-imports)
+  (define fresh (build-path work "keyword-consumer/main.rkt"))
+  (put! fresh (string-replace (file->string entry)
+                              "\"open-output.rkt\" \"call-input.rkt\" \"library.rkt\""
+                              "app/workers/open-output app/workers/call-input app/workers/library"))
+  (define native-source (resolve-module-path 'racket/private/kw-file #f))
+  (define compiled (get-compilation-bytecode-file native-source))
+  (check-true (file-exists? compiled))
+  (set! native-host-bytecode (list (list (path->string native-source) (path->string compiled))))
+  (define denied (list source fixtures keyword-fixtures store (build-path work "keyword-calls") native-source))
+  (define args
+    (list "--dest" (build-path work "keyword-source-free") "--prefix" "keyword-consumer"
+          "--artifact-cache" (build-path work "keyword-recovery-store")
+          "--strip-wasm-names" "--artifact-only" "--artifact-index" index fresh))
+  (define before (digests package))
+  (check-run! (operation! "keyword-source-free" args denied) text)
+  (no-work! (operation! "keyword-source-free-no-op" args denied))
+  (check-equal? (digests package) before)
+  (define missing (build-path work "keyword-missing-wasm"))
+  (copy-directory/files package missing)
+  (define missing-index (build-path missing "artifact-index.rktd"))
+  (define missing-modules (hash-ref (read-build-index missing-index) 'modules))
+  (define interface (hash-ref (hash-ref missing-modules 'racket/private/kw-file) 'runtime))
+  (delete-file (artifact-binary-path interface (read-module-interface interface)))
+  (define recovery-args
+    (for/list ([arg (in-list args)])
+      (cond [(equal? arg index) missing-index]
+            [(equal? arg (build-path work "keyword-source-free")) (build-path work "keyword-recovered")]
+            [else arg])))
+  (define missing-before (digests missing))
+  (define recovered (operation! "keyword-source-free-recovery" recovery-args denied))
+  (check-run! recovered text)
+  (check-equal? (hash-ref recovered 'recoveries) 1)
+  (check-equal? (compiled-ids recovered) '("keyword-consumer/main" "racket/private/kw-file"))
+  (no-work! (operation! "keyword-recovery-no-op" recovery-args denied))
+  (check-equal? (digests missing) missing-before)
+  (define browser (build! "keyword-browser" entry (build-path work "keyword-browser") '("--browser")))
+  (browser! "native-keyword-workers" browser text)
+  (define browser-index (package! browser (build-path work "keyword-browser-published")))
+  (define browser-args
+    (cons "--browser" (for/list ([arg (in-list args)])
+                        (cond [(equal? arg index) browser-index]
+                              [(equal? arg (build-path work "keyword-source-free")) (build-path work "keyword-source-free-browser")]
+                              [else arg]))))
+  (define fresh-browser (operation! "keyword-source-free-browser" browser-args denied))
+  (browser! "source-free-keyword-workers" fresh-browser text)
+  (no-work! (operation! "keyword-source-free-browser-no-op" browser-args denied))
+  (define before-edit (snapshot r))
+  (define library (build-path source "workers/library.rkt"))
+  (put! library (string-replace (file->string library) "(list first second left right)"
+                                "(list first second right left)"))
+  (define edited-text "#t\none\n((first default right left) (first second R L) one)\n")
+  (define edited (build! "keyword-library-edit" entry (build-path work "keyword-calls")))
+  (check-run! edited edited-text)
+  (check-equal? (compiled-ids edited) '("app/workers/library"))
+  (check-equal? (changed before-edit (snapshot edited)) '("app/workers/library"))
+  (check-equal? (cddr (hash-ref before-edit 'app/workers/library))
+                (cddr (hash-ref (snapshot edited) 'app/workers/library)))
+  (no-work! (build! "keyword-library-edit-no-op" entry (build-path work "keyword-calls")))
+  (put! entry (string-append (file->string entry) "(displayln 'consumer-edit)\n"))
+  (define consumer (build! "keyword-consumer-edit" entry (build-path work "keyword-calls")))
+  (check-run! consumer (string-append edited-text "consumer-edit\n"))
+  (check-equal? (compiled-ids consumer) '("app/workers/main"))
+  (check-equal? (changed (snapshot edited) (snapshot consumer)) '("app/workers/main"))
+  (no-work! (build! "keyword-consumer-edit-no-op" entry (build-path work "keyword-calls"))))
 
 (test-case "native keyword file provider initializes"
   (check-run! (build! "native-provider" (build-path source "provider.rkt")

@@ -26,9 +26,9 @@
 ;; Keys are validated, immutable descriptors returned by the scoped interface cache.
 (define current-artifact-core-abi-checks (make-parameter #f))
 
-;; artifact-import-hints : list? hash? list? -> list?
+;; artifact-import-hints : list? hash? list? [#:required? boolean?] -> list?
 ;;   Preserve compiled import owners verified against published native bindings.
-(define (artifact-import-hints imports catalog overrides)
+(define (artifact-import-hints imports catalog overrides #:required? [required? #f]) ; Default: omit missing hints before normalization.
   (define known (for/hasheq ([row (in-list overrides)]) (values (car row) #t)))
   (define owners (make-hasheq))
   (append
@@ -53,7 +53,28 @@
              ;; Compare exact published names. Generated-suffix matching could
              ;; merge distinct private helpers or contract-wrapper bindings.
              (define export (hash-ref exports (symbol->string binding) #f))
+             (when (and required? (not export))
+               (error 'compile-module
+                      "published artifact lacks exact native binding ~a from ~a (import ~a); rebuild the provider"
+                      binding owner local))
              (and export (list local owner export))))))))
+
+;; check-artifact-import-bindings! : list? list? hash? list? -> void?
+;;   Reject generated-name fallbacks for live imports with published binding ownership.
+(define (check-artifact-import-bindings! original resolved catalog overrides)
+  (define actual (for/hash ([row (in-list resolved)]) (values (symbol->string (car row)) row)))
+  ;; Handler normalization may erase imports entirely. Validate only those
+  ;; that survive, including explicit core and runtime-provider substitutions.
+  ;; retained? : list? -> boolean?
+  ;;   Check whether a published import remains in the normalized input.
+  (define (retained? row) (hash-has-key? actual (symbol->string (car row))))
+  (define expected
+    (artifact-import-hints (filter retained? original) catalog (filter retained? overrides) #:required? #t))
+  (for ([row (in-list expected)])
+    (define selected (hash-ref actual (symbol->string (car row))))
+    (unless (and (eq? (cadr row) (cadr selected))
+                 (string=? (symbol->string (caddr row)) (symbol->string (caddr selected))))
+      (error 'compile-module "native import binding changed during resolution: ~s became ~s" row selected))))
 
 ;; compiler-identity : webracket-compile-config? -> string?
 ;;   Fingerprint code-generation inputs, separately from the v2 semantic core ABI.
@@ -501,6 +522,11 @@
                                                (eq? (car row) (caddr row))))
                              (car row)))))))
      (define stx-input (webify-module-syntax-literal-input report))
+     (define import-overrides
+       (if expansion?
+           (append (hash-ref expansion-descriptor 'core-imports '())
+                   (hash-ref expansion-descriptor 'runtime-provider-imports '()))
+           '()))
      (define host-input
        (webify-module-report->resolved-linklet-input/providers
         report '() #:provider-dependency-exports defining-exports
@@ -509,10 +535,12 @@
         (if expansion?
             (artifact-import-hints
              (webify-module-report-linked-imports report) catalog
-             (append (hash-ref expansion-descriptor 'core-imports '())
-                     (hash-ref expansion-descriptor 'runtime-provider-imports '())))
+             import-overrides)
             '())
         #:module-protocol-dependency webify-module-protocol-dependency))
+     (when expansion?
+       (check-artifact-import-bindings! (webify-module-report-linked-imports report)
+                                       (webify-module-linklet-input-imports host-input) catalog import-overrides))
      (define input
        (webify-module-linklet-input/with-initializations
         (struct-copy webify-module-linklet-input host-input
@@ -651,6 +679,25 @@
 
 (module+ test
   (require rackunit)
+  (test-case "native workers cannot resolve to public wrappers with similar names"
+    (define worker (gensym 'choose.))
+    (define recovered (string->symbol (symbol->string worker)))
+    (define imports `((call fixture/provider ,recovered)))
+    (define catalog
+      (hasheq 'fixture/provider
+              (cons #f (hasheq 'binding-map `((,worker . private-worker) (choose . choose))
+                              'public-exports '((choose fixture/provider choose))))))
+    (check-not-exn
+     (lambda () (check-artifact-import-bindings! imports `((call fixture/provider ,worker)) catalog '())))
+    (check-exn #rx"native import binding changed"
+     (lambda () (check-artifact-import-bindings! imports '((call fixture/provider choose)) catalog '())))
+    (define missing
+      (hasheq 'fixture/provider (cons #f (hasheq 'binding-map '((choose . choose)) 'public-exports '()))))
+    (check-exn #rx"lacks exact native binding.*rebuild the provider"
+     (lambda () (check-artifact-import-bindings! imports '((call fixture/provider choose)) missing '())))
+    (check-not-exn (lambda () (check-artifact-import-bindings! imports '() missing '())))
+    (check-not-exn
+     (lambda () (check-artifact-import-bindings! imports '((call #%kernel car)) missing '((call #%kernel car))))))
   (test-case "artifact import owners distinguish public exports and private native names"
     (define catalog
       (hasheq 'fixture/ast

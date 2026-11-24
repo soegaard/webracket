@@ -171,23 +171,21 @@
   (define b (build! "pair-browser" main (build-path work "pair-browser") '("--browser")))
   (browser! "pair" b out))
 
-(test-case "sequence fixture clears the keyword cycle and reports its independent file-port limitation"
+(test-case "sequence fixture clears keyword failures and reports its independent collection-path limitation"
   (define main (build-path source "sequence.rkt"))
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
   (check-equal? status 0 err)
   (check-equal? out "(0 1 2)\n")
   (check-equal? err "")
-  ;; The keyword cycle is fixed. This larger dependency graph now reaches a
-  ;; separate unsupported output/copy-file calls in racket/private/kw-file.
-  ;; Their traversal order does not guarantee which arity error appears first.
+  ;; The keyword cycle and file-call arities are fixed. This larger dependency
+  ;; graph now reaches an unsupported collection-path parameter in setup/dirs.
   ;; Keep that limitation explicit; this is not a successful sequence build.
   (void (build! "sequence-runtime-limit" main (build-path work "sequence") '() '()
                 (build-path work "sequence-store")
-                #rx"primapp: too many arguments\n  in: \\(#%plain-app (call-with-output-file|open-output-file|with-output-to-file|copy-file) "))
-  (check-regexp-match #rx"runtime racket/private/kw-file"
-                      (file->string (build-path work "sequence-runtime-limit.log")))
-  (check-false (regexp-match? #rx"expansion dependency cycle"
-                             (file->string (build-path work "sequence-runtime-limit.log")))))
+                #rx"missing-after-reflection\n  module: 'setup/private/dirs\n  import: 'current-library-collection-paths"))
+  (define log (file->string (build-path work "sequence-runtime-limit.log")))
+  (check-regexp-match #rx"runtime setup/private/dirs" log)
+  (check-false (regexp-match? #rx"expansion dependency cycle|primapp: too many arguments" log)))
 
 ;; library-text : integer? -> string?
 ;;   Include a runtime contract, a native macro helper, and an unused test child.

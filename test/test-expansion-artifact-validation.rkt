@@ -45,6 +45,16 @@
   (display-to-file (format "~s" (hash-set a 'expansion-hash "wrong")) copy #:exists 'replace)
   (check-exn #rx"manifest fingerprint mismatch" (lambda () (read-expansion-interface copy))))
 
+(test-case "old keyword-worker compilation policies require rebuilding the artifact"
+  (define copy (build-path work "old-provider-policy.wre"))
+  (check-equal? (hash-ref a 'compilation-policy) 'opaque-module-imports)
+  (rewrite! copy (hash-remove a 'compilation-policy))
+  (check-exn #rx"incompatible provider compilation policy; rebuild artifact"
+             (lambda () (read-expansion-interface copy)))
+  (rewrite! copy (hash-set a 'native-declaration 'fixture/native))
+  (check-exn #rx"incompatible provider compilation policy; rebuild artifact"
+             (lambda () (read-expansion-interface copy))))
+
 (test-case "catalog alias changes invalidate expansion even with unchanged source"
   (define source (fixture! "consumer" "#lang racket/base\n(require fixture/lib)\n(provide result)\n(define result answer)\n"))
   (define-values (_before _d before) (expand! source 'demo/consumer (list a-path b-path) (hasheq) (hasheq 'fixture/lib a-source)))
