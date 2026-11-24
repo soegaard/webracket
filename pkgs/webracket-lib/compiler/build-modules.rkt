@@ -257,7 +257,7 @@
     ;; Runtime source imports were already rewritten. A surviving native spelling
     ;; must remain native for host expansion, even when an adapter is in the catalog.
     (define native-provider?
-      (and (symbol? name) (not (eq? name (webracket/base-provider-substitute name)))))
+      (and (symbol? name) (not (eq? name (artifact-runtime-provider-substitute name)))))
     (cond
       [old-resolution old-resolution]
       [(and (pair? spec) (eq? (car spec) 'submod))
@@ -291,7 +291,7 @@
                                   (canonical-path (if (absolute-path? file-spec) file-spec
                                                       (build-path (path-only owner-source) file-spec)))))
               (define id (and actual (or (identify actual) (installed-source-identity actual))))
-              (define routed (and id (webracket/base-provider-substitute id)))
+              (define routed (and id (artifact-runtime-provider-substitute id)))
               (cond
                 [(or (host-support-module? id)
                      (and host-only? actual
@@ -428,7 +428,7 @@
     (define providers
       (remove-duplicates
        (append (for/list ([name (in-list (webify-module-report-required-provider-names report))]
-                          #:do [(define routed (webracket/base-provider-substitute name))]
+                          #:do [(define routed (artifact-runtime-provider-substitute name))]
                           #:unless (eq? routed name)) routed)
                ;; These are runtime helpers introduced by native `for` macros.
                ;; Their macro provider remains native throughout host expansion.
@@ -558,7 +558,7 @@
          (and name (not (host-support-module? name))
               ;; Source imports have already passed through provider rewriting.
               ;; An original host spelling here can be a lazy tool dependency.
-              (eq? name (webracket/base-provider-substitute name))
+              (eq? name (artifact-runtime-provider-substitute name))
               (or (hash-has-key? configured-aliases name)
                   (hash-has-key? published (module-id-file (hash-ref aliases name name))))
               (discover-import spec owner)))

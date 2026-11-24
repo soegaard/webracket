@@ -7,6 +7,7 @@
          (only-in "../pkgs/webracket-lib/compiler/webify/module-composer.rkt" webify-module-cell-id)
          (only-in "../pkgs/webracket-lib/compiler/driver.rkt"
                   current-provider-expansion-substitute webracket/base-provider-substitute
+                  current-webracket/base-provider-substitutions?
                   webracket/base-substitute-module-requires))
 
 (define-runtime-path repo "..")
@@ -106,6 +107,19 @@
   (for/first ([p (in-list (hash-ref result 'interfaces))]
                #:do [(define d (read-module-interface p))] #:when (eq? (hash-ref d 'id) id)) d))
 
+;; contract-diagnostic-module? : symbol? -> boolean?
+;;   Identify native contract enforcement and installation diagnostics in these fixtures.
+(define (contract-diagnostic-module? id)
+  (regexp-match? #rx"^(racket/contract($|/)|syntax/srcloc$|setup/|planet/|pkg/)" (symbol->string id)))
+
+;; check-erased-runtime! : hash? -> void?
+;;   Require the erased adapter and reject native contract or diagnostic Wasm modules.
+(define (check-erased-runtime! result)
+  (check-not-false (descriptor result 'webracket/contract))
+  (for ([p (in-list (hash-ref result 'interfaces))])
+    (define id (hash-ref (read-module-interface p) 'id))
+    (check-false (contract-diagnostic-module? id) (symbol->string id))))
+
 ;; expand-with-policy : list? -> syntax?
 ;;   Exercise source import selection in a fresh native expansion namespace.
 (define (expand-with-policy body)
@@ -125,6 +139,14 @@
       (check-true (provider-needs-native-expansion? spec))))
   (check-false (provider-needs-native-expansion? 'webracket/contract))
   (check-false (provider-needs-native-expansion? 'racket/list)))
+
+(test-case "runtime erasure extends to private providers while source and opt-out policies remain intact"
+  (for ([name '(racket/contract/private/prop racket/contract/private/blame racket/contract/private/guts)])
+    (check-equal? (webracket/base-provider-substitute name) name)
+    (check-equal? (artifact-runtime-provider-substitute name) 'webracket/contract)
+    (parameterize ([current-webracket/base-provider-substitutions? #f])
+      (check-equal? (artifact-runtime-provider-substitute name) name)))
+  (check-equal? (artifact-runtime-provider-substitute 'app/contract) 'app/contract))
 
 (test-case "valid import combinations preserve native names, phases, and shared identity"
   (for ([body
@@ -171,29 +193,70 @@
   (define b (build! "pair-browser" main (build-path work "pair-browser") '("--browser")))
   (browser! "pair" b out))
 
-(test-case "sequence fixture clears keyword failures and reports its independent collection-path limitation"
+(test-case "sequence repro clears native contracts before its independent fxvector limitation"
   (define main (build-path source "sequence.rkt"))
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
   (check-equal? status 0 err)
   (check-equal? out "(0 1 2)\n")
   (check-equal? err "")
-  ;; The keyword cycle and file-call arities are fixed. This larger dependency
-  ;; graph now reaches an unsupported collection-path parameter in setup/dirs.
-  ;; Keep that limitation explicit; this is not a successful sequence build.
+  ;; The contract graph is erased. Native racket/fixnum still needs a concrete
+  ;; fxvector implementation; this remains an explicitly incomplete sequence build.
+  (define cache (build-path work "sequence-store"))
   (void (build! "sequence-runtime-limit" main (build-path work "sequence") '() '()
-                (build-path work "sequence-store")
-                #rx"missing-after-reflection\n  module: 'setup/private/dirs\n  import: 'current-library-collection-paths"))
+                cache #rx"unsupported native runtime binding fxvector-length.*in racket/fixnum"))
   (define log (file->string (build-path work "sequence-runtime-limit.log")))
-  (check-regexp-match #rx"runtime setup/private/dirs" log)
-  (check-false (regexp-match? #rx"expansion dependency cycle|primapp: too many arguments" log)))
+  (check-false (regexp-match? #rx"current-library-collection-paths|runtime racket/contract|runtime setup/" log))
+  (define compiled
+    (for/list ([p (in-directory cache)] #:when (equal? (path-get-extension p) #".wri")
+                #:do [(define d (read-module-interface p))]
+                #:when (file-exists? (artifact-binary-path p d)))
+      (hash-ref d 'id)))
+  (for ([id (in-list compiled)])
+    (check-false (contract-diagnostic-module? id) (symbol->string id)))
+  (define sequence
+    (for/first ([p (in-directory cache)] #:when (equal? (path-get-extension p) #".wre")
+                #:do [(define d (read-expansion-interface p))]
+                #:when (eq? (hash-ref d 'id) 'racket/sequence)) d))
+  (check-not-false sequence)
+  (check-not-false (member '(0 webracket/contract) (hash-ref sequence 'runtime-require-order)))
+  (for ([row (in-list (hash-ref sequence 'runtime-require-order))])
+    (check-false (contract-diagnostic-module? (cadr row)) (format "~s" row))))
+
+(test-case "private contract imports execute through erasure without native initialization"
+  (define main (build-path source "private-prop.rkt"))
+  (define-values (status out err) (invoke (find-system-path 'exec-file) (list main)))
+  (check-equal? status 0 err)
+  (check-equal? err "")
+  (check-equal? out "#t\n")
+  (define r (build! "private-prop" main (build-path work "private-prop")))
+  (check-run! r out)
+  (check-erased-runtime! r)
+  (define before (snapshot r))
+  (define warm (build! "private-prop-no-op" main (build-path work "private-prop")))
+  (no-work! warm)
+  (check-equal? (snapshot warm) before)
+  (define b (build! "private-prop-browser" main (build-path work "private-prop-browser") '("--browser")))
+  (check-erased-runtime! b)
+  (browser! "private-prop" b out))
 
 ;; library-text : integer? -> string?
-;;   Include a runtime contract, a native macro helper, and an unused test child.
+;;   Combine erased contracts, native host enforcement, re-exports, and real initialization.
 (define (library-text increment)
   (format (string-append "#lang racket/base\n"
            "(require racket/contract/combinator racket/contract/base\n"
-           " (only-in racket/contract define/contract) (for-syntax racket/base))\n"
-           "(provide answer native-helper? (rename-out [contract-continuation-mark-key contract-key]))\n"
+           " (only-in racket/contract define/contract)\n"
+           " (only-in racket/contract/private/prop contract-struct-stronger?)\n"
+           " (prefix-in local: \"effects.rkt\")\n"
+           " (for-syntax racket/base (prefix-in native: racket/contract/base)))\n"
+           "(begin-for-syntax\n"
+           " (unless (with-handlers ([exn:fail:contract? (lambda (_) #t)])\n"
+           "           ((native:contract (native:-> integer? string?) values 'provider 'consumer) 42) #f)\n"
+           "   (error 'host-contract \"host contracts were erased\")))\n"
+           "(provide answer native-helper?\n"
+           " (rename-out [contract-continuation-mark-key contract-key]\n"
+           "             [contract-struct-stronger? native-stronger?]\n"
+           "             [local:contract-struct-stronger? local-stronger?]))\n"
+           "(displayln 'library-init)\n"
            "(define/contract (answer x) (-> integer? integer?) (+ x ~a))\n"
            "(define-syntax (native-helper? stx) (datum->syntax stx (procedure? check-tail-contract)))\n"
            "(module+ test (require rackunit racket/contract/combinator racket/contract/base)\n"
@@ -201,21 +264,31 @@
 
 (define main-text
   (string-append "#lang webracket/base\n(require \"library.rkt\")\n"
-                 "(displayln (native-helper?))\n(displayln (answer 40))\n"))
+                 "(displayln (list (native-helper?) (procedure? native-stronger?) (local-stronger? #f #f)))\n"
+                 "(displayln (answer 40))\n"))
+
+;; library-output : integer? -> string?
+;;   Include each real initializer once and distinguish user bindings from native helpers.
+(define (library-output answer)
+  (format "effects-init\nlibrary-init\n(#t #t user-helper)\n~a\n" answer))
 
 (test-case "runtime routing, phase helpers, and dormant test metadata survive together"
+  (put! (build-path source "effects.rkt")
+        (string-append "#lang racket/base\n(provide contract-struct-stronger?)\n"
+                       "(displayln 'effects-init)\n"
+                       "(define (contract-struct-stronger? a b) 'user-helper)\n"))
   (put! (build-path source "library.rkt") (library-text 2))
   (put! (build-path source "main.rkt") main-text)
   (define-values (status out err) (invoke (find-system-path 'exec-file) (list (build-path source "main.rkt"))))
   (check-equal? status 0 err)
-  (check-equal? out "#t\n42\n")
+  (check-equal? out (library-output 42))
   (check-equal? err "")
   (set! latest (build! "library-cold" (build-path source "main.rkt") output))
-  (check-run! latest "#t\n42\n")
-  (check-not-false (descriptor latest 'webracket/contract))
+  (check-run! latest (library-output 42))
+  (check-erased-runtime! latest)
   (define index (read-build-index (hash-ref latest 'artifactIndex)))
   (define d (read-expansion-interface (hash-ref (hash-ref (hash-ref index 'modules) 'app/library) 'expansion)))
-  (for ([name '(racket/contract/base racket/contract/combinator)])
+  (for ([name '(racket/contract/base racket/contract/combinator racket/contract/private/prop)])
     (check-not-false (assoc name (hash-ref d 'host-resolutions))))
   (define child (hash-ref (hash-ref index 'modules) (module-id 'app/library '(test))))
   (check-false (hash-ref child 'runtime #f))
@@ -237,7 +310,8 @@
   (define before (snapshot latest))
   (put! (build-path source "library.rkt") (library-text 3))
   (set! latest (build! "implementation-edit" (build-path source "main.rkt") output))
-  (check-run! latest "#t\n43\n")
+  (check-run! latest (library-output 43))
+  (check-erased-runtime! latest)
   (check-equal? (for/list ([e (in-list (hash-ref latest 'events))]
                           #:when (and (equal? (hash-ref e 'stage) "compile") (positive? (hash-ref e 'compilations 0))))
                   (hash-ref e 'module)) '("app/library"))
@@ -247,7 +321,8 @@
   (check-equal? (last (hash-ref after 'app/library)) (last (hash-ref before 'app/library)))
   (no-work! (build! "edited-no-op" (build-path source "main.rkt") output))
   (define b (build! "edited-browser" (build-path source "main.rkt") (build-path work "edited-browser") '("--browser")))
-  (browser! "library" b "#t\n43\n"))
+  (check-erased-runtime! b)
+  (browser! "library" b (library-output 43)))
 
 (test-case "published contract imports recover with producer and host dependency sources denied"
   (define published (build-path work "published"))
@@ -281,7 +356,8 @@
     (define r (build! "source-free" main (build-path work "recovered") options denied cache))
     (check-equal? (hash-ref r 'recoveries) 1)
     (check-equal? (hash-ref r 'expansions) 1)
-    (check-run! r "#t\n43\n")
+    (check-run! r (library-output 43))
+    (check-erased-runtime! r)
     ;; The original recovery bug kept the interface rows but omitted all five
     ;; generated contract-wrapper globals from the Wasm export section.
     (for ([interface (in-list (hash-ref r 'interfaces))]
@@ -294,14 +370,15 @@
     (define warm (build! "source-free-no-op" main (build-path work "recovered") options denied cache))
     (no-work! warm)
     (check-equal? (snapshot warm) before)
-    (check-run! warm "#t\n43\n")
+    (check-run! warm (library-output 43))
     (define browser-published (build-path work "browser-published"))
     (copy-directory/files (build-path work "edited-browser") browser-published)
     (define browser-options
       (list "--prefix" "consumer" "--browser" "--artifact-index" (build-path browser-published "artifact-index.rktd")))
     (define b (build! "source-free-browser" main (build-path work "recovered-browser") browser-options
                       (cons (build-path work "edited-browser") denied) (build-path work "browser-recovery-store")))
-    (browser! "source-free" b "#t\n43\n")))
+    (check-erased-runtime! b)
+    (browser! "source-free" b (library-output 43))))
 
 (call-with-output-file (build-path work "results.json")
   (lambda (out) (write-json (hasheq 'operations operations 'browsers browsers) out) (newline out)) #:exists 'replace)

@@ -26,6 +26,7 @@
          module-phase0-exported?
          class-internal-class-struct-import?
          compiled-primitive-alias-hint
+         (rename-out [dependency-export-ref webify-module-dependency-export-ref])
          webify-resolve-module-linklet-imports/outcomes
          webify-module-linklet-input/resolve-imports
          webify-register-module-linklet-input!

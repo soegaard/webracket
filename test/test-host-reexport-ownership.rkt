@@ -163,7 +163,7 @@
       (invoke (find-system-path 'exec-file)
               (list "-y" driver "--dest" dest "--artifact-cache" cache "--prefix" "app" main)))
     (put! (build-path work (string-append name ".log")) (string-append out err))
-    ;; These installed libraries have separate runtime limitations.
+    ;; Some installed libraries have separate runtime limitations.
     ;; This check requires successful expansion, not a successful Wasm build.
     (define catalog
       (for/fold ([catalog (expansion-catalog cache)]) ([(id path) (in-hash (expansion-catalog dest))])
@@ -172,8 +172,19 @@
     (check-true (hash-has-key? catalog id) (string-append out err))
     (when (hash-has-key? catalog id)
       (define d (read-expansion-interface (hash-ref catalog id)))
-      (check-not-false (member (list 0 module-name)
-                              (hash-ref d 'requires)))
+      (cond
+        [(equal? name "blame")
+         (check-equal? (assoc module-name (hash-ref d 'host-resolutions))
+                       (list module-name module-name))
+         (check-false (member (list 0 module-name) (hash-ref d 'requires)))
+         (check-false (member (list 0 module-name) (hash-ref d 'runtime-require-order)))
+         (check-equal? status 0 err)
+         (define result (string->jsexpr out))
+         (check-run! result native-out)
+         (for ([path (in-list (hash-ref result 'interfaces))])
+           (check-false (regexp-match? #rx"^racket/contract($|/)"
+                          (symbol->string (hash-ref (read-module-interface path) 'id)))))]
+        [else (check-not-false (member (list 0 module-name) (hash-ref d 'requires)))])
       (define-values (report descriptor metrics)
         (compile-expansion-artifact main (string->symbol (string-append "fresh/" name))
           (build-path work (string-append name "-closed"))
@@ -186,14 +197,23 @@
           'wallMilliseconds (- (current-inexact-milliseconds) started)
           'expansionMilliseconds (hash-ref metrics 'expansionMilliseconds)))))
       (when (equal? name "blame")
-        ;; The original CLI repro reaches a separate formatting-provider limit.
-        ;; Verify canonical-name expansion directly, including the native host
-        ;; dependency that previously got relocated to an uninstantiated artifact.
-        (define dependencies (expansion-closure catalog 'racket/pretty))
-        (define for-data (read-expansion-interface (hash-ref catalog 'racket/private/for)))
+        ;; Runtime erasure removes blame's native graph. Materialize pretty's
+        ;; expansion artifacts explicitly to retain the host ownership check
+        ;; without requiring native contract initialization in a Wasm program.
+        (define pretty-source (build-path source "pretty-host.rkt"))
+        (define pretty-output (build-path work "pretty-host-output"))
+        (put! pretty-source "#lang webracket/base\n(require racket/pretty)\n(displayln #t)\n")
+        (define-values (_pretty-status pretty-out pretty-err)
+          (invoke (find-system-path 'exec-file)
+                  (list "-y" driver "--dest" pretty-output "--artifact-cache" cache "--prefix" "app" pretty-source)))
+        (put! (build-path work "pretty-host.log") (string-append pretty-out pretty-err))
+        (define host-catalog (expansion-catalog cache))
+        (check-true (hash-has-key? host-catalog 'racket/pretty) (string-append pretty-out pretty-err))
+        (define dependencies (expansion-closure host-catalog 'racket/pretty))
+        (define for-data (read-expansion-interface (hash-ref host-catalog 'racket/private/for)))
         (check-equal? (assoc "fixnum.rkt" (hash-ref for-data 'host-resolutions))
                       '("fixnum.rkt" racket/private/fixnum))
-        (check-not-false (member (hash-ref catalog 'racket/private/fixnum) dependencies))
+        (check-not-false (member (hash-ref host-catalog 'racket/private/fixnum) dependencies))
         (define published (publish-expansions! dependencies (build-path work "blame-dependencies")))
         (define native-source (resolve-module-path module-name #f))
         (define native-helpers (map (lambda (name) (resolve-module-path name #f))
@@ -205,7 +225,7 @@
             (define compiled (get-compilation-bytecode-file path))
             (check-true (file-exists? compiled))
             (list (path->string path) (path->string compiled))))
-        (define denied (append (list source cache dest) native-helpers))
+        (define denied (append (list source cache dest pretty-output) native-helpers))
         (define canonical-output (build-path work "blame-canonical"))
         (define config (hasheq 'operation 'expand 'source (path->string native-source) 'id module-name
                                'dest (path->string canonical-output) 'interfaces (map path->string published)))

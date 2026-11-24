@@ -29,27 +29,41 @@
 ;; artifact-import-hints : list? hash? list? [#:required? boolean?] -> list?
 ;;   Preserve compiled import owners verified against published native bindings.
 (define (artifact-import-hints imports catalog overrides #:required? [required? #f]) ; Default: omit missing hints before normalization.
-  (define known (for/hasheq ([row (in-list overrides)]) (values (car row) #t)))
   (define owners (make-hasheq))
+  ;; export-names : symbol? pair? -> hash?
+  ;;   Preserve published native spellings across serialized symbol identities.
+  (define (export-names owner item)
+    (hash-ref! owners owner
+      (lambda ()
+        (define descriptor (cdr item))
+        (define names
+          (if (hash-has-key? descriptor 'binding-map)
+              (append (map car (hash-ref descriptor 'binding-map))
+                      (map car (hash-ref descriptor 'public-exports)))
+              (map car (hash-ref descriptor 'exports))))
+        (for/hash ([name (in-list names)]) (values (symbol->string name) name)))))
+  (define selected-overrides
+    (for/list ([row (in-list overrides)])
+      (match-define (list local owner binding) row)
+      (cond
+        [(eq? owner 'webracket/contract)
+         ;; Contract erasure deliberately maps private contract workers to
+         ;; erased adapter procedures. Validate that explicit policy against
+         ;; published exports; native workers still require exact identities.
+         (define item (hash-ref catalog owner (lambda () (error 'compile-module "missing erased contract artifact"))))
+         (list local owner (webify-module-dependency-export-ref
+                            'compile-module owner (hash-values (export-names owner item)) binding))]
+        [else row])))
+  (define known (for/hasheq ([row (in-list selected-overrides)]) (values (car row) #t)))
   (append
-   overrides
+   selected-overrides
    (filter
     values
     (for/list ([row (in-list imports)] #:unless (hash-has-key? known (car row)))
       (match-define (list local owner binding) row)
       (define item (hash-ref catalog owner #f))
       (and item
-           (let ([exports
-                  (hash-ref! owners owner
-                    (lambda ()
-                      (define descriptor (cdr item))
-                      (define names
-                        (if (hash-has-key? descriptor 'binding-map)
-                            (append (map car (hash-ref descriptor 'binding-map))
-                                    (map car (hash-ref descriptor 'public-exports)))
-                            (map car (hash-ref descriptor 'exports))))
-                      (for/hash ([name (in-list names)])
-                        (values (symbol->string name) name))))])
+           (let ([exports (export-names owner item)])
              ;; Compare exact published names. Generated-suffix matching could
              ;; merge distinct private helpers or contract-wrapper bindings.
              (define export (hash-ref exports (symbol->string binding) #f))

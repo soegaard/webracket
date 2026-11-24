@@ -5,7 +5,7 @@
 ;; consumes a selected code phase through the runtime report. Neither embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
          expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family
-         recover-expansion-artifact provider-needs-native-expansion?)
+         recover-expansion-artifact provider-needs-native-expansion? artifact-runtime-provider-substitute)
 (require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          (only-in "webify/io-format-provider.rkt"
@@ -69,10 +69,18 @@
       (for/or ([row (in-list (append values syntaxes))])
         (and (not (eqv? (car row) 0)) (pair? (cdr row))))))
 
+;; artifact-runtime-provider-substitute : symbol? -> symbol?
+;;   Apply contract erasure to selected Wasm dependencies without rewriting host macros.
+(define (artifact-runtime-provider-substitute name)
+  (cond
+    [(and (current-webracket/base-provider-substitutions?)
+          (webracket/base-erased-contract-provider-name? name)) 'webracket/contract]
+    [else (webracket/base-provider-substitute name)]))
+
 ;; runtime-provider-binding : symbol? symbol? -> list?
 ;;   Translate a proven native binding origin, including private macro helpers.
 (define (runtime-provider-binding provider binding)
-  (define routed (webracket/base-provider-substitute provider))
+  (define routed (artifact-runtime-provider-substitute provider))
   (list routed
         (if (and (not (eq? routed provider)) (eq? provider 'racket/private/promise) (eq? binding 'delay))
             'make-delayed-promise binding)))
@@ -94,9 +102,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 8 preserves the optimized workers referenced by native keyword macros.
-  ;; Older native directories can expose only incompatible public wrappers.
-  (list 'racket-expansion-directory 8 (version) (system-type 'vm)))
+  ;; Version 9 keeps native contract bindings in host expansion while erasing
+  ;; their Wasm imports and initialization edges. Older manifests leak providers.
+  (list 'racket-expansion-directory 9 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -941,7 +949,7 @@
                (webify-normalize-linklet-imports (webify-module-report-phase0-linklet-datum report)) imports))
             (remove-duplicates
              (for/list ([row (in-list candidates)] #:unless (memq (car row) eliminated))
-               (webracket/base-provider-substitute (cadr row))))]))
+               (artifact-runtime-provider-substitute (cadr row))))]))
        ;; public-interface : symbol? -> list?
        ;;   Follow canonical re-export owners, including parent and sibling modules.
        (define (public-interface name)
@@ -971,7 +979,7 @@
                                    (native-primitive-origin path binding phase))
                               (list public format-provider-name binding)]
                              [(and native-id (zero? phase)
-                                   (not (eq? native-id (webracket/base-provider-substitute native-id))))
+                                   (not (eq? native-id (artifact-runtime-provider-substitute native-id))))
                               (cons public (runtime-provider-binding native-id binding))]
                              [(and native-id (not (zero? phase)))
                               ;; Native expansion re-exports retain their phase
@@ -1081,7 +1089,7 @@
                            #:when (or owned (and native-id (not (host-support-module? native-id)))))
                  (list (car row)
                        (or owned (if (= (car row) (module-id-phase name))
-                                     (webracket/base-provider-substitute native-id) native-id))))
+                                     (artifact-runtime-provider-substitute native-id) native-id))))
                (for/list ([provider (in-list (remove-duplicates
                                              (append (native-runtime-providers raw primitives initialization-requires)
                                                      (map cadr staged-imports)
@@ -1099,8 +1107,15 @@
            (define provider-imports
              (append staged-imports
                      (for/list ([row (in-list (webify-module-report-linked-imports raw))]
-                                #:unless (eq? (cadr (runtime-provider-binding (cadr row) (caddr row))) (caddr row)))
-                       (cons (car row) (runtime-provider-binding (cadr row) (caddr row))))))
+                                #:do [(define target (runtime-provider-binding (cadr row) (caddr row)))]
+                                #:when (and (not (equal? target (cdr row)))
+                                            ;; Native contract owners must be erased even
+                                            ;; when the exported binding keeps its name.
+                                            ;; Other adapters retain their existing resolver
+                                            ;; aliases unless the binding itself is renamed.
+                                            (or (webracket/base-erased-contract-provider-name? (cadr row))
+                                                (not (eq? (cadr target) (caddr row))))))
+                       (cons (car row) target))))
            (hash-set! reports name
                       (module-report-with-metadata
                        (module-report-with-metadata
