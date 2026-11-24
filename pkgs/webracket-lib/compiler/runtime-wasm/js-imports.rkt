@@ -60,7 +60,8 @@
                (param i32) (param i32) (param i32) (param i32) (param i32) (result i32))
          (func $js-vfs-copy-file
                (import "primitives" "vfs_copy_file")
-               (param i32) (param i32) (param i32) (param i32) (param i32) (result i32))
+               (param i32) (param i32) (param i32) (param i32) (param i32)
+               (param i32) (param i32) (result i32))
          (func $js-vfs-copy-directory/files
                (import "primitives" "vfs_copy_directory_files")
                (param i32) (param i32) (param i32) (param i32) (result i32))

@@ -1548,12 +1548,14 @@ var imports = {
           return -1;
         }
       }),
-      'vfs_copy_file': ((srcStart, srcLen, destStart, destLen, existsOk) => {
+      'vfs_copy_file': ((srcStart, srcLen, destStart, destLen, existsOk, permissions, replacePermissions) => {
         try {
           webracketVFS.copyFile(
             vfs_path_from_memory(srcStart, srcLen),
             vfs_path_from_memory(destStart, destLen),
-            existsOk !== 0);
+            existsOk !== 0,
+            permissions < 0 ? undefined : permissions,
+            replacePermissions !== 0);
           return 0;
         } catch (_) {
           return -1;

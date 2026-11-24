@@ -1800,8 +1800,7 @@
 
      ;; error-syntax->name-handler : [procedure?] -> procedure? or void?
      ;;   Parameter used by raise-syntax-error to infer form names.
-     ;;   The default handler returns #f; richer syntax extraction is
-     ;;   deferred until the expander is running further.
+     ;;   The default handler extracts identifiers from syntax forms.
      (func $error-syntax->name-handler (type $Prim01)
            (param $handler-raw (ref eq)) ;; optional procedure?, default current handler
            (result (ref eq))

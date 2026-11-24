@@ -43,6 +43,8 @@
     (vfs:file-buffer-too-small
      ": file content is too large for WebRacket VFS buffer\n  path: ")
     (permissions-mode           "(or/c #f 'bits (integer-in 0 65535))")
+    (file-permissions           "(integer-in 0 65535)")
+    (copy-file-permissions      "(or/c #f (integer-in 0 65535))")
     (input-file-mode-flag       "(or/c 'binary 'text)")
     (output-file-mode-flag      "(or/c 'binary 'text)")
     (filesystem-input-port-procedure "(input-port? . -> . any)")
@@ -104,7 +106,9 @@
 ;; filesystem-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for VFS and file-operation helpers.
 (define filesystem-runtime-only-helper-names
-  '($check-filesystem-procedure-arity
+  '($filesystem-option-ref
+    $filesystem-permissions/i32
+    $check-filesystem-procedure-arity
     $raise-vfs-file-error/path
     $raise-vfs-file-error/two-paths
     $raise-vfs-file-error/who-path
@@ -161,7 +165,8 @@
 ;; filesystem-core-runtime-helper-names : (listof symbol?)
 ;;   Name filesystem helpers available in the standalone core runtime.
 (define filesystem-core-runtime-helper-names
-  '($raise-vfs-file-error/path
+  '($filesystem-permissions/i32
+    $raise-vfs-file-error/path
     $raise-vfs-file-error/two-paths
     $raise-vfs-file-error/who-path
     $raise-vfs-path-too-long
@@ -171,6 +176,7 @@
     $directory-exists?
     $vfs-read-file-bytes
     $webracket-vfs-write-file
+    $delete-file
     $make-directory
     $copy-file
     $make-temporary-candidate
@@ -179,6 +185,7 @@
     $make-temporary-file*
     $make-temporary-directory
     $make-temporary-directory*
+    $file-or-directory-permissions
     $open-output-file
     $open-input-file))
 
@@ -186,6 +193,49 @@
 ;;   Enumerate VFS and file-operation helpers used by the monolithic runtime.
 (define filesystem-runtime-only-forms
   '(
+    ;; filesystem-option-ref : list? exact-nonnegative-integer? -> any/c
+    ;;   Read a checked optional argument list, returning missing past its end.
+    (func $filesystem-option-ref
+          (param $options (ref eq)) ;; proper list supplied by the primitive invoker
+          (param $index i32)        ;; zero-based option index
+          (result (ref eq))
+          (loop $next
+            (if (ref.eq (local.get $options) (global.get $null))
+                (then (return (global.get $missing))))
+            (if (i32.eqz (local.get $index))
+                (then (return (call $car (local.get $options)))))
+            (local.set $options (call $cdr (local.get $options)))
+            (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+            (br $next))
+          (unreachable))
+
+    ;; filesystem-permissions/i32 : symbol? any/c i32 -> i32
+    ;;   Validate permission bits; a default of -1 also accepts #f for source permissions.
+    (func $filesystem-permissions/i32
+          (param $who (ref eq))         ;; symbol?
+          (param $permissions (ref eq)) ;; optional integer in [0, 65535], or #f for copy-file
+          (param $default i32)          ;; #o666 for output, -1 for copy-file
+          (result i32)
+          (local $bits i32)
+          (if (ref.eq (local.get $permissions) (global.get $missing))
+              (then (return (local.get $default))))
+          (if (i32.and (i32.eq (local.get $default) (i32.const -1))
+                       (ref.eq (local.get $permissions) (global.get $false)))
+              (then (return (i32.const -1))))
+          (block $invalid
+            (br_if $invalid (ref.eq (call $exact-nonnegative-integer? (local.get $permissions))
+                                    (global.get $false)))
+            (local.set $bits (call $exact-nonnegative-integer->i32/saturating (local.get $permissions)))
+            (br_if $invalid (i32.gt_u (local.get $bits) (i32.const 65535)))
+            (return (local.get $bits)))
+          (call $raise-argument-error1
+                (local.get $who)
+                (if (result (ref eq)) (i32.eq (local.get $default) (i32.const -1))
+                    (then (global.get $string:copy-file-permissions))
+                    (else (global.get $string:file-permissions)))
+                (local.get $permissions))
+          (unreachable))
+
     ;; check-filesystem-procedure-arity : symbol? string? any/c exact-nonnegative-integer? -> procedure?
     ;;   Validate a procedure-valued filesystem callback against an arity contract.
     (func $check-filesystem-procedure-arity
@@ -1221,7 +1271,9 @@
                      (call $open-output-file
                            (local.get $path-raw)
                            (local.get $mode-raw)
-                           (local.get $exists-raw)))
+                           (local.get $exists-raw)
+                           (global.get $missing)
+                           (global.get $missing)))
           (drop (call $display-value-to-port
                       (local.get $v)
                       (local.get $port)))
@@ -1252,7 +1304,9 @@
                      (call $open-output-file
                            (local.get $path-raw)
                            (local.get $mode-raw)
-                           (local.get $exists-raw)))
+                           (local.get $exists-raw)
+                           (global.get $missing)
+                           (global.get $missing)))
           (local.set $node (local.get $lst-raw))
           (block $done
                  (loop $loop
@@ -1801,12 +1855,14 @@
                     (unreachable)))
           (global.get $void))
 
-    ;; copy-file : path-string? path-string? [any/c] -> void?
-    ;;   Copy a VFS file within the same mounted backend; keyword options are not supported yet.
-    (func $copy-file (type $Prim23)
+    ;; copy-file : path-string? path-string? [any/c (or/c #f integer?) any/c] -> void?
+    ;;   Copy contents and requested permission bits within the same mounted backend.
+    (func $copy-file (type $Prim25)
           (param $src-raw       (ref eq)) ;; path-string?
           (param $dest-raw      (ref eq)) ;; path-string?
           (param $exists-ok-raw (ref eq)) ;; optional any/c, default = #f
+          (param $permissions-raw (ref eq)) ;; optional permission bits, default = #f (source bits)
+          (param $replace-permissions-raw (ref eq)) ;; optional any/c, default = #t
           (result               (ref eq))
 
           (local $src      (ref $Path))
@@ -1816,6 +1872,7 @@
           (local $src-len  i32)
           (local $dest-len i32)
           (local $exists?  i32)
+          (local $permissions i32)
           (local $status   i32)
 
           (local.set $src
@@ -1826,6 +1883,9 @@
                      (call $path-string->path/checked
                            (global.get $symbol:copy-file)
                            (local.get $dest-raw)))
+          (local.set $permissions
+                     (call $filesystem-permissions/i32
+                           (global.get $symbol:copy-file) (local.get $permissions-raw) (i32.const -1)))
           (local.set $src-bs (struct.get $Path $bytes (local.get $src)))
           (local.set $dest-bs (struct.get $Path $bytes (local.get $dest)))
           (local.set $src-len
@@ -1878,7 +1938,9 @@
                            (local.get $src-len)
                            (global.get $memory-map:vfs-file-buffer-base)
                            (local.get $dest-len)
-                           (local.get $exists?)))
+                           (local.get $exists?)
+                           (local.get $permissions)
+                           (i32.eqz (ref.eq (local.get $replace-permissions-raw) (global.get $false)))))
           (if (i32.lt_s (local.get $status) (i32.const 0))
               (then (call $raise-vfs-file-error/two-paths
                           (global.get $string:vfs:copy-file-failed)
@@ -2062,14 +2124,18 @@
                                             (call $open-output-file
                                                   (local.get $candidate)
                                                   (global.get $symbol:binary)
-                                                  (global.get $symbol:error)))
+                                                  (global.get $symbol:error)
+                                                  (global.get $missing)
+                                                  (global.get $missing)))
                                  (drop (call $close-output-port
                                              (local.get $port))))
                                 (else
                                  (drop (call $copy-file
                                              (local.get $copy-from)
                                              (local.get $candidate)
-                                             (global.get $false)))))))
+                                             (global.get $false)
+                                             (global.get $missing)
+                                             (global.get $missing)))))))
                        (br $done)))
           (local.get $candidate))
 
@@ -2191,14 +2257,18 @@
                                        (call $open-output-file
                                              (local.get $candidate)
                                              (global.get $symbol:binary)
-                                             (global.get $symbol:error)))
+                                             (global.get $symbol:error)
+                                             (global.get $missing)
+                                             (global.get $missing)))
                             (drop (call $close-output-port
                                         (local.get $port))))
                            (else
                             (drop (call $copy-file
                                         (local.get $copy-from)
                                         (local.get $candidate)
-                                        (global.get $false)))))
+                                        (global.get $false)
+                                        (global.get $missing)
+                                        (global.get $missing)))))
                        (br $done)))
           (local.get $candidate))
 
@@ -2460,14 +2530,17 @@
                                      (local.get $perms)))))
           (local.get $perms))
 
-    ;; open-output-file : path-string? [(or/c 'binary 'text)] [(or/c 'error 'append 'replace 'truncate 'must-truncate 'truncate/replace)] -> output-port?
-    ;;   Keywordless form of Racket's #:mode and #:exists options.
+    ;; open-output-file : path-string? [symbol? symbol? integer? any/c] -> output-port?
+    ;;   Open a VFS file with positional mode, existence, and permission options.
     ;;   Text mode is accepted but currently behaves like binary mode.
     ;;   Update-style modes wait on random-access file-position support.
-    (func $open-output-file (type $Prim13)
+    ;;   VFS permission bits are metadata; there is no operating-system umask.
+    (func $open-output-file (type $Prim15)
           (param $path-raw   (ref eq)) ;; path-string?
           (param $mode-raw   (ref eq)) ;; optional (or/c 'binary 'text), default = 'binary
           (param $exists-raw (ref eq)) ;; optional exists mode, default = 'error
+          (param $permissions-raw (ref eq)) ;; optional permission bits, default = #o666
+          (param $replace-permissions-raw (ref eq)) ;; optional any/c, default = #f
           (result            (ref eq))
 
           (local $path     (ref $Path))
@@ -2480,6 +2553,7 @@
           (local $append?  i32)
           (local $idx      i32)
           (local $capacity i32)
+          (local $permissions i32)
 
           (local.set $path
                      (call $path-string->path/checked
@@ -2517,6 +2591,9 @@
                           (global.get $string:output-file-exists-flag)
                           (local.get $exists-raw))
                     (unreachable)))
+          (local.set $permissions
+                     (call $filesystem-permissions/i32
+                           (global.get $symbol:open-output-file) (local.get $permissions-raw) (i32.const #o666)))
           (local.set $kind
                      (call $vfs-path-stat-kind
                            (global.get $symbol:open-output-file)
@@ -2573,6 +2650,24 @@
                                            (i32.const 0)
                                            (struct.get $Bytes $bs
                                                        (local.get $file-bs))))))))
+          ;; Create/truncate at open time so permission queries and every flush
+          ;; observe the selected mode. Replacing a file starts with new metadata.
+          (if (i32.and (i32.eq (local.get $kind) (i32.const 1))
+                       (ref.eq (local.get $exists) (global.get $symbol:replace)))
+              (then (drop (call $delete-file (local.get $path-raw)))))
+          (if (i32.eqz (i32.and (local.get $append?) (i32.eq (local.get $kind) (i32.const 1))))
+              (then (drop (call $webracket-vfs-write-file
+                                (local.get $path-raw)
+                                (struct.new $Bytes (i32.const 0) (i32.const 0)
+                                            (array.new_fixed $I8Array 0))))))
+          (if (i32.or
+               (i32.or (i32.eqz (local.get $kind))
+                       (ref.eq (local.get $exists) (global.get $symbol:replace)))
+               (i32.and (i32.eqz (ref.eq (local.get $replace-permissions-raw) (global.get $missing)))
+                        (i32.eqz (ref.eq (local.get $replace-permissions-raw) (global.get $false)))))
+              (then (drop (call $file-or-directory-permissions
+                                (local.get $path-raw)
+                                (ref.i31 (i32.shl (local.get $permissions) (i32.const 1)))))))
           (local.set $loc
                      (ref.cast (ref $Location)
                                (call $make-initial-location)))
@@ -2662,21 +2757,32 @@
           (drop (call $close-input-port (local.get $port)))
           (local.get $res))
 
-    ;; $call-with-output-file : path-string? (output-port? . -> . any) [(or/c 'binary 'text)] [exists-mode] -> any
+    ;; $call-with-output-file : path-string? (output-port? . -> . any) [(or/c 'binary 'text)] [exists-mode] [permission-bits] [replace-permissions?] -> any
     ;;   Open a VFS output file, pass its output port to proc, close it,
     ;;   and return proc's result.
-    (func $call-with-output-file (type $Prim24)
+    (func $call-with-output-file (type $Prim>=2)
           (param $path-raw   (ref eq)) ;; path-string?
           (param $proc       (ref eq)) ;; procedure?
-          (param $mode-raw   (ref eq)) ;; optional (or/c 'binary 'text), default = 'binary
-          (param $exists-raw (ref eq)) ;; optional exists mode, default = 'error
+          (param $options    (ref eq)) ;; optional defaults: 'binary, 'error, #o666, #f
           (result            (ref eq))
+
+          (local $mode-raw (ref eq))
+          (local $exists-raw (ref eq))
+          (local $permissions-raw (ref eq))
+          (local $replace-permissions-raw (ref eq))
 
           (local $f    (ref $Procedure))
           (local $finv (ref $ProcedureInvoker))
           (local $port (ref eq))
           (local $args (ref $Args))
           (local $res  (ref eq))
+
+          (local.set $mode-raw (call $filesystem-option-ref (local.get $options) (i32.const 0)))
+          (local.set $exists-raw (call $filesystem-option-ref (local.get $options) (i32.const 1)))
+          (local.set $permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 2)))
+          (local.set $replace-permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 3)))
+          (drop (call $filesystem-permissions/i32 (global.get $symbol:call-with-output-file)
+                      (local.get $permissions-raw) (i32.const #o666)))
 
           (local.set $f
                      (call $check-filesystem-procedure-arity
@@ -2689,7 +2795,9 @@
                      (call $open-output-file
                            (local.get $path-raw)
                            (local.get $mode-raw)
-                           (local.get $exists-raw)))
+                           (local.get $exists-raw)
+                           (local.get $permissions-raw)
+                           (local.get $replace-permissions-raw)))
           (local.set $args (array.new_fixed $Args 1 (local.get $port)))
           (local.set $res
                      (call_ref $ProcedureInvoker
@@ -2830,14 +2938,18 @@
           (drop (call $close-input-port (local.get $port)))
           (local.get $res))
 
-    ;; $call-with-output-file* : path-string? (output-port? . -> . any) [(or/c 'binary 'text)] [exists-mode] -> any
+    ;; $call-with-output-file* : path-string? (output-port? . -> . any) [(or/c 'binary 'text)] [exists-mode] [permission-bits] [replace-permissions?] -> any
     ;;   Open a VFS file, pass its output port to proc, and close it on return or exception.
-    (func $call-with-output-file* (type $Prim24)
+    (func $call-with-output-file* (type $Prim>=2)
           (param $path-raw   (ref eq)) ;; path-string?
           (param $proc       (ref eq)) ;; procedure?
-          (param $mode-raw   (ref eq)) ;; optional (or/c 'binary 'text), default = 'binary
-          (param $exists-raw (ref eq)) ;; optional exists mode, default = 'error
+          (param $options    (ref eq)) ;; optional defaults: 'binary, 'error, #o666, #f
           (result            (ref eq))
+
+          (local $mode-raw (ref eq))
+          (local $exists-raw (ref eq))
+          (local $permissions-raw (ref eq))
+          (local $replace-permissions-raw (ref eq))
 
           (local $f       (ref $Procedure))
           (local $finv    (ref $ProcedureInvoker))
@@ -2845,6 +2957,13 @@
           (local $args    (ref $Args))
           (local $res     (ref eq))
           (local $exn-val (ref eq))
+
+          (local.set $mode-raw (call $filesystem-option-ref (local.get $options) (i32.const 0)))
+          (local.set $exists-raw (call $filesystem-option-ref (local.get $options) (i32.const 1)))
+          (local.set $permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 2)))
+          (local.set $replace-permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 3)))
+          (drop (call $filesystem-permissions/i32 (global.get $symbol:call-with-output-file*)
+                      (local.get $permissions-raw) (i32.const #o666)))
 
           (local.set $f
                      (call $check-filesystem-procedure-arity
@@ -2857,7 +2976,9 @@
                      (call $open-output-file
                            (local.get $path-raw)
                            (local.get $mode-raw)
-                           (local.get $exists-raw)))
+                           (local.get $exists-raw)
+                           (local.get $permissions-raw)
+                           (local.get $replace-permissions-raw)))
           (local.set $args (array.new_fixed $Args 1 (local.get $port)))
           (local.set $res
                      (block $done (result (ref eq))
@@ -2915,18 +3036,29 @@
           (drop (call $close-input-port (local.get $port)))
           (local.get $res))
 
-    ;; $with-output-to-file : path-string? (-> any) [(or/c 'binary 'text)] [exists-mode] -> any
+    ;; $with-output-to-file : path-string? (-> any) [(or/c 'binary 'text)] [exists-mode] [permission-bits] [replace-permissions?] -> any
     ;;   Install a VFS output file as the current output port while thunk runs.
-    (func $with-output-to-file (type $Prim24)
+    (func $with-output-to-file (type $Prim>=2)
           (param $path-raw   (ref eq)) ;; path-string?
           (param $thunk      (ref eq)) ;; procedure?
-          (param $mode-raw   (ref eq)) ;; optional (or/c 'binary 'text), default = 'binary
-          (param $exists-raw (ref eq)) ;; optional exists mode, default = 'error
+          (param $options    (ref eq)) ;; optional defaults: 'binary, 'error, #o666, #f
           (result            (ref eq))
+
+          (local $mode-raw (ref eq))
+          (local $exists-raw (ref eq))
+          (local $permissions-raw (ref eq))
+          (local $replace-permissions-raw (ref eq))
 
           (local $port    (ref eq))
           (local $res     (ref eq))
           (local $exn-val (ref eq))
+
+          (local.set $mode-raw (call $filesystem-option-ref (local.get $options) (i32.const 0)))
+          (local.set $exists-raw (call $filesystem-option-ref (local.get $options) (i32.const 1)))
+          (local.set $permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 2)))
+          (local.set $replace-permissions-raw (call $filesystem-option-ref (local.get $options) (i32.const 3)))
+          (drop (call $filesystem-permissions/i32 (global.get $symbol:with-output-to-file)
+                      (local.get $permissions-raw) (i32.const #o666)))
 
           (drop (call $check-filesystem-procedure-arity
                       (global.get $symbol:with-output-to-file)
@@ -2937,7 +3069,9 @@
                      (call $open-output-file
                            (local.get $path-raw)
                            (local.get $mode-raw)
-                           (local.get $exists-raw)))
+                           (local.get $exists-raw)
+                           (local.get $permissions-raw)
+                           (local.get $replace-permissions-raw)))
 
           (local.set $res
                      (block $done (result (ref eq))

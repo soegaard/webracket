@@ -10811,6 +10811,13 @@
                 (raise-arguments-error 'demo "bad pair" "left" 1 "right" 2)
                 #f))
         
+        (list "kernel syntax-error helper"
+              (with-handlers ([exn:fail:syntax?
+                               (lambda (e)
+                                 (and (equal? (exn-message e) "probe: bad syntax")
+                                      (null? (exn:fail:syntax-exprs e))))])
+                (do-raise-syntax-error 'probe exn:fail:syntax 'probe "bad syntax" #f #f '() "")))
+
         (list "raise-read-error"
               (let* ([basic
                       (with-handlers ([exn:fail:read?
@@ -12677,6 +12684,15 @@
                                             (lambda (_ex) #t)])
                              (file-or-directory-permissions "/app/data/perms.txt" #o200000)
                              #f))))
+              (list "file creation and copy permission options"
+                    (let ([path "/app/data/permission-options.txt"]
+                          [copy "/app/data/permission-options-copy.txt"])
+                      (call-with-output-file path (lambda (out) (display "permissions" out))
+                                             'binary 'error #o600 'replace-permissions)
+                      (copy-file path copy #f #o640 #t)
+                      (and (= (file-or-directory-permissions path 'bits) #o600)
+                           (= (file-or-directory-permissions copy 'bits) #o640)
+                           (equal? (file->string copy) "permissions"))))
               (list "file-or-directory-stat"
                     (begin
                       (webracket-vfs-write-file "/app/data/stat.txt" #"stat")

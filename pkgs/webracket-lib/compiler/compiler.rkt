@@ -1851,7 +1851,7 @@
      'optional 2 3)
     (make-inline-specs
      '(open-output-file)
-     'optional 1 3)
+     'optional 1 5)
     (make-inline-specs
      '(make-temporary-file)
      'optional 0 3)
@@ -1874,7 +1874,10 @@
      '(call-with-output-file
        call-with-output-file*
        with-output-to-file)
-     'optional 2 4)
+     'optional-rest 2 6 2)
+    (make-inline-specs
+     '(do-raise-syntax-error)
+     'optional-rest 8 8 2)
     (make-inline-specs
      '(continuation-mark-set-first)
      'optional 2 4)
@@ -2009,8 +2012,11 @@
      '(find-relative-path)
      'optional 2 5)
     (make-inline-specs
-     '(copy-file rename-file-or-directory)
+     '(rename-file-or-directory)
      'optional 2 3)
+    (make-inline-specs
+     '(copy-file)
+     'optional 2 5)
     (make-inline-specs
      '(copy-directory/files)
      'optional 2 4))
@@ -2236,6 +2242,7 @@
   raise-argument-error
   raise-argument-error*
   raise-arguments-error
+  do-raise-syntax-error
   raise-read-error
   raise-read-eof-error
   exn

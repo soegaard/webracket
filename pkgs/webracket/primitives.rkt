@@ -38,6 +38,7 @@
          (prefix-in imm: webracket-lib/compiler/private/immediates)
 
          (only-in '#%kernel
+                  do-raise-syntax-error
                   prop:method-arity-error
                   prop:incomplete-arity
                   make-thread-cell
@@ -255,6 +256,7 @@
          raise-read-error
          raise-read-eof-error
          raise-syntax-error
+         do-raise-syntax-error
          
          ;; stdlib/ports.rkt
          collection-file-path
@@ -3352,11 +3354,16 @@ current-parameterization    ; poor-man dynamic parameterization overlay
     [(path mode) (racket:open-input-file path #:mode mode)]
     [(path mode for-module?) (racket:open-input-file path #:mode mode #:for-module? for-module?)]))
 
+;; open-output-file : path-string? [symbol? symbol? integer? any/c] -> output-port?
+;;   Expose native file options positionally for bootstrap programs.
 (define open-output-file
+  ;; Optional defaults: mode 'binary, exists 'error, permissions #o666, replace-permissions? #f.
   (case-lambda
     [(path) (racket:open-output-file path)]
     [(path mode) (racket:open-output-file path #:mode mode)]
-    [(path mode exists) (racket:open-output-file path #:mode mode #:exists exists)]))
+    [(path mode exists) (racket:open-output-file path #:mode mode #:exists exists)]
+    [(path mode exists permissions) (racket:open-output-file path #:mode mode #:exists exists #:permissions permissions)]
+    [(path mode exists permissions replace-permissions?) (racket:open-output-file path #:mode mode #:exists exists #:permissions permissions #:replace-permissions? replace-permissions?)]))
 
 (define display-to-file
   (case-lambda
@@ -3446,10 +3453,15 @@ current-parameterization    ; poor-man dynamic parameterization overlay
     [(old new) (racket:rename-file-or-directory old new)]
     [(old new exists-ok?) (racket:rename-file-or-directory old new exists-ok?)]))
 
+;; copy-file : path-string? path-string? [any/c (or/c #f integer?) any/c] -> void?
+;;   Preserve native permission options in the positional bootstrap interface.
 (define copy-file
+  ;; Optional defaults: exists-ok? #f, permissions #f, replace-permissions? #t.
   (case-lambda
     [(src dest) (racket:copy-file src dest)]
-    [(src dest exists-ok?) (racket:copy-file src dest exists-ok?)]))
+    [(src dest exists-ok?) (racket:copy-file src dest exists-ok?)]
+    [(src dest exists-ok? permissions) (racket:copy-file src dest exists-ok? #:permissions permissions)]
+    [(src dest exists-ok? permissions replace-permissions?) (racket:copy-file src dest exists-ok? #:permissions permissions #:replace-permissions? replace-permissions?)]))
 
 (define copy-directory/files
   (case-lambda
@@ -3503,33 +3515,48 @@ current-parameterization    ; poor-man dynamic parameterization overlay
     [(path proc) (racket:call-with-input-file path proc)]
     [(path proc mode) (racket:call-with-input-file path proc #:mode mode)]))
 
+;; call-with-output-file : path-string? procedure? [symbol? symbol? integer? any/c] -> any/c
+;;   Pass positional mode, existence, and permission options to native Racket.
 (define call-with-output-file
+  ;; Optional defaults: mode 'binary, exists 'error, permissions #o666, replace-permissions? #f.
   (case-lambda
     [(path proc) (racket:call-with-output-file path proc)]
     [(path proc mode) (racket:call-with-output-file path proc #:mode mode)]
-    [(path proc mode exists) (racket:call-with-output-file path proc #:mode mode #:exists exists)]))
+    [(path proc mode exists) (racket:call-with-output-file path proc #:mode mode #:exists exists)]
+    [(path proc mode exists permissions) (racket:call-with-output-file path proc #:mode mode #:exists exists #:permissions permissions)]
+    [(path proc mode exists permissions replace-permissions?) (racket:call-with-output-file path proc #:mode mode #:exists exists #:permissions permissions #:replace-permissions? replace-permissions?)]))
 
 (define call-with-input-file*
   (case-lambda
     [(path proc) (racket:call-with-input-file* path proc)]
     [(path proc mode) (racket:call-with-input-file* path proc #:mode mode)]))
 
+;; call-with-output-file* : path-string? procedure? [symbol? symbol? integer? any/c] -> any/c
+;;   Close the port on every exit while forwarding all native file options.
 (define call-with-output-file*
+  ;; Optional defaults: mode 'binary, exists 'error, permissions #o666, replace-permissions? #f.
   (case-lambda
     [(path proc) (racket:call-with-output-file* path proc)]
     [(path proc mode) (racket:call-with-output-file* path proc #:mode mode)]
-    [(path proc mode exists) (racket:call-with-output-file* path proc #:mode mode #:exists exists)]))
+    [(path proc mode exists) (racket:call-with-output-file* path proc #:mode mode #:exists exists)]
+    [(path proc mode exists permissions) (racket:call-with-output-file* path proc #:mode mode #:exists exists #:permissions permissions)]
+    [(path proc mode exists permissions replace-permissions?) (racket:call-with-output-file* path proc #:mode mode #:exists exists #:permissions permissions #:replace-permissions? replace-permissions?)]))
 
 (define with-input-from-file
   (case-lambda
     [(path thunk) (racket:with-input-from-file path thunk)]
     [(path thunk mode) (racket:with-input-from-file path thunk #:mode mode)]))
 
+;; with-output-to-file : path-string? procedure? [symbol? symbol? integer? any/c] -> any/c
+;;   Run the thunk with an output file using the supplied native file options.
 (define with-output-to-file
+  ;; Optional defaults: mode 'binary, exists 'error, permissions #o666, replace-permissions? #f.
   (case-lambda
     [(path thunk) (racket:with-output-to-file path thunk)]
     [(path thunk mode) (racket:with-output-to-file path thunk #:mode mode)]
-    [(path thunk mode exists) (racket:with-output-to-file path thunk #:mode mode #:exists exists)]))
+    [(path thunk mode exists) (racket:with-output-to-file path thunk #:mode mode #:exists exists)]
+    [(path thunk mode exists permissions) (racket:with-output-to-file path thunk #:mode mode #:exists exists #:permissions permissions)]
+    [(path thunk mode exists permissions replace-permissions?) (racket:with-output-to-file path thunk #:mode mode #:exists exists #:permissions permissions #:replace-permissions? replace-permissions?)]))
 
 (define find-relative-path
   (case-lambda

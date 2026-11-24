@@ -2025,6 +2025,8 @@
                ;;; 12.2 Syntax Object COntent
 
                ;;   Implemented in runtime-wasm/core/syntax.rkt.
+               ;;   Syntax-error expressions use the existing lightweight syntax representation;
+               ;;   lexical-scope pruning and cyclic datum conversion are not implemented.
                ,@(syntax-runtime-helper-forms runtime-helper-index)
 
                ;;;
@@ -2091,6 +2093,7 @@
                ,@(path-manipulation-runtime-helper-forms runtime-helper-index)
 
                ;;   VFS and file-operation helpers are implemented in runtime-wasm/core/filesystem.rkt.
+               ;;   File permissions are VFS metadata, without an OS umask or user/group access enforcement.
                ,@(filesystem-runtime-helper-forms runtime-helper-index)
 
                ;;;

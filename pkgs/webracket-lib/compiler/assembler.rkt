@@ -586,7 +586,8 @@ class WebRacketMemoryBackend {
     }
     this.files.set(p, bytes instanceof hostUint8Array ? bytes : utf8_encode_string(bytes));
     this.fileMtimes.set(p, 0);
-    this.fileModes.set(p, 0o666);
+    // Output-port flushes retain the permissions assigned when the file opened.
+    if (!this.fileModes.has(p)) this.fileModes.set(p, 0o666);
     this.fileIds.set(p, this.nextId++);
   }
 
@@ -706,7 +707,7 @@ class WebRacketMemoryBackend {
     }
   }
 
-  copyFile(srcPath, destPath, existsOk = false) {
+  copyFile(srcPath, destPath, existsOk = false, permissions = undefined, replacePermissions = true) {
     const srcP = this.normalize(srcPath);
     const destP = this.normalize(destPath);
     if (!this.files.has(srcP)) throw new Error(`VFS source file not found: ${srcPath}`);
@@ -714,9 +715,12 @@ class WebRacketMemoryBackend {
     if (this.files.has(destP) && !existsOk) throw new Error(`VFS destination exists: ${destPath}`);
     const parent = this.parentDirs(destP).at(-1) || '/';
     if (!this.dirs.has(parent)) throw new Error(`VFS parent directory not found: ${destPath}`);
+    const mode = this.files.has(destP) && !replacePermissions
+      ? (this.fileModes.get(destP) ?? 0o666)
+      : (permissions ?? this.fileModes.get(srcP) ?? 0o666);
     this.files.set(destP, new hostUint8Array(this.files.get(srcP)));
     this.fileMtimes.set(destP, this.fileMtimes.get(srcP) || 0);
-    this.fileModes.set(destP, this.fileModes.get(srcP) ?? 0o666);
+    this.fileModes.set(destP, mode);
     this.fileIds.set(destP, this.nextId++);
   }
 
@@ -1247,12 +1251,12 @@ class WebRacketVFS {
     oldBackend.rename(oldRel, newRel, existsOk);
   }
 
-  copyFile(srcPath, destPath, existsOk = false) {
+  copyFile(srcPath, destPath, existsOk = false, permissions = undefined, replacePermissions = true) {
     this.syntheticMountReadOnly(destPath);
     const [srcBackend, srcRel] = this.resolve(srcPath);
     const [destBackend, destRel] = this.resolve(destPath);
     if (srcBackend !== destBackend) throw new Error(`VFS cross-backend copy is not supported: ${srcPath}`);
-    srcBackend.copyFile(srcRel, destRel, existsOk);
+    srcBackend.copyFile(srcRel, destRel, existsOk, permissions, replacePermissions);
   }
 
   copyTree(srcPath, destPath) {

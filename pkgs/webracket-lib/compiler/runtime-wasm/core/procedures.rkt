@@ -302,20 +302,26 @@
 (define primitive-finite-rest-list-wrappers
   '((bytes-convert 2 7 32)
     (peek-bytes-avail! 2 6 33)
-    (peek-bytes-avail!* 2 6 33)))
+    (peek-bytes-avail!* 2 6 33)
+    (call-with-output-file 2 6 34)
+    (call-with-output-file* 2 6 34)
+    (with-output-to-file 2 6 34)
+    (do-raise-syntax-error 8 8 35)))
 
 ;; primitive-finite-rest-list-shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Return the specialized finite-arity rest-list invoker shape, if any.
 (define (primitive-finite-rest-list-shape pr arity)
   (for/first ([entry (in-list primitive-finite-rest-list-wrappers)]
               #:when (and (eq? pr (first entry))
-                          (arity-range? arity (second entry) (third entry))))
+                          (or (and (equal? arity (second entry))
+                                   (= (second entry) (third entry)))
+                              (arity-range? arity (second entry) (third entry)))))
     (fourth entry)))
 
 ;; primitive-shapes : (listof exact-nonnegative-integer?)
 ;;   Enumerate primitive invoker shapes emitted by the runtime.
 (define primitive-shapes
-  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33))
+  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35))
 
 ;; primitive-arity->shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Select the primitive invoker shape for a primitive name and arity.
@@ -368,6 +374,8 @@
     [31 'primitive-invoke:shape-31]
     [32 'primitive-invoke:shape-32]
     [33 'primitive-invoke:shape-33]
+    [34 'primitive-invoke:shape-34]
+    [35 'primitive-invoke:shape-35]
     [_  'primitive-invoke]))
 
 ;; procedure-primitive-global-forms : (listof symbol?) -> (listof datum?)
@@ -1035,11 +1043,11 @@
            (else (return (call $primitive-invoke:raise-arity-error
                                (local.get $pproc) (local.get $argc)))))
        (unreachable))]
-    [32 ; between 2 and 7 arguments, rest arguments as list
-     `((if (i32.lt_u (local.get $argc) (i32.const 2))
+    [(or 32 34 35) ; finite range, rest list after two mandatory arguments
+     `((if (i32.lt_u (local.get $argc) (i32.const ,(if (= shape 35) 8 2)))
            (then (return (call $primitive-invoke:raise-arity-error
                                (local.get $pproc) (local.get $argc)))))
-       (if (i32.gt_u (local.get $argc) (i32.const 7))
+       (if (i32.gt_u (local.get $argc) (i32.const ,(case shape [(34) 6] [(35) 8] [else 7])))
            (then (return (call $primitive-invoke:raise-arity-error
                                (local.get $pproc) (local.get $argc)))))
        (if (ref.test (ref $Prim>=2) (local.get $code))
@@ -4647,9 +4655,14 @@
   (check-equal? (primitive-arity->shape 'bytes-convert '(2 3 4 5 6 7)) 32)
   (check-equal? (primitive-arity->shape 'peek-bytes-avail! '(2 3 4 5 6)) 33)
   (check-equal? (primitive-arity->shape 'peek-bytes-avail!* '(2 3 4 5 6)) 33)
+  (for ([name '(call-with-output-file call-with-output-file* with-output-to-file)])
+    (check-equal? (primitive-arity->shape name '(2 3 4 5 6)) 34))
   (check-equal? (shape->invoker 31) 'primitive-invoke:shape-31)
   (check-equal? (shape->invoker 32) 'primitive-invoke:shape-32)
   (check-equal? (shape->invoker 33) 'primitive-invoke:shape-33)
+  (check-equal? (shape->invoker 34) 'primitive-invoke:shape-34)
+  (check-equal? (primitive-arity->shape 'do-raise-syntax-error 8) 35)
+  (check-equal? (shape->invoker 35) 'primitive-invoke:shape-35)
   (check-equal? (arity->procedure-field-expr 2) (Imm 2))
   (check-equal? (arity->procedure-field-expr '(0 2))
                 '(ref.cast (ref eq)

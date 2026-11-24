@@ -548,11 +548,21 @@
                      (global.set $default-port-print-handler-value
                                  (local.get $handler-raw))
                      (global.get $void))
-               ;; default-error-syntax->name-handler : syntax? -> #f
-               ;;   Bootstrap default for error-syntax->name-handler.
+               ;; default-error-syntax->name-handler : any/c -> (or/c symbol? #f)
+               ;;   Infer the identifier or leading identifier of a syntax form.
                (func $default-error-syntax->name-handler (type $Prim1)
-                     (param $stx (ref eq)) ;; syntax object, currently ignored
+                     (param $stx (ref eq)) ;; syntax object or other value
                      (result     (ref eq))
+                     (local $datum (ref eq))
+                     (if (ref.eq (call $syntax? (local.get $stx)) (global.get $false))
+                         (then (return (global.get $false))))
+                     (local.set $datum (call $syntax-e (local.get $stx)))
+                     (if (ref.test (ref $Pair) (local.get $datum))
+                         (then (local.set $datum (call $car (local.get $datum)))
+                               (if (ref.eq (call $syntax? (local.get $datum)) (global.get $true))
+                                   (then (local.set $datum (call $syntax-e (local.get $datum)))))))
+                     (if (ref.test (ref $Symbol) (local.get $datum))
+                         (then (return (local.get $datum))))
                      (global.get $false))
 
                ;; default-error-value->string-handler : any/c exact-nonnegative-integer? -> string?
@@ -571,9 +581,14 @@
                ;;   Bootstrap default for error-syntax->string-handler.
                (func $default-error-syntax->string-handler (type $Prim2)
                      (param $v   (ref eq)) ;; syntax object or S-expression
-                     (param $len (ref eq)) ;; maximum length or #f, currently ignored
+                     (param $len (ref eq)) ;; maximum length or #f for no limit
                      (result     (ref eq))
-                     (call $format/display (local.get $v)))
+                     (call $format/truncate-to-width
+                           (call $format/write
+                                 (call $syntax->datum/convert
+                                       (global.get $symbol:error-syntax->string-handler)
+                                       (local.get $v)))
+                           (local.get $len)))
 
                ;; default-error-module-path->string-handler : any/c exact-nonnegative-integer? -> string?
                ;;   Bootstrap default for error-module-path->string-handler.

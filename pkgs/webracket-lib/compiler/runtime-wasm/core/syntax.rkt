@@ -19,6 +19,13 @@
 ;;   Declare strings used by syntax and correlated syntax helpers.
 (define syntax-runtime-string-constants
   `((syntax-or-false            "(or/c syntax? #f)")
+    (syntax-error-name          "(or/c symbol? #f)")
+    (syntax-error-exception     "exn:fail:syntax?")
+    (syntax-error-unknown-name  "?")
+    (syntax-error-at            "\n  at: ")
+    (syntax-error-in            "\n  in: ")
+    (syntax-error-position      "::")
+    (syntax-error-separator     ": ")
     (datum->syntax-srcloc
      ,(string-append "(or/c #f syntax? srcloc? "
                      "(list/c any/c (or/c exact-positive-integer? #f) "
@@ -169,7 +176,9 @@
     $datum->syntax-srcloc-vector
     $datum->syntax
     $syntax->datum/convert
-    $syntax->datum))
+    $syntax->datum
+    $syntax-error-render
+    $do-raise-syntax-error))
 
 ;; correlated-syntax-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for correlated syntax helpers.
@@ -2627,7 +2636,179 @@
                                    (global.get $symbol:syntax->datum)
                                    (local.get $stx)))
           (local.set $e (array.get $Array (local.get $fields) (i32.const 0)))
-          (call $syntax->datum/convert (global.get $symbol:syntax->datum) (local.get $e)))))
+          (call $syntax->datum/convert (global.get $symbol:syntax->datum) (local.get $e)))
+
+    ;; syntax-error-render : any/c -> string?
+    ;;   Render a syntax-error expression through the current syntax string handler.
+    (func $syntax-error-render
+          (param $expr (ref eq)) ;; syntax object or S-expression
+          (result (ref $String))
+          (local $handler (ref $Procedure))
+          (local $rendered (ref eq))
+          (local $width (ref eq))
+          (local.set $width (call $error-print-width (global.get $missing)))
+          (local.set $handler
+                     (ref.cast (ref $Procedure)
+                               (call $parameter-value-or-global
+                                     (global.get $prim:error-syntax->string-handler)
+                                     (global.get $error-syntax->string-handler-value))))
+          (local.set $rendered
+                     (call $expect-one-value
+                           (call_ref $ProcedureInvoker
+                                     (local.get $handler)
+                                     (array.new_fixed $Args 2 (local.get $expr) (local.get $width))
+                                     (struct.get $Procedure $invoke (local.get $handler)))))
+          (if (ref.test (ref $String) (local.get $rendered))
+              (then (return (call $format/truncate-to-width
+                                  (ref.cast (ref $String) (local.get $rendered))
+                                  (local.get $width)))))
+          (if (ref.test (ref $Bytes) (local.get $rendered))
+              (then (return (call $format/truncate-to-width
+                                  (call $bytes->string/utf-8/defaults
+                                        (ref.cast (ref $Bytes) (local.get $rendered)))
+                                  (local.get $width)))))
+          (ref.cast (ref $String) (global.get $string:format-ellipsis)))
+
+    ;; do-raise-syntax-error : any/c procedure? (or/c symbol? #f) string? any/c any/c (listof syntax?) string? -> none/c
+    ;;   Implement the kernel entry used by Racket's keyword syntax-error wrapper.
+    ;;   The last six required arguments are packed into a list by the compiler.
+    (func $do-raise-syntax-error (type $Prim>=2)
+          (param $who (ref eq))         ;; name used for argument and result errors
+          (param $constructor (ref eq)) ;; three-argument exception constructor
+          (param $rest (ref eq))        ;; name, message, expr, sub-expr, extra-sources, suffix
+          (result (ref eq))
+          (local $name (ref eq))
+          (local $message (ref eq))
+          (local $expr (ref eq))
+          (local $sub-expr (ref eq))
+          (local $extra (ref eq))
+          (local $suffix (ref eq))
+          (local $selected (ref eq))
+          (local $exprs (ref eq))
+          (local $location (ref eq))
+          (local $prefix (ref $String))
+          (local $out (ref $I32GrowableArray))
+          (local $handler (ref $Procedure))
+          (local $proc (ref $Procedure))
+          (local $exception (ref eq))
+
+          (local.set $name (call $list-ref (local.get $rest) (ref.i31 (i32.const 0))))
+          (local.set $message (call $list-ref (local.get $rest) (ref.i31 (i32.const 2))))
+          (local.set $expr (call $list-ref (local.get $rest) (ref.i31 (i32.const 4))))
+          (local.set $sub-expr (call $list-ref (local.get $rest) (ref.i31 (i32.const 6))))
+          (local.set $extra (call $list-ref (local.get $rest) (ref.i31 (i32.const 8))))
+          (local.set $suffix (call $list-ref (local.get $rest) (ref.i31 (i32.const 10))))
+          (if (i32.eqz (i32.or (ref.eq (local.get $name) (global.get $false))
+                               (ref.test (ref $Symbol) (local.get $name))))
+              (then (call $raise-argument-error1 (local.get $who)
+                          (global.get $string:syntax-error-name) (local.get $name))
+                    (unreachable)))
+          (if (i32.eqz (ref.test (ref $String) (local.get $message)))
+              (then (call $raise-argument-error1 (local.get $who)
+                          (global.get $string:string?) (local.get $message))
+                    (unreachable)))
+          (drop (call $exn:fail:syntax-ensure-exprs (local.get $who) (local.get $extra)))
+          (if (i32.eqz (ref.test (ref $String) (local.get $suffix)))
+              (then (call $raise-argument-error1 (local.get $who)
+                          (global.get $string:string?) (local.get $suffix))
+                    (unreachable)))
+
+          ;; The original expression supplies the name. Only syntax objects
+          ;; participate in name inference; raw symbols and lists do not.
+          (if (i32.and (ref.eq (local.get $name) (global.get $false))
+                       (ref.eq (call $syntax? (local.get $expr)) (global.get $true)))
+              (then
+               (local.set $handler
+                          (ref.cast (ref $Procedure)
+                                    (call $parameter-value-or-global
+                                          (global.get $prim:error-syntax->name-handler)
+                                          (global.get $error-syntax->name-handler-value))))
+               (local.set $name
+                          (call $expect-one-value
+                                (call_ref $ProcedureInvoker (local.get $handler)
+                                          (array.new_fixed $Args 1 (local.get $expr))
+                                          (struct.get $Procedure $invoke (local.get $handler)))))))
+
+          ;; The more specific sub-expression supplies the exception's syntax
+          ;; object. Keep an existing syntax object's identity and extra sources.
+          (local.set $selected (local.get $sub-expr))
+          (if (ref.eq (local.get $selected) (global.get $false))
+              (then (local.set $selected (local.get $expr))))
+          (local.set $exprs (local.get $extra))
+          (if (i32.eqz (ref.eq (local.get $selected) (global.get $false)))
+              (then (local.set $exprs
+                               (call $cons
+                                     (call $datum->syntax (global.get $false) (local.get $selected)
+                                           (global.get $false) (global.get $false) (global.get $false))
+                                     (local.get $extra)))))
+
+          (local.set $out (call $make-i32growable-array (i32.const 128)))
+          (if (i32.eqz (ref.eq (call $error-print-source-location (global.get $missing))
+                               (global.get $false)))
+              (then
+               (local.set $location (local.get $selected))
+               (if (ref.eq (call $syntax? (local.get $location)) (global.get $true))
+                   (then (if (ref.eq (call $syntax-source (local.get $location)) (global.get $false))
+                             (then (local.set $location (local.get $expr)))))
+                   (else (local.set $location (local.get $expr))))
+               (if (ref.eq (call $syntax? (local.get $location)) (global.get $true))
+                   (then
+                    (if (i32.eqz (ref.eq (call $syntax-source (local.get $location)) (global.get $false)))
+                        (then
+                         (local.set $prefix (ref.cast (ref $String)
+                                                     (call $srcloc->string (call $syntax-srcloc (local.get $location)))))
+                         (call $i32growable-array-add-string! (local.get $out) (local.get $prefix))
+                         (if (i32.and (ref.eq (call $syntax-line (local.get $location)) (global.get $false))
+                                      (i32.eqz (ref.eq (call $syntax-position (local.get $location)) (global.get $false))))
+                             (then (call $i32growable-array-add-string! (local.get $out)
+                                         (ref.cast (ref $String) (global.get $string:syntax-error-position)))
+                                   (call $i32growable-array-add-string! (local.get $out)
+                                         (ref.cast (ref $String)
+                                                   (call $number->string (call $syntax-position (local.get $location))
+                                                         (global.get $missing))))))
+                         (call $i32growable-array-add-string! (local.get $out)
+                               (ref.cast (ref $String) (global.get $string:syntax-error-separator)))))))))
+          (call $i32growable-array-add-string! (local.get $out)
+                (if (result (ref $String)) (ref.test (ref $Symbol) (local.get $name))
+                    (then (ref.cast (ref $String) (call $symbol->string (local.get $name))))
+                    (else (ref.cast (ref $String) (global.get $string:syntax-error-unknown-name)))))
+          (call $i32growable-array-add-string! (local.get $out)
+                (ref.cast (ref $String) (global.get $string:syntax-error-separator)))
+          (call $i32growable-array-add-string! (local.get $out) (ref.cast (ref $String) (local.get $message)))
+          (if (i32.eqz (ref.eq (call $error-print-source-location (global.get $missing))
+                               (global.get $false)))
+              (then
+               (if (i32.eqz (ref.eq (local.get $sub-expr) (global.get $false)))
+                   (then (call $i32growable-array-add-string! (local.get $out)
+                               (ref.cast (ref $String) (global.get $string:syntax-error-at)))
+                         (call $i32growable-array-add-string! (local.get $out)
+                               (call $syntax-error-render (local.get $sub-expr)))))
+               (if (i32.eqz (ref.eq (local.get $expr) (global.get $false)))
+                   (then (call $i32growable-array-add-string! (local.get $out)
+                               (ref.cast (ref $String) (global.get $string:syntax-error-in)))
+                         (call $i32growable-array-add-string! (local.get $out)
+                               (call $syntax-error-render (local.get $expr)))))))
+          (call $i32growable-array-add-string! (local.get $out) (ref.cast (ref $String) (local.get $suffix)))
+
+          ;; Apply the supplied constructor normally, preserving its own arity
+          ;; errors, and reject a non-syntax exception or multiple results.
+          (if (ref.eq (call $procedure? (local.get $constructor)) (global.get $false))
+              (then (call $raise-application-not-procedure (local.get $constructor))
+                    (unreachable)))
+          (local.set $proc (ref.cast (ref $Procedure) (local.get $constructor)))
+          (local.set $exception
+                     (call $expect-one-value
+                           (call_ref $ProcedureInvoker (local.get $proc)
+                                     (array.new_fixed $Args 3
+                                                      (call $i32growable-array->string (local.get $out))
+                                                      (call $current-continuation-marks (global.get $missing))
+                                                      (local.get $exprs))
+                                     (struct.get $Procedure $invoke (local.get $proc)))))
+          (if (ref.eq (call $exn:fail:syntax? (local.get $exception)) (global.get $false))
+              (then (call $raise-result-error (local.get $who)
+                          (global.get $string:syntax-error-exception) (local.get $exception))
+                    (unreachable)))
+          (call $raise (local.get $exception) (global.get $true)))))
 
 ;; syntax-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate syntax-object helpers used by the monolithic runtime.
