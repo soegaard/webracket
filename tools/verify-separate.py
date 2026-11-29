@@ -47,6 +47,7 @@ SUITES = {
         "pkgs/webracket-lib/compiler/expansion-artifact.rkt",
     ],
     "providers": [
+        "test/test-separate-ffi-binding.rkt",
         "test/test-file-permission-artifacts.rkt",
         "test/test-flvector-artifacts.rkt",
         "test/test-separate-format-provider.rkt",
@@ -212,9 +213,16 @@ def browser_cases(source):
             raise ValueError(f"missing exact expected browser messages in {source}")
         if type(count) is not int or count <= 0:
             raise ValueError(f"invalid expected Wasm count in {source}")
+        actions = entry.get("actions", [])
+        if not isinstance(actions, list) or any(
+                not isinstance(action, dict) or action.get("action") not in
+                ("count", "text", "value", "fill", "press") or
+                not isinstance(action.get("selector"), str) or "expected" not in action
+                for action in actions):
+            raise ValueError(f"invalid browser actions in {source}")
         cases.append({"case": entry.get("case", f"{source.parent.name}-{index}"),
                       "host": str(host), "expected": expected, "wasmRequests": count,
-                      "source": str(source)})
+                      "source": str(source), "actions": actions})
     return cases
 
 
@@ -302,11 +310,13 @@ def browser(args, run):
     results = []
     for index, case in enumerate(cases):
         receipt, out, err = invoke(run, f"{index:02d}-browser", [node, str(REPO / "test/check-separate-modules-browser.mjs"),
-            case["host"], json.dumps(case["expected"]), str(case["wasmRequests"])], os.environ.copy(), args.timeout)
+            case["host"], json.dumps(case["expected"]), str(case["wasmRequests"]),
+            json.dumps(case["actions"])], os.environ.copy(), args.timeout)
         data = json.loads(out)
         requests = data.get("wasmRequests", [])
         if (err or data.get("passed") is not True or
                 data.get("messages") != ["WebRacket browser runtime starting", *case["expected"]] or
+                len(data.get("actions", [])) != len(case["actions"]) or
                 len(requests) != case["wasmRequests"] or any(r["status"] != 200 for r in requests)):
             raise ValueError(f"browser result mismatch for {case['case']}; inspect {receipt['stdout']}")
         results.append({**case, "result": data, "elapsedSeconds": receipt["elapsedSeconds"]})

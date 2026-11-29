@@ -102,9 +102,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 9 keeps native contract bindings in host expansion while erasing
-  ;; their Wasm imports and initialization edges. Older manifests leak providers.
-  (list 'racket-expansion-directory 9 (version) (system-type 'vm)))
+  ;; Version 10 preserves the FFI placeholder's native binding origin for core
+  ;; imports. Older manifests compile it as an ordinary runtime dependency.
+  (list 'racket-expansion-directory 10 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.

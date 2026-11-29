@@ -18,7 +18,10 @@
 ;;   Leave the language and its expansion machinery with the host compiler.
 (define (host-support-module? name)
   (and (symbol? name)
-       (or (memq name '(racket webracket/full racket/runtime-config))
+       ;; The FFI facade declares a host-only placeholder. Its proven binding
+       ;; origin is supplied by the core, just like webracket/primitives; making
+       ;; it an opaque runtime provider hides that origin and compiles the stub.
+       (or (memq name '(racket webracket/full racket/runtime-config webracket/private/ffi))
            (webracket/base-language-provider-name? name))))
 
 ;; installed-module-source : module-path? -> path?

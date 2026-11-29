@@ -14,6 +14,7 @@ const root = path.dirname(html);
 const expected = JSON.parse(process.argv[3] ??
   '["counter-init","main-init","2","200","main-edited-ok","#<void>"]');
 const expectedWasmCount = Number(process.argv[4] ?? 4);
+const actions = JSON.parse(process.argv[5] ?? '[]');
 const require = createRequire(import.meta.url);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let playwright;
@@ -22,6 +23,31 @@ catch { playwright = createRequire(path.join(repo, '.local-tools', '_resolver.js
 const failures = [];
 const messages = [];
 const wasmRequests = [];
+const observations = [];
+
+// performAction : Page, object -> Promise<object>
+//   Exercise a mounted application and record the actual DOM assertion values.
+async function performAction(page, action) {
+  const {selector, expected, action: kind} = action;
+  const locator = page.locator(selector);
+  let actual;
+  switch (kind) {
+    case 'count': actual = await locator.count(); break;
+    case 'text':
+    case 'value':
+      await page.waitForFunction(({selector, expected, kind}) => {
+        const element = document.querySelector(selector);
+        return element && (kind === 'text' ? element.textContent : element.value) === expected;
+      }, {selector, expected, kind}, {timeout: 10000});
+      actual = kind === 'text' ? await locator.textContent() : await locator.inputValue();
+      break;
+    case 'fill': await locator.fill(expected); actual = await locator.inputValue(); break;
+    case 'press': await locator.press(expected); return {...action, completed: true};
+    default: throw new Error('Unknown browser action: ' + kind);
+  }
+  assert.deepEqual(actual, expected, kind + ': ' + selector);
+  return {...action, actual};
+}
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -63,9 +89,16 @@ try {
   } finally { clearTimeout(timeout); }
   assert.deepEqual(failures, []);
   assert.deepEqual(messages, ['WebRacket browser runtime starting', ...expected]);
+  for (const action of actions) observations.push(await performAction(page, action));
+  assert.deepEqual(failures, [], 'no browser errors during interaction');
+  assert.deepEqual(messages, ['WebRacket browser runtime starting', ...expected]);
   assert.equal(wasmRequests.length, expectedWasmCount, 'all reachable artifacts must load exactly once');
   assert.ok(wasmRequests.every(request => request.status === 200));
-  console.log(JSON.stringify({passed: true, browser: browser.version(), messages, wasmRequests}, null, 2));
+  console.log(JSON.stringify({passed: true, browser: browser.version(), messages, wasmRequests,
+    actions: observations}, null, 2));
+} catch (error) {
+  console.error(JSON.stringify({passed: false, messages, failures, wasmRequests, actions: observations}, null, 2));
+  throw error;
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));

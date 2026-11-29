@@ -6214,7 +6214,14 @@
                                         (~a "compile failed: " (exn-message e))))])
       (if split-runtime-provider-fragment-cache?
           (compile-with-provider-fragment-cache)
-          (compile-top-level stx-with-stdlib))))
+          ;; Independent artifacts share the configured FFI surface, including
+          ;; its lookup table, before any module initializer runs. Preparing an
+          ;; empty core must expose the same boundary as a later FFI consumer.
+          (compile-top-level stx-with-stdlib
+                             #:extra-used-primitives
+                             (if (current-module-unit-interface) '(unsafe-ffi-primitive) '())
+                             #:split-runtime-ffi-in-core?
+                             (and (current-module-unit-interface) #t)))))
   (define t-compile-end (now-ms))
 
   ; 6. Save the resulting WAT module.
