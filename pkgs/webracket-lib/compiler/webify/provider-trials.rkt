@@ -587,6 +587,7 @@
     browser/domrect
     browser/sxml
     browser/element
+    browser/private/shared-library-structs
     browser/event
     browser/event-target
     browser/font

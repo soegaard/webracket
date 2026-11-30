@@ -1,7 +1,7 @@
 #lang racket/base
 
-(require racket/include
-         racket/list
+(require racket/list
+         "private/shared-library-structs.rkt"
          webracket/unsafe/element
          webracket/unsafe/js
          webracket/unsafe/standard
@@ -9,66 +9,12 @@
                   external?
                   procedure->external))
 
-(provide (except-out (all-defined-out)
-                     dom-element?
-                     dom-text?
-                     dom-node?
-                     dom-attr?
-                     dom-node-list?
-                     html-collection?
-                     dom-token-list?
-                     dom-shadow-root?
-                     dom-animation?
-                     dom-computed-style-map?
-                     audio-listener?
-                     audio-periodic-wave?
-                     dom-rect?
-                     dom-rect-list?
-                     dom-selection?
-                     media-query-list?
-                     css-style-declaration?
-                     media-stream?
-                     media-source?
-                     media-keys-info?
-                     audio-track?
-                     text-track?
-                     video-track?
-                     media-error-info?
-                     audio-track-list?
-                     text-track-list?
-                     video-track-list?
-                     time-ranges?)
-         (rename-out [dom-element/surface? dom-element?]
-                     [dom-text/surface? dom-text?]
-                     [dom-node/surface? dom-node?]
-                     [dom-attr/surface? dom-attr?]
-                     [dom-node-list/surface? dom-node-list?]
-                     [html-collection/surface? html-collection?]
-                     [dom-token-list/surface? dom-token-list?]
-                     [dom-shadow-root/surface? dom-shadow-root?]
-                     [dom-animation/surface? dom-animation?]
-                     [dom-computed-style-map/surface? dom-computed-style-map?]
-                     [audio-listener/surface? audio-listener?]
-                     [audio-periodic-wave/surface? audio-periodic-wave?]
-                     [dom-rect/surface? dom-rect?]
-                     [dom-rect-list/surface? dom-rect-list?]
-                     [dom-selection/surface? dom-selection?]
-                     [media-query-list/surface? media-query-list?]
-                     [css-style-declaration/surface? css-style-declaration?]
-                     [media-stream/surface? media-stream?]
-                     [media-source/surface? media-source?]
-                     [media-keys-info/surface? media-keys-info?]
-                     [audio-track/surface? audio-track?]
-                     [text-track/surface? text-track?]
-                     [video-track/surface? video-track?]
-                     [media-error-info/surface? media-error-info?]
-                     [audio-track-list/surface? audio-track-list?]
-                     [text-track-list/surface? text-track-list?]
-                     [video-track-list/surface? video-track-list?]
-                     [time-ranges/surface? time-ranges?])
+(provide (all-defined-out)
+         (all-from-out "private/shared-library-structs.rkt")
          (all-from-out webracket/unsafe/element))
 
-(include "private/shared-library-structs-body.rkt")
+;; Import and re-export the shared types so producers and consumers retain the
+;; same wrapper identity when compiled into separate modules.
 
 ;;;
 ;;; Element wrappers
@@ -208,14 +154,11 @@
   (cond
     [(symbol? value) (symbol->string value)]
     [(string? value) value]
-    [(dom-node? value)
-     (element-node-wrapper-raw/checked who value (dom-node-raw value))]
-    [(dom-element? value)
-     (element-node-wrapper-raw/checked who value (dom-element-raw value))]
-    [(dom-text? value)
-     (element-node-wrapper-raw/checked who value (dom-text-raw value))]
-    [(dom-attr? value)
-     (element-node-wrapper-raw/checked who value (dom-attr-raw value))]
+    ;; Recognize even a malformed wrapper before validating its host value.
+    ;; The public predicates also validate that value, so using them here would
+    ;; let a malformed wrapper fall through to the raw FFI call.
+    [(shared-dom-node-wrapper? value)
+     (element-node-wrapper-raw/checked who value (dom-node-unwrap value))]
     [else value]))
 
 ;; element-event-listener-cache : hash?

@@ -50,6 +50,8 @@ SUITES = {
         "pkgs/webracket-lib/compiler/expansion-artifact.rkt",
     ],
     "providers": [
+        "test/test-browser-wrapper-identity.rkt",
+        "test/test-domrect-artifacts.rkt",
         "test/test-separate-ffi-binding.rkt",
         "test/test-file-permission-artifacts.rkt",
         "test/test-flvector-artifacts.rkt",
@@ -249,8 +251,9 @@ def browser_cases(source):
         actions = entry.get("actions", [])
         if not isinstance(actions, list) or any(
                 not isinstance(action, dict) or action.get("action") not in
-                ("count", "text", "value", "fill", "press") or
+                ("count", "text", "value", "attribute", "fill", "press") or
                 not isinstance(action.get("selector"), str) or "expected" not in action
+                or (action.get("action") == "attribute" and not isinstance(action.get("name"), str))
                 for action in actions):
             raise ValueError(f"invalid browser actions in {source}")
         cases.append({"case": entry.get("case", f"{source.parent.name}-{index}"),

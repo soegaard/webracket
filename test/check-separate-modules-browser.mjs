@@ -41,6 +41,12 @@ async function performAction(page, action) {
       }, {selector, expected, kind}, {timeout: 10000});
       actual = kind === 'text' ? await locator.textContent() : await locator.inputValue();
       break;
+    case 'attribute':
+      await page.waitForFunction(({selector, name, expected}) =>
+        document.querySelector(selector)?.getAttribute(name) === expected,
+        {selector, name: action.name, expected}, {timeout: 10000});
+      actual = await locator.getAttribute(action.name);
+      break;
     case 'fill': await locator.fill(expected); actual = await locator.inputValue(); break;
     case 'press': await locator.press(expected); return {...action, completed: true};
     default: throw new Error('Unknown browser action: ' + kind);
