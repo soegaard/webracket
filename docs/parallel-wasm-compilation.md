@@ -1,4 +1,4 @@
-# Parallel Wasm compilation
+# Parallel expansion and Wasm compilation
 
 Separate compilation accepts `--jobs N`, with a default of `1`:
 
@@ -57,18 +57,53 @@ This example is small enough for routine development. Worker startup can outweig
 the benefit on such a small build, so use it to check behavior rather than to
 estimate throughput on larger applications.
 
+For example, one local measurement with installed Racket 9.3.0.2 and empty
+artifact caches (reusing the host bytecode cache) gave:
+
+| Worker limit | Complete CLI build | Link step |
+| --- | ---: | ---: |
+| 1 | 10.78 s | 9.93 ms |
+| 2 | 11.20 s | 9.49 ms |
+| 4 | 10.76 s | 10.17 ms |
+
+The previous four-worker Wasm build with serial expansion took 10.77 s. This tiny
+example shows no measurable overall speedup. All configurations produced
+1,120,285 bytes of core Wasm and 87,210 bytes of module Wasm with identical output.
+Changing worker limits on the subsequent no-op builds took 2.23–2.45 s and started
+no workers. The dedicated expansion regression uses a barrier inside two macros
+to verify actual overlap without relying on timing differences.
+
 ## Worker pool and artifact ownership
 
-The coordinator expands sources, discovers dependencies, and prepares module
-interfaces. Up to N persistent Racket workers then compile prepared modules and
-assemble Wasm. The coordinator installs completed interfaces in dependency order,
-validates inputs, links, and publishes the result. Core and protocol preparation
-remain serial. With one job, emission runs in the coordinator without starting a
-worker process.
+Up to N persistent Racket workers expand independent source files. A file and all
+its submodules form one expansion job. The coordinator owns dependency discovery,
+cache validation, and artifact publication. Workers request dependency artifacts
+as expansion encounters imports; a shared dependency is expanded once.
 
-Workers receive serialized lowered forms, binding maps, interfaces, and compiler
-options. They do not expand dependency sources, discover providers, publish shared
-cache records, or acquire the build coordinator's lock. Serialization preserves
+Racket's documented `module-prefetch` log events let the coordinator queue sibling
+imports early. These are hints from the real require transformer, not a scan of
+unexpanded source. Actual resolver requests remain authoritative, including
+imports introduced by macros. Native host expansion bindings and WebRacket runtime
+provider substitutions retain their existing selection rules.
+
+A worker waiting for a dependency suspends its exact expansion context and can
+work on another file. It can resume any ready context, even an older one needed by
+a newer job. This avoids exhausting the worker pool with waiting consumers and
+does not restart macro expansion. Each context has a separate namespace,
+parameter environment, logger, and provider scratch cache. Suspended contexts use
+memory; the worker bound limits active CPU work and process count, not the number
+of waiting modules.
+
+After expansion and interface preparation, a second pool of up to N workers
+compiles prepared modules and assembles Wasm. The two pools do not overlap. The
+coordinator installs completed interfaces in dependency order, validates inputs,
+links, and publishes the result. Core and protocol preparation remain serial.
+With one job, expansion and emission run in the coordinator without worker
+processes.
+
+Wasm workers receive serialized lowered forms, binding maps, interfaces, and
+compiler options. They do not expand dependency sources, discover providers,
+publish shared cache records, or acquire the build coordinator's lock. Serialization preserves
 shared and uninterned binding identities. Each job writes to its own private
 generation; only complete artifacts are eligible for publication.
 
@@ -86,6 +121,12 @@ count, peak active workers, worker events, and pool elapsed time. Per-module com
 and assembly times are summed per-module elapsed durations and can overlap; compare total
 wall time and `workerPoolMilliseconds` to assess speedup.
 `workerStartupMilliseconds` is the sum of worker startup durations.
+Expansion has separate `expansionWorkerProcesses`, `peakExpansionWorkers`,
+`expansionWorkerEvents`, `expansionWorkerStartupMilliseconds`, and
+`expansionPoolMilliseconds` fields. Expansion events distinguish start, suspend,
+resume, and finish. `expansionMilliseconds` sums per-file work excluding dependency
+waits; the expansion pool's wall time also includes graph preparation. Concurrent
+per-file durations must not be added to pool wall times.
 
 Use the repository verification runner for measurements:
 
@@ -100,5 +141,6 @@ python3 tools/verify-separate.py tests --suite full --jobs 4 --racket /path/to/i
 Memory profiling samples coordinator and descendant RSS once per second. Shared
 pages can be counted more than once, so this measures aggregate process RSS rather
 than unique physical memory. Worker startup and extra memory can outweigh the
-benefit for small builds. Expansion remains serial, so workloads dominated by
-expansion have a limited overall speedup.
+benefit for small builds. Dependency chains, core preparation, linking, and
+publication still limit the possible speedup. Use the small example to verify
+behavior; larger workloads need their own measurements.

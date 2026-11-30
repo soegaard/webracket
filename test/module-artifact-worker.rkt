@@ -6,6 +6,7 @@
 
 (define-runtime-path wrapper "module-artifact-worker.rkt")
 (define-runtime-path pool "../pkgs/webracket-lib/compiler/module-worker-pool.rkt")
+(define-runtime-path expansion-pool "../pkgs/webracket-lib/compiler/expansion-worker-pool.rkt")
 
 (define args (vector->list (current-command-line-arguments)))
 (define tool (path->complete-path (car args)))
@@ -54,7 +55,7 @@
   ;; not inherited through an OS process boundary.
   ((dynamic-require pool 'current-module-worker-wrapper)
    (list (path->string wrapper) (path->string (path->complete-path (cadr args)))))
-  (dynamic-require (if (and (not (equal? (simplify-path tool) (simplify-path pool)))
+  (dynamic-require (if (and (not (member (simplify-path tool) (map simplify-path (list pool expansion-pool))))
                            (hash? isolation) (eq? (hash-ref isolation 'entry 'main) 'body))
                       tool
                       `(submod ,tool main))

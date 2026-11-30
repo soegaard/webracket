@@ -3,10 +3,10 @@
 ;; Experimental root-driven builds. The published index contains artifacts only;
 ;; source ownership and incremental records remain private to the build directory.
 (provide build-module-graph read-build-index)
-(require json racket/runtime-path racket/serialize syntax/modresolve
+(require json racket/hash racket/runtime-path racket/serialize syntax/modresolve
          "cli-lib.rkt" "compile-module.rkt" "expansion-artifact.rkt"
          "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt"
-         "installed-modules.rkt" "module-worker-pool.rkt"
+         "installed-modules.rkt" "module-worker-pool.rkt" "build-task.rkt" "expansion-worker-pool.rkt"
          (only-in "webify/provider-cache.rkt" call-with-provider-cache-lock)
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
                   module-path-compile-stub-name webracket/base-provider-substitute
@@ -82,7 +82,7 @@
                             #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]
                             #:artifact-cache [artifact-cache #f]
                             #:artifact-only? [artifact-only? #f]
-                            #:jobs [jobs 1]) ; Defaults: live libraries, a local artifact store, and serial emission.
+                            #:jobs [jobs 1]) ; Defaults: live libraries, a local artifact store, and serial expansion/emission.
   (unless (exact-positive-integer? jobs)
     (raise-argument-error 'build-module-graph "exact-positive-integer?" jobs))
   (parameterize ([current-module-interface-cache (make-hash)]
@@ -126,11 +126,15 @@
   (define pending-compilations '())
   (define pending-cache-updates '())
   (define worker-metrics #f)
+  (define expansion-submit #f)
+  (define expansion-metrics
+    (hasheq 'expansionWorkerProcesses 0 'peakExpansionWorkers 0
+            'expansionWorkerStartupMilliseconds 0 'expansionPoolMilliseconds 0 'expansionWorkerEvents '()))
   (define expansion-time 0)
   (define records (make-hasheq))
   (define expansions (make-hasheq))
   (define runtimes (make-hasheq))
-  (define active '())
+  (define active (make-parameter '()))
   (define host-resolver (current-module-name-resolver))
   (define snapshots (make-hash))
   ;; digest : path? -> (or/c string? #f)
@@ -382,11 +386,10 @@
   ;;   Detect stage cycles and preserve a readable dependency chain on failure.
   (define (with-task stage id thunk)
     (define task (list stage id))
-    (when (member task active) (error 'build-modules "dependency cycle: ~s" (reverse (cons task active))))
-    (dynamic-wind (lambda () (set! active (cons task active)))
-                  (lambda ()
-                    (with-handlers ([exn:fail? (lambda (e) (error 'build-modules "~a\n  dependency chain: ~s" (exn-message e) (reverse active)))]) (thunk)))
-                  (lambda () (set! active (cdr active)))))
+    (when (member task (active)) (error 'build-modules "dependency cycle: ~s" (reverse (cons task (active)))))
+    (parameterize ([active (cons task (active))])
+      (with-handlers ([exn:fail? (lambda (e) (error 'build-modules "~a\n  dependency chain: ~s" (exn-message e) (reverse (active))))])
+        (thunk))))
   ;; exp-path : symbol? -> path?
   ;;   Locate a completed expansion generation.
   (define (exp-path id) (hash-ref (hash-ref expansions id) 'path))
@@ -398,17 +401,48 @@
   (define (dependency-key requires)
     (phase-dependency-key requires (external-data)))
   (define completed-files (make-hasheq))
+  (define expansion-tasks (make-hasheq))
+  (define expansion-edges (make-hasheq))
+  (define current-expansion-file (make-parameter #f))
+  ;; expand-file! : symbol? -> void?
+  ;;   Complete a whole source family before exposing any of its module views.
+  (define (expand-file! file-id)
+    (parameterize ([current-expansion-file file-id])
+      (with-task 'expansion file-id
+        (lambda ()
+          (cond [(hash-has-key? published file-id) (load-published-file! file-id)]
+                [else (expand-owned-file! file-id)])
+          (hash-set! completed-files file-id #t)))))
+  ;; start-expansion! : symbol? -> build-task?
+  ;;   Coalesce diamond dependencies into one coordinator task per source file.
+  (define (start-expansion! file-id)
+    (hash-ref! expansion-tasks file-id
+      (lambda () (start-build-task file-id (lambda () (expand-file! file-id))))))
+  ;; require-expansion! : symbol? symbol? -> void?
+  ;;   Detect cycles across suspended jobs, not just within one dependency stack.
+  (define (require-expansion! owner dependency)
+    (when owner
+      (define seen (make-hasheq))
+      ;; reaches-owner? : symbol? -> boolean?
+      ;;   Detect whether adding this wait would close an expansion cycle.
+      (define (reaches-owner? id)
+        (cond [(eq? id owner) #t]
+              [(hash-ref seen id #f) #f]
+              [else (hash-set! seen id #t)
+                    (ormap reaches-owner? (hash-ref expansion-edges id '()))]))
+      (when (reaches-owner? dependency)
+        (error 'build-modules "expansion dependency cycle: ~a -> ~a" owner dependency))
+      (hash-update! expansion-edges owner (lambda (ids) (cons dependency ids)) '())))
   ;; ensure-expansion! : symbol? -> void?
   ;;   Expand a containing file once, then select its requested module view.
   (define (ensure-expansion! id)
     (define file-id (module-id-file id))
     (unless (hash-ref completed-files file-id #f)
-      (with-task 'expansion file-id
-        (lambda ()
-          (cond
-            [(hash-has-key? published file-id) (load-published-file! file-id)]
-            [else (expand-owned-file! file-id)])
-          (hash-set! completed-files file-id #t))))
+      (cond
+        [expansion-submit
+         (require-expansion! (current-expansion-file) file-id)
+         (await-build-task (start-expansion! file-id))]
+        [else (expand-file! file-id)]))
     (unless (hash-has-key? expansions id)
       (error 'build-modules "module has no requested submodule: ~a" id)))
   ;; external-data : -> hash?
@@ -568,15 +602,51 @@
               (or (hash-has-key? configured-aliases name)
                   (hash-has-key? published (module-id-file (hash-ref aliases name name))))
               (discover-import spec owner)))
-       (define-values (_report _d result)
-         (parameterize ([current-module-name-resolver host-resolver]
-                        [current-compile-target-machine (system-type 'target-machine)])
-           (call-with-artifact-config cfg
-             (lambda ()
-               (compile-expansion-artifact source file-id directory '() (hasheq) own-aliases
-                 #:cache? #f #:family (lambda (rows) (set! family rows))
-                 #:discover discover-import #:lookup lookup-import)))))
-       (define elapsed (- (current-inexact-milliseconds) start (- expansion-time nested-start)))
+       ;; prefetch-imports : list? symbol? -> void?
+       ;;   Queue hints emitted by Racket's require transformer; resolution stays authoritative.
+       (define (prefetch-imports rows owner)
+         (for ([row (in-list rows)])
+           (define dependency
+             (with-handlers ([exn:fail? (lambda (_) #f)])
+               (resolve-request (car row) owner (or (cadr row) (pair? (module-id-submodules owner))))))
+           (when (and (symbol? dependency) (not (eq? dependency 'host))
+                      (not (eq? (module-id-file dependency) file-id))
+                      (not (hash-ref completed-files (module-id-file dependency) #f)))
+             (start-expansion! (module-id-file dependency))))
+         (void))
+       (define response
+         (cond
+           [expansion-submit
+            (expansion-submit
+             (hasheq 'module (symbol->string file-id) 'id file-id 'source (path->string source)
+                     'directory (path->string directory) 'config (compile-config->datum cfg) 'aliases own-aliases)
+             (lambda (operation . arguments)
+               (case operation
+                 [(discover) (apply discover-import arguments)]
+                 [(lookup) (apply lookup-import arguments)]
+                 [(prefetch) (apply prefetch-imports arguments)]
+                 [else (error 'build-modules "unknown expansion request: ~a" operation)])))]
+           [else
+            (define-values (_report _d result)
+              (parameterize ([current-module-name-resolver host-resolver]
+                             [current-compile-target-machine (system-type 'target-machine)])
+                (call-with-artifact-config cfg
+                  (lambda ()
+                    (compile-expansion-artifact source file-id directory '() (hasheq) own-aliases
+                      #:cache? #f #:family (lambda (rows) (set! family rows))
+                      #:discover discover-import #:lookup lookup-import)))))
+            (hasheq 'result result 'exclusiveMilliseconds
+                    (- (current-inexact-milliseconds) start (- expansion-time nested-start)))]))
+       (when expansion-submit
+         (set! family (for/list ([row (in-list (hash-ref response 'family))])
+                        (list (cache-datum->provider-report (car row)) (cadr row) (caddr row))))
+         (for ([input (in-list (hash-ref response 'inputs))])
+           (define path (path->string (canonical-path (car input))))
+           (when (and (hash-has-key? snapshots path) (not (equal? (hash-ref snapshots path) (cdr input))))
+             (error 'build-modules "input changed during parallel expansion: ~a" path))
+           (hash-set! snapshots path (cdr input))))
+       (define result (hash-ref response 'result))
+       (define elapsed (hash-ref response 'exclusiveMilliseconds))
        (set! expansion-time (+ expansion-time elapsed))
        (event! 'expand file-id (hash-set* result 'milliseconds elapsed 'reason (if old-root "expansion inputs changed" "new file")))
        (for ([row (in-list family)])
@@ -898,11 +968,22 @@
     (call-with-artifact-config cfg
       (lambda ()
         (sdk!)
-        (ensure-expansion! root-id)
-        (parameterize ([current-module-compilation-submit
-                        (lambda (job finish!)
-                          (set! pending-compilations (cons (cons job finish!) pending-compilations)))])
-          (ensure-runtime! root-id))
+        ;; prepare! : -> void?
+        ;;   Discover and prepare all required families before the Wasm pool starts.
+        (define (prepare!)
+          (ensure-expansion! root-id)
+          (parameterize ([current-module-compilation-submit
+                          (lambda (job finish!)
+                            (set! pending-compilations (cons (cons job finish!) pending-compilations)))])
+            (ensure-runtime! root-id)))
+        (cond
+          [(> jobs 1)
+           (define-values (_result metrics)
+             (call-with-expansion-workers jobs (lambda () (stage-directory 'expansion-workers root-id))
+               (lambda (submit) (set! expansion-submit submit) (prepare!))))
+           (set! expansion-submit #f)
+           (set! expansion-metrics metrics)]
+          [else (prepare!)])
         (define prepared (reverse pending-compilations))
         (define-values (answers metrics)
           (run-module-worker-pool (map car prepared) jobs
@@ -980,7 +1061,7 @@
   (define elapsed (- (current-inexact-milliseconds) started))
   (define sdk-time (+ (sum "core" 'milliseconds) (sum "protocol" 'milliseconds)))
   (define result
-    (hash-set* worker-metrics 'root (symbol->string root-id) 'core (path->string core-path)
+    (hash-set* (hash-union worker-metrics expansion-metrics) 'root (symbol->string root-id) 'core (path->string core-path)
             'rootInterface (path->string (hash-ref runtimes root-id))
             'interfaces (map (lambda (id) (path->string (hash-ref runtimes id))) (sort (hash-keys runtimes) symbol<?))
             'artifactIndex (and index-path (path->string index-path)) 'host (and link-result (hash-ref link-result 'host))
@@ -993,7 +1074,10 @@
             'compileMilliseconds (sum "compile" 'compileMilliseconds) 'assemblyMilliseconds (sum "compile" 'assemblyMilliseconds)
             'linkMilliseconds (sum "link" 'milliseconds) 'sdkMilliseconds sdk-time
             'validationAndSchedulingMilliseconds
-            (- elapsed sdk-time expansion-time (sum "recover" 'recoveryMilliseconds)
+            (- elapsed sdk-time
+               (if (positive? (hash-ref expansion-metrics 'expansionPoolMilliseconds))
+                   (hash-ref expansion-metrics 'expansionPoolMilliseconds)
+                   (+ expansion-time (sum "recover" 'recoveryMilliseconds)))
                (hash-ref worker-metrics 'workerPoolMilliseconds) (sum "link" 'milliseconds))
             'coreBytes (and (not compile-only?) (file-size (artifact-binary-path core-path (read-module-interface core-path))))
             'moduleBytes (and (not compile-only?) (for/sum ([p (in-list (hash-values runtimes))])
@@ -1028,7 +1112,7 @@
     [("--compile-only") "Compile without reading dependency Wasm or linking" (set! compile-only? #t)]
     [("--artifact-cache") path "Shared installed-library catalog and generated artifact cache" (set! artifact-cache path)]
     [("--artifact-only") "Resolve installed dependencies from the catalog without reading their sources" (set! artifact-only? #t)]
-    [("--jobs") value "Maximum simultaneous Wasm compilation jobs (default: 1)" (set! jobs (string->number value))]
+    [("--jobs") value "Maximum workers per expansion or Wasm stage (default: 1)" (set! jobs (string->number value))]
     [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
     #:multi
     [("--submodule") name "Select a submodule entry; repeat for nested names" (set! submodules (append submodules (list (string->symbol name))))]

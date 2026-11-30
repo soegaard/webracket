@@ -345,7 +345,7 @@
     "  -r, --run                  Run after compilation (Node mode only).\n"
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
     "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
-    "  --jobs <N>                 Bound separate-module Wasm compilation workers (default: 1).\n"
+    "  --jobs <N>                 Bound separate-module expansion and Wasm workers (default: 1).\n"
     "\n"
     "Compile server:\n"
     "  --server-start             Run the local compile server in the foreground.\n"
@@ -587,7 +587,7 @@
                           (module-option! 'prefix prefix)]
      [("--artifact-cache") path "Shared library artifact store"
                                 (module-option! 'artifact-cache path)]
-     [("--jobs") value "Maximum simultaneous Wasm compilation jobs (default: 1)"
+     [("--jobs") value "Maximum workers per expansion or Wasm stage (default: 1)"
                        (define count (string->number value))
                        (unless (exact-positive-integer? count)
                          (raise-user-error 'webracket "--jobs requires a positive exact integer"))

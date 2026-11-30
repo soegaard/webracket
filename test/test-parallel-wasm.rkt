@@ -57,6 +57,8 @@
   (set! operations (append operations (list result)))
   (check-true (<= (hash-ref result 'peakWorkers) jobs))
   (check-true (<= (hash-ref result 'workerProcesses) jobs))
+  (check-true (<= (hash-ref result 'peakExpansionWorkers) jobs))
+  (check-true (<= (hash-ref result 'expansionWorkerProcesses) jobs))
   (printf "~a: expand ~a, compile ~a, workers ~a, link ~a; ~a ms\n" label
           (hash-ref result 'expansions) (hash-ref result 'compilations)
           (hash-ref result 'peakWorkers) (hash-ref result 'links) (hash-ref result 'wallMilliseconds))
@@ -89,7 +91,8 @@
 ;; no-work! : hash? -> void?
 ;;   Cache hits must neither compile nor start an idle worker process.
 (define (no-work! result)
-  (for ([key '(expansions recoveries compilerInvocations compilations assemblies links workerProcesses peakWorkers)])
+  (for ([key '(expansions recoveries compilerInvocations compilations assemblies links workerProcesses peakWorkers
+                         expansionWorkerProcesses peakExpansionWorkers expansionPoolMilliseconds)])
     (check-equal? (hash-ref result key) 0 (symbol->string key))))
 
 ;; snapshot : hash? -> hash?
@@ -127,6 +130,15 @@
     (check-run! result (expected 41))
     (check-dormant! result)
     (check-equal? (compiled result) '("app/left" "app/macros" "app/main" "app/right" "app/shared"))
+    (define expanded
+      (for/list ([e (in-list (hash-ref result 'expansionWorkerEvents))] #:when (equal? (hash-ref e 'kind) "start"))
+        (hash-ref e 'module)))
+    (check-equal? (length expanded) (if (= jobs 1) 0 (hash-ref result 'expansions)))
+    (check-equal? (length expanded) (length (remove-duplicates expanded)))
+    (for ([id (in-list expanded)]) (check-false (string-contains? id "#")))
+    ;; Tiny expansions can finish before a sibling becomes ready; deterministic
+    ;; overlap is checked by the barrier macros in test-parallel-expansion.rkt.
+    (when (> jobs 1) (check-true (positive? (hash-ref result 'expansionWorkerProcesses))))
     (define interfaces (for/hasheq ([(id state) (in-hash (snapshot result))]) (values id (last state))))
     (if reference-interfaces (check-equal? interfaces reference-interfaces) (set! reference-interfaces interfaces))
     (define before (snapshot result))
@@ -141,6 +153,7 @@
   (put! path (string-replace (file->string path) "(define (answer) 41)" "(define (answer) 42)"))
   (set! latest (build! "implementation-edit" main output 4))
   (check-equal? (compiled latest) '("app/shared"))
+  (check-equal? (hash-ref latest 'expansions) 1)
   (check-run! latest (expected 42))
   (define after (snapshot latest))
   (for ([(id state) (in-hash before)] #:unless (eq? id 'app/shared)) (check-equal? (hash-ref after id) state))

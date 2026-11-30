@@ -41,7 +41,8 @@ REPO = Path(__file__).resolve().parent.parent
 LOCAL = REPO / "local"
 WORK = LOCAL / "verify-separate"
 SUITES = {
-    "parallel": ["test/test-module-worker-pool.rkt", "test/test-parallel-wasm.rkt",
+    "parallel": ["test/test-build-task.rkt", "test/test-expansion-worker-pool.rkt",
+                 "test/test-module-worker-pool.rkt", "test/test-parallel-expansion.rkt", "test/test-parallel-wasm.rkt",
                  "pkgs/webracket-lib/compiler/cli-lib.rkt"],
     "focused": [
         "test/test-host-reexport-ownership.rkt",
@@ -329,7 +330,8 @@ def build(args, run):
             "memory": {k: v for k, v in receipt.get("memory", {}).items() if k != "samples"},
             "metrics": {k: v for k, v in data.items() if k.endswith("Milliseconds") or k.endswith("Bytes") or
                         k in ("expansions", "recoveries", "compilations", "assemblies", "links",
-                              "jobs", "workerProcesses", "peakWorkers")}}
+                              "jobs", "workerProcesses", "peakWorkers",
+                              "expansionWorkerProcesses", "peakExpansionWorkers")}}
 
 
 # browser : Namespace, Path -> dict
@@ -389,7 +391,7 @@ def main():
             command.add_argument("--browser", action="store_true")
             command.add_argument("--collection-root", action="append", default=[])
             command.add_argument("--cache", help="reuse a build-cache directory under local/; incompatible with --fresh")
-            command.add_argument("--jobs", type=int, default=1, help="maximum Wasm compilation workers (default: 1)")
+            command.add_argument("--jobs", type=int, default=1, help="maximum workers per expansion or Wasm stage (default: 1)")
             command.add_argument("--profile-memory", action="store_true", help="sample process-tree RSS once per second")
     command = commands.add_parser("browser")
     command.add_argument("results", nargs="+", help="test results.json or browser-cases.json under local/")

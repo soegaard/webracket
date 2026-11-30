@@ -193,12 +193,35 @@
 (define (compile-expansion-artifact source id destination expansion-interfaces runtime-catalog collection-paths
                                     #:discover [discover #f]
                                     #:lookup [lookup #f]
+                                    #:prefetch [prefetch #f]
                                     #:cache? [cache? #t]
-                                    #:family [family-observer void]) ; Defaults: a closed catalog, no export-query lookup, and local extraction cache.
+                                    #:family [family-observer void]) ; Defaults: a closed catalog, no discovery/prefetch callbacks, and local extraction cache.
   (define started (current-inexact-milliseconds))
   (check-module-id! id)
   (define file-id (module-id-file id))
   (define source-path (simplify-path (path->complete-path source) #f))
+  ;; Racket emits this documented hint from its actual require transformer.
+  ;; Drain it at a resolver request, where the module owner is known, instead of
+  ;; guessing imports from unexpanded source or executing a discovery pass twice.
+  (define prefetch-log (and prefetch (make-log-receiver (current-logger) 'info 'module-prefetch)))
+  ;; prefetch-imports! : symbol? -> void?
+  ;;   Queue sibling imports from this file; ordinary resolver requests remain authoritative.
+  (define (prefetch-imports! owner)
+    (when prefetch-log
+      (define specs
+        (let loop ([paths '()])
+          (define message (sync/timeout 0 prefetch-log))
+          (cond
+            [message
+             (match (vector-ref message 2)
+               [(list (? list? candidates) (? path? base))
+                (loop (if (equal? (simplify-path base #f) (path-only source-path))
+                          (append paths (filter module-path? candidates)) paths))]
+               [_ (loop paths)])]
+            [else (remove-duplicates paths)])))
+      (when (pair? specs)
+        (prefetch (for/list ([spec (in-list specs)])
+                    (list spec (not (runtime-source-use? owner spec)))) owner))))
   (define native-declaration
     (and (installed-host-module? `(file ,(path->string source-path)))
          (installed-source-identity source-path)))
@@ -439,7 +462,9 @@
              (and (not native-context)
               (or (and discover discovering? owner load? (not internal?)
                       (not (hash-has-key? host-resolutions (list (module-id-base owner) spec)))
-                      (discover spec owner (not (runtime-source-use? owner spec))))
+                      (begin
+                        (prefetch-imports! owner)
+                        (discover spec owner (not (runtime-source-use? owner spec)))))
                  ;; require transformers can query exports before issuing an
                  ;; import, with neither `from` nor a syntax argument. Consult
                  ;; only known ownership here; lazy host loads are not new

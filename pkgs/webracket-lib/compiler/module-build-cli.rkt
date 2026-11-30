@@ -96,6 +96,8 @@
   (for ([key '(expansions recoveries compilerInvocations compilations assemblies links
                          sdkMilliseconds expansionMilliseconds recoveryMilliseconds
                          jobs workerProcesses peakWorkers workerPoolMilliseconds workerStartupMilliseconds
+                         expansionWorkerProcesses peakExpansionWorkers expansionPoolMilliseconds
+                         expansionWorkerStartupMilliseconds
                          compileMilliseconds assemblyMilliseconds linkMilliseconds
                          validationAndSchedulingMilliseconds publicationMilliseconds
                          milliseconds coreBytes moduleBytes)])
