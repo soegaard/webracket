@@ -4,10 +4,11 @@
 
 @title{WebRacket for Racket Programmers}
 
-@(legacy-module-warning)
-
 This chapter describes WebRacket from the perspective of a programmer
-familiar with Racket.
+familiar with Racket. Module programs are the usual starting point; the
+bootstrap examples below describe the separate top-level input mode. See
+@secref["module-input-modes"] for module examples and
+@secref["separate-compilation"] for independent Wasm artifacts.
 
 @section{Overview}
 
@@ -33,7 +34,7 @@ A WebRacket program is processed in several stages:
   @item{The source file is read into syntax objects.}
   @item{The program is expanded using the Racket expander.}
   @item{The expanded program is compiled to WebAssembly text (WAT) for the
-        program module.}
+        program module, or for individual modules in separate-compilation mode.}
   @item{The program WAT is assembled into a WebAssembly module (@tt{.wasm});
         split-runtime output also uses reusable runtime and FFI modules.}
   @item{A small host file (HTML or JavaScript) is generated.}
@@ -54,7 +55,7 @@ Many core aspects of Racket are preserved:
   @item{Tail calls and multiple values are supported.}
   @item{Data structures such as pairs, vectors, strings, symbols,
         and mutable hash tables are available.}
-  @item{Structures work. THis includes super-structures and structure properties. }  
+  @item{Structures support super-structures and structure properties.}
 ]
 
 In practice, many programs written using @tt{racket/base} can be adapted
@@ -75,9 +76,10 @@ runtime inside the browser.
 This leads to several differences:
 
 @itemlist[
-  @item{@bold{No modules (yet):}
-        Programs are written as top-level code. Module support is
-        under development.}
+  @item{@bold{Modules and build modes:}
+        Module programs use @racket[require] and @racket[provide].
+        @tt{--separate-modules} enables independent Wasm artifacts and incremental
+        builds; that mode currently requires an acyclic dependency graph.}
 
   @item{@bold{No continuations:}
         Features such as @racket[call/cc] and continuation marks
@@ -90,9 +92,10 @@ This leads to several differences:
   @item{@bold{Numeric limitations:}
         Numbers are currently limited to fixnums and flonums.}
 
-  @item{@bold{Keyword arguments:}
-        The forms @racket[define] and @racket[lambda] does not support keyword arguments.
-        For programs that need keyword arguments, look at the @racket[(include-lib define)] library.}
+  @item{@bold{Bootstrap syntax:}
+        Older top-level programs use @racket[(include-lib define)] for extended
+        binding forms. Module programs get their binding forms from the language
+        declared by @tt{#lang}.}
 
   @item{@bold{Different I/O model:}
         @margin-note{Programs can print to the JavaScript console.}
@@ -100,17 +103,23 @@ This leads to several differences:
         instead, they typically produce visible results in the browser.}
   ]
 
-@section{Programs Without Modules}
+@section{Modules and Bootstrap Inputs}
 
-WebRacket programs are currently written as a single top-level program.
-There is no @racket[module] form, and no separate compilation units.
+New programs normally use @tt{#lang webracket/base}, with @racket[require] for
+imports and @racket[provide] for exports. They can be compiled through the
+ordinary pipeline or with @tt{--separate-modules}; see
+@secref["separate-module-builds"]. Macros, compile-time dependencies, and
+@tt{module}, @tt{module*}, and @tt{module+} submodules are supported by the
+artifact workflow. Unselected test submodules produce no runtime Wasm.
 
-Instead, the entire program is treated as one sequence of top-level
-definitions and expressions.
+Bootstrap programs deliberately run without module/linklet support. For that
+input mode, the entire program is treated as one sequence of top-level
+definitions and expressions. It remains useful for bootstrap development and
+primitive regression tests; @tt{--separate-modules} requires module input.
 
 @subsection{One big top-level}
 
-A WebRacket source file is read and wrapped in a single @racket[begin]
+A bootstrap input file is read and wrapped in a single @racket[begin]
 before compilation. For example:
 
 @racketblock[
@@ -131,12 +140,12 @@ This means:
   @item{There is no module-level encapsulation.}
 ]
 
-For simple programs, this is often sufficient. For larger programs,
-it requires a different organization style than in Racket.
+These scope rules describe bootstrap input. Module programs retain their own
+module scopes and explicit imports and exports.
 
 @subsection{Using libraries with @racket[include-lib]}
 
-To structure programs and reuse code, WebRacket provides the
+For compatible bootstrap libraries, WebRacket provides the
 @racket[include-lib] form.
 
 @racketblock[
@@ -152,9 +161,8 @@ your file before compilation.
 
 @subsection{Standard libraries}
 
-WebRacket provides a collection of libraries that can be included
-using @racket[include-lib]. These libraries provide functionality
-that would normally be imported via modules in Racket.
+Some legacy libraries support @racket[include-lib] in bootstrap programs.
+Module programs use @racket[require] for module-based libraries.
 
 Examples include:
 
@@ -165,12 +173,12 @@ Examples include:
   @item{Libraries for DOM access, events, and browser APIs}
 ]
 
-Because there is no module system, libraries are designed to work in a
-single shared namespace.
+Libraries included this way share the bootstrap program's namespace. This
+does not change the binding rules of module-based libraries.
 
 @subsection{Program organization}
 
-Without modules, programs are typically organized by:
+Bootstrap programs can be organized by:
 
 @itemlist[
   @item{Splitting code into multiple files and including them with
@@ -179,21 +187,20 @@ Without modules, programs are typically organized by:
   @item{Using naming conventions to avoid conflicts}
 ]
 
-Although this is different from standard Racket practice, it is often
-sufficient for the kinds of interactive programs WebRacket targets.
+For applications that need module boundaries and independent artifacts, use
+the module workflow instead.
 
 @subsection{Summary}
 
-In WebRacket:
+Choose the input mode that fits the program:
 
 @itemlist[
-  @item{Programs are single top-level units.}
-  @item{There is no module system (yet).}
-  @item{Libraries are included using @racket[include-lib].}
+  @item{Module programs use @tt{#lang}, @racket[require], and @racket[provide].}
+  @item{@tt{--separate-modules} adds independent artifacts, incremental caches,
+        and optional parallel compiler workers for module programs.}
+  @item{Bootstrap programs use one top-level scope and only their available
+        primitives and compatible included libraries.}
 ]
-
-This model keeps the compilation process simple, while still allowing
-code reuse through libraries.
 
 
 @section{The Runtime Model}

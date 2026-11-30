@@ -109,7 +109,7 @@ The practical rule is: if something happens at compile time, you are in host
 Racket; if something happens after the generated @tt{.wasm} starts, you are in
 WebRacket's runtime.
 
-@section{Module-Based Programs}
+@section[#:tag "module-input-modes"]{Module-Based Programs}
 
 New WebRacket code should normally use a @tt{#lang webracket/base} module.
 Import libraries with @racket[require]:
@@ -149,6 +149,38 @@ Local sibling modules work too:
    (container
     (text message)))))
 }|]
+
+@subsection{Separate Compilation and Caches}
+
+Module support is available in both compilation workflows. Ordinary compilation
+combines the selected program graph into the program output. With
+@tt{--separate-modules}, runtime modules and library providers have independent
+Wasm artifacts linked through stable interfaces and a shared core runtime.
+Macros and other compile-time dependencies use compiled expansion artifacts;
+compile-time-only dependencies do not produce runtime Wasm.
+
+For an incremental build, use:
+
+@verbatim|{
+webracket --separate-modules --browser --jobs 4 \
+  --artifact-cache local/library-cache --dest local/app main.rkt
+}|
+
+Repeating the command validates inputs and reuses unchanged artifacts. A runtime
+implementation edit that preserves exported interfaces and macro inputs rebuilds
+its owner; macro or interface changes can also invalidate consumers. Private
+build state lives under @tt{--dest}; @tt{--artifact-cache} shares library artifacts
+between applications. These compiler caches are separate from the browser's
+HTTP cache.
+
+Published interfaces and compiled expansion artifacts allow consumers to build
+without dependency sources. Keep the complete published package for that use;
+private producer caches are unnecessary. @tt{--jobs} bounds compiler workers and
+does not change the generated program's execution model.
+
+See @secref["separate-module-builds"], @secref["separate-module-caches"], and
+@secref["separate-module-workers"] for commands, cache invalidation, source-free
+builds, and timing reports.
 
 @section{Legacy Top-Level Programs}
 

@@ -40,21 +40,16 @@
 
 @section{Libraries}
 
-@(legacy-module-warning)
+Module programs import libraries with @racket[require]. Start with
+@tt{#lang webracket/base} and the module path documented by each library.
+Library providers can participate in the independent artifact workflow described
+in @secref["separate-compilation"].
 
-WebRacket libraries are grouped into three categories:
-
-@itemlist[
-  @item{@racket[(include-lib lib-id)] for libraries whose code is inserted
-        textually into your program. This form can be used only at the module
-        top level, and including the same library more than once has no extra
-        effect.}
-
-  @item{@racket[(require-lib lib-id)] for libraries that export syntactic forms.}
-
-  @item{The library docs below are grouped as Racket libraries, other
-        libraries, and Web APIs.}
-]
+Some entries below retain the legacy @racket[include-lib] or @racket[require-lib]
+API and carry a migration warning. Those interfaces support compatible bootstrap
+or older top-level programs; they do not imply that module imports are
+unavailable. The chapters are grouped into Racket libraries, other libraries,
+and browser APIs.
 
 @;-------------------------------------------------------------------
 

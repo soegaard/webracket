@@ -68,114 +68,379 @@ webracket --browser --dest generated program.rkt
 }
 
 
-@section{Experimental Separate Module Compilation}
+@section[#:tag "separate-compilation"]{Separate Module Compilation}
 
-The source-tree prototype compiles each local runtime module to its own Wasm
-binary. It uses the shared core runtime and one bundle for library providers.
-From the repository root, run:
+Separate module compilation is an opt-in, experimental build mode. It emits an
+independent Wasm artifact for each runtime-reachable module or code phase,
+including library providers, and links them against a shared core runtime.
+Unchanged artifacts can be reused across builds. Modules and macros also work
+in ordinary compilation; @tt{--separate-modules} selects this artifact workflow.
 
-@shellblock{
-racket pkgs/webracket-lib/compiler/separate-modules.rkt --node --run --dest local/separate test/separate-modules/main.rkt
-}
+Start with the normal CLI below. The manual artifact commands and earlier
+prototype entry points are described later in this section.
 
-Use @(flag "--browser") instead of @(flag "--node --run") to generate an HTML
-loader. Serve the output directory over HTTP. Node and browser artifacts have
-separate cache entries.
+@subsection[#:tag "separate-module-builds"]{Automatic Artifact Builds}
 
-Each declared runtime export has a stable module-variable cell identity.
-The versioned interface does not expose private generated names or function
-implementations. The loader checks interface fingerprints, shares the runtime
-and value representation, and initializes modules in dependency order.
+Use @tt{--separate-modules} to opt into incremental artifact builds through
+the normal compiler command. For example, create these two files:
 
-The output @tt{main.modules.json} records each module's interface fingerprint,
-binary hash, size, compilation and assembly counts, and elapsed time. The
-@tt{.separate-module-cache} directory holds reusable artifacts. An unchanged
-module needs no lowering, compilation, or assembly. Editing an implementation
-keeps its consumers' binaries when their imported bindings still exist.
-An unchanged output binary is left untouched.
+@filebox["app/counter.rkt"
+@verbatim|{
+#lang webracket/base
+(provide answer)
+(define (answer) 41)
+}|]
 
-Source extraction reuses compiled Racket host dependencies. User modules are
-compiled from source against opaque declarations of their dependencies' public
-bindings, so a consumer cannot inline an implementation from a user @tt{.zo}
-file. Renamed exports and local re-exports preserve binding identity and live
-mutation. Extraction reports are cached by source contents, imported interfaces,
-host dependencies, and compiler policy. The @tt{extraction} records in
-@tt{main.modules.json} include report-cache hits, actual host-file loads, and
-phase timings. Changed host dependencies rebuild a private host environment
-under the provider cache before extraction resumes.
+@filebox["app/main.rkt"
+@verbatim|{
+#lang webracket/base
+(require "counter.rkt")
+(displayln (answer))
+}|]
 
-This is an opt-in prototype for acyclic runtime dependencies between ordinary
-@tt{#lang webracket/base} modules. Local syntax exports and explicit expansion
-dependencies, including @racket[for-syntax] and @racket[include], are rejected.
-The prototype does not yet support dependency cycles, the console bridge, or
-combining its output with the other provider-module modes. It does not change
-the ordinary compiler entry point.
-
-@subsection{Compiling and Linking Portable Artifacts}
-
-The artifact entry points separate runtime preparation, module compilation, and
-linking. Prepare a runtime from a profile that exercises the installed provider
-bindings the application needs:
+Build and run the Node version, or build a browser loader:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/compile-module.rkt --node --dest local/sdk prepare-runtime test/separate-modules/runtime-profile.rkt
+webracket --separate-modules --node --run --jobs 4 \
+  --artifact-cache local/library-cache --dest local/app app/main.rkt
+webracket --separate-modules --browser --jobs 4 \
+  --artifact-cache local/library-cache --dest local/browser app/main.rkt
 }
 
-This profile selects the module protocol and exception-handler helpers. The
-profile body is discarded. The portable runtime package consists of
-@tt{runtime.wri}, @tt{providers.wasm}, and @tt{core.wasm}. A different provider
-profile requires a new runtime package; compilation reports unavailable provider
-bindings instead of discovering and compiling additional providers silently.
+The program prints @tt{41}, followed by the host's @tt{#<void>} completion result.
+Repeating the same build reuses unchanged artifacts.
+Changing @tt{counter.rkt} to return @tt{42} rebuilds that module and relinks;
+@tt{main.rkt}'s Wasm remains reusable because its imported interface is unchanged.
+Serve the browser output directory over HTTP to run @tt{main.html}.
 
-Compile each source with an explicit logical module identity and dependency
-interfaces. Identities are project-relative paths without @tt{.rkt}, such as
-@tt{demo/counter}; they must agree with relative file imports within the project.
-They do not depend on the checkout directory or which module is the application
-root.
+This mode requires module input (@tt{#lang} or @tt{module}); bootstrap scripts
+continue to use ordinary compilation. The normal command remains unchanged
+without @tt{--separate-modules}. Graph options described below, including
+@tt{--artifact-index}, @tt{--artifact-cache}, @tt{--artifact-only},
+@tt{--compile-only}, @tt{--submodule}, and @tt{--jobs}, are available with this flag.
+
+The command publishes @tt{main.js} or @tt{main.html} for @tt{main.rkt}, using
+the usual @tt{--dest} and @tt{--host-file} naming rules, with content-addressed
+Wasm files beside the host. Copy the host and those Wasm files to deploy it;
+the loader does not depend on producer paths or private build caches.
+Node resolves those files relative to its loader, independent of the working
+directory. Unchanged public files retain their timestamps, and the loader is
+replaced only after all required binaries have been published. @tt{--run}
+propagates the Node program's exit status.
+
+@tt{--timings} reports expansion, code generation, assembly, linking, and
+publication separately. @tt{build.json} also records actual work counts and
+the published @tt{host}; @tt{linkedHost} identifies its private generation.
+@tt{--compile-only} publishes no loader and cannot be combined with
+@tt{--run} or @tt{--host-file}.
+
+Separate-module builds run locally. Set @tt{WEBRACKET_COMPILE_SERVER=0}
+or leave it unset. Built-in Node and browser imports are supported; custom
+@tt{--ffi} files, VFS configuration, and the console bridge are not yet
+supported by this linker. The command rejects those options, single
+@tt{--wasm-file}/@tt{--wat-file} outputs, alternative split-runtime modes,
+and legacy pipeline/cache overrides that it cannot honor. Use
+@tt{--artifact-cache} for sharing library artifacts. Optimization options,
+@tt{--strip-wasm-names}, debug instrumentation, and provider substitutions
+are passed to artifact compilation.
+
+The build driver starts with one root source and discovers its runtime and
+expansion dependencies. It coordinates the artifact compiler and linker. For
+compiler development, the same driver can also be invoked directly:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/counter --dest local/artifacts compile test/separate-modules/counter.rkt
-racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/main --interface local/artifacts/counter-*.wri --dest local/artifacts compile test/separate-modules/main.rkt
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --project-root app --dest local/app app/main.rkt
 }
 
-Each invocation emits one @tt{.wasm} file, its versioned @tt{.wri} interface,
-and a @tt{.compile.json} diagnostic report. Dependency sources, @tt{.zo} files,
-extraction caches, and dependency Wasm binaries are unnecessary during
-compilation. Supply interfaces for re-export origins as well as direct imports.
-Compiled host support for the Racket language and its macros remains available.
+The project root defaults to the source directory. Logical module identities
+combine @tt{--prefix} with the source path relative to that root, without
+@tt{.rkt}. Add owned collections with repeated @tt{--collection name directory}
+options. Use @tt{--alias collection/name module/id} to select a provider under
+another collection name. For example, an owned @tt{webracket/function} provider
+can be selected for @tt{racket/function} with an alias. The driver does not scan
+or compile every file in those directories.
 
-Link the finished artifacts in a separate invocation:
+Installed collections are discovered through Racket's active collection and
+package resolver. Ordinary library imports need no collection roots or aliases.
+The existing WebRacket provider substitution policy still applies; explicit
+aliases and artifact indexes take precedence. Host language support stays in
+the host namespace. Runtime adapters introduced by expansion, such as keyword
+procedure support, receive their own artifacts.
+Discovery does not add new provider substitutions or make unsupported library
+behavior compatible. For example, @tt{--alias racket/function webracket/function}
+selects the existing function adapter; its installed source is found automatically.
+
+Discovery happens during expansion, so it also handles imports introduced by
+macros. A missing owned dependency is built before the suspended expansion
+continues. Earlier transformer effects are not replayed. Each containing file
+expands once in its own namespace. Dependencies used only at compile time produce expansion
+artifacts but no Wasm. Runtime initialization follows the resolved linklet
+graph, retaining imports needed only for their effects and initializing shared
+dependencies once.
+
+The output contains @tt{artifact-index.rktd}, an @tt{artifacts/} directory, and
+@tt{build.json}. The index uses relative artifact paths and includes transitive
+expansion and runtime dependencies. Copy the index and artifacts directory to
+publish a package; do not copy @tt{.build-cache/} or producer sources.
+Consume packages with repeated @tt{--artifact-index} options:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/link-modules.rkt --root demo/main --runtime local/sdk/runtime.wri --dest local/linked local/artifacts/*.wri
-node local/linked/main.js
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --artifact-index local/library/artifact-index.rktd --dest local/app app/main.rkt
 }
 
-Linking checks interface fingerprints, required exports, binary digests, and
-the shared runtime ABI, then orders initialization and writes a loader. It does
-not extract sources, compile modules, or assemble Wasm. All application sources
-and compilation caches may be unavailable. Artifact packages can be moved before
-linking; each interface locates its binary by a relative filename.
+Published identities take precedence over source lookup. The driver uses their
+compiled artifacts without falling back to a producer checkout. Installed
+Racket language support is still required. A stale published expansion graph
+reports which package module needs rebuilding. @tt{--compile-only} permits
+compilation with dependency Wasm binaries absent. Its report lists the core
+and runtime interfaces to pass to @tt{link-modules.rkt}; that separate link
+operation needs no source or expansion artifacts.
 
-Every module artifact exports both @tt{initialize} and @tt{entry}. Its body runs
-once whether it is used as a dependency or selected as the root. Public
-fingerprints exclude implementation imports and binary contents. After changing
-one module's implementation, compile that module again and relink the existing
-consumer artifacts. The consumer sources are unnecessary, provided their
-required public interfaces still match.
+When a published entry has no runtime interface, the driver recovers its
+selected code phase from the compiled directory and generates Wasm in its
+own cache. Recovery neither expands source nor executes module bodies or
+transformers. Published packages remain unchanged. The manifest preserves
+canonical imports, private bindings, and the lexical context needed to decode
+syntax source locations; that context does not require access to producer files.
 
-Use @(flag "--browser") for runtime preparation and each module compilation to
-produce a browser artifact set; linking then writes @tt{main.html}. Serve the
-linked directory over HTTP. Runtime preparation, compilation, and linking each
-report their own elapsed milliseconds. The reports exclude process startup.
-This artifact path has the same runtime-only, acyclic scope as the source-tree
-prototype and currently supports relative file imports between user modules.
+@subsection[#:tag "separate-module-caches"]{Caches and Incremental Rebuilds}
 
-@subsection{Independent Library Provider Artifacts}
+Use @tt{--artifact-cache directory} to share library expansion artifacts,
+recovered reports, and generated Wasm between applications. The default is
+@tt{.build-cache/generated} under the destination. Live builds recheck the
+selected installation, source and textual include contents, expansion inputs,
+and dependency interfaces. An implementation edit that preserves the interface
+rebuilds its own Wasm; macro changes also invalidate affected expansions.
+Recovery tracks the complete compiled directory and selected
+module identity. Wasm reuse tracks the selected report, dependency interfaces,
+initialization order, compiler options, target, and core ABI. Unused phase or
+submodule edits can require fresh recovery while preserving existing Wasm.
+Input integrity and expansion dependencies are validated before cache reuse.
 
-The version 2 artifact path separates the core from library providers. It does
-not use an application profile. Prepare the core and the module protocol in
-separate operations:
+The following files serve different purposes:
+
+@itemlist[
+  @item{@tt{.build-cache/} under @tt{--dest} holds private build state,
+        extraction reports, and working generations for that application.}
+  @item{@tt{--artifact-cache} selects the shared library store. It holds both
+        publishable library packages and private recovery/build caches. Its
+        entries distinguish compiler, host Racket, target, and compiler options.}
+  @item{Published @tt{.wri} files describe runtime interfaces; @tt{.wre} and
+        @tt{.zo} files preserve expansion interfaces and compiled Racket code.
+        These are dependency inputs for source-free compilation. They are not
+        disposable private caches when the producer sources are unavailable.}
+  @item{The public host file and its Wasm files are the deployment output.
+        Running them does not require private caches or expansion artifacts.}
+]
+
+Host Racket can also reuse its compiled language and library dependencies during
+expansion. User modules keep opaque runtime imports, so host bytecode reuse does
+not allow a consumer to inline a dependency's runtime implementation. Host
+bytecode compatibility is checked separately from the Wasm runtime ABI.
+
+A no-op build still checks inputs and artifact integrity. Zero expansion,
+compilation, and linking counts therefore do not imply zero elapsed time.
+Changing @tt{--jobs} changes scheduling only and does not invalidate artifacts.
+
+@subsubsection{Validation Within a Build}
+
+Overlapping dependency requests reuse parsed, validated manifests. Every
+manifest lookup checks the current file contents, including replacements with
+the same size and timestamp. Dependency binaries are checked again when their
+artifacts are supplied or recovered. Phase fingerprints are reused only while
+the dependency catalog is unchanged; adding an executable declaration in place
+of an opaque runtime interface rechecks existing dependencies.
+
+This validation cache exists only within a build or isolated expansion. It does
+not share namespace instances, replay macro effects, or run dormant submodules.
+Corrupt artifacts and stale expansion dependencies still report errors.
+
+@subsubsection{Publishing and Cleaning Caches}
+
+The shared store contains a @tt{libraries-...} package for each compiler,
+host, target, and option combination. @tt{build.json}'s @tt{libraryIndex} names
+the package index. These packages contain portable relative artifact paths;
+installation locations and extraction reports are kept separately in private
+cache directories. To publish the store, copy its @tt{libraries-...}
+directories. Private caches and library sources are unnecessary.
+
+Between builds, private caches can be removed to reclaim space; the next build
+will repeat the work whose cache entries were removed. Already published hosts
+and Wasm files remain runnable. Preserve published package indexes and their
+referenced @tt{.wri}, @tt{.wre}, @tt{.zo}, and @tt{.wasm} files when relying on
+source-free dependencies. Removing an entire shared artifact store also removes
+its published library packages.
+
+The ordinary pipeline's @tt{--provider-cache-dir}, @tt{--clear-provider-cache},
+and @tt{--compiled-output-cache-max-*} options do not manage this store.
+Use @tt{--artifact-cache} for separate-module builds.
+
+Pass @tt{--artifact-only} to discover installed dependencies exclusively from
+that published store. The application source and installed Racket language
+support remain necessary. Missing catalog entries report an error instead of
+probing a producer checkout. A missing library Wasm file, previously unused
+phase, or submodule can be generated from its compiled expansion directory,
+without modifying the published package:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --artifact-cache local/library-store --artifact-only --prefix app --dest local/app app/main.rkt
+}
+
+These discovery options are also available through
+@tt{webracket --separate-modules}.
+
+The manual @tt{compile-artifact} operation takes a @tt{.wre} input instead
+of source. Supply runtime dependency interfaces with @tt{--interface}, and
+the complete expansion family and its dependencies with
+@tt{--expansion-interface}. Its optional @tt{--recovery-cache} retains recovered
+reports. For example, for a single-module family:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/core.wri --interface local/sdk/module-protocol.wri --dest local/library-wasm compile-artifact local/library/library.wre
+}
+
+Older expansion manifests remain readable. Artifact-only compilation accepts
+them when their stored metadata can be recovered exactly; otherwise it asks
+for the package to be republished. An advertised runtime artifact with invalid
+bytes still reports an integrity error.
+
+Repeating the root command checks content fingerprints and reuses unchanged
+stages. An unchanged build performs no recovery, expansion, compiler invocation, assembly,
+or linking. Runtime implementation edits rebuild the changed module and
+relink. Macro and shifted-dependency edits invalidate affected expansions;
+unchanged generated runtime code retains its Wasm bytes and timestamp.
+Resolution changes, added and removed imports, host inputs, and compiler
+configuration are also tracked. Unreachable source edits do not trigger work.
+
+@subsection[#:tag "separate-module-workers"]{Parallel Workers and Timings}
+
+@tt{--jobs N} limits the number of active compiler workers in each stage.
+@tt{N} must be a positive integer; the default, @tt{1}, runs expansion and Wasm
+compilation in the coordinator. Larger values use persistent Racket processes:
+
+@shellblock{
+webracket --separate-modules --browser --jobs 8 --timings \
+  --artifact-cache local/library-cache --dest local/app app/main.rkt
+}
+
+First, up to @tt{N} workers expand independent source files. A file and its
+submodules form one expansion job. When expansion needs a dependency, the worker
+suspends that exact context and can work on another file. The coordinator
+resolves the dependency and resumes the waiting context without repeating macro
+effects. Imports introduced by macros are discovered during real expansion;
+a shared dependency is expanded once.
+
+After expansion and graph preparation, a second pool of up to @tt{N} workers
+compiles prepared runtime modules and assembles Wasm. The two pools do not
+overlap. Dependency discovery, shared cache publication, and linking remain
+coordinator operations. Core and protocol preparation remain serial. Compiler
+workers do not add parallel execution to the generated application.
+
+Each expansion context has its own namespace and parameter environment. Waiting
+contexts still consume memory, so @tt{--jobs} bounds active workers, not total
+memory or the number of suspended modules. More workers need not make small
+builds faster: startup, dependencies, and coordination can dominate. A no-op
+build starts no workers.
+
+Workers write private artifact generations. The coordinator validates completed
+results before publishing them. A failure or interruption stops the workers and
+leaves the previously published application usable. For the normal CLI,
+@tt{build.json}'s @tt{host} names the public loader under @tt{--dest}, while
+@tt{linkedHost} identifies its private generation. The direct build driver
+returns the private loader. Use separate output directories for concurrent
+builds; writes to a shared artifact store are coordinated by its build lock.
+
+@tt{--timings} and @tt{build.json} report the actual work performed:
+
+@itemlist[
+  @item{@tt{expansions}, @tt{compilations}, @tt{assemblies}, and @tt{links}
+        count work rather than the number of cached artifacts examined.}
+  @item{@tt{expansionPoolMilliseconds} measures expansion and graph preparation
+        elapsed time. @tt{workerPoolMilliseconds} measures the Wasm worker stage.}
+  @item{@tt{expansionMilliseconds}, @tt{compileMilliseconds}, and
+        @tt{assemblyMilliseconds} sum per-job elapsed work. Parallel jobs overlap;
+        these sums must not be added to the pool times or treated as wall time.}
+  @item{@tt{expansionWorkerProcesses}, @tt{workerProcesses},
+        @tt{peakExpansionWorkers}, and @tt{peakWorkers} describe worker use.
+        @tt{expansionWorkerEvents} records starts, suspensions, resumptions, and
+        finishes; @tt{workerEvents} records Wasm jobs.}
+  @item{@tt{linkMilliseconds}, @tt{sdkMilliseconds}, and
+        @tt{publicationMilliseconds} report linking, runtime preparation, and
+        public-output copying. @tt{validationAndSchedulingMilliseconds} covers
+        remaining validation and coordination work.}
+]
+
+Per-module events and Wasm sizes are also recorded. Compile-only reports omit
+dependency binary sizes. Compare complete command elapsed time and stage wall
+times when choosing a worker count. Actual dependency cycles remain unsupported.
+
+On November 30, 2026, the same frozen 312-file math-editor workload was measured
+with eight process workers, installed Racket 9.3.0.2, empty artifact/output
+directories, reused host bytecode, and the compile server disabled. One cold run
+before and one after validation reuse gave:
+
+@tabular[#:sep @hspace[2]
+ (list (list @bold{Measurement} @bold{Before} @bold{After})
+       (list "Complete CLI build" "501.74 s" "152.89 s")
+       (list "Expansion and preparation" "446.93 s" "90.65 s")
+       (list "Wasm worker stage" "39.95 s" "48.83 s")
+       (list "Linking" "0.169 s" "0.175 s")
+       (list "No-op CLI rebuild" "13.01 s" "9.32 s"))]
+
+The complete cold build was 3.28 times faster in this comparison. Both builds
+expanded 143 source families and compiled 141 runtime modules. The Wasm stage
+did not improve; this measurement shows the benefit of reducing repeated
+expansion validation, not a universal speedup from adding workers.
+
+@subsection[#:tag "submodule-artifacts"]{Submodule Artifacts}
+
+Expansion artifacts and the build driver support @tt{module}, @tt{module*}, and
+@tt{module+}, including nested submodules. Racket expands the containing file
+once; each reachable runtime submodule then has its own interface and Wasm artifact.
+The expansion manifests refer to the complete native linklet directory, which
+preserves lexical bindings and compile-time code. Publish the complete artifact
+index so consumers can declare the family without reading its source. Manual
+compilation requires the @tt{.wre} interfaces for the complete dependency
+family, including its containing module and siblings.
+
+Imports can use @tt{(submod "library.rkt" child)}, relative @tt{"."} and
+@tt{".."} paths, and collection aliases. A module identity consists of a logical
+file identity and a sequence of submodule names. Artifact catalogs encode the
+names separately from file paths, so a child named @tt{tools} cannot collide
+with a file named @tt{library/tools.rkt}. Top-level identities are unchanged;
+phase-zero submodule runtime interfaces use version 3, expansion manifests
+use version 4, and build indexes use version 2. The core Wasm ABI is unchanged.
+
+Select an entry with @tt{--submodule}; repeat the option for nested names:
+
+@shellblock{
+racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --submodule main --dest local/app app/library.rkt
+}
+
+The manual compiler accepts the same selector with @tt{--expansion} or
+@tt{compile-expansion}; the standalone linker accepts it with @tt{--root}.
+Selecting an independent child does not initialize its parent merely because
+they share a file. A @tt{module*} with @tt{#f} shares the parent's private
+bindings through canonical module cells. Racket combines repeated @tt{module+}
+fragments in source order. Unselected @tt{main} and @tt{test} bodies remain
+dormant, and only the runtime modules reachable from the selected entry are
+linked. Expansion still processes the containing file and its compile-time
+dependencies, including those of unused children.
+
+An edit re-expands the containing file, then compares each module separately.
+Changing one child's runtime body emits only that child's Wasm when other
+modules' generated code and interfaces remain unchanged. Macro and shifted
+dependency changes invalidate affected consumers. Editing an unused
+@tt{module+ test} body updates expansion artifacts without emitting application
+Wasm or relinking. A no-op build performs none of those stages. Containment
+alone creates no dependency edge; actual dependency cycles remain unsupported.
+
+@subsection[#:tag "manual-module-artifacts"]{Manual Runtime and Provider Artifacts}
+
+The manual artifact commands expose the stages coordinated by
+@tt{--separate-modules}. The current core/provider interface separates the core
+from library implementations and does not use an application profile. Prepare
+the core and the module protocol in separate operations:
 
 @shellblock{
 racket pkgs/webracket-lib/compiler/compile-module.rkt --node --dest local/core prepare-core -
@@ -225,7 +490,7 @@ interface: syntax exports and explicit expansion-time imports are rejected. Use
 remain supported by the earlier @tt{prepare-runtime} workflow; the two interface
 versions cannot be mixed within a graph.
 
-@subsection{Compiled Expansion Artifacts}
+@subsection[#:tag "compiled-expansion-artifacts"]{Compiled Expansion Artifacts}
 
 Add @tt{--expansion} to @tt{compile-provider} or @tt{compile} to publish and
 consume macro bindings. Alongside the Wasm binary and @tt{.wri} runtime
@@ -295,218 +560,114 @@ produce Wasm. Publish the complete expansion family; a consumer can generate
 missing runtime artifacts from its compiled directories, including previously
 unused phases and submodules. Label-only dependencies produce no runtime artifact.
 
-@subsection{Automatic Artifact Builds}
+@subsection{Legacy Source-Tree Prototype}
 
-Use @tt{--separate-modules} to opt into incremental artifact builds through
-the normal compiler command:
+The earlier @tt{separate-modules.rkt} entry point remains available for
+prototype development. Its restrictions and cache layout below apply only to
+that entry point. Use @secref["separate-module-builds"] for current applications.
 
-@shellblock{
-webracket --separate-modules --node --run --dest local/app app/main.rkt
-webracket --separate-modules --browser --dest local/browser app/main.rkt
-}
-
-This mode requires module input (@tt{#lang} or @tt{module}); bootstrap scripts
-continue to use ordinary compilation. The normal command remains unchanged
-without @tt{--separate-modules}. Graph options described below, including
-@tt{--artifact-index}, @tt{--artifact-cache}, @tt{--artifact-only},
-@tt{--compile-only}, and @tt{--submodule}, are available with this flag.
-
-The command publishes @tt{main.js} or @tt{main.html} for @tt{main.rkt}, using
-the usual @tt{--dest} and @tt{--host-file} naming rules, with content-addressed
-Wasm files beside the host. Copy the host and those Wasm files to deploy it;
-the loader does not depend on producer paths or private build caches.
-Node resolves those files relative to its loader, independent of the working
-directory. Unchanged public files retain their timestamps, and the loader is
-replaced only after all required binaries have been published. @tt{--run}
-propagates the Node program's exit status.
-
-@tt{--timings} reports expansion, code generation, assembly, linking, and
-publication separately. @tt{build.json} also records actual work counts and
-the published @tt{host}; @tt{linkedHost} identifies its private generation.
-@tt{--compile-only} publishes no loader and cannot be combined with
-@tt{--run} or @tt{--host-file}.
-
-The first public version runs locally. Set @tt{WEBRACKET_COMPILE_SERVER=0}
-or leave it unset. Built-in Node and browser imports are supported; custom
-@tt{--ffi} files, VFS configuration, and the console bridge are not yet
-supported by this linker. The command rejects those options, single
-@tt{--wasm-file}/@tt{--wat-file} outputs, alternative split-runtime modes,
-and legacy pipeline/cache overrides that it cannot honor. Use
-@tt{--artifact-cache} for sharing library artifacts. Optimization options,
-@tt{--strip-wasm-names}, debug instrumentation, and provider substitutions
-are passed to artifact compilation.
-
-The experimental build driver starts with one root source and discovers its
-runtime and expansion dependencies. It uses the artifact compiler and linker
-above; the manual commands remain available.
+This source-tree prototype compiles each local runtime module to its own Wasm
+binary. It uses the shared core runtime and one bundle for library providers.
+From the repository root, run:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --project-root app --dest local/app app/main.rkt
+racket pkgs/webracket-lib/compiler/separate-modules.rkt --node --run --dest local/separate test/separate-modules/main.rkt
 }
 
-The project root defaults to the source directory. Logical module identities
-combine @tt{--prefix} with the source path relative to that root, without
-@tt{.rkt}. Add owned collections with repeated @tt{--collection name directory}
-options. Use @tt{--alias collection/name module/id} to select a provider under
-another collection name. For example, an owned @tt{webracket/function} provider
-can be selected for @tt{racket/function} with an alias. The driver does not scan
-or compile every file in those directories.
+Use @(flag "--browser") instead of @(flag "--node --run") to generate an HTML
+loader. Serve the output directory over HTTP. Node and browser artifacts have
+separate cache entries.
 
-Installed collections are discovered through Racket's active collection and
-package resolver. Ordinary library imports need no collection roots or aliases.
-The existing WebRacket provider substitution policy still applies; explicit
-aliases and artifact indexes take precedence. Host language support stays in
-the host namespace. Runtime adapters introduced by expansion, such as keyword
-procedure support, receive their own artifacts.
-Discovery does not add new provider substitutions or make unsupported library
-behavior compatible. For example, @tt{--alias racket/function webracket/function}
-selects the existing function adapter; its installed source is found automatically.
+Each declared runtime export has a stable module-variable cell identity.
+The versioned interface does not expose private generated names or function
+implementations. The loader checks interface fingerprints, shares the runtime
+and value representation, and initializes modules in dependency order.
 
-Discovery happens during expansion, so it also handles imports introduced by
-macros. A missing owned dependency is built before the suspended expansion
-continues. Earlier transformer effects are not replayed. Each containing file
-expands once in its own namespace. Dependencies used only at compile time produce expansion
-artifacts but no Wasm. Runtime initialization follows the resolved linklet
-graph, retaining imports needed only for their effects and initializing shared
-dependencies once.
+The output @tt{main.modules.json} records each module's interface fingerprint,
+binary hash, size, compilation and assembly counts, and elapsed time. The
+@tt{.separate-module-cache} directory holds reusable artifacts. An unchanged
+module needs no lowering, compilation, or assembly. Editing an implementation
+keeps its consumers' binaries when their imported bindings still exist.
+An unchanged output binary is left untouched.
 
-The output contains @tt{artifact-index.rktd}, an @tt{artifacts/} directory, and
-@tt{build.json}. The index uses relative artifact paths and includes transitive
-expansion and runtime dependencies. Copy the index and artifacts directory to
-publish a package; do not copy @tt{.build-cache/} or producer sources.
-Consume packages with repeated @tt{--artifact-index} options:
+Source extraction reuses compiled Racket host dependencies. User modules are
+compiled from source against opaque declarations of their dependencies' public
+bindings, so a consumer cannot inline an implementation from a user @tt{.zo}
+file. Renamed exports and local re-exports preserve binding identity and live
+mutation. Extraction reports are cached by source contents, imported interfaces,
+host dependencies, and compiler policy. The @tt{extraction} records in
+@tt{main.modules.json} include report-cache hits, actual host-file loads, and
+phase timings. Changed host dependencies rebuild a private host environment
+under the provider cache before extraction resumes.
+
+This is an opt-in prototype for acyclic runtime dependencies between ordinary
+@tt{#lang webracket/base} modules. Local syntax exports and explicit expansion
+dependencies, including @racket[for-syntax] and @racket[include], are rejected.
+The prototype does not yet support dependency cycles, the console bridge, or
+combining its output with the other provider-module modes. It does not change
+the ordinary compiler entry point.
+
+@subsection{Legacy Bundled Runtime Artifacts}
+
+The version 1 artifact workflow bundles library providers with a runtime
+profile. It is retained for compatibility; current builds use the independent
+core and provider artifacts in @secref["manual-module-artifacts"]. For a version 1
+package, prepare a runtime from a profile that exercises the provider bindings
+the application needs:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --artifact-index local/library/artifact-index.rktd --dest local/app app/main.rkt
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --dest local/sdk prepare-runtime test/separate-modules/runtime-profile.rkt
 }
 
-Published identities take precedence over source lookup. The driver uses their
-compiled artifacts without falling back to a producer checkout. Installed
-Racket language support is still required. A stale published expansion graph
-reports which package module needs rebuilding. @tt{--compile-only} permits
-compilation with dependency Wasm binaries absent. Its report lists the core
-and runtime interfaces to pass to @tt{link-modules.rkt}; that separate link
-operation needs no source or expansion artifacts.
+This profile selects the module protocol and exception-handler helpers. The
+profile body is discarded. The portable runtime package consists of
+@tt{runtime.wri}, @tt{providers.wasm}, and @tt{core.wasm}. A different provider
+profile requires a new runtime package; compilation reports unavailable provider
+bindings instead of discovering and compiling additional providers silently.
 
-When a published entry has no runtime interface, the driver recovers its
-selected code phase from the compiled directory and generates Wasm in its
-own cache. Recovery neither expands source nor executes module bodies or
-transformers. Published packages remain unchanged. The manifest preserves
-canonical imports, private bindings, and the lexical context needed to decode
-syntax source locations; that context does not require access to producer files.
-
-Use @tt{--artifact-cache directory} to share library expansion artifacts,
-recovered reports, and generated Wasm between applications. The default is
-@tt{.build-cache/generated} under the destination. Live builds recheck the
-selected installation, source and textual include contents, expansion inputs,
-and dependency interfaces. An implementation edit that preserves the interface
-rebuilds its own Wasm; macro changes also invalidate affected expansions.
-Recovery tracks the complete compiled directory and selected
-module identity. Wasm reuse tracks the selected report, dependency interfaces,
-initialization order, compiler options, target, and core ABI. Unused phase or
-submodule edits can require fresh recovery while preserving existing Wasm.
-Input integrity and expansion dependencies are validated before cache reuse.
-
-The shared store contains a @tt{libraries-...} package for each compiler,
-host, target, and option combination. @tt{build.json}'s @tt{libraryIndex} names
-the package index. These packages contain portable relative artifact paths;
-installation locations and extraction reports are kept separately in private
-cache directories. To publish the store, copy its @tt{libraries-...}
-directories. Private caches and library sources are unnecessary.
-
-Pass @tt{--artifact-only} to discover installed dependencies exclusively from
-that published store. The application source and installed Racket language
-support remain necessary. Missing catalog entries report an error instead of
-probing a producer checkout. A missing library Wasm file, previously unused
-phase, or submodule can be generated from its compiled expansion directory,
-without modifying the published package:
+Compile each source with an explicit logical module identity and dependency
+interfaces. Identities are project-relative paths without @tt{.rkt}, such as
+@tt{demo/counter}; they must agree with relative file imports within the project.
+They do not depend on the checkout directory or which module is the application
+root.
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/build-modules.rkt --node --artifact-cache local/library-store --artifact-only --prefix app --dest local/app app/main.rkt
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/counter --dest local/artifacts compile test/separate-modules/counter.rkt
+racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/runtime.wri --module-id demo/main --interface local/artifacts/counter-*.wri --dest local/artifacts compile test/separate-modules/main.rkt
 }
 
-These discovery options are also available through
-@tt{webracket --separate-modules}.
+Each invocation emits one @tt{.wasm} file, its versioned @tt{.wri} interface,
+and a @tt{.compile.json} diagnostic report. Dependency sources, @tt{.zo} files,
+extraction caches, and dependency Wasm binaries are unnecessary during
+compilation. Supply interfaces for re-export origins as well as direct imports.
+Compiled host support for the Racket language and its macros remains available.
 
-The manual @tt{compile-artifact} operation takes a @tt{.wre} input instead
-of source. Supply runtime dependency interfaces with @tt{--interface}, and
-the complete expansion family and its dependencies with
-@tt{--expansion-interface}. Its optional @tt{--recovery-cache} retains recovered
-reports. For example, for a single-module family:
+Link the finished artifacts in a separate invocation:
 
 @shellblock{
-racket pkgs/webracket-lib/compiler/compile-module.rkt --node --runtime local/sdk/core.wri --interface local/sdk/module-protocol.wri --dest local/library-wasm compile-artifact local/library/library.wre
+racket pkgs/webracket-lib/compiler/link-modules.rkt --root demo/main --runtime local/sdk/runtime.wri --dest local/linked local/artifacts/*.wri
+node local/linked/main.js
 }
 
-Older expansion manifests remain readable. Artifact-only compilation accepts
-them when their stored metadata can be recovered exactly; otherwise it asks
-for the package to be republished. An advertised runtime artifact with invalid
-bytes still reports an integrity error.
+Linking checks interface fingerprints, required exports, binary digests, and
+the shared runtime ABI, then orders initialization and writes a loader. It does
+not extract sources, compile modules, or assemble Wasm. All application sources
+and compilation caches may be unavailable. Artifact packages can be moved before
+linking; each interface locates its binary by a relative filename.
 
-Repeating the root command checks content fingerprints and reuses unchanged
-stages. An unchanged build performs no recovery, expansion, compiler invocation, assembly,
-or linking. Runtime implementation edits rebuild the changed module and
-relink. Macro and shifted-dependency edits invalidate affected expansions;
-unchanged generated runtime code retains its Wasm bytes and timestamp.
-Resolution changes, added and removed imports, host inputs, and compiler
-configuration are also tracked. Unreachable source edits do not trigger work.
+Every module artifact exports both @tt{initialize} and @tt{entry}. Its body runs
+once whether it is used as a dependency or selected as the root. Public
+fingerprints exclude implementation imports and binary contents. After changing
+one module's implementation, compile that module again and relink the existing
+consumer artifacts. The consumer sources are unnecessary, provided their
+required public interfaces still match.
 
-Builds run serially and write new private artifact generations. A successful
-build publishes a complete runtime and expansion association. Failed builds
-leave the previous published index and successful loader intact. The
-@tt{host} field in @tt{build.json} identifies that loader, which lives in its
-generation directory. Use @tt{--browser} for a browser graph and serve that
-loader's directory. Use separate output directories for concurrent builds.
-
-The JSON report includes per-module stage events, work counts, Wasm sizes,
-and separate expansion, code-generation, assembly, linking, and SDK preparation
-times. Validation and scheduling time includes hashing, lowering, publication,
-and other coordination overhead. Compile-only reports omit dependency binary
-sizes. This driver retains the artifact prototype's acyclic dependency
-restriction.
-
-@subsection{Submodule Artifacts}
-
-Expansion artifacts and the build driver support @tt{module}, @tt{module*}, and
-@tt{module+}, including nested submodules. Racket expands the containing file
-once; each reachable runtime submodule then has its own interface and Wasm artifact.
-The expansion manifests refer to the complete native linklet directory, which
-preserves lexical bindings and compile-time code. Publish the complete artifact
-index so consumers can declare the family without reading its source. Manual
-compilation requires the @tt{.wre} interfaces for the complete dependency
-family, including its containing module and siblings.
-
-Imports can use @tt{(submod "library.rkt" child)}, relative @tt{"."} and
-@tt{".."} paths, and collection aliases. A module identity consists of a logical
-file identity and a sequence of submodule names. Artifact catalogs encode the
-names separately from file paths, so a child named @tt{tools} cannot collide
-with a file named @tt{library/tools.rkt}. Top-level identities are unchanged;
-phase-zero submodule runtime interfaces use version 3, expansion manifests
-use version 4, and build indexes use version 2. The core Wasm ABI is unchanged.
-
-Select an entry with @tt{--submodule}; repeat the option for nested names:
-
-@shellblock{
-racket pkgs/webracket-lib/compiler/build-modules.rkt --node --prefix demo --submodule main --dest local/app app/library.rkt
-}
-
-The manual compiler accepts the same selector with @tt{--expansion} or
-@tt{compile-expansion}; the standalone linker accepts it with @tt{--root}.
-Selecting an independent child does not initialize its parent merely because
-they share a file. A @tt{module*} with @tt{#f} shares the parent's private
-bindings through canonical module cells. Racket combines repeated @tt{module+}
-fragments in source order. Unselected @tt{main} and @tt{test} bodies remain
-dormant, and only the runtime modules reachable from the selected entry are
-linked. Expansion still processes the containing file and its compile-time
-dependencies, including those of unused children.
-
-An edit re-expands the containing file, then compares each module separately.
-Changing one child's runtime body emits only that child's Wasm when other
-modules' generated code and interfaces remain unchanged. Macro and shifted
-dependency changes invalidate affected consumers. Editing an unused
-@tt{module+ test} body updates expansion artifacts without emitting application
-Wasm or relinking. A no-op build performs none of those stages. Containment
-alone creates no dependency edge; actual dependency cycles remain unsupported.
+Use @(flag "--browser") for runtime preparation and each module compilation to
+produce a browser artifact set; linking then writes @tt{main.html}. Serve the
+linked directory over HTTP. Runtime preparation, compilation, and linking each
+report their own elapsed milliseconds. The reports exclude process startup.
+This artifact path has the same runtime-only, acyclic scope as the source-tree
+prototype and currently supports relative file imports between user modules.
 
 @section{Quick Start (CLI)}
 
@@ -597,7 +758,9 @@ webracket --list-primitives
 
 @section{Output Files And Defaults}
 
-For input @tt{program.rkt}, default outputs are:
+For input @tt{program.rkt} in ordinary compilation, default outputs are listed
+below. Separate-module builds use the host and content-addressed artifacts
+described in @secref["separate-module-builds"].
 
 @itemlist[
   @item{@tt{program.wat}: Text-form WebAssembly for the program module. Useful
@@ -621,6 +784,36 @@ For input @tt{program.rkt}, default outputs are:
 
 
 @section{Complete Option Reference}
+
+Separate compilation:
+
+@itemlist[
+  @item{@(flag "--separate-modules"): Build independent module artifacts with
+        incremental reuse. Requires module input and a local compiler.}
+  @item{@(flag "--project-root <dir>"): Root of owned project sources;
+        defaults to the input file's directory.}
+  @item{@(flag "--prefix <name>"): Logical prefix for project module identities.}
+  @item{@(flag "--artifact-index <path>"): Use a published dependency index;
+        repeat for multiple packages.}
+  @item{@(flag "--artifact-cache <dir>"): Shared library artifact store;
+        defaults to @tt{.build-cache/generated} under @tt{--dest}.}
+  @item{@(flag "--artifact-only"): Discover library dependencies exclusively
+        from the published artifact store.}
+  @item{@(flag "--compile-only"): Compile against dependency interfaces without
+        linking or reading dependency Wasm. Publishes no loader.}
+  @item{@(flag "--collection <name> <dir>"): Add an owned collection source
+        root; repeat for multiple collections.}
+  @item{@(flag "--alias <collection/name> <module-id>"): Map a collection import
+        to a logical module identity; repeat for multiple aliases.}
+  @item{@(flag "--submodule <name>"): Select an entry submodule; repeat for
+        nested names.}
+  @item{@(flag "--jobs <N>"): Maximum active workers per expansion or Wasm
+        stage. Requires a positive integer; defaults to @tt{1}.}
+]
+
+These graph and worker options require @tt{--separate-modules}. See
+@secref["separate-compilation"] for examples, supported option combinations,
+cache behavior, and publication.
 
 Run behavior:
 
@@ -717,7 +910,9 @@ Compiler tool environment options:
   @item{@(flag "--no-exec-path-from-shell"): Look for required compiler executables only in the current process environment. This is useful for tests, CI, and environment managers that already provide the desired @tt{PATH}.}
 ]
 
-Module and provider options:
+Module and provider options for the ordinary pipeline are listed below.
+Separate-module builds use the artifact store described in
+@secref["separate-module-caches"].
 
 @itemlist[
   @item{@(flag "--webracket-module-bridge"): Force @tt{#lang webracket/base} or @tt{#lang webracket/full} through the module bridge.}

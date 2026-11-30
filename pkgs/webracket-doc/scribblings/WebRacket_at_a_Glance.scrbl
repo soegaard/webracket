@@ -47,6 +47,10 @@ and host interaction are structured.
   @item{@bold{WebAssembly GC types}: uses Wasm GC for heap-allocated values.}
 ]
 
+The compiler can use multiple worker processes with @tt{--separate-modules}
+and @tt{--jobs}. That is build-time parallelism; it does not add threads to the
+generated application.
+
 @section{Language Coverage}
 
 WebRacket focuses on practical web programs. It supports many core forms and
@@ -65,13 +69,16 @@ Supported areas include:
   @item{Tail calls, multiple values, and upward exceptions.}
   @item{Structures with super-structures and properties.}
   @item{Large parts of @tt{racket/base}.}
+  @item{Modules, macros, and submodules. Optional @tt{--separate-modules}
+        builds use independent Wasm artifacts and incremental caches;
+        see @secref["separate-compilation"].}
 ]
 
 Current limitations include:
 
 @itemlist[
   @item{Single-threaded execution only.}
-  @item{Module support is still in progress.}
+  @item{Separate-module builds currently require an acyclic dependency graph.}
   @item{No support for continuations and continuation marks.}
   @item{Some numeric and control features are not yet implemented.}
   @item{Keyword-argument behavior is evolving;
