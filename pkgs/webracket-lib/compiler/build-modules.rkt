@@ -6,7 +6,7 @@
 (require json racket/runtime-path racket/serialize syntax/modresolve
          "cli-lib.rkt" "compile-module.rkt" "expansion-artifact.rkt"
          "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt"
-         "installed-modules.rkt"
+         "installed-modules.rkt" "module-worker-pool.rkt"
          (only-in "webify/provider-cache.rkt" call-with-provider-cache-lock)
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
                   module-path-compile-stub-name webracket/base-provider-substitute
@@ -81,17 +81,20 @@
                             #:indexes [index-files '()] #:collections [collections (hasheq)]
                             #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]
                             #:artifact-cache [artifact-cache #f]
-                            #:artifact-only? [artifact-only? #f]) ; Defaults: live installed libraries and a destination-local artifact store.
+                            #:artifact-only? [artifact-only? #f]
+                            #:jobs [jobs 1]) ; Defaults: live libraries, a local artifact store, and serial emission.
+  (unless (exact-positive-integer? jobs)
+    (raise-argument-error 'build-module-graph "exact-positive-integer?" jobs))
   (parameterize ([current-module-interface-cache (make-hash)]
                  [current-artifact-core-abi-checks (make-hasheq)])
     (define store (canonical-path (or artifact-cache (build-path (webracket-compile-config-dest-dir cfg) ".build-cache/generated"))))
     (call-with-provider-cache-lock (build-path store "build-state")
       (lambda ()
-        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only?)))))
+        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only? jobs)))))
 
-;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? -> hash?
+;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? exact-positive-integer? -> hash?
 ;;   Coordinate one build with validated declarations and immutable generations.
-(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only?)
+(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only? jobs)
   (define started (current-inexact-milliseconds))
   (define root-source (canonical-path (webracket-compile-config-source-filename cfg)))
   (define project (canonical-path (or project-root (path-only root-source))))
@@ -120,6 +123,9 @@
   (for ([(id record) (in-hash (hash-ref library-state 'modules (hasheq)))])
     (hash-set! old-modules id record))
   (define events '())
+  (define pending-compilations '())
+  (define pending-cache-updates '())
+  (define worker-metrics #f)
   (define expansion-time 0)
   (define records (make-hasheq))
   (define expansions (make-hasheq))
@@ -760,8 +766,11 @@
            #:runtime-dependencies (lambda (names) (for-each ensure-runtime! names))))
        (set! path (string->path (hash-ref result 'interface)))
        (event! 'compile id result)])
-    (atomic-datum! latest (hash-ref d 'manifest-hash))
-    (atomic-datum! unit-latest (list key (hash-ref d 'manifest-hash)))
+    (set! pending-cache-updates
+          (cons (lambda ()
+                  (atomic-datum! latest (hash-ref d 'manifest-hash))
+                  (atomic-datum! unit-latest (list key (hash-ref d 'manifest-hash))))
+                pending-cache-updates))
     path)
   ;; ensure-runtime! : symbol? -> void?
   ;;   Demand Wasm only from the actual runtime initialization/import graph.
@@ -890,7 +899,27 @@
       (lambda ()
         (sdk!)
         (ensure-expansion! root-id)
-        (ensure-runtime! root-id)
+        (parameterize ([current-module-compilation-submit
+                        (lambda (job finish!)
+                          (set! pending-compilations (cons (cons job finish!) pending-compilations)))])
+          (ensure-runtime! root-id))
+        (define prepared (reverse pending-compilations))
+        (define-values (answers metrics)
+          (run-module-worker-pool (map car prepared) jobs
+            (if (null? prepared) (build-path cache "workers") (stage-directory 'workers root-id))
+            #:emit emit-prepared-module-unit!))
+        (set! worker-metrics metrics)
+        ;; Complete private interfaces in stable graph order, independently of
+        ;; worker completion order. Only then may linking see the new binaries.
+        (define finished
+          (for/hash ([item (in-list prepared)] [answer (in-list answers)])
+            (values (hash-ref (car item) 'module) ((cdr item) answer))))
+        (set! events
+              (for/list ([event (in-list events)])
+                (if (hash-ref event 'pendingCompilation #f)
+                    (hash-set* (hash-ref finished (hash-ref event 'module))
+                               'stage "compile" 'module (hash-ref event 'module))
+                    event)))
         (unless compile-only?
           ;; Validate every runtime input before accepting a link cache hit.
           (for ([path (in-list (cons core-path (hash-values runtimes)))])
@@ -920,6 +949,7 @@
   (for ([(path item) (in-hash (current-module-interface-cache))])
     (unless (equal? (car item) (artifact-file-digest path))
       (error 'build-modules "interface changed during build; retry: ~a" path)))
+  (for ([update! (in-list (reverse pending-cache-updates))]) (update!))
   (unless compile-only? (set! index-path (publish!)))
   (unless artifact-only?
     ;; A compile-only invocation is allowed to read interfaces while every
@@ -950,7 +980,7 @@
   (define elapsed (- (current-inexact-milliseconds) started))
   (define sdk-time (+ (sum "core" 'milliseconds) (sum "protocol" 'milliseconds)))
   (define result
-    (hasheq 'root (symbol->string root-id) 'core (path->string core-path)
+    (hash-set* worker-metrics 'root (symbol->string root-id) 'core (path->string core-path)
             'rootInterface (path->string (hash-ref runtimes root-id))
             'interfaces (map (lambda (id) (path->string (hash-ref runtimes id))) (sort (hash-keys runtimes) symbol<?))
             'artifactIndex (and index-path (path->string index-path)) 'host (and link-result (hash-ref link-result 'host))
@@ -962,8 +992,9 @@
             'expansionMilliseconds (sum "expand" 'milliseconds)
             'compileMilliseconds (sum "compile" 'compileMilliseconds) 'assemblyMilliseconds (sum "compile" 'assemblyMilliseconds)
             'linkMilliseconds (sum "link" 'milliseconds) 'sdkMilliseconds sdk-time
-            'validationAndSchedulingMilliseconds (- elapsed sdk-time expansion-time (sum "recover" 'recoveryMilliseconds) (sum "compile" 'compileMilliseconds)
-                                                    (sum "compile" 'assemblyMilliseconds) (sum "link" 'milliseconds))
+            'validationAndSchedulingMilliseconds
+            (- elapsed sdk-time expansion-time (sum "recover" 'recoveryMilliseconds)
+               (hash-ref worker-metrics 'workerPoolMilliseconds) (sum "link" 'milliseconds))
             'coreBytes (and (not compile-only?) (file-size (artifact-binary-path core-path (read-module-interface core-path))))
             'moduleBytes (and (not compile-only?) (for/sum ([p (in-list (hash-values runtimes))])
                            (define d (read-module-interface p))
@@ -986,6 +1017,7 @@
   (define artifact-only? #f)
   (define strip-names? #f)
   (define submodules '())
+  (define jobs 1)
   (command-line #:program "build-modules.rkt"
     #:once-each
     [("--dest") path "Build destination" (set! dest path)]
@@ -996,6 +1028,7 @@
     [("--compile-only") "Compile without reading dependency Wasm or linking" (set! compile-only? #t)]
     [("--artifact-cache") path "Shared installed-library catalog and generated artifact cache" (set! artifact-cache path)]
     [("--artifact-only") "Resolve installed dependencies from the catalog without reading their sources" (set! artifact-only? #t)]
+    [("--jobs") value "Maximum simultaneous Wasm compilation jobs (default: 1)" (set! jobs (string->number value))]
     [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
     #:multi
     [("--submodule") name "Select a submodule entry; repeat for nested names" (set! submodules (append submodules (list (string->symbol name))))]
@@ -1008,5 +1041,5 @@
                  (parse-webracket-cli (list->vector (append (list target "--dest" dest)
                                                            (if strip-names? '("--strip-wasm-names") '()) (list source))))))
     (write-json (build-module-graph cfg #:project-root project #:prefix prefix #:indexes (reverse indexes)
-                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only?))
+                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only? #:jobs jobs))
     (newline)))

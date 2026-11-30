@@ -95,6 +95,7 @@
   (displayln "=== Separate Module Build ===")
   (for ([key '(expansions recoveries compilerInvocations compilations assemblies links
                          sdkMilliseconds expansionMilliseconds recoveryMilliseconds
+                         jobs workerProcesses peakWorkers workerPoolMilliseconds workerStartupMilliseconds
                          compileMilliseconds assemblyMilliseconds linkMilliseconds
                          validationAndSchedulingMilliseconds publicationMilliseconds
                          milliseconds coreBytes moduleBytes)])
@@ -134,7 +135,8 @@
                         #:submodules (hash-ref options 'submodules '())
                         #:compile-only? (hash-ref options 'compile-only? #f)
                         #:artifact-cache (hash-ref options 'artifact-cache #f)
-                        #:artifact-only? (hash-ref options 'artifact-only? #f)))
+                        #:artifact-only? (hash-ref options 'artifact-only? #f)
+                        #:jobs (hash-ref options 'jobs 1)))
   (define publication-start (current-inexact-milliseconds))
   (when (hash-ref result 'host) (publish-loader! result host))
   (define publication-ms (- (current-inexact-milliseconds) publication-start))

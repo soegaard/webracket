@@ -2,7 +2,10 @@
 
 ;; Fresh-process test driver. The guard makes dependency isolation observable:
 ;; even an attempted read from an earlier build fails, including cached bytecode.
-(require racket/file racket/list racket/path racket/string)
+(require racket/file racket/list racket/path racket/string racket/runtime-path)
+
+(define-runtime-path wrapper "module-artifact-worker.rkt")
+(define-runtime-path pool "../pkgs/webracket-lib/compiler/module-worker-pool.rkt")
 
 (define args (vector->list (current-command-line-arguments)))
 (define tool (path->complete-path (car args)))
@@ -14,6 +17,13 @@
   (for/hash ([row (in-list (if (hash? isolation) (hash-ref isolation 'compiled-host '()) '()))])
     (values (simplify-path (path->complete-path (car row)) #f) (cadr row))))
 (define base-load/use-compiled (current-load/use-compiled))
+(define tool-arguments (cddr args))
+(define test-jobs (getenv "WEBRACKET_TEST_JOBS"))
+(define effective-arguments
+  (if (and test-jobs (equal? (file-name-from-path tool) (string->path "build-modules.rkt"))
+           (not (member "--jobs" tool-arguments)))
+      (append (list "--jobs" test-jobs) tool-arguments)
+      tool-arguments))
 ;; load-without-host-source : path? any/c -> any/c
 ;;   Use installed host bytecode without even probing an unavailable source's
 ;;   timestamp. Application dependencies must still come from their artifacts.
@@ -39,8 +49,13 @@
 
 (parameterize ([current-security-guard guard]
                [current-load/use-compiled load-without-host-source]
-               [current-command-line-arguments (list->vector (cddr args))])
-  (dynamic-require (if (and (hash? isolation) (eq? (hash-ref isolation 'entry 'main) 'body))
+               [current-command-line-arguments (list->vector effective-arguments)])
+  ;; Child processes need their own guard; the coordinator's security guard is
+  ;; not inherited through an OS process boundary.
+  ((dynamic-require pool 'current-module-worker-wrapper)
+   (list (path->string wrapper) (path->string (path->complete-path (cadr args)))))
+  (dynamic-require (if (and (not (equal? (simplify-path tool) (simplify-path pool)))
+                           (hash? isolation) (eq? (hash-ref isolation 'entry 'main) 'body))
                       tool
                       `(submod ,tool main))
                    #f))

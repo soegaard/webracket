@@ -41,6 +41,8 @@ REPO = Path(__file__).resolve().parent.parent
 LOCAL = REPO / "local"
 WORK = LOCAL / "verify-separate"
 SUITES = {
+    "parallel": ["test/test-module-worker-pool.rkt", "test/test-parallel-wasm.rkt",
+                 "pkgs/webracket-lib/compiler/cli-lib.rkt"],
     "focused": [
         "test/test-host-reexport-ownership.rkt",
         "test/test-submodule-artifacts.rkt",
@@ -122,15 +124,16 @@ def stop(process):
     process.wait()
 
 
-# invoke : Path, str, list[str], dict, float -> tuple[dict, str, str]
+# invoke : Path, str, list[str], dict, float, [bool] -> tuple[dict, str, str]
 #   Save commands, output, timing, and failure status; clean up on interruption.
-def invoke(run, label, command, env, timeout):
+#   Memory profiling is disabled by default.
+def invoke(run, label, command, env, timeout, profile_memory=False):
     stdout = run / f"{label}.stdout.log"
     stderr = run / f"{label}.stderr.log"
     receipt = {
         "command": command, "cwd": str(REPO),
         "environment": {k: env.get(k) for k in
-                        ("PATH", "PLTCOLLECTS", "PLTCOMPILEDROOTS", "WEBRACKET_COMPILE_SERVER")},
+                        ("PATH", "PLTCOLLECTS", "PLTCOMPILEDROOTS", "WEBRACKET_COMPILE_SERVER", "WEBRACKET_TEST_JOBS")},
         "stdout": str(stdout), "stderr": str(stderr), "status": "running",
     }
     save(run / f"{label}.json", receipt)
@@ -138,12 +141,17 @@ def invoke(run, label, command, env, timeout):
     started = time.monotonic()
     process = None
     next_progress = 30
+    samples = []
+    next_sample = 0
     try:
         with stdout.open("w") as out, stderr.open("w") as err:
             process = subprocess.Popen(command, cwd=REPO, env=env, stdout=out,
                                        stderr=err, start_new_session=True)
             while process.poll() is None:
                 elapsed = time.monotonic() - started
+                if profile_memory and elapsed >= next_sample:
+                    samples.append(process_memory(process.pid, elapsed))
+                    next_sample = elapsed + 1
                 if elapsed >= timeout:
                     raise TimeoutError(f"{label} exceeded {timeout:g} seconds")
                 if elapsed >= next_progress:
@@ -159,12 +167,36 @@ def invoke(run, label, command, env, timeout):
         raise
     finally:
         receipt["elapsedSeconds"] = time.monotonic() - started
+        if profile_memory:
+            receipt["memory"] = {
+                "method": "sum of coordinator and descendant RSS; shared pages may be counted more than once",
+                "sampleIntervalSeconds": 1,
+                "peakAggregateRssKiB": max((s["rssKiB"] for s in samples), default=0),
+                "peakProcesses": max((s["processes"] for s in samples), default=0),
+                "samples": samples,
+            }
         save(run / f"{label}.json", receipt)
     out, err = stdout.read_text(errors="replace"), stderr.read_text(errors="replace")
     if receipt["exitCode"] != 0:
         print((out + err)[-6000:], file=sys.stderr)
         raise ValueError(f"{label}: exit {receipt['exitCode']}; see saved logs")
     return receipt, out, err
+
+
+# process_memory : int, float -> dict
+#   Sample the whole build tree, including workers and their Wasm assemblers.
+def process_memory(root, elapsed):
+    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True)
+    records = [tuple(map(int, row.split())) for row in rows.splitlines() if row.strip()]
+    descendants = {root}
+    while True:
+        expanded = descendants | {pid for pid, parent, _ in records if parent in descendants}
+        if expanded == descendants:
+            break
+        descendants = expanded
+    return {"seconds": elapsed,
+            "rssKiB": sum(rss for pid, _, rss in records if pid in descendants),
+            "processes": sum(pid in descendants for pid, _, _ in records)}
 
 
 # racket_environment : Namespace, Path -> tuple[str, dict]
@@ -236,6 +268,8 @@ def tests(args, run):
     if not files:
         raise ValueError("select test files or --suite; broad suites are never implicit")
     racket, env = racket_environment(args, run)
+    if args.jobs is not None:
+        env["WEBRACKET_TEST_JOBS"] = str(args.jobs)
     results, browsers = [], []
     for index, filename in enumerate(dict.fromkeys(files)):
         source = Path(filename).resolve()
@@ -254,7 +288,8 @@ def tests(args, run):
             browsers.extend(browser_cases(Path(match[1])))
         print(f"PASS {source.name}: {count} tests, {receipt['elapsedSeconds']:.2f}s", flush=True)
         save(run / "browser-cases.json", browsers)
-    return {"passed": True, "testsPassed": sum(r["passed"] for r in results), "tests": results,
+    return {"passed": True, "workerLimit": args.jobs,
+            "testsPassed": sum(r["passed"] for r in results), "tests": results,
             "browserCases": str(run / "browser-cases.json"), "browserChecksPending": len(browsers)}
 
 
@@ -276,12 +311,12 @@ def build(args, run):
     command = [racket, "-y", str(REPO / "webracket.rkt"), "--separate-modules",
                "--project-root", str(project), "--prefix", args.prefix,
                "--artifact-cache", str(cache / "artifacts"), "--dest", str(dest),
-               "--strip-wasm-names", "--timings"]
+               "--strip-wasm-names", "--timings", "--jobs", str(args.jobs)]
     if args.browser:
         command.append("--browser")
     command.append(str(source))
     print(f"Build cache: {cache}", flush=True)
-    receipt, _, _ = invoke(run, "build", command, env, args.timeout)
+    receipt, _, _ = invoke(run, "build", command, env, args.timeout, args.profile_memory)
     manifest = dest / "build.json"
     data = json.loads(manifest.read_text())
     host = local_path(data["host"])
@@ -291,8 +326,10 @@ def build(args, run):
     return {"passed": True, "buildCompleted": True, "runtimeChecked": False,
             "elapsedSeconds": receipt["elapsedSeconds"], "buildCache": str(cache),
             "manifest": str(manifest), "host": str(host),
+            "memory": {k: v for k, v in receipt.get("memory", {}).items() if k != "samples"},
             "metrics": {k: v for k, v in data.items() if k.endswith("Milliseconds") or k.endswith("Bytes") or
-                        k in ("expansions", "recoveries", "compilations", "assemblies", "links")}}
+                        k in ("expansions", "recoveries", "compilations", "assemblies", "links",
+                              "jobs", "workerProcesses", "peakWorkers")}}
 
 
 # browser : Namespace, Path -> dict
@@ -344,6 +381,7 @@ def main():
         if name == "tests":
             command.add_argument("files", nargs="*")
             command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")
+            command.add_argument("--jobs", type=int, help="worker limit for graph builds through the source-isolation test driver")
         else:
             command.add_argument("source")
             command.add_argument("--project-root")
@@ -351,6 +389,8 @@ def main():
             command.add_argument("--browser", action="store_true")
             command.add_argument("--collection-root", action="append", default=[])
             command.add_argument("--cache", help="reuse a build-cache directory under local/; incompatible with --fresh")
+            command.add_argument("--jobs", type=int, default=1, help="maximum Wasm compilation workers (default: 1)")
+            command.add_argument("--profile-memory", action="store_true", help="sample process-tree RSS once per second")
     command = commands.add_parser("browser")
     command.add_argument("results", nargs="+", help="test results.json or browser-cases.json under local/")
     command.add_argument("--case", action="append", help="run only named cases (repeatable)")
@@ -358,6 +398,8 @@ def main():
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if getattr(args, "jobs", None) is not None and args.jobs <= 0:
+        parser.error("--jobs must be positive")
     if getattr(args, "cache", None) and args.fresh:
         parser.error("--cache and --fresh cannot be combined")
     runs = local_path(WORK / "runs")

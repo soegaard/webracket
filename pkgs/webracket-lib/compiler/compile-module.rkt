@@ -4,7 +4,8 @@
 ;; are separate operations; consumers use declarations and optional expansion artifacts. The
 ;; earlier profile-based prepare-runtime command remains available for v1 files.
 (provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol compile-published-module
-         compiler-identity call-with-artifact-config current-artifact-compiler-key current-artifact-core-abi-checks)
+         compiler-identity call-with-artifact-config current-artifact-compiler-key current-artifact-core-abi-checks
+         current-module-compilation-submit emit-prepared-module-unit!)
 (require json racket/hash
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
          "core-interface.rkt"
@@ -25,6 +26,26 @@
 
 ;; Keys are validated, immutable descriptors returned by the scoped interface cache.
 (define current-artifact-core-abi-checks (make-parameter #f))
+
+;; A build coordinator may queue emission after preparing all declarations.
+;; The callback receives immutable worker input and a coordinator-only finalizer.
+(define current-module-compilation-submit (make-parameter #f))
+
+;; emit-prepared-module-unit! : hash? -> hash?
+;;   Emit one prepared unit without expansion, discovery, or shared publication.
+(define (emit-prepared-module-unit! job)
+  (define cfg (datum->compile-config (hash-ref job 'config)))
+  (define runtime (hash-ref job 'runtime))
+  (define start (current-inexact-milliseconds))
+  (define-values (binary timings)
+    (call-with-artifact-config cfg
+      (lambda ()
+        (emit-unit! cfg (string->path (hash-ref job 'directory))
+                    (hash-ref job 'forms) (hash-ref job 'imports) (hash-ref job 'exports)
+                    (hash-ref job 'descriptor) #t
+                    #:observer (lambda (program _) (check-core-imports! program runtime))))))
+  (hasheq 'binary (path->string binary) 'timings timings
+          'emissionMilliseconds (- (current-inexact-milliseconds) start)))
 
 ;; artifact-import-hints : list? hash? list? [#:required? boolean?] -> list?
 ;;   Preserve compiled import owners verified against published native bindings.
@@ -663,33 +684,52 @@
               (define previous (read-module-interface interface))
               (and (equal? (hash-ref previous 'build-key #f) build-key)
                    (check-artifact-binary! interface previous) previous))))
-     (define-values (binary timings)
-       (if cached
-           (values (artifact-binary-path interface cached)
-                   (hasheq 'compileMilliseconds 0 'assemblyMilliseconds 0))
-           (emit-unit! cfg (build-path directory (string-append ".build-" stem))
-                       forms imports exports descriptor #t
-                       #:observer (lambda (program _) (when independent? (check-core-imports! program runtime))))))
-     (materialize-artifact! binary (build-path directory (hash-ref descriptor 'wasm)))
-     (define complete
-       (write-module-interface! interface
-                                (hash-set* descriptor 'wasm-hash (artifact-file-digest binary)
-                                           'build-key build-key)))
-     (save-report! (build-path directory (string-append stem ".compile.json"))
-                   (hash-union (or expansion-result (hasheq))
-                    (hasheq 'operation "compile" 'module (symbol->string id)
-                           'interface (path->string interface) 'interfaceHash (hash-ref complete 'interface-hash)
-                           'wasmHash (hash-ref complete 'wasm-hash) 'bytes (file-size binary)
-                           'interfaceBytes (file-size interface) 'cacheHit (and cached #t)
-                           'compilations (if cached 0 1) 'assemblies (if cached 0 1) 'dependencyCompilations 0
-                           'extractionMilliseconds
-                           (if expansion-result (hash-ref expansion-result 'expansionMilliseconds)
-                               (for/sum ([event (in-list events)] #:when (equal? (hash-ref event 'kind) "extraction"))
-                                 (hash-ref event 'milliseconds)))
-                           'compileMilliseconds (hash-ref timings 'compileMilliseconds)
-                           'assemblyMilliseconds (hash-ref timings 'assemblyMilliseconds)
-                           'milliseconds (- (current-inexact-milliseconds) started)
-                           'extraction events))))))
+     (define base-report
+       (hash-union (or expansion-result (hasheq))
+         (hasheq 'operation "compile" 'module (symbol->string id)
+                 'interface (path->string interface) 'interfaceHash (artifact-interface-hash descriptor)
+                 'cacheHit (and cached #t) 'compilations (if cached 0 1)
+                 'assemblies (if cached 0 1) 'dependencyCompilations 0
+                 'extractionMilliseconds
+                 (if expansion-result (hash-ref expansion-result 'expansionMilliseconds)
+                     (for/sum ([event (in-list events)] #:when (equal? (hash-ref event 'kind) "extraction"))
+                       (hash-ref event 'milliseconds)))
+                 'extraction events)))
+     ;; finish! : hash? -> hash?
+     ;;   Install a validated worker result in the coordinator's private generation.
+     (define (finish! result)
+       (define binary (string->path (hash-ref result 'binary)))
+       (define timings (hash-ref result 'timings))
+       (materialize-artifact! binary (build-path directory (hash-ref descriptor 'wasm)))
+       (define complete
+         (write-module-interface! interface
+           (hash-set* descriptor 'wasm-hash (artifact-file-digest binary) 'build-key build-key)))
+       (save-report! (build-path directory (string-append stem ".compile.json"))
+         (hash-set* base-report 'wasmHash (hash-ref complete 'wasm-hash) 'bytes (file-size binary)
+                    'interfaceBytes (file-size interface)
+                    'compileMilliseconds (hash-ref timings 'compileMilliseconds)
+                    'assemblyMilliseconds (hash-ref timings 'assemblyMilliseconds)
+                    'emissionMilliseconds (hash-ref result 'emissionMilliseconds 0)
+                    'milliseconds (- (current-inexact-milliseconds) started))))
+     (cond
+       [(and independent? (not cached) (current-module-compilation-submit))
+        ;; This declaration stays private. Its semantic hash is final, but it
+        ;; cannot be linked or published until finish! installs the binary hash.
+        (write-module-interface! interface (hash-set descriptor 'pending-compilation #t))
+        ((current-module-compilation-submit)
+         (hasheq 'module (symbol->string id) 'config (compile-config->datum cfg)
+                 'directory (path->string (build-path directory (string-append ".build-" stem)))
+                 'forms forms 'imports imports 'exports exports 'descriptor descriptor 'runtime runtime)
+         finish!)
+        (hash-set* base-report 'pendingCompilation #t 'compileMilliseconds 0 'assemblyMilliseconds 0)]
+       [else
+        (define-values (binary timings)
+          (if cached
+              (values (artifact-binary-path interface cached) (hasheq 'compileMilliseconds 0 'assemblyMilliseconds 0))
+              (emit-unit! cfg (build-path directory (string-append ".build-" stem))
+                          forms imports exports descriptor #t
+                          #:observer (lambda (program _) (when independent? (check-core-imports! program runtime))))))
+        (finish! (hasheq 'binary (path->string binary) 'timings timings))]))))
 
 (module+ test
   (require rackunit)

@@ -244,6 +244,7 @@
     "--prefix"
     "--artifact-index"
     "--artifact-cache"
+    "--jobs"
     "--submodule"
     "--dump-passes"
     "--dump-passes-limit"
@@ -344,6 +345,7 @@
     "  -r, --run                  Run after compilation (Node mode only).\n"
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
     "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
+    "  --jobs <N>                 Bound separate-module Wasm compilation workers (default: 1).\n"
     "\n"
     "Compile server:\n"
     "  --server-start             Run the local compile server in the foreground.\n"
@@ -585,6 +587,11 @@
                           (module-option! 'prefix prefix)]
      [("--artifact-cache") path "Shared library artifact store"
                                 (module-option! 'artifact-cache path)]
+     [("--jobs") value "Maximum simultaneous Wasm compilation jobs (default: 1)"
+                       (define count (string->number value))
+                       (unless (exact-positive-integer? count)
+                         (raise-user-error 'webracket "--jobs requires a positive exact integer"))
+                       (module-option! 'jobs count)]
      [("--artifact-only") "Discover library dependencies exclusively from published artifacts"
                           (module-option! 'artifact-only? #t)]
      [("--compile-only") "Compile against interfaces without linking or reading dependency Wasm"
@@ -1121,6 +1128,21 @@
 
 (module+ test
   (require rackunit)
+
+  (test-case "worker limits are scheduling options, not compiler options"
+    (define requests
+      (for/list ([n '("1" "2" "4")])
+        (webracket-cli-command-payload
+          (parse-webracket-cli (vector "--separate-modules" "--jobs" n "source.rkt")))))
+    (check-equal? (map (lambda (r) (hash-ref (webracket-module-build-request-options r) 'jobs)) requests)
+                  '(1 2 4))
+    (check-equal? (webracket-module-build-request-config (car requests))
+                  (webracket-module-build-request-config (caddr requests)))
+    (for ([value '("0" "-1" "1.5" "2.0" "no")])
+      (check-exn #rx"positive exact integer"
+        (lambda () (parse-webracket-cli (vector "--separate-modules" "--jobs" value "source.rkt")))))
+    (check-exn #rx"require --separate-modules"
+      (lambda () (parse-webracket-cli '#("--jobs" "2" "source.rkt")))))
 
   (test-case "separate compilation is opt-in and preserves graph options"
     (check-eq? (webracket-cli-command-kind (parse-webracket-cli '#("source.rkt"))) 'compile)
