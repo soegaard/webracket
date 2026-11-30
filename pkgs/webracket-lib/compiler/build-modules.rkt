@@ -86,6 +86,7 @@
   (unless (exact-positive-integer? jobs)
     (raise-argument-error 'build-module-graph "exact-positive-integer?" jobs))
   (parameterize ([current-module-interface-cache (make-hash)]
+                 [current-expansion-interface-cache (make-hash)]
                  [current-artifact-core-abi-checks (make-hasheq)])
     (define store (canonical-path (or artifact-cache (build-path (webracket-compile-config-dest-dir cfg) ".build-cache/generated"))))
     (call-with-provider-cache-lock (build-path store "build-state")

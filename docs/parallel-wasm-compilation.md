@@ -101,6 +101,44 @@ links, and publishes the result. Core and protocol preparation remain serial.
 With one job, expansion and emission run in the coordinator without worker
 processes.
 
+## Reusing expansion validation
+
+Dependency discovery can return overlapping trees of expansion interfaces. Each
+build and each isolated expansion reuses parsed, validated manifests. A lookup
+still hashes the current file contents: replacing a manifest, even with the same
+size and timestamp, cannot reuse an earlier validation result. Binary directories
+are checked again on each discovery reply or recovery call, with one check for
+interfaces that share a directory in that batch.
+
+Only newly added declarations need their aliases, host inputs, and phase
+dependencies installed and checked. A catalog change clears its phase fingerprint
+memo. Adding an executable declaration in place of an opaque runtime interface
+also rechecks existing dependencies. Family refresh and source-free recovery
+share phase fingerprints only within their fixed catalogs. These caches do not
+retain namespace instances or execute dormant submodules, and they are not
+persisted across builds.
+
+A November 30, 2026 comparison on the same frozen 312-file math-editor workload
+used installed Racket 9.3.0.2, eight process workers, empty artifact/output
+directories, reused host bytecode, and no compile server. The saved baseline and
+the validation-reuse build measured:
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Complete CLI build | 501.74 s | 152.89 s |
+| Expansion and preparation | 446.93 s | 90.65 s |
+| Wasm worker pool | 39.95 s | 48.83 s |
+| Linking | 0.169 s | 0.175 s |
+| No-op CLI rebuild | 13.01 s | 9.32 s |
+
+This single cold-build comparison reduced complete build time by 69.5% (3.28
+times faster). It does not show a Wasm-emission speedup. Both builds expanded the
+same 143 source families and compiled the same 141 runtime modules. Browser
+startup and editing passed, and the no-op build preserved all 144 published
+files' bytes and modification times while starting no workers. Core Wasm remained
+1,447,437 bytes; module Wasm totaled 30,924,666 bytes after the change. The external
+editor workload is a manual integration benchmark, not a regression-suite input.
+
 Wasm workers receive serialized lowered forms, binding maps, interfaces, and
 compiler options. They do not expand dependency sources, discover providers,
 publish shared cache records, or acquire the build coordinator's lock. Serialization preserves

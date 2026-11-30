@@ -4,9 +4,9 @@
 ;; phase linklets, binding metadata, and language-generated submodules. Wasm
 ;; consumes a selected code phase through the runtime report. Neither embeds sources.
 (provide compile-expansion-artifact read-expansion-interface expansion-binary-path
-         expansion-host-identity expansion-runtime-exports current-expansion-host-digests refresh-expansion-family
+         expansion-host-identity expansion-runtime-exports current-expansion-host-digests current-expansion-interface-cache refresh-expansion-family
          recover-expansion-artifact provider-needs-native-expansion? artifact-runtime-provider-substitute)
-(require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path
+(require racket/linklet racket/runtime-path syntax/modresolve compiler/compilation-path file/sha1
          "module-artifact.rkt" "module-phase.rkt" "driver.rkt" "opaque-module-extraction.rkt"
          (only-in "webify/io-format-provider.rkt"
                   [io-format-provider-name format-provider-name]
@@ -23,6 +23,9 @@
 ;; A build session shares immutable host input checks across module namespaces.
 (define current-expansion-host-digests (make-parameter #f))
 (define current-expansion-provider-inputs (make-parameter #f))
+;; Cache parsed manifests for one build or expansion. Every lookup checks the
+;; current bytes, including same-size replacements with restored timestamps.
+(define current-expansion-interface-cache (make-parameter #f))
 
 ;; native-primitive-owners : promise?
 ;;   Catalog predefined value bindings without loading any library source.
@@ -111,10 +114,26 @@
 (define (expansion-binary-path interface descriptor)
   (artifact-binary-path interface descriptor 'directory))
 
-;; read-expansion-interface : path-string? -> hash?
+;; read-expansion-interface : path-string? [#:cache (or/c hash? #f)] -> hash?
 ;;   Validate the manifest without loading code or consulting producer paths.
-(define (read-expansion-interface path)
-  (define d (call-with-input-file path read))
+(define (read-expansion-interface path #:cache [cache (current-expansion-interface-cache)]) ; Default: the current build's cache, or no reuse.
+  (cond
+    [cache
+     (define key (simplify-path (path->complete-path path) #f))
+     (define bytes (file->bytes key))
+     (define digest (sha1 (open-input-bytes bytes)))
+     (define prior (hash-ref cache key #f))
+     (cond
+       [(and prior (equal? digest (car prior))) (cdr prior)]
+       [else
+        (define d (validate-expansion-interface path (read (open-input-bytes bytes))))
+        (hash-set! cache key (cons digest d))
+        d])]
+    [else (validate-expansion-interface path (call-with-input-file path read))]))
+
+;; validate-expansion-interface : path-string? any/c -> hash?
+;;   Check all manifest invariants before admitting a descriptor to the cache.
+(define (validate-expansion-interface path d)
   (unless (and (hash? d) (eq? (hash-ref d 'format #f) 'webracket-expansion-artifact)
                (memv (hash-ref d 'version #f) '(1 2 3 4)))
     (error 'expansion-artifact "unsupported expansion interface: ~a" path))
@@ -197,6 +216,10 @@
                                     #:cache? [cache? #t]
                                     #:family [family-observer void]) ; Defaults: a closed catalog, no discovery/prefetch callbacks, and local extraction cache.
   (define started (current-inexact-milliseconds))
+  (define interface-cache (or (current-expansion-interface-cache) (make-hash)))
+  ;; read-interface : path-string? -> hash?
+  ;;   Share validated descriptors across overlapping discovery replies.
+  (define (read-interface path) (read-expansion-interface path #:cache interface-cache))
   (check-module-id! id)
   (define file-id (module-id-file id))
   (define source-path (simplify-path (path->complete-path source) #f))
@@ -230,7 +253,7 @@
   (define logical-source (build-path logical-root (format "~a.rkt" file-id)))
   (define catalog
     (for/fold ([catalog (hasheq)]) ([path (in-list expansion-interfaces)])
-      (define d (read-expansion-interface path))
+      (define d (read-interface path))
       (define name (hash-ref d 'id))
       (when (and (hash-has-key? catalog name) (not (equal? d (cdr (hash-ref catalog name)))))
         (error 'expansion-artifact "conflicting expansion identity: ~a" name))
@@ -367,29 +390,40 @@
   ;; add-artifacts! : (listof path-string?) -> void?
   ;;   Extend the live declaration catalog while an expansion is suspended.
   (define (add-artifacts! paths)
+    (define added '())
+    (define replaced-runtime? #f)
+    ;; Sibling interfaces share a directory. Check its current bytes once per
+    ;; reply, even when every descriptor was already validated earlier.
+    (define directories (make-hash))
     (for ([file (in-list paths)])
-      (define d (read-expansion-interface file))
-      (register-host-resolutions! d)
+      (define d (read-interface file))
       (define name (hash-ref d 'id))
       (when (eq? name id) (error 'expansion-artifact "expansion dependency cycle: ~a" id))
       (define prior (hash-ref catalog name #f))
       (when (and prior (not (equal? d (cdr prior))))
         (error 'expansion-artifact "conflicting expansion identity: ~a" name))
-      (unless (equal? (artifact-file-digest (expansion-binary-path file d)) (hash-ref d 'directory-hash))
+      (define binary (expansion-binary-path file d))
+      (unless (equal? (hash-ref! directories binary (lambda () (artifact-file-digest binary))) (hash-ref d 'directory-hash))
         (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
-      (unless (for/and ([entry (in-list (hash-ref d 'host-inputs))])
-                (equal? (host-digest (car entry)) (cadr entry)))
-        (error 'expansion-artifact "installed host expansion inputs changed: rebuild ~a" name))
-      (set! catalog (hash-set catalog name (cons (path->complete-path file) d)))
-      (define path (logical-name name))
-      (set! id-paths (hash-set id-paths name path))
-      (set! path-ids (hash-set path-ids path (module-id-base name)))
-      (for ([alias (in-list (hash-ref d 'module-paths))])
-        (when (and (hash-has-key? aliases alias) (not (equal? (hash-ref aliases alias) path)))
-          (error 'expansion-artifact "conflicting collection alias: ~a" alias))
-        (set! aliases (hash-set aliases alias path))))
-    (for ([file (in-list paths)])
-      (define d (read-expansion-interface file))
+      (unless prior
+        (unless (for/and ([entry (in-list (hash-ref d 'host-inputs))])
+                  (equal? (host-digest (car entry)) (cadr entry)))
+          (error 'expansion-artifact "installed host expansion inputs changed: rebuild ~a" name))
+        (register-host-resolutions! d)
+        (set! added (cons d added))
+        (when (hash-has-key? runtime-catalog name) (set! replaced-runtime? #t))
+        (set! catalog (hash-set catalog name (cons (path->complete-path file) d)))
+        (define path (logical-name name))
+        (set! id-paths (hash-set id-paths name path))
+        (set! path-ids (hash-set path-ids path (module-id-base name)))
+        (for ([alias (in-list (hash-ref d 'module-paths))])
+          (when (and (hash-has-key? aliases alias) (not (equal? (hash-ref aliases alias) path)))
+            (error 'expansion-artifact "conflicting collection alias: ~a" alias))
+          (set! aliases (hash-set aliases alias path)))))
+    ;; Existing entries are immutable and already checked against a closed
+    ;; dependency graph. Replacing an opaque runtime declaration can change
+    ;; that graph's phase fingerprints, so recheck all entries in that case.
+    (for ([d (in-list (if replaced-runtime? (map cdr (hash-values catalog)) added))])
       (unless (equal? (dependency-key (hash-ref d 'requires) #f) (hash-ref d 'dependency-key))
         (error 'expansion-artifact "stale expansion dependency: rebuild ~a" (hash-ref d 'id)))))
   ;; resolve : module-path? (or/c resolved-module-path? #f) syntax? boolean? -> resolved-module-path?
@@ -534,16 +568,25 @@
              [else (parameterize ([loading-host? #t] [current-load observe-host-load])
                      (base-resolver requested from stx load?))])])]
       [(resolved other-namespace) (base-resolver resolved other-namespace)]))
+  (define descriptor-catalog #f)
+  (define descriptors-cache #f)
+  (define phase-fingerprints (make-hash))
   ;; dependency-descriptors : -> hash?
   ;;   Prefer executable expansion metadata, retaining opaque phase-zero interfaces.
   (define (dependency-descriptors)
-    (for/fold ([descriptors (for/hasheq ([(name item) (in-hash runtime-catalog)]) (values name (cdr item)))])
-              ([(name item) (in-hash catalog)])
-      (hash-set descriptors name (cdr item))))
+    (unless (eq? descriptor-catalog catalog)
+      (set! descriptors-cache
+            (for/fold ([descriptors (for/hasheq ([(name item) (in-hash runtime-catalog)]) (values name (cdr item)))])
+                      ([(name item) (in-hash catalog)])
+              (hash-set descriptors name (cdr item))))
+      (set! descriptor-catalog catalog)
+      (set! phase-fingerprints (make-hash)))
+    descriptors-cache)
   ;; dependency-key : list? boolean? -> list?
   ;;   Compose integer and label shifts using each dependency's code phases.
   (define (dependency-key requires implementation?)
-    (phase-dependency-key requires (dependency-descriptors) (if implementation? 0 1)))
+    (define descriptors (dependency-descriptors))
+    (phase-dependency-key requires descriptors (if implementation? 0 1) '() phase-fingerprints))
   ;; A consumer cache hit must still reject a dependency whose own macros were
   ;; compiled against an older phase input. Otherwise stale directories could
   ;; silently bypass the check in declare! without being loaded this time.
@@ -634,9 +677,9 @@
   (define cached
     (and cache? (file-exists? (interface-path file-id))
          (with-handlers ([exn:fail? (lambda (_) #f)])
-           (define root (read-expansion-interface (interface-path file-id)))
+           (define root (read-interface (interface-path file-id)))
            (define members (hash-ref root 'family-members))
-           (define old (for/hasheq ([name (in-list members)]) (values name (read-expansion-interface (interface-path name)))))
+           (define old (for/hasheq ([name (in-list members)]) (values name (read-interface (interface-path name)))))
            (define updated (refresh-expansion-family old (dependency-descriptors)))
            (and (for/and ([(name d) (in-hash old)])
                   (and (equal? source-key (hash-ref d 'source-key))
@@ -1211,19 +1254,20 @@
 ;;   Recompute phase-sensitive dependencies without expanding unchanged native code.
 (define (refresh-expansion-family family external)
   (define catalog (for/fold ([ds external]) ([(id d) (in-hash family)]) (hash-set ds id d)))
+  (define fingerprints (make-hash))
   (for/hasheq ([(id original) (in-hash family)])
     (define d (hash-remove original 'manifest-hash))
     (define updated
-      (hash-set* d 'dependency-key (phase-dependency-key (hash-ref d 'requires) catalog)
+      (hash-set* d 'dependency-key (phase-dependency-key (hash-ref d 'requires) catalog 1 '() fingerprints)
                  'runtime-initializations (phase-runtime-dependencies id (module-id-phase id) catalog)
                  'expansion-hash (if (hash-has-key? d 'phase-code-hashes)
-                                     (phase-use-fingerprint id 1 catalog)
+                                     (phase-use-fingerprint id 1 catalog '() fingerprints)
                                      (artifact-digest (list (hash-ref d 'own-expansion-hash)
-                                                            (phase-dependency-key (hash-ref d 'requires) catalog))))
+                                                            (phase-dependency-key (hash-ref d 'requires) catalog 1 '() fingerprints))))
                  'implementation-hash (if (hash-has-key? d 'phase-code-hashes)
-                                          (phase-use-fingerprint id 0 catalog)
+                                          (phase-use-fingerprint id 0 catalog '() fingerprints)
                                           (artifact-digest (list (hash-ref d 'own-implementation-hash)
-                                                                 (phase-dependency-key (hash-ref d 'requires) catalog 0))))))
+                                                                 (phase-dependency-key (hash-ref d 'requires) catalog 0 '() fingerprints))))))
     (values id (hash-set updated 'manifest-hash (artifact-digest updated)))))
 
 ;; artifact-import-path : symbol? -> module-path?
@@ -1336,24 +1380,31 @@
 ;;   Recover one code phase from a validated directory, without evaluating user code.
 (define (recover-expansion-artifact interface interfaces #:cache-directory [cache-directory #f]) ; Default: no report cache.
   (define started (current-inexact-milliseconds))
-  (define d (read-expansion-interface interface))
+  (define interface-cache (or (current-expansion-interface-cache) (make-hash)))
+  ;; read-interface : path-string? -> hash?
+  ;;   Reuse validated manifests while retaining fresh content checks on recovery.
+  (define (read-interface path) (read-expansion-interface path #:cache interface-cache))
+  (define d (read-interface interface))
   (define id (hash-ref d 'id))
   (define paths (make-hasheq))
   (define catalog
     (for/fold ([catalog (hasheq)]) ([path (in-list (cons interface interfaces))])
-      (define entry (read-expansion-interface path))
+      (define entry (read-interface path))
       (define name (hash-ref entry 'id))
       (when (and (hash-has-key? catalog name) (not (equal? entry (hash-ref catalog name))))
         (error 'expansion-artifact "conflicting expansion identity: ~a" name))
       (hash-set! paths name path)
       (hash-set catalog name entry)))
   (define digests (or (current-expansion-host-digests) (make-hash)))
+  (define directories (make-hash))
+  (define fingerprints (make-hash))
   ;; digest : path-string? -> (or/c string? #f)
   ;;   Validate host and package bytes before accepting a recovery cache hit.
   (define (digest path)
     (hash-ref! digests path (lambda () (and (file-exists? path) (artifact-file-digest path)))))
   (for ([(name entry) (in-hash catalog)])
-    (unless (equal? (digest (expansion-binary-path (hash-ref paths name) entry)) (hash-ref entry 'directory-hash))
+    (define binary (expansion-binary-path (hash-ref paths name) entry))
+    (unless (equal? (hash-ref! directories binary (lambda () (artifact-file-digest binary))) (hash-ref entry 'directory-hash))
       (error 'expansion-artifact "expansion directory digest mismatch: ~a" name))
     (for ([input (in-list (hash-ref entry 'host-inputs))])
       (unless (equal? (digest (car input)) (cadr input))
@@ -1362,7 +1413,7 @@
       (unless (and (hash-has-key? catalog member)
                    (equal? (hash-ref (hash-ref catalog member) 'directory-hash) (hash-ref entry 'directory-hash)))
         (error 'expansion-artifact "incomplete or mixed published module family: ~a" name)))
-    (unless (equal? (hash-ref entry 'dependency-key) (phase-dependency-key (hash-ref entry 'requires) catalog))
+    (unless (equal? (hash-ref entry 'dependency-key) (phase-dependency-key (hash-ref entry 'requires) catalog 1 '() fingerprints))
       (error 'expansion-artifact "stale published expansion; rebuild package containing ~a" name)))
   (define key
     (artifact-digest
