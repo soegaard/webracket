@@ -67,6 +67,8 @@ SUITES = {
         "test/test-contract-provider-imports.rkt",
     ],
     "interfaces": [
+        "test/test-module-interface.rkt",
+        "test/test-safari-loader.rkt",
         "test/test-import-ownership.rkt",
         "pkgs/webracket-lib/compiler/compile-module.rkt",
         "test/test-provider-require-phases.rkt",
@@ -254,7 +256,7 @@ def browser_cases(source):
         actions = entry.get("actions", [])
         if not isinstance(actions, list) or any(
                 not isinstance(action, dict) or action.get("action") not in
-                ("count", "text", "value", "attribute", "fill", "press") or
+                ("count", "text", "value", "attribute", "fill", "press", "type") or
                 not isinstance(action.get("selector"), str) or "expected" not in action
                 or (action.get("action") == "attribute" and not isinstance(action.get("name"), str))
                 for action in actions):
@@ -345,7 +347,7 @@ def build(args, run):
 
 
 # browser : Namespace, Path -> dict
-#   Batch exact-output Chrome checks without compiling or accepting shell commands.
+#   Batch exact-output browser checks without compiling or accepting shell commands.
 def browser(args, run):
     cases = [case for source in args.results for case in browser_cases(Path(source).resolve())]
     if args.case:
@@ -360,7 +362,7 @@ def browser(args, run):
     for index, case in enumerate(cases):
         receipt, out, err = invoke(run, f"{index:02d}-browser", [node, str(REPO / "test/check-separate-modules-browser.mjs"),
             case["host"], json.dumps(case["expected"]), str(case["wasmRequests"]),
-            json.dumps(case["actions"])], os.environ.copy(), args.timeout)
+            json.dumps(case["actions"]), args.engine], os.environ.copy(), args.timeout)
         data = json.loads(out)
         requests = data.get("wasmRequests", [])
         if (err or data.get("passed") is not True or
@@ -408,6 +410,8 @@ def main():
     command = commands.add_parser("browser")
     command.add_argument("results", nargs="+", help="test results.json or browser-cases.json under local/")
     command.add_argument("--case", action="append", help="run only named cases (repeatable)")
+    command.add_argument("--engine", choices=["chromium", "safari", "firefox"], default="chromium",
+                         help="Chromium via Playwright, or installed Safari/Firefox via WebDriver")
     command.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
     if args.timeout <= 0:

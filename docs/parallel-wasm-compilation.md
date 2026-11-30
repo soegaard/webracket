@@ -114,6 +114,21 @@ python3 tools/verify-separate.py tests test/test-parallel-wasm.rkt \
 
 Then run the reported browser cases with the runner's `browser` subcommand.
 
+Browser cases default to Chromium. Use `--engine safari` for installed Safari
+via `/usr/bin/safaridriver`, or `--engine firefox` for installed Firefox via
+WebDriver. For example:
+
+```sh
+python3 tools/verify-separate.py browser local/verify-separate/runs/RUN/browser-cases.json --engine safari
+```
+
+Safari must allow remote automation. The runner checks actual console output,
+errors, Wasm requests and requested DOM actions, and closes its WebDriver session.
+It captures console events in the served test response without modifying the
+generated loader on disk. Separate loaders check interface markers directly in
+the validated Wasm export section before instantiation: this also works when a
+browser cannot reflect exported GC reference types through `Module.exports`.
+
 An initial comparison on the five-module example, using installed Racket
 9.3.0.2, gave these mean complete CLI times over two runs per configuration.
 Each run used empty artifact/output directories and reused host bytecode; the

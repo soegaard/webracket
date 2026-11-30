@@ -19,18 +19,26 @@
                      racket/runtime-path))
 
 (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
+(define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
 
 ;; Register the generated-host source with Racket's compilation manager, so a
 ;; normal `raco make` rebuilds this assembler whenever the injected JavaScript
 ;; changes.
 (begin-for-syntax
   (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
-  (register-external-file runtime-js-imports-path))
+  (define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
+  (register-external-file runtime-js-imports-path)
+  (register-external-file runtime-js-module-interface-path))
 
 ;; runtime-js-imports : string?
 ;;   JavaScript host imports spliced into generated Node/browser runtimes.
 (define runtime-js-imports
   (file->string runtime-js-imports-path))
+
+;; runtime-js-module-interface : string?
+;;   Check module interface markers without reflecting Wasm GC types into JS.
+(define runtime-js-module-interface
+  (file->string runtime-js-module-interface-path))
 
 ;;;
 ;;; ASSEMBLER
@@ -3552,25 +3560,20 @@ let splitRuntimeCoreExports = {};
 
 const separateModuleInstances = [];
 const separateModuleSpecs = @|(jsexpr->string module-artifacts)|;
-function checkModuleInterface(module, expected, name) {
-  if (expected && !hostWebAssembly.Module.exports(module).some(
-      item => item.kind === 'global' && item.name === 'webracket:module-abi:1:' + expected)) {
-    throw new Error('Incompatible WebRacket module interface: ' + name);
-  }
-}
+@|runtime-js-module-interface|
 for (const spec of separateModuleSpecs) {
   const bytes = @|(cond [browser?
                         "await fetch(spec.out).then(response => { if (!response.ok) throw new Error('Failed to fetch module ' + spec.id); return response.arrayBuffer(); })"]
                        [relative-wasm-paths? "await fs.readFile(new URL(spec.out, import.meta.url))"]
                        [else "await fs.readFile(spec.out)"])|;
   const module = await hostWebAssembly.compile(bytes);
-  checkModuleInterface(module, spec.interface, spec.id);
+  checkModuleInterface(bytes, spec.interface, spec.id);
   const instance = await hostWebAssembly.instantiate(module, imports);
   imports[spec.id] = instance.exports;
   separateModuleInstances.push(instance);
 }
 const programModule = await hostWebAssembly.compile(wasmBuffer);
-checkModuleInterface(programModule, @|(jsexpr->string (or program-interface 'null))|, 'program');
+checkModuleInterface(wasmBuffer, @|(jsexpr->string (or program-interface 'null))|, 'program');
 assert_ffi_exception_bridge_visible_imports(programModule, imports, "program module");
 const wasmModule
       = await hostWebAssembly
