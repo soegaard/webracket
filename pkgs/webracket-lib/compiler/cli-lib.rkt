@@ -245,6 +245,7 @@
     "--artifact-index"
     "--artifact-cache"
     "--jobs"
+    "--wasm-worker-backend"
     "--submodule"
     "--dump-passes"
     "--dump-passes-limit"
@@ -346,6 +347,7 @@
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
     "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
     "  --jobs <N>                 Bound separate-module expansion and Wasm workers (default: 1).\n"
+    "  --wasm-worker-backend <B>   Wasm workers: processes (default) or threads (experimental).\n"
     "\n"
     "Compile server:\n"
     "  --server-start             Run the local compile server in the foreground.\n"
@@ -592,6 +594,10 @@
                        (unless (exact-positive-integer? count)
                          (raise-user-error 'webracket "--jobs requires a positive exact integer"))
                        (module-option! 'jobs count)]
+     [("--wasm-worker-backend") value "Wasm workers: processes (default) or threads (experimental)"
+                               (unless (member value '("processes" "threads"))
+                                 (raise-user-error 'webracket "--wasm-worker-backend requires processes or threads"))
+                               (module-option! 'wasm-worker-backend (string->symbol value))]
      [("--artifact-only") "Discover library dependencies exclusively from published artifacts"
                           (module-option! 'artifact-only? #t)]
      [("--compile-only") "Compile against interfaces without linking or reading dependency Wasm"
@@ -1128,6 +1134,20 @@
 
 (module+ test
   (require rackunit)
+
+  (test-case "Wasm worker backend is a validated scheduling option"
+    (define requests
+      (for/list ([backend '("processes" "threads")])
+        (webracket-cli-command-payload
+         (parse-webracket-cli (vector "--separate-modules" "--wasm-worker-backend" backend "source.rkt")))))
+    (check-equal? (map (lambda (r) (hash-ref (webracket-module-build-request-options r) 'wasm-worker-backend)) requests)
+                  '(processes threads))
+    (check-equal? (map (lambda (r) (compile-config->datum (webracket-module-build-request-config r))) requests)
+                  (make-list 2 (compile-config->datum (webracket-module-build-request-config (car requests)))))
+    (check-exn #rx"requires processes or threads"
+      (lambda () (parse-webracket-cli '#("--separate-modules" "--wasm-worker-backend" "other" "source.rkt"))))
+    (check-exn #rx"require --separate-modules"
+      (lambda () (parse-webracket-cli '#("--wasm-worker-backend" "threads" "source.rkt")))))
 
   (test-case "worker limits are scheduling options, not compiler options"
     (define requests

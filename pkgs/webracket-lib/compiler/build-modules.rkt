@@ -82,20 +82,23 @@
                             #:aliases [configured-aliases (hasheq)] #:submodules [submodules '()] #:compile-only? [compile-only? #f]
                             #:artifact-cache [artifact-cache #f]
                             #:artifact-only? [artifact-only? #f]
-                            #:jobs [jobs 1]) ; Defaults: live libraries, a local artifact store, and serial expansion/emission.
+                            #:jobs [jobs 1]
+                            #:wasm-worker-backend [wasm-worker-backend 'processes]) ; Defaults: local artifacts and serial process backend.
   (unless (exact-positive-integer? jobs)
     (raise-argument-error 'build-module-graph "exact-positive-integer?" jobs))
+  (unless (memq wasm-worker-backend '(processes threads))
+    (raise-argument-error 'build-module-graph "(or/c 'processes 'threads)" wasm-worker-backend))
   (parameterize ([current-module-interface-cache (make-hash)]
                  [current-expansion-interface-cache (make-hash)]
                  [current-artifact-core-abi-checks (make-hasheq)])
     (define store (canonical-path (or artifact-cache (build-path (webracket-compile-config-dest-dir cfg) ".build-cache/generated"))))
     (call-with-provider-cache-lock (build-path store "build-state")
       (lambda ()
-        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only? jobs)))))
+        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only? jobs wasm-worker-backend)))))
 
-;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? exact-positive-integer? -> hash?
+;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? exact-positive-integer? symbol? -> hash?
 ;;   Coordinate one build with validated declarations and immutable generations.
-(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only? jobs)
+(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only? jobs wasm-worker-backend)
   (define started (current-inexact-milliseconds))
   (define root-source (canonical-path (webracket-compile-config-source-filename cfg)))
   (define project (canonical-path (or project-root (path-only root-source))))
@@ -989,7 +992,7 @@
         (define-values (answers metrics)
           (run-module-worker-pool (map car prepared) jobs
             (if (null? prepared) (build-path cache "workers") (stage-directory 'workers root-id))
-            #:emit emit-prepared-module-unit!))
+            #:emit emit-prepared-module-unit! #:backend wasm-worker-backend))
         (set! worker-metrics metrics)
         ;; Complete private interfaces in stable graph order, independently of
         ;; worker completion order. Only then may linking see the new binaries.
@@ -1103,6 +1106,7 @@
   (define strip-names? #f)
   (define submodules '())
   (define jobs 1)
+  (define wasm-worker-backend 'processes)
   (command-line #:program "build-modules.rkt"
     #:once-each
     [("--dest") path "Build destination" (set! dest path)]
@@ -1114,6 +1118,8 @@
     [("--artifact-cache") path "Shared installed-library catalog and generated artifact cache" (set! artifact-cache path)]
     [("--artifact-only") "Resolve installed dependencies from the catalog without reading their sources" (set! artifact-only? #t)]
     [("--jobs") value "Maximum workers per expansion or Wasm stage (default: 1)" (set! jobs (string->number value))]
+    [("--wasm-worker-backend") value "Wasm workers: processes (default) or threads"
+                                   (set! wasm-worker-backend (string->symbol value))]
     [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
     #:multi
     [("--submodule") name "Select a submodule entry; repeat for nested names" (set! submodules (append submodules (list (string->symbol name))))]
@@ -1126,5 +1132,6 @@
                  (parse-webracket-cli (list->vector (append (list target "--dest" dest)
                                                            (if strip-names? '("--strip-wasm-names") '()) (list source))))))
     (write-json (build-module-graph cfg #:project-root project #:prefix prefix #:indexes (reverse indexes)
-                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only? #:jobs jobs))
+                                    #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only? #:jobs jobs
+                                    #:wasm-worker-backend wasm-worker-backend))
     (newline)))

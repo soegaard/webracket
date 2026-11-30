@@ -20,11 +20,17 @@
 (define base-load/use-compiled (current-load/use-compiled))
 (define tool-arguments (cddr args))
 (define test-jobs (getenv "WEBRACKET_TEST_JOBS"))
+(define test-backend (getenv "WEBRACKET_TEST_WASM_WORKER_BACKEND"))
+(define backend-arguments
+  (if (and test-backend (equal? (file-name-from-path tool) (string->path "build-modules.rkt"))
+           (not (member "--wasm-worker-backend" tool-arguments)))
+      (append (list "--wasm-worker-backend" test-backend) tool-arguments)
+      tool-arguments))
 (define effective-arguments
   (if (and test-jobs (equal? (file-name-from-path tool) (string->path "build-modules.rkt"))
            (not (member "--jobs" tool-arguments)))
-      (append (list "--jobs" test-jobs) tool-arguments)
-      tool-arguments))
+      (append (list "--jobs" test-jobs) backend-arguments)
+      backend-arguments))
 ;; load-without-host-source : path? any/c -> any/c
 ;;   Use installed host bytecode without even probing an unavailable source's
 ;;   timestamp. Application dependencies must still come from their artifacts.

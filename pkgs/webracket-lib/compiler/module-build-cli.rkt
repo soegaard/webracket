@@ -95,7 +95,8 @@
   (displayln "=== Separate Module Build ===")
   (for ([key '(expansions recoveries compilerInvocations compilations assemblies links
                          sdkMilliseconds expansionMilliseconds recoveryMilliseconds
-                         jobs workerProcesses peakWorkers workerPoolMilliseconds workerStartupMilliseconds
+                         jobs workerBackend workerProcesses workerThreads peakWorkers
+                         workerPoolMilliseconds workerStartupMilliseconds workerStartupWallMilliseconds
                          expansionWorkerProcesses peakExpansionWorkers expansionPoolMilliseconds
                          expansionWorkerStartupMilliseconds
                          compileMilliseconds assemblyMilliseconds linkMilliseconds
@@ -138,7 +139,8 @@
                         #:compile-only? (hash-ref options 'compile-only? #f)
                         #:artifact-cache (hash-ref options 'artifact-cache #f)
                         #:artifact-only? (hash-ref options 'artifact-only? #f)
-                        #:jobs (hash-ref options 'jobs 1)))
+                        #:jobs (hash-ref options 'jobs 1)
+                        #:wasm-worker-backend (hash-ref options 'wasm-worker-backend 'processes)))
   (define publication-start (current-inexact-milliseconds))
   (when (hash-ref result 'host) (publish-loader! result host))
   (define publication-ms (- (current-inexact-milliseconds) publication-start))

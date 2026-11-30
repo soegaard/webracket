@@ -42,7 +42,8 @@ LOCAL = REPO / "local"
 WORK = LOCAL / "verify-separate"
 SUITES = {
     "parallel": ["test/test-build-task.rkt", "test/test-expansion-worker-pool.rkt",
-                 "test/test-module-worker-pool.rkt", "test/test-parallel-expansion.rkt", "test/test-parallel-wasm.rkt",
+                 "test/test-module-worker-pool.rkt", "test/test-module-thread-pool.rkt",
+                 "test/test-parallel-expansion.rkt", "test/test-parallel-wasm.rkt",
                  "pkgs/webracket-lib/compiler/cli-lib.rkt"],
     "focused": [
         "test/test-host-reexport-ownership.rkt",
@@ -137,7 +138,8 @@ def invoke(run, label, command, env, timeout, profile_memory=False):
     receipt = {
         "command": command, "cwd": str(REPO),
         "environment": {k: env.get(k) for k in
-                        ("PATH", "PLTCOLLECTS", "PLTCOMPILEDROOTS", "WEBRACKET_COMPILE_SERVER", "WEBRACKET_TEST_JOBS")},
+                        ("PATH", "PLTCOLLECTS", "PLTCOMPILEDROOTS", "WEBRACKET_COMPILE_SERVER", "WEBRACKET_TEST_JOBS",
+                         "WEBRACKET_TEST_WASM_WORKER_BACKEND")},
         "stdout": str(stdout), "stderr": str(stderr), "status": "running",
     }
     save(run / f"{label}.json", receipt)
@@ -275,6 +277,8 @@ def tests(args, run):
     racket, env = racket_environment(args, run)
     if args.jobs is not None:
         env["WEBRACKET_TEST_JOBS"] = str(args.jobs)
+    if args.wasm_worker_backend is not None:
+        env["WEBRACKET_TEST_WASM_WORKER_BACKEND"] = args.wasm_worker_backend
     results, browsers = [], []
     for index, filename in enumerate(dict.fromkeys(files)):
         source = Path(filename).resolve()
@@ -293,7 +297,7 @@ def tests(args, run):
             browsers.extend(browser_cases(Path(match[1])))
         print(f"PASS {source.name}: {count} tests, {receipt['elapsedSeconds']:.2f}s", flush=True)
         save(run / "browser-cases.json", browsers)
-    return {"passed": True, "workerLimit": args.jobs,
+    return {"passed": True, "workerLimit": args.jobs, "wasmWorkerBackend": args.wasm_worker_backend,
             "testsPassed": sum(r["passed"] for r in results), "tests": results,
             "browserCases": str(run / "browser-cases.json"), "browserChecksPending": len(browsers)}
 
@@ -317,6 +321,8 @@ def build(args, run):
                "--project-root", str(project), "--prefix", args.prefix,
                "--artifact-cache", str(cache / "artifacts"), "--dest", str(dest),
                "--strip-wasm-names", "--timings", "--jobs", str(args.jobs)]
+    if args.wasm_worker_backend is not None:
+        command.extend(["--wasm-worker-backend", args.wasm_worker_backend])
     if args.browser:
         command.append("--browser")
     command.append(str(source))
@@ -334,7 +340,7 @@ def build(args, run):
             "memory": {k: v for k, v in receipt.get("memory", {}).items() if k != "samples"},
             "metrics": {k: v for k, v in data.items() if k.endswith("Milliseconds") or k.endswith("Bytes") or
                         k in ("expansions", "recoveries", "compilations", "assemblies", "links",
-                              "jobs", "workerProcesses", "peakWorkers",
+                              "jobs", "workerBackend", "workerProcesses", "workerThreads", "peakWorkers",
                               "expansionWorkerProcesses", "peakExpansionWorkers")}}
 
 
@@ -384,6 +390,8 @@ def main():
         command.add_argument("--racket", default=os.environ.get("WEBRACKET_TEST_RACKET", "racket"))
         command.add_argument("--fresh", action="store_true", help="use new caches without deleting old runs")
         command.add_argument("--timeout", type=float, default=1800, help="seconds per subprocess (default: 1800)")
+        command.add_argument("--wasm-worker-backend", choices=["processes", "threads"],
+                             help="Wasm worker backend; expansion continues to use processes")
         if name == "tests":
             command.add_argument("files", nargs="*")
             command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")

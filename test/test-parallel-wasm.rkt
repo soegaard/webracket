@@ -17,6 +17,7 @@
 (define browsers '())
 (define latest #f)
 (define browser-result #f)
+(define backend (string->symbol (or (getenv "WEBRACKET_TEST_WASM_WORKER_BACKEND") "processes")))
 (copy-directory/files fixtures source)
 
 ;; put! : path? string? -> void?
@@ -42,6 +43,8 @@
 ;;   Retain stage counts, worker events, timings, and source-isolation evidence.
 (define (build! label main destination jobs [options '()] [denied '()] [cache store])
   ; Defaults: Node target, accessible sources, and a shared artifact cache.
+  (define backend-option (member "--wasm-worker-backend" options))
+  (define selected-backend (if backend-option (string->symbol (cadr backend-option)) backend))
   (define guard (build-path work (string-append label ".guard.rktd")))
   (put! guard (format "~s" (hasheq 'denied (map path->string denied))))
   (define start (current-inexact-milliseconds))
@@ -57,6 +60,10 @@
   (set! operations (append operations (list result)))
   (check-true (<= (hash-ref result 'peakWorkers) jobs))
   (check-true (<= (hash-ref result 'workerProcesses) jobs))
+  (check-equal? (hash-ref result 'workerBackend) (symbol->string selected-backend))
+  (when (eq? selected-backend 'threads)
+    (check-equal? (hash-ref result 'workerProcesses) 0)
+    (check-equal? (hash-ref result 'workerThreads) (min jobs (hash-ref result 'compilations))))
   (check-true (<= (hash-ref result 'peakExpansionWorkers) jobs))
   (check-true (<= (hash-ref result 'expansionWorkerProcesses) jobs))
   (printf "~a: expand ~a, compile ~a, workers ~a, link ~a; ~a ms\n" label
@@ -91,7 +98,7 @@
 ;; no-work! : hash? -> void?
 ;;   Cache hits must neither compile nor start an idle worker process.
 (define (no-work! result)
-  (for ([key '(expansions recoveries compilerInvocations compilations assemblies links workerProcesses peakWorkers
+  (for ([key '(expansions recoveries compilerInvocations compilations assemblies links workerProcesses workerThreads peakWorkers
                          expansionWorkerProcesses peakExpansionWorkers expansionPoolMilliseconds)])
     (check-equal? (hash-ref result key) 0 (symbol->string key))))
 
@@ -145,6 +152,12 @@
     (define cached (build! (format "no-op-~a-to-~a" jobs (- 5 jobs)) main destination (- 5 jobs)))
     (no-work! cached)
     (check-equal? (snapshot cached) before)
+    (define alternate (if (eq? backend 'threads) "processes" "threads"))
+    (define switched
+      (build! (format "backend-switch-~a" jobs) main destination jobs (list "--wasm-worker-backend" alternate)))
+    (no-work! switched)
+    (check-equal? (snapshot switched) before)
+    (no-work! (build! (format "backend-switch-back-~a" jobs) main destination jobs))
     (set! latest result)))
 
 (test-case "an implementation edit compiles only the owner and preserves dependent artifacts"
@@ -186,7 +199,7 @@
                (parse-webracket-cli (vector "--node" "--strip-wasm-names" "--dest" (path->string output) (path->string main)))))
   (parameterize ([current-module-worker-observer (lambda (_) (error 'test "cancelled after worker start"))])
     (check-exn #rx"cancelled after worker start"
-      (lambda () (build-module-graph cfg #:prefix "app" #:artifact-cache store #:jobs 4))))
+      (lambda () (build-module-graph cfg #:prefix "app" #:artifact-cache store #:jobs 4 #:wasm-worker-backend backend))))
   (check-equal? (map file->bytes paths) before)
   (check-run! latest (expected 42 1))
   (set! latest (build! "retry-after-cancellation" main output 4))

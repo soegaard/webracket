@@ -8,6 +8,7 @@
 
 (define-runtime-path worker-path "module-worker-pool.rkt")
 (define-runtime-path emitter-path "compile-module.rkt")
+(define-runtime-path thread-pool-path "module-thread-pool.rkt")
 
 ;; Tests may supply (wrapper-module isolation-file) to guard children like the
 ;; coordinator. The worker module is inserted before the isolation argument.
@@ -29,18 +30,33 @@
 (struct worker (process input output log spawned [job #:mutable]) #:transparent)
 
 ;; run-module-worker-pool : list? exact-positive-integer? path? #:emit procedure? -> (values list? hash?)
-;;   Bound subprocess concurrency and return results in submission order.
+;;   Select the opt-in thread backend without changing artifact semantics.
 (define (run-module-worker-pool jobs count directory #:emit emit
                                 #:worker-module [worker-module emitter-path]
-                                #:worker-export [worker-export 'emit-prepared-module-unit!])
-  ; Defaults: the production emitter; tests may supply a controlled worker module.
+                                #:worker-export [worker-export 'emit-prepared-module-unit!]
+                                #:backend [backend 'processes])
+  ; Defaults: process workers and the production emitter.
   (unless (exact-positive-integer? count)
     (raise-argument-error 'module-worker-pool "exact-positive-integer?" count))
+  (unless (memq backend '(processes threads))
+    (raise-argument-error 'module-worker-pool "(or/c 'processes 'threads)" backend))
+  (case backend
+    [(threads)
+     (unless (dynamic-require 'racket/base 'make-parallel-thread-pool (lambda () #f))
+       (error 'module-worker-pool "thread workers require Racket 8.18.0.2 or later"))
+     ((dynamic-require thread-pool-path 'run-module-thread-pool)
+      jobs count directory worker-module worker-export (current-module-worker-observer))]
+    [else (run-process-worker-pool jobs count directory emit worker-module worker-export)]))
+
+;; run-process-worker-pool : list? exact-positive-integer? path? procedure? path? symbol? -> (values list? hash?)
+;;   Bound subprocess concurrency and return results in submission order.
+(define (run-process-worker-pool jobs count directory emit worker-module worker-export)
   (define start (current-inexact-milliseconds))
   (define timeline '())
   (define peak 0)
   (define running 0)
   (define startup 0)
+  (define startup-wall 0)
   (define process-count 0)
   ;; observe! : hash? -> void?
   ;;   Retain measured scheduling events and allow deterministic test barriers.
@@ -121,6 +137,7 @@
                  (match payload
                    ['ready
                     (set! startup (+ startup (- (current-inexact-milliseconds) (worker-spawned w))))
+                    (set! startup-wall (- (current-inexact-milliseconds) start))
                     (dispatch! w)]
                    [(list 'started index time)
                     (unless (and (worker-job w) (= index (car (worker-job w))))
@@ -156,8 +173,9 @@
            (custodian-shutdown-all owner)))
        (vector->list answers)]))
   (values results
-          (hasheq 'jobs count 'workerProcesses process-count 'peakWorkers peak
+          (hasheq 'jobs count 'workerBackend "processes" 'workerProcesses process-count 'workerThreads 0 'peakWorkers peak
                   'workerStartupMilliseconds startup
+                  'workerStartupWallMilliseconds startup-wall
                   'workerPoolMilliseconds (if (null? jobs) 0 (- (current-inexact-milliseconds) start))
                   'workerEvents (reverse timeline))))
 

@@ -73,6 +73,69 @@ Changing worker limits on the subsequent no-op builds took 2.23–2.45 s and sta
 no workers. The dedicated expansion regression uses a barrier inside two macros
 to verify actual overlap without relying on timing differences.
 
+## Experimental Wasm thread workers
+
+`--wasm-worker-backend threads` selects parallel threads for Wasm emission and
+assembly. `processes` remains the default. Expansion continues to use the process
+pool. The thread backend requires Racket CS 8.18.0.2 or later with parallelism
+enabled; it reports an error if that support is unavailable.
+
+```sh
+python3 tools/verify-separate.py build local/parallel-example/source/main.rkt \
+  --cache local/parallel-example/build --jobs 8 --wasm-worker-backend threads \
+  --racket /path/to/installed/racket
+```
+
+Each persistent thread has a separate namespace and compiler module instances.
+Compiled declarations are attached without sharing the mutable instances:
+identifier counters, primitive registrations, and constant tables must remain
+private to each worker. Prepared data and results travel in memory. The
+coordinator still owns graph mutation and publication. Worker errors and
+cancellation shut down the pool and its assembler subprocesses.
+
+Changing the backend does not invalidate cached artifacts. A no-op build starts
+no worker threads or processes. Receipts report `workerBackend`, `workerThreads`,
+`workerProcesses`, and `peakWorkers`. `workerStartupMilliseconds` sums startup
+intervals, which can overlap; `workerStartupWallMilliseconds` measures the span
+from pool entry until its final worker is ready, including setup. That span can
+overlap useful work. Compare `workerPoolMilliseconds` and complete CLI time to
+assess the actual benefit, alongside process-tree memory measurements.
+
+The thread backend shares a Racket runtime, including garbage collection and
+synchronization costs. Lower startup cost does not guarantee higher compilation
+throughput. Keep the process backend available when evaluating workloads.
+
+Run the existing incremental, source-free, and browser-producing regression with:
+
+```sh
+python3 tools/verify-separate.py tests test/test-parallel-wasm.rkt \
+  --wasm-worker-backend threads --racket /path/to/installed/racket
+```
+
+Then run the reported browser cases with the runner's `browser` subcommand.
+
+An initial comparison on the five-module example, using installed Racket
+9.3.0.2, gave these mean complete CLI times over two runs per configuration.
+Each run used empty artifact/output directories and reused host bytecode; the
+backend order was reversed on the repeat:
+
+| Job limit | Process backend | Thread backend |
+| --- | ---: | ---: |
+| 1 | 9.50 s | 9.74 s |
+| 2 | 10.43 s | 10.03 s |
+| 4 | 10.23 s | 10.14 s |
+| 8 | 9.92 s | 10.35 s |
+
+The one-job process backend runs in the coordinator. With eight jobs, this
+example has only five Wasm units. Its mean Wasm worker startup span fell from
+0.67 s to 0.35 s with threads, while the whole Wasm pool took 1.39 s with processes
+and 1.88 s with threads. Mean sampled peak aggregate RSS for the complete builds
+was 1,652 MiB and 1,679 MiB respectively; these totals include expansion processes
+and can count shared pages more than once. All sixteen builds produced the exact
+expected output. Core Wasm was 1,120,285 bytes and module Wasm 87,209–87,210 bytes.
+These small-workload measurements establish lower startup cost, not a general
+compilation speedup or a math-editor result.
+
 ## Worker pool and artifact ownership
 
 Up to N persistent Racket workers expand independent source files. A file and all
