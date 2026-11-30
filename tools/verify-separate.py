@@ -52,6 +52,7 @@ SUITES = {
     "providers": [
         "test/test-browser-wrapper-identity.rkt",
         "test/test-domrect-artifacts.rkt",
+        "test/test-element-prefix-artifacts.rkt",
         "test/test-separate-ffi-binding.rkt",
         "test/test-file-permission-artifacts.rkt",
         "test/test-flvector-artifacts.rkt",

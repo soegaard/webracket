@@ -333,10 +333,10 @@
           "namespaceURI"))
 
 ;; element-prefix : element? -> (or/c #f string?)
-;;   Read the element namespace prefix.
+;;   Read the namespace prefix, converting the FFI's null value to #f.
 (define (element-prefix element)
-  (js-ref (element-raw/checked 'element-prefix element)
-          "prefix"))
+  (define value (js-ref (element-raw/checked 'element-prefix element) "prefix"))
+  (if (null? value) #f value))
 
 ;; element-is-connected? : element? -> boolean?
 ;;   Report whether the element is connected to a document.
