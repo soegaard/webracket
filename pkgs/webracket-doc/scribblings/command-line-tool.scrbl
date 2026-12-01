@@ -8,6 +8,8 @@
 This chapter documents the current WebRacket command-line compiler.
 For installation and first-run walkthroughs,
 see the website Quick Start and Installation pages.
+For practical guidance on build caches, worker settings, and publishing an
+application, see @secref["development-and-deployment"].
 
 There are two ways the compiler can be invoked from the command line.
 Either as a direct shell command or as a @shell-code{raco} subcommand.

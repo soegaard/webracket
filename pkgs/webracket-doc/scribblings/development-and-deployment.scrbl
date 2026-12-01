@@ -1,0 +1,215 @@
+#lang scribble/manual
+
+@(require (only-in scribble-tools shellblock))
+
+@title[#:tag "development-and-deployment"]{Development and Deployment}
+
+Use separate compilation with persistent build caches to reuse unchanged
+modules while developing an application. When deploying a browser application,
+enable compression and HTTP caching, and start with the default of four
+concurrent Wasm loads. Compiler workers and browser load concurrency control
+different stages: the former affect build time, while the latter affects page
+startup.
+
+Separate compilation is an experimental option for module programs. Ordinary
+compilation also supports modules and remains useful for small applications,
+bootstrap programs, and features not yet supported by the separate linker.
+See @secref["separate-compilation"] for its capabilities and limitations.
+
+@local-table-of-contents[]
+
+@section[#:tag "development-build-workflow"]{Reusing Work During Development}
+
+Choose a stable output directory and artifact-cache directory for each
+application. The following command uses the two-file application from
+@secref["separate-module-builds"]. Run it from the directory containing
+@filepath{app/}, with the installed @tt{webracket} command on your @tt{PATH}:
+
+@shellblock{
+webracket --separate-modules --browser --jobs 4 --timings \
+  --browser-load-concurrency 4 \
+  --artifact-cache local/library-cache --dest local/app app/main.rkt
+}
+
+Repeat the same command after edits. Keep the output directory so the compiler
+can reuse the application's build state, and keep the artifact cache so it
+can reuse compiled libraries. Deleting either before every build repeats work.
+Host Racket's compiled language and library code is another source of reuse;
+its bytecode cache is separate from the Wasm artifact cache.
+
+The default compiler worker count is @tt{1}. Try @tt{--jobs 4} for a larger
+application and compare @tt{--jobs 8} if the machine has enough cores and
+memory. More workers can increase memory use and need not improve a small
+build. The default worker backend uses processes when the count exceeds one;
+keep that backend unless evaluating the experimental thread backend.
+Changing @tt{--jobs} changes scheduling without invalidating artifacts.
+See @secref["separate-module-workers"] for the worker options.
+
+Use @tt{--timings} and the generated @filepath{build.json} to check which work
+was performed:
+
+@itemlist[
+  @item{An unchanged build performs no expansion, compilation, assembly, or
+        linking. It still validates its inputs and saved artifacts.}
+  @item{An implementation change that preserves a module's interface rebuilds
+        that module and relinks the application.}
+  @item{Changes to macros, imports, interfaces, or compiler options can require
+        more work because dependent modules may need to be rebuilt.}
+]
+
+Use separate output directories for builds that run at the same time. A shared
+artifact cache can serve multiple applications; its entries distinguish the
+compiler, host Racket, target, and compiler options.
+
+Private build caches can be removed between builds to reclaim space. Preserve
+published dependency packages when their sources are unavailable: their
+indexes and referenced interface, expansion, bytecode, and Wasm files are
+inputs to future builds. Removing an entire shared artifact store also removes
+the published library packages it contains. See
+@secref["separate-module-caches"] for cache locations and cleanup details.
+
+To run the example locally, open a second terminal in the project directory
+and serve its generated output over HTTP:
+
+@shellblock{
+cd local/app
+raco static-web
+}
+
+With the default port, open @url{http://localhost:8000/main.html}. Test the
+application's behavior after rebuilding, as well as checking the build report.
+
+@section[#:tag "deploying-browser-applications"]{Deploying a Browser Application}
+
+Publish the generated HTML loader, the Wasm files it references, and the
+application's other assets, such as stylesheets, fonts, and images. Preserve
+their relative paths. For separate compilation, the @tt{host} field in
+@filepath{build.json} identifies the public loader; @tt{linkedHost} identifies
+an internal build generation. The browser does not need the producer sources,
+private build caches, or compiled expansion artifacts.
+
+Serve the application over HTTP or HTTPS. Wasm responses should have
+@tt{Content-Type: application/wasm}, the
+@hyperlink["https://www.iana.org/assignments/media-types/application/wasm"]{registered
+media type}. Opening a generated page directly as a @tt{file://} URL is not the
+supported browser workflow.
+
+@subsection{Compression and HTTP Caching}
+
+Enable Brotli compression for Wasm and HTML, with a fallback for clients that
+do not accept it. Precompressing static files avoids doing that work on each
+request. Configure the server to select the representation accepted by the
+client; creating @filepath{.br} files alone does not enable compressed delivery.
+
+A Brotli-encoded Wasm response should include these headers:
+
+@verbatim{
+Content-Type: application/wasm
+Content-Encoding: br
+Vary: Accept-Encoding
+}
+
+Send @tt{Content-Encoding: br} only for a body actually encoded with Brotli.
+When the server negotiates the encoding, @tt{Vary: Accept-Encoding} keeps the
+representations distinct in HTTP caches. See
+@hyperlink["https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding"]{Content-Encoding}
+and @hyperlink["https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary"]{Vary}
+for the HTTP behavior.
+
+Separate compilation gives Wasm files names derived from their contents. For
+public files whose bytes never change at the same URL, use:
+
+@verbatim{
+Cache-Control: public, max-age=31536000, immutable
+}
+
+For HTML served at a stable URL, use @tt{Cache-Control: no-cache} with an
+@tt{ETag} or @tt{Last-Modified} validator. This permits storage while requiring
+validation before reuse; it does not mean that the response cannot be cached.
+Use a similar policy for other files that can change at the same URL, or give
+them names derived from their contents. In particular, do not apply
+@tt{immutable} to an ordinary build's stable @filepath{main.wasm} URL if a later
+build will replace its contents. See the
+@hyperlink["https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control"]{HTTP
+caching guidance} for these directives.
+
+Upload new Wasm files before switching the HTML that references them. Retain
+older files long enough for existing loaders and rollback; avoid deleting them
+as part of the same deployment that replaces the HTML.
+
+@subsection{Browser Load Concurrency}
+
+Separately compiled browser applications prepare up to four Wasm files at
+once by default. The loader overlaps downloading and native Wasm compilation
+while preserving instantiation and module initialization order. This does not
+make the application's own code run in parallel.
+
+Keep the default unless measurements on the target application justify a
+different value. To compare eight concurrent loads, rebuild with the same
+directories and a different loader setting:
+
+@shellblock{
+webracket --separate-modules --browser --jobs 4 --timings \
+  --browser-load-concurrency 8 \
+  --artifact-cache local/library-cache --dest local/app app/main.rkt
+}
+
+Changing only @tt{--browser-load-concurrency} regenerates the loader and reuses
+the compiled Wasm files. Use @tt{1} as a sequential comparison. This setting
+is independent of @tt{--jobs}; increasing the number of compiler workers does
+not change the browser's load limit. The browser setting applies only to
+separate compilation.
+
+@section[#:tag "measuring-browser-startup"]{Measuring Browser Startup}
+
+Measure the application you intend to deploy, with the compression and cache
+headers used by its server. Check both a first visit in a fresh browser profile
+and repeat visits with caching enabled. Inspect response headers and transferred
+bytes, and verify that the interface and important interactions work in each
+supported browser.
+
+Use the same Wasm files when comparing load limits, and run timing batches
+sequentially while other builds are stopped. Define the endpoint of each
+measurement. The first visible interface, the first usable interaction, and a
+browser paint metric describe different stages of startup. Browser cache reuse
+also does not eliminate application initialization on a new page load.
+
+The following measurements illustrate the choices for a Web Easy workspace
+application. They are medians in seconds for five fresh browser loads per
+configuration, using identical Wasm files with different load limits:
+
+@tabular[#:style 'boxed #:sep @hspace[2]
+  (list
+    (list @bold{Delivery} @bold{1 load} @bold{4 loads} @bold{8 loads})
+    (list "Local, uncompressed" "0.522" "0.492" "0.479")
+    (list "Broadband, uncompressed" "9.100" "7.260" "7.057")
+    (list "Broadband, Brotli" "3.354" "1.630" "1.540")
+    (list "Constrained network, Brotli" "11.545" "6.076" "5.924"))]
+
+The application had 37 Wasm files totaling 15,669,110 bytes uncompressed and
+2,508,225 bytes with Brotli quality 11. At four concurrent loads, enabling
+compression reduced broadband cold startup from 7.260 to 1.630 seconds;
+increasing the load limit from four to eight then reduced it to 1.540 seconds.
+Compression had the larger effect. Using eight loads was not uniformly faster:
+the smaller local example took 0.539 seconds with eight loads, compared with
+0.496 seconds with four.
+
+With four loads, median warm startup was 0.191 seconds on broadband and 0.309
+seconds on the constrained network. All 37 Wasm files were served from the
+browser cache, with zero Wasm response-body bytes transferred. These samples
+used five measured repeat visits after two excluded warmup visits.
+
+The measurements were recorded on 1 December 2026 for WebRacket revision
+@tt{aaa05ca84343}, using Chromium 149.0.7827.55 on an Apple M4 Pro with 48 GiB
+of RAM running macOS (Darwin 25.5.0). The broadband profile simulated 20/5 Mbit/s
+download/upload and 40 ms latency; the constrained profile used 4/1 Mbit/s
+and 150 ms. Startup ended when the expected DOM was present and two animation
+frames had passed. It did not measure Largest Contentful Paint or input latency.
+Operating-system and server caches were uncontrolled. These desktop results
+illustrate the effects of delivery settings; they do not predict performance
+on every device or connection.
+
+Also compare ordinary compilation when download size and first-visit startup
+are priorities. Separate compilation saves build work, but its additional
+modules and interfaces do not guarantee the smallest or fastest deployment
+for every application.
