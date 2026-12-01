@@ -238,6 +238,14 @@ When screenshot/computed output does not match what you see manually:
 
 `smoke.sh` is for local/manual workflows only (serve + compile utilities), not headless orchestration.
 
+Headless runners accept `SMOKE_BROWSER_EXECUTABLE_PATH` for an explicit Chromium
+binary and `SMOKE_BROWSER_CHANNEL` for a Playwright browser channel. They check
+that the selected local server port is available before starting `raco static-web`.
+`SMOKE_SERVER_START_TIMEOUT_SEC` sets a positive server-readiness deadline
+(default: 120 seconds); individual HTTP requests are bounded and a server exit
+fails immediately. Each runner stops and reaps its own server on exit.
+These are harness safeguards, separate from the application startup benchmark.
+
 ```bash
 ./smoke.sh help
 ```
@@ -264,6 +272,9 @@ Available utility commands:
   - set `SMOKE_SKIP_ARITY_CHECK=1` to skip temporarily.
   - compatibility alias (legacy env var): `SMOKE_SKIP_WRAPPER_ARITY_CHECK=1`.
 - Generated browser artifacts are written to `smoke/generated/`.
+- Compile targets can list additional dependencies in `SMOKE_COMPILE_SOURCE_PATHS`
+  (one path per line). Updated or missing files invalidate cached output. A failed
+  compilation leaves the previously published artifacts intact.
 - Core smoke pages compile via `example-browser-smoke-all.rkt` selected by `?test=...`.
 - Parity pages compile via `example-browser-parity-all.rkt` selected by `?test=...`.
 - Repeated iframe harness helpers are centralized in `smoke-harness.js` for new/updated pages.
@@ -665,6 +676,9 @@ Contract behavior and expected PASS lines are documented in:
   - `test-browser-dropdown-keyboard-deep.html`
   - `test-browser-parity-dropdown-keyboard-deep.html`
 - Purpose: enforce multi-step keyboard behavior for scrollspy and dropdown in the same contract gate as other keyboard semantics.
+- The two deep dropdown pages share a 12-second deadline across iframe loading,
+  DOM readiness, and interactions, within the contract dashboard's 15-second
+  timeout. Individual keyboard interactions retain their 1.5-second limit.
 
 ## Style vs Contract
 

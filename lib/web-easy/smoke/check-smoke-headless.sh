@@ -45,24 +45,8 @@ if [ -z "${SMOKE_BROWSER_EXECUTABLE_PATH:-}" ] && [ -d "$PLAYWRIGHT_CACHE_ROOT" 
   fi
 fi
 
-raco static-web --port "$PORT" --dir "$SCRIPT_DIR" >/tmp/web-easy-smoke-headless.log 2>&1 &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
-
-wait_for_server() {
-  local attempts=30
-  while [ "$attempts" -gt 0 ]; do
-    if curl -fsS "$BASE_URL/test-browser-dashboard.html" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-    attempts=$((attempts - 1))
-  done
-  echo "Timed out waiting for smoke server at $BASE_URL."
-  return 1
-}
-
-wait_for_server
+. "$SCRIPT_DIR/smoke-server.sh"
+start_smoke_server "test-browser-dashboard.html" "/tmp/web-easy-smoke-headless.log"
 
 SMOKE_BASE_URL="$BASE_URL" \
 SMOKE_BROWSER_CHANNEL="${SMOKE_BROWSER_CHANNEL:-}" \

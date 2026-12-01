@@ -30,13 +30,12 @@ if ! raco static-web --help >/dev/null 2>&1; then
   exit 2
 fi
 
-raco static-web --port "$PORT" --dir "$SCRIPT_DIR" >/tmp/web-easy-style-headless.log 2>&1 &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
-
-sleep 1
+. "$SCRIPT_DIR/smoke-server.sh"
+start_smoke_server "test-browser-style-hook-contract.html" "/tmp/web-easy-style-headless.log"
 
 SMOKE_BASE_URL="$BASE_URL" \
+SMOKE_BROWSER_CHANNEL="${SMOKE_BROWSER_CHANNEL:-}" \
+SMOKE_BROWSER_EXECUTABLE_PATH="${SMOKE_BROWSER_EXECUTABLE_PATH:-}" \
 SMOKE_NODE_MODULES="$LOCAL_TOOLS_DIR/node_modules" \
 SMOKE_WARN_MS_STYLE="${SMOKE_WARN_MS_STYLE:-${SMOKE_WARN_MS:-2000}}" \
 node "$SCRIPT_DIR/check-style-headless.mjs"

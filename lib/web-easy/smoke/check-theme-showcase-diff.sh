@@ -17,19 +17,13 @@ if ! command -v node >/dev/null 2>&1; then
   exit 2
 fi
 
-raco static-web --port "$PORT" --dir "$SCRIPT_DIR" >/tmp/web-easy-theme-showcase-diff.log 2>&1 &
-SERVER_PID=$!
+. "$SCRIPT_DIR/smoke-server.sh"
+start_smoke_server "demo-theme-showcase.html" "/tmp/web-easy-theme-showcase-diff.log"
 
-cleanup() {
-  if kill -0 "$SERVER_PID" >/dev/null 2>&1; then
-    kill "$SERVER_PID" >/dev/null 2>&1 || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT INT TERM
-
-sleep 1
 if [ -z "${SMOKE_NODE_MODULES:-}" ] && [ -d "$DEFAULT_NODE_MODULES" ]; then
   export SMOKE_NODE_MODULES="$DEFAULT_NODE_MODULES"
 fi
-SMOKE_BASE_URL="$BASE_URL" node "$SCRIPT_DIR/check-theme-showcase-diff.mjs"
+SMOKE_BASE_URL="$BASE_URL" \
+SMOKE_BROWSER_CHANNEL="${SMOKE_BROWSER_CHANNEL:-}" \
+SMOKE_BROWSER_EXECUTABLE_PATH="${SMOKE_BROWSER_EXECUTABLE_PATH:-}" \
+node "$SCRIPT_DIR/check-theme-showcase-diff.mjs"

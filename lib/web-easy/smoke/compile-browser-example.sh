@@ -69,8 +69,28 @@ if [ "${SMOKE_FORCE_COMPILE:-0}" != "1" ]; then
       fi
     done
 
+    # A target can provide module-backed sources that affect its generated
+    # browser program but do not live beside the smoke example itself.
+    missing_declared_source=0
+    if [ -n "${SMOKE_COMPILE_SOURCE_PATHS:-}" ]; then
+      while IFS= read -r src; do
+        if [ -z "$src" ]; then
+          continue
+        elif [ ! -f "$src" ]; then
+          # A deleted dependency must reach the compiler instead of accepting
+          # stale output. Failed compilation preserves the published files.
+          missing_declared_source=1
+        else
+          src_mtime="$(mtime_seconds "$src")"
+          if [ "$src_mtime" -gt "$newest_source" ]; then
+            newest_source="$src_mtime"
+          fi
+        fi
+      done <<< "$SMOKE_COMPILE_SOURCE_PATHS"
+    fi
+
     artifact_mtime="$(mtime_seconds "generated/$BASENAME.wasm")"
-    if [ "$artifact_mtime" -ge "$newest_source" ]; then
+    if [ "$missing_declared_source" -eq 0 ] && [ "$artifact_mtime" -ge "$newest_source" ]; then
       echo "$SUCCESS_MESSAGE (cached)"
       exit 0
     fi

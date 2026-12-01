@@ -22,14 +22,17 @@
       status.className = cls;
     }
 
+    // Finish within the parent contract dashboard's 15-second deadline.
+    const deadline = performance.now() + 12000;
+
     function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
     function frameDocFrom(frame) { return frame.contentDocument || (frame.contentWindow && frame.contentWindow.document); }
 
     async function waitForCondition(label, timeoutMs, pred) {
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
+      const end = Math.min(deadline, performance.now() + timeoutMs);
+      while (performance.now() < end) {
         if (pred()) return;
-        await sleep(25);
+        await sleep(Math.min(25, end - performance.now()));
       }
       throw new Error("Timed out waiting for " + label);
     }
@@ -42,12 +45,12 @@
       try {
         const frame = document.getElementById("app-frame");
         await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("Timed out loading iframe")), 20000);
+          const timer = setTimeout(() => reject(new Error("Timed out loading iframe")), Math.max(0, deadline - performance.now()));
           frame.addEventListener("load", () => { clearTimeout(timer); resolve(); }, { once: true });
         });
 
         const doc = frameDocFrom(frame);
-        await waitForCondition("dropdown trigger", 3000, () => !!doc.querySelector("[data-we-widget='menu-label']"));
+        await waitForCondition("dropdown trigger", 12000, () => !!doc.querySelector("[data-we-widget='menu-label']"));
         const label = doc.querySelector("[data-we-widget='menu-label']");
 
         dispatchKey(label, "ArrowDown");
