@@ -603,6 +603,27 @@ selects new artifact and host caches. Worker jobs affect compilation, not browse
 execution. Keep fixture and delivery options identical when comparing modes;
 the result records the mode, build time, and separate-module build counters.
 
+Separate browser loaders prepare up to four artifacts concurrently by default.
+Use `--browser-load-concurrency 1`, `4`, or `8` to compare limits. This controls
+downloading and native Wasm compilation in the browser, independently of
+`--jobs`. Module initialization order remains unchanged.
+
+To compare loaders with identical Wasm bytes, build once, then use
+`--link-from` with that build's manifest. This runs the standalone linker and
+records its timings without expanding sources or recompiling Wasm:
+
+```bash
+python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket \
+  --compilation separate --fixture workspace --browser-load-concurrency 8 \
+  --link-from local/verify-separate/runs/BUILD/browser-cases.json
+```
+
+Repeat for each limit with the same fixture and delivery options. Keep the
+original artifacts until all variants have been linked. Run browser batches
+sequentially, rotate the limit order, and avoid competing compiler work during
+timed runs. A relink manifest distinguishes `linkOnly` results from the original
+`artifactInputs`; it does not report a new source compilation.
+
 The build prints a `browserCases` path. Pass that exact path to the browser runner:
 
 ```bash

@@ -71,6 +71,7 @@ SUITES = {
     "interfaces": [
         "test/test-module-interface.rkt",
         "test/test-safari-loader.rkt",
+        "test/test-browser-module-loader.rkt",
         "test/test-import-ownership.rkt",
         "pkgs/webracket-lib/compiler/compile-module.rkt",
         "test/test-provider-require-phases.rkt",
@@ -329,6 +330,8 @@ def build(args, run):
         command.extend(["--wasm-worker-backend", args.wasm_worker_backend])
     if args.browser:
         command.append("--browser")
+    if args.browser_load_concurrency is not None:
+        command.extend(["--browser-load-concurrency", str(args.browser_load_concurrency)])
     command.append(str(source))
     print(f"Build cache: {cache}", flush=True)
     receipt, _, _ = invoke(run, "build", command, env, args.timeout, args.profile_memory)
@@ -344,18 +347,20 @@ def build(args, run):
             "memory": {k: v for k, v in receipt.get("memory", {}).items() if k != "samples"},
             "metrics": {k: v for k, v in data.items() if k.endswith("Milliseconds") or k.endswith("Bytes") or
                         k in ("expansions", "recoveries", "compilations", "assemblies", "links",
-                              "jobs", "workerBackend", "workerProcesses", "workerThreads", "peakWorkers",
+                              "jobs", "browserLoadConcurrency", "workerBackend", "workerProcesses", "workerThreads", "peakWorkers",
                               "expansionWorkerProcesses", "peakExpansionWorkers")}}
 
 
 # web_easy_startup : Namespace, Path -> dict
-#   Build the same startup sample in either compilation mode without launching a browser.
+#   Build or relink a startup sample without launching a browser.
 def web_easy_startup(args, run):
     racket, env = racket_environment(args, run)
     basename = "example-browser-startup" + ("-workspace" if args.fixture == "workspace" else "")
     source = REPO / "lib/web-easy/smoke" / (basename + ".rkt")
     dest = run / "startup"
     dest.mkdir()
+    artifact_inputs = None
+    module_build = None
     command = [racket, "-y", str(REPO / "webracket.rkt"), "--browser", "--dest", str(dest)]
     mode = "ordinary-browser-default-split"
     if args.compilation == "separate":
@@ -365,24 +370,49 @@ def web_easy_startup(args, run):
         command.extend(["--separate-modules", "--project-root", str(source.parent),
                         "--prefix", "startup-" + args.fixture, "--artifact-cache", str(cache),
                         "--jobs", str(args.jobs)])
+        if args.browser_load_concurrency is not None:
+            command.extend(["--browser-load-concurrency", str(args.browser_load_concurrency)])
     command.append(str(source))
+    if args.link_from:
+        if args.compilation != "separate":
+            raise ValueError("--link-from requires --compilation separate")
+        original = json.loads(local_path(args.link_from).read_text())
+        if (original.get("kind") != "web-easy-startup" or
+                original["delivery"]["fixture"] != args.fixture or
+                original["build"]["mode"] != mode):
+            raise ValueError("--link-from must name the same separate startup fixture")
+        artifact_inputs = original["build"].get("artifactInputs") or original["build"]["moduleBuild"]
+        command = [racket, "-y", str(REPO / "pkgs/webracket-lib/compiler/link-modules.rkt"),
+                   "--root", artifact_inputs["root"], "--runtime", artifact_inputs["core"],
+                   "--dest", str(dest)]
+        if args.browser_load_concurrency is not None:
+            command.extend(["--browser-load-concurrency", str(args.browser_load_concurrency)])
+        command.extend(artifact_inputs["interfaces"])
     receipt, _, _ = invoke(run, "startup-build", command, env, args.timeout)
     host = dest / (basename + ".html")
+    if args.link_from:
+        (dest / "main.html").rename(host)
+    elif args.compilation == "separate":
+        module_build = json.loads((dest / "build.json").read_text())
     if not host.is_file():
         raise ValueError(f"missing startup sample: {host}")
     cases = run / "browser-cases.json"
     fixture_inputs = source.read_bytes()
     if args.fixture == "workspace":
         fixture_inputs += (source.parent / "smoke-capsule-parity-workspace.rkt").read_bytes()
+    fixture_hash = hashlib.sha256(fixture_inputs).hexdigest()
+    if args.link_from and original["fixtureSha256"] != fixture_hash:
+        raise ValueError("startup fixture changed since the artifact build")
     save(cases, {"kind": "web-easy-startup", "host": str(host), "samples": args.samples,
-                 "warmupLoads": args.warmups, "fixtureSha256": hashlib.sha256(fixture_inputs).hexdigest(),
+                 "warmupLoads": args.warmups, "fixtureSha256": fixture_hash,
                  "delivery": {"fixture": args.fixture, "network": args.network,
                               "compression": args.compression, "cache": args.cache_policy,
                               "cpuSlowdown": args.cpu_slowdown, "phaseTiming": args.phase_timing},
                  "build": {"mode": mode, "racket": racket,
                            "compilerCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
                            "elapsedSeconds": receipt["elapsedSeconds"],
-                           "moduleBuild": json.loads((dest / "build.json").read_text()) if args.compilation == "separate" else None}})
+                           "moduleBuild": module_build, "artifactInputs": artifact_inputs,
+                           "linkOnly": json.loads((dest / "link.json").read_text()) if args.link_from else None}})
     return {"passed": True, "buildCompleted": True, "runtimeChecked": False,
             "browserCases": str(cases), "host": str(host), "elapsedSeconds": receipt["elapsedSeconds"]}
 
@@ -471,6 +501,8 @@ def main():
             command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")
             command.add_argument("--jobs", type=int, help="worker limit for graph builds through the source-isolation test driver")
         elif name == "web-easy-startup":
+            command.add_argument("--browser-load-concurrency", type=int, help="separate browser loader limit (default: 4)")
+            command.add_argument("--link-from", help="relink the same Wasm artifacts from a startup manifest; no source compilation")
             command.add_argument("--compilation", choices=["ordinary", "separate"], default="ordinary",
                                  help="ordinary split runtime or independently compiled modules")
             command.add_argument("--jobs", type=int, default=1, help="separate build worker limit; does not affect browser execution")
@@ -483,6 +515,7 @@ def main():
             command.add_argument("--cpu-slowdown", type=float, default=1)
             command.add_argument("--phase-timing", action="store_true", help="observe native Wasm API waits; run an uninstrumented control too")
         else:
+            command.add_argument("--browser-load-concurrency", type=int, help="separate browser loader limit (default: 4)")
             command.add_argument("source")
             command.add_argument("--project-root")
             command.add_argument("--prefix", default="app")
@@ -500,6 +533,11 @@ def main():
     command.add_argument("--startup-baseline", help="compare a startup benchmark with a successful local startup-results.json")
     command.add_argument("--startup-regression-pct", type=float, help="explicit allowed increase in cold and warm medians")
     args = parser.parse_args()
+    limit = getattr(args, "browser_load_concurrency", None)
+    if limit is not None and not 1 <= limit <= 9007199254740991:
+        parser.error("--browser-load-concurrency must be a positive JavaScript-safe integer")
+    if limit is not None and args.action == "web-easy-startup" and args.compilation != "separate":
+        parser.error("--browser-load-concurrency requires --compilation separate")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     if getattr(args, "jobs", None) is not None and args.jobs <= 0:

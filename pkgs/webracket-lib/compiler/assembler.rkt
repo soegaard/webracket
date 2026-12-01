@@ -10,6 +10,7 @@
   (require rackunit))
 
 (require json
+         "private/browser-loader-config.rkt"
          "private/fasl.rkt"
          "private/get-env-path.rkt"
          "private/wat-identifiers.rkt"
@@ -20,6 +21,7 @@
 
 (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
 (define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
+(define-runtime-path runtime-js-module-loader-path "runtime-js/module-loader.js")
 
 ;; Register the generated-host source with Racket's compilation manager, so a
 ;; normal `raco make` rebuilds this assembler whenever the injected JavaScript
@@ -27,8 +29,10 @@
 (begin-for-syntax
   (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
   (define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
+  (define-runtime-path runtime-js-module-loader-path "runtime-js/module-loader.js")
   (register-external-file runtime-js-imports-path)
-  (register-external-file runtime-js-module-interface-path))
+  (register-external-file runtime-js-module-interface-path)
+  (register-external-file runtime-js-module-loader-path))
 
 ;; runtime-js-imports : string?
 ;;   JavaScript host imports spliced into generated Node/browser runtimes.
@@ -39,6 +43,10 @@
 ;;   Check module interface markers without reflecting Wasm GC types into JS.
 (define runtime-js-module-interface
   (file->string runtime-js-module-interface-path))
+
+;; runtime-js-module-loader : string?
+;;   Prepare browser artifacts concurrently without executing them.
+(define runtime-js-module-loader (file->string runtime-js-module-loader-path))
 
 ;;;
 ;;; ASSEMBLER
@@ -332,13 +340,15 @@
 ;; and the browser needs to fetch it.
 
 (define (split-core-runtime-instantiation core-buffer-name
+                                          #:prepared? [prepared? #f] ; Default #f compiles the supplied buffer.
                                           #:provider-imports-from-core?
                                           [provider-imports-from-core? #f]
                                           #:initialize-core?
                                           [initialize-core? #f])
   (cond
     [core-buffer-name
-     @~a{const coreRuntimeModule = await hostWebAssembly.compile(@|core-buffer-name|);
+     @~a{const coreRuntimeModule = @|(if prepared? "await browserModuleLoader.get('core')"
+                                       @~a{await hostWebAssembly.compile(@|core-buffer-name|)})|;
 assert_ffi_exception_bridge_visible_imports(coreRuntimeModule, imports, "split core runtime");
 const coreRuntimeInstance = await hostWebAssembly.instantiate(coreRuntimeModule, imports);
 splitRuntimeCoreExports = coreRuntimeInstance.exports;
@@ -373,9 +383,10 @@ splitRuntimeCoreExports["$initialize-split-runtime-after-ffi!"]();
             "core provider entry requires a split runtime core output")]
     [else ""]))
 
-(define (split-ffi-runtime-instantiation ffi-buffer-name)
+(define (split-ffi-runtime-instantiation ffi-buffer-name #:prepared? [prepared? #f]) ; Default #f compiles the supplied buffer.
   (if ffi-buffer-name
-      @~a{const ffiRuntimeModule = await hostWebAssembly.compile(@|ffi-buffer-name|);
+      @~a{const ffiRuntimeModule = @|(if prepared? "await browserModuleLoader.get('ffi')"
+                                        @~a{await hostWebAssembly.compile(@|ffi-buffer-name|)})|;
 assert_ffi_exception_bridge_visible_imports(ffiRuntimeModule, imports, "split FFI runtime");
 const ffiRuntimeInstance = await hostWebAssembly.instantiate(ffiRuntimeModule, imports);
 const splitRuntimeFfiExports = ffiRuntimeInstance.exports;
@@ -390,9 +401,10 @@ if (typeof splitRuntimeFfiInitializer === "function") {
 
 ;; split-provider-module-instantiation : (or/c string? #f) -> string?
 ;;   Connect a separate provider bundle to the shared runtime and optional FFI.
-(define (split-provider-module-instantiation provider-buffer-name)
+(define (split-provider-module-instantiation provider-buffer-name #:prepared? [prepared? #f]) ; Default #f compiles the supplied buffer.
   (if provider-buffer-name
-      @~a{const providerModule = await hostWebAssembly.compile(@|provider-buffer-name|);
+      @~a{const providerModule = @|(if prepared? "await browserModuleLoader.get('provider')"
+                                     @~a{await hostWebAssembly.compile(@|provider-buffer-name|)})|;
 assert_ffi_exception_bridge_visible_imports(providerModule, imports, "provider module");
 const providerInstance = await hostWebAssembly.instantiate(providerModule, imports);
 imports["provider"] = providerInstance.exports;
@@ -402,6 +414,8 @@ imports["provider"] = providerInstance.exports;
 
 (define (runtime-common #:console-bridge? [console-bridge? #f]
                         #:browser?        [browser? #f]
+                        #:browser-load-concurrency [browser-load-concurrency #f] ; Default #f retains the sequential loader.
+                        #:browser-module-specs [browser-module-specs '()] ; Default: no queued artifacts.
                         #:core-buffer-name [core-buffer-name #f]
                         #:ffi-buffer-name [ffi-buffer-name #f]
                         #:provider-buffer-name [provider-buffer-name #f]
@@ -498,6 +512,16 @@ const faslBigIntThirtyTwo = hostBigIntForFasl(32);
 const faslBigIntU32Mask = hostBigIntForFasl(0xFFFFFFFF);
 const faslFixnumMinBig = hostBigIntForFasl(faslFixnumMin);
 const faslFixnumMaxBig = hostBigIntForFasl(faslFixnumMax);
+
+@|(if browser-load-concurrency
+      @~a{@|runtime-js-module-interface|
+@|runtime-js-module-loader|
+const browserModuleLoader = createBrowserModuleLoader(@|(jsexpr->string browser-module-specs)|,
+  @|browser-load-concurrency|, {
+    compile: bytes => hostWebAssembly.compile(bytes), check: checkModuleInterface,
+  });
+}
+      "")|
 
 function utf8_encode_string(s) {
   return hostTextEncoderEncodeForUtf8.call(hostTextEncoderInstanceForUtf8, hostStringForBridge(s));
@@ -3552,28 +3576,35 @@ function install_console_bridge(exports) {
 let splitRuntimeCoreExports = {};
 @|(split-core-runtime-instantiation
    core-buffer-name
+   #:prepared? browser-load-concurrency
    #:provider-imports-from-core? core-provider-imports-from-core?
    #:initialize-core? (or core-initialize? provider-buffer-name (pair? module-artifacts)))|
-@|(split-ffi-runtime-instantiation ffi-buffer-name)|
-@|(split-provider-module-instantiation provider-buffer-name)|
+@|(split-ffi-runtime-instantiation ffi-buffer-name #:prepared? browser-load-concurrency)|
+@|(split-provider-module-instantiation provider-buffer-name #:prepared? browser-load-concurrency)|
 @|(split-core-provider-entry-call core-buffer-name core-provider-entry)|
 
 const separateModuleInstances = [];
 const separateModuleSpecs = @|(jsexpr->string module-artifacts)|;
-@|runtime-js-module-interface|
+@|(if browser-load-concurrency "" runtime-js-module-interface)|
 for (const spec of separateModuleSpecs) {
+  @|(if browser-load-concurrency
+        "const module = await browserModuleLoader.get(spec.id);"
+        @~a{
   const bytes = @|(cond [browser?
                         "await fetch(spec.out).then(response => { if (!response.ok) throw new Error('Failed to fetch module ' + spec.id); return response.arrayBuffer(); })"]
                        [relative-wasm-paths? "await fs.readFile(new URL(spec.out, import.meta.url))"]
                        [else "await fs.readFile(spec.out)"])|;
   const module = await hostWebAssembly.compile(bytes);
   checkModuleInterface(bytes, spec.interface, spec.id);
+})|
   const instance = await hostWebAssembly.instantiate(module, imports);
   imports[spec.id] = instance.exports;
   separateModuleInstances.push(instance);
 }
-const programModule = await hostWebAssembly.compile(wasmBuffer);
-checkModuleInterface(wasmBuffer, @|(jsexpr->string (or program-interface 'null))|, 'program');
+const programModule = @|(if browser-load-concurrency "await browserModuleLoader.get('program')"
+                           "await hostWebAssembly.compile(wasmBuffer)")|;
+@|(if browser-load-concurrency ""
+      @~a{checkModuleInterface(wasmBuffer, @|(jsexpr->string (or program-interface 'null))|, 'program');})|
 assert_ffi_exception_bridge_visible_imports(programModule, imports, "program module");
 const wasmModule
       = await hostWebAssembly
@@ -3817,6 +3848,7 @@ const wasmModule
   (browser-sidecar-wasm-loader "core" core-out "coreWasmBuffer"))
 
 (define (browser-runtime out.wasm
+                         #:browser-load-concurrency [browser-load-concurrency #f] ; Default #f retains ordinary browser loading.
                          #:core-out [core-out #f]
                          #:ffi-out [ffi-out #f]
                          #:provider-out [provider-out #f]
@@ -3829,6 +3861,14 @@ const wasmModule
                          #:console-bridge? [console-bridge? #f]
                          #:vfs-preloads [vfs-preloads '()]
                          #:vfs-mounts [vfs-mounts '()])
+  (when (and browser-load-concurrency (not (browser-load-concurrency? browser-load-concurrency)))
+    (raise-argument-error 'runtime "positive JavaScript-safe integer" browser-load-concurrency))
+  (define browser-module-specs
+    (append
+     (for/list ([id '("core" "ffi" "provider")] [out (list core-out ffi-out provider-out)] #:when out)
+       (hasheq 'id id 'out out 'interface 'null))
+     module-artifacts
+     (list (hasheq 'id "program" 'out out.wasm 'interface (or program-interface 'null)))))
   @~a{<!DOCTYPE html>
      <html>
      <head><meta charset="UTF-8"/></head>
@@ -3849,7 +3889,8 @@ const wasmModule
 	           typeof hostUint8ArraySet !== 'function') {
 	           throw new Error('WebRacket requires Uint8Array from/slice/set.');
 	       }
-	       const wasmUrl = "@|out.wasm|";
+	       @|(if browser-load-concurrency "" @~a{
+       const wasmUrl = "@|out.wasm|";
        const wasmResponse = await fetch(wasmUrl);
        if (!wasmResponse.ok) {
          const isAbsolutePath = wasmUrl.startsWith("/");
@@ -3877,9 +3918,12 @@ const wasmModule
        @|(browser-core-wasm-loader core-out)|
        @|(browser-sidecar-wasm-loader "ffi" ffi-out "ffiWasmBuffer")|
        @|(browser-sidecar-wasm-loader "provider" provider-out "providerWasmBuffer")|
+})|
        @|(vfs-mount-manifest-assignment vfs-mounts)|
        @|(vfs-preload-manifest-assignment vfs-preloads)|
        @(runtime-common #:console-bridge? console-bridge? #:browser? #t
+                        #:browser-load-concurrency browser-load-concurrency
+                        #:browser-module-specs browser-module-specs
                         #:core-buffer-name (and core-out "coreWasmBuffer")
                         #:ffi-buffer-name (and ffi-out "ffiWasmBuffer")
                         #:provider-buffer-name (and provider-out "providerWasmBuffer")
@@ -3895,6 +3939,7 @@ const wasmModule
 })
 
 (define (runtime #:out  [out.wasm "out.wasm"]
+                 #:browser-load-concurrency [browser-load-concurrency #f] ; Default #f retains ordinary loading; separate linking supplies 4.
                  #:core-out [core-out #f]
                  #:ffi-out [ffi-out #f]
                  #:provider-out [provider-out #f]
@@ -3928,6 +3973,7 @@ const wasmModule
                    #:vfs-mounts vfs-mounts)]
     [(browser)
      (browser-runtime out.wasm
+                      #:browser-load-concurrency browser-load-concurrency
                       #:core-out core-out
                       #:ffi-out ffi-out
                       #:provider-out provider-out

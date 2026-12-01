@@ -4,7 +4,7 @@
 ;; this layer validates CLI options and publishes a relocatable entry point.
 (provide run-webracket-module-build validate-module-build-request!)
 (require json
-         "cli-lib.rkt" "build-modules.rkt" "module-artifact.rkt"
+         "cli-lib.rkt" "build-modules.rkt" "module-artifact.rkt" "private/browser-loader-config.rkt"
          (only-in "assembler.rkt" run)
          (only-in "compile-server-common.rkt" string-true-value?)
          (only-in "driver.rkt" resolve-compilation-output-paths compilation-output-paths-host
@@ -17,6 +17,9 @@
   (define cfg (webracket-module-build-request-config request))
   (define options (webracket-module-build-request-options request))
   (define fields (compile-config->datum cfg))
+  (when (and (hash-has-key? options 'browser-load-concurrency)
+             (not (webracket-compile-config-browser cfg)))
+    (raise-user-error 'webracket "--browser-load-concurrency requires --browser"))
   (when (string-true-value? (getenv "WEBRACKET_COMPILE_SERVER"))
     (raise-user-error 'webracket
                       "--separate-modules does not support the compile server yet; unset WEBRACKET_COMPILE_SERVER or set it to 0"))
@@ -95,7 +98,7 @@
   (displayln "=== Separate Module Build ===")
   (for ([key '(expansions recoveries compilerInvocations compilations assemblies links
                          sdkMilliseconds expansionMilliseconds recoveryMilliseconds
-                         jobs workerBackend workerProcesses workerThreads peakWorkers
+                         jobs browserLoadConcurrency workerBackend workerProcesses workerThreads peakWorkers
                          workerPoolMilliseconds workerStartupMilliseconds workerStartupWallMilliseconds
                          expansionWorkerProcesses peakExpansionWorkers expansionPoolMilliseconds
                          expansionWorkerStartupMilliseconds
@@ -140,6 +143,7 @@
                         #:artifact-cache (hash-ref options 'artifact-cache #f)
                         #:artifact-only? (hash-ref options 'artifact-only? #f)
                         #:jobs (hash-ref options 'jobs 1)
+                        #:browser-load-concurrency (hash-ref options 'browser-load-concurrency default-browser-load-concurrency)
                         #:wasm-worker-backend (hash-ref options 'wasm-worker-backend 'processes)))
   (define publication-start (current-inexact-milliseconds))
   (when (hash-ref result 'host) (publish-loader! result host))
@@ -190,6 +194,11 @@
     (test-case "run and compile-only reject incompatible output requests"
       (for ([args '(("--run" "--browser") ("--run" "--compile-only") ("--compile-only" "--host-file" "out.js"))])
         (check-exn exn:fail:user? (lambda () (validate-module-build-request! (request args))))))
+    (test-case "browser concurrency requires browser output"
+      (check-exn #rx"requires --browser"
+        (lambda () (validate-module-build-request! (request '("--node" "--browser-load-concurrency" "4")))))
+      (check-not-exn
+        (lambda () (validate-module-build-request! (request '("--browser" "--browser-load-concurrency" "8"))))))
     (test-case "compile-server selection fails before contacting or starting a server"
       (putenv "WEBRACKET_COMPILE_SERVER" "1")
       (check-exn #rx"does not support the compile server"

@@ -314,6 +314,24 @@ configuration are also tracked. Unreachable source edits do not trigger work.
 
 @subsection[#:tag "separate-module-workers"]{Parallel Workers and Timings}
 
+Separately compiled browser applications prepare up to four Wasm artifacts
+concurrently. @tt{--browser-load-concurrency N} changes that limit; @tt{1}
+prepares them sequentially. A slot covers fetching the complete response,
+native Wasm compilation, and interface validation. Instantiation and module
+initialization retain dependency order, and a shared artifact is fetched and
+compiled once. A failed preparation stops queued work and prevents application
+entry; outstanding native compilations may finish because the browser API
+does not provide cancellation.
+
+This browser setting is independent of @tt{--jobs}, which controls Racket
+compiler workers. Changing only @tt{--browser-load-concurrency} regenerates
+the loader and reuses compiled module artifacts. The standalone
+@tt{link-modules.rkt} command also accepts the option, including when dependency
+sources are unavailable. It requires a positive integer no greater than
+@tt{9007199254740991}; the normal CLI also requires @tt{--browser} and
+@tt{--separate-modules}. More concurrent loads can reduce network waits, but
+the best limit depends on the browser, device, and connection.
+
 @tt{--jobs N} limits the number of active compiler workers in each stage.
 @tt{N} must be a positive integer; the default, @tt{1}, runs expansion and Wasm
 compilation in the coordinator. Larger values use persistent Racket processes:
@@ -809,6 +827,9 @@ Separate compilation:
         nested names.}
   @item{@(flag "--jobs <N>"): Maximum active workers per expansion or Wasm
         stage. Requires a positive integer; defaults to @tt{1}.}
+  @item{@(flag "--browser-load-concurrency <N>"): Maximum concurrent browser
+        artifact preparations. Defaults to @tt{4}; requires @tt{--browser}.
+        Changing this limit affects only the loader.}
 ]
 
 These graph and worker options require @tt{--separate-modules}. See

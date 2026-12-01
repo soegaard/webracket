@@ -3,11 +3,14 @@
 ;; Deliberately independent of driver, extractor, and compiler. Linking consumes
 ;; declarations and finished binaries, and only writes copies and a host loader.
 (provide link-module-artifacts)
-(require json "module-artifact.rkt" (only-in "assembler.rkt" runtime))
+(require json "module-artifact.rkt" "private/browser-loader-config.rkt" (only-in "assembler.rkt" runtime))
 
 ;; link-module-artifacts : symbol? path-string? (listof path-string?) path-string? -> hash?
 ;;   Validate and order runtime artifacts without reading application sources.
-(define (link-module-artifacts root runtime-path interface-paths destination)
+(define (link-module-artifacts root runtime-path interface-paths destination
+                               #:browser-load-concurrency [browser-load-concurrency default-browser-load-concurrency]) ; Default: 4 browser preparations.
+  (unless (browser-load-concurrency? browser-load-concurrency)
+    (raise-argument-error 'link-module-artifacts "positive JavaScript-safe integer" browser-load-concurrency))
   (define started (current-inexact-milliseconds))
   (check-module-id! root)
   (define sdk (read-module-interface runtime-path))
@@ -89,6 +92,7 @@
       (display
        (runtime #:out (hash-ref references root) #:core-out core-reference
                 #:host (if browser? 'browser 'node) #:core-initialize? #t
+                #:browser-load-concurrency (and browser? browser-load-concurrency)
                 #:relative-wasm-paths? #t
                 #:program-interface (hash-ref (cdr (hash-ref catalog root)) 'interface-hash)
                 #:module-artifacts
@@ -101,6 +105,7 @@
     #:exists 'truncate/replace)
   (define result
     (hasheq 'operation "link" 'host (path->string host)
+            'browserLoadConcurrency (and browser? browser-load-concurrency)
             'modules (map symbol->string order)
             'coreBytes (file-size core)
             'moduleBytes (for/sum ([binary (in-hash-values binaries)]) (file-size binary))
@@ -116,16 +121,19 @@
   (define sdk #f)
   (define dest #f)
   (define submodules '())
+  (define browser-load-concurrency default-browser-load-concurrency)
   (command-line
    #:program "link-modules.rkt"
    #:once-each
    [("--root") id "Root module identity" (set! root (string->symbol id))]
    [("--runtime") path "Prepared runtime interface" (set! sdk path)]
    [("--dest") path "Loader destination" (set! dest path)]
+   [("--browser-load-concurrency") value "Concurrent browser artifact preparations (default: 4)"
+    (set! browser-load-concurrency (string->number value))]
    #:multi
    [("--submodule") name "Select a submodule entry; repeat for nested names"
     (set! submodules (append submodules (list (string->symbol name))))]
    #:args interfaces
    (unless (and root sdk dest) (error 'module-link "--root, --runtime, and --dest are required"))
    (set! root (module-id (module-id-file root) (append (module-id-submodules root) submodules)))
-   (write-json (link-module-artifacts root sdk interfaces dest)) (newline)))
+   (write-json (link-module-artifacts root sdk interfaces dest #:browser-load-concurrency browser-load-concurrency)) (newline)))

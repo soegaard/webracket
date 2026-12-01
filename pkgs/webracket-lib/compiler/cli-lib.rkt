@@ -12,6 +12,7 @@
          (only-in raco/command-name
                   current-command-name)
          "driver.rkt"
+         "private/browser-loader-config.rkt"
          (only-in "private/parameters.rkt"
                   current-runtime-cache-dir)
          (only-in "webify/provider-slices.rkt"
@@ -245,6 +246,7 @@
     "--artifact-index"
     "--artifact-cache"
     "--jobs"
+    "--browser-load-concurrency"
     "--wasm-worker-backend"
     "--submodule"
     "--dump-passes"
@@ -347,6 +349,7 @@
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
     "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
     "  --jobs <N>                 Bound separate-module expansion and Wasm workers (default: 1).\n"
+    "  --browser-load-concurrency <N>  Bound separate browser artifact preparations (default: 4).\n"
     "  --wasm-worker-backend <B>   Wasm workers: processes (default) or threads (experimental).\n"
     "\n"
     "Compile server:\n"
@@ -594,6 +597,11 @@
                        (unless (exact-positive-integer? count)
                          (raise-user-error 'webracket "--jobs requires a positive exact integer"))
                        (module-option! 'jobs count)]
+     [("--browser-load-concurrency") value "Concurrent browser artifact preparations (default: 4)"
+                       (define count (string->number value))
+                       (unless (browser-load-concurrency? count)
+                         (raise-user-error 'webracket "--browser-load-concurrency requires a positive JavaScript-safe exact integer"))
+                       (module-option! 'browser-load-concurrency count)]
      [("--wasm-worker-backend") value "Wasm workers: processes (default) or threads (experimental)"
                                (unless (member value '("processes" "threads"))
                                  (raise-user-error 'webracket "--wasm-worker-backend requires processes or threads"))
@@ -1163,6 +1171,21 @@
         (lambda () (parse-webracket-cli (vector "--separate-modules" "--jobs" value "source.rkt")))))
     (check-exn #rx"require --separate-modules"
       (lambda () (parse-webracket-cli '#("--jobs" "2" "source.rkt")))))
+
+  (test-case "browser load limits affect linking, not compilation"
+    (define requests
+      (for/list ([n '("1" "4" "8")])
+        (webracket-cli-command-payload
+         (parse-webracket-cli (vector "--separate-modules" "--browser" "--browser-load-concurrency" n "source.rkt")))))
+    (check-equal? (map (lambda (r) (hash-ref (webracket-module-build-request-options r) 'browser-load-concurrency)) requests)
+                  '(1 4 8))
+    (check-equal? (webracket-module-build-request-config (car requests))
+                  (webracket-module-build-request-config (caddr requests)))
+    (for ([value '("0" "-1" "1.5" "2.0" "no" "9007199254740992")])
+      (check-exn #rx"positive JavaScript-safe exact integer"
+        (lambda () (parse-webracket-cli (vector "--separate-modules" "--browser-load-concurrency" value "source.rkt")))))
+    (check-exn #rx"require --separate-modules"
+      (lambda () (parse-webracket-cli '#("--browser-load-concurrency" "4" "source.rkt")))))
 
   (test-case "separate compilation is opt-in and preserves graph options"
     (check-eq? (webracket-cli-command-kind (parse-webracket-cli '#("source.rkt"))) 'compile)

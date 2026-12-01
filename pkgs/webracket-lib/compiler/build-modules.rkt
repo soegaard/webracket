@@ -5,7 +5,7 @@
 (provide build-module-graph read-build-index)
 (require json racket/hash racket/runtime-path racket/serialize syntax/modresolve
          "cli-lib.rkt" "compile-module.rkt" "expansion-artifact.rkt"
-         "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt"
+         "module-artifact.rkt" "module-phase.rkt" "link-modules.rkt" "private/browser-loader-config.rkt"
          "installed-modules.rkt" "module-worker-pool.rkt" "build-task.rkt" "expansion-worker-pool.rkt"
          (only-in "webify/provider-cache.rkt" call-with-provider-cache-lock)
          (only-in "driver.rkt" cache-datum->provider-report provider-report->cache-datum
@@ -83,7 +83,10 @@
                             #:artifact-cache [artifact-cache #f]
                             #:artifact-only? [artifact-only? #f]
                             #:jobs [jobs 1]
+                            #:browser-load-concurrency [browser-load-concurrency default-browser-load-concurrency] ; Default: 4 browser preparations.
                             #:wasm-worker-backend [wasm-worker-backend 'processes]) ; Defaults: local artifacts and serial process backend.
+  (unless (browser-load-concurrency? browser-load-concurrency)
+    (raise-argument-error 'build-module-graph "positive JavaScript-safe integer" browser-load-concurrency))
   (unless (exact-positive-integer? jobs)
     (raise-argument-error 'build-module-graph "exact-positive-integer?" jobs))
   (unless (memq wasm-worker-backend '(processes threads))
@@ -94,11 +97,11 @@
     (define store (canonical-path (or artifact-cache (build-path (webracket-compile-config-dest-dir cfg) ".build-cache/generated"))))
     (call-with-provider-cache-lock (build-path store "build-state")
       (lambda ()
-        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only? jobs wasm-worker-backend)))))
+        (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? store artifact-only? jobs wasm-worker-backend browser-load-concurrency)))))
 
-;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? exact-positive-integer? symbol? -> hash?
+;; build-module-graph/session : config? any/c string? list? hash? hash? list? boolean? path? boolean? exact-positive-integer? symbol? exact-positive-integer? -> hash?
 ;;   Coordinate one build with validated declarations and immutable generations.
-(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only? jobs wasm-worker-backend)
+(define (build-module-graph/session cfg project-root prefix index-files collections configured-aliases submodules compile-only? artifact-cache artifact-only? jobs wasm-worker-backend browser-load-concurrency)
   (define started (current-inexact-milliseconds))
   (define root-source (canonical-path (webracket-compile-config-source-filename cfg)))
   (define project (canonical-path (or project-root (path-only root-source))))
@@ -1011,6 +1014,7 @@
             (check-artifact-binary! path (read-module-interface path)))
           (set! link-key
                 (artifact-digest (list compiler-key root-id
+                                       (and (eq? target 'browser) browser-load-concurrency)
                                        (for/list ([id (in-list (sort (hash-keys runtimes) symbol<?))])
                                          (define d (read-module-interface (hash-ref runtimes id)))
                                          (list id (hash-ref d 'wasm-hash) (hash-ref d 'interface-hash)
@@ -1024,7 +1028,8 @@
           (cond
             [hit (set! link-result old-link) (event! 'reuse-link root-id (hasheq 'milliseconds 0))]
             [else
-             (set! link-result (link-module-artifacts root-id core-path (map (lambda (id) (hash-ref runtimes id)) (sort (hash-keys runtimes) symbol<?)) (stage-directory 'link root-id)))
+             (set! link-result (link-module-artifacts root-id core-path (map (lambda (id) (hash-ref runtimes id)) (sort (hash-keys runtimes) symbol<?)) (stage-directory 'link root-id)
+                                                       #:browser-load-concurrency browser-load-concurrency))
              (event! 'link root-id link-result)])
           (void)))))
   ;; Input changes during a build must not publish a cache record for mixed inputs.
@@ -1066,6 +1071,7 @@
   (define sdk-time (+ (sum "core" 'milliseconds) (sum "protocol" 'milliseconds)))
   (define result
     (hash-set* (hash-union worker-metrics expansion-metrics) 'root (symbol->string root-id) 'core (path->string core-path)
+            'browserLoadConcurrency (and (eq? target 'browser) browser-load-concurrency)
             'rootInterface (path->string (hash-ref runtimes root-id))
             'interfaces (map (lambda (id) (path->string (hash-ref runtimes id))) (sort (hash-keys runtimes) symbol<?))
             'artifactIndex (and index-path (path->string index-path)) 'host (and link-result (hash-ref link-result 'host))
@@ -1106,6 +1112,7 @@
   (define strip-names? #f)
   (define submodules '())
   (define jobs 1)
+  (define browser-load-concurrency default-browser-load-concurrency)
   (define wasm-worker-backend 'processes)
   (command-line #:program "build-modules.rkt"
     #:once-each
@@ -1118,6 +1125,8 @@
     [("--artifact-cache") path "Shared installed-library catalog and generated artifact cache" (set! artifact-cache path)]
     [("--artifact-only") "Resolve installed dependencies from the catalog without reading their sources" (set! artifact-only? #t)]
     [("--jobs") value "Maximum workers per expansion or Wasm stage (default: 1)" (set! jobs (string->number value))]
+    [("--browser-load-concurrency") value "Concurrent browser artifact preparations (default: 4)"
+                                       (set! browser-load-concurrency (string->number value))]
     [("--wasm-worker-backend") value "Wasm workers: processes (default) or threads"
                                    (set! wasm-worker-backend (string->symbol value))]
     [("--strip-wasm-names") "Omit the Wasm names section" (set! strip-names? #t)]
@@ -1133,5 +1142,5 @@
                                                            (if strip-names? '("--strip-wasm-names") '()) (list source))))))
     (write-json (build-module-graph cfg #:project-root project #:prefix prefix #:indexes (reverse indexes)
                                     #:collections collections #:aliases aliases #:submodules submodules #:compile-only? compile-only? #:artifact-cache artifact-cache #:artifact-only? artifact-only? #:jobs jobs
-                                    #:wasm-worker-backend wasm-worker-backend))
+                                    #:wasm-worker-backend wasm-worker-backend #:browser-load-concurrency browser-load-concurrency))
     (newline)))
