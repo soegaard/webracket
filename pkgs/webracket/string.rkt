@@ -1,16 +1,19 @@
 #lang racket/base
 
-(require (only-in webracket/private/string-trim-public [string-trim public-string-trim]))
+(require (only-in webracket/private/string-trim-public [string-trim public-string-trim])
+         (only-in racket/unsafe/undefined [unsafe-undefined omitted-separator]))
 
 (provide non-empty-string?
          string-append*
          string-contains?
          string-find
          string-join
+         string-join/raw
          string-normalize-spaces
          string-prefix?
          string-replace
          string-split
+         string-split/raw
          string-suffix?
          string-trim)
 
@@ -127,6 +130,86 @@
     [(str sep _repeat?) (string-split str sep)]
     [(str sep _repeat? _trim?) (string-split str sep)]))
 
+;; string-split/raw : any/c any/c string? (or/c string? unsafe-undefined?) -> (listof string?)
+;;   Adapt the host's private keyword worker without confusing it with the public procedure.
+;;   repeat? and trim? are truth values; str is the input and sep is a literal
+;;   separator or the host's omitted-argument sentinel. Regexp separators remain
+;;   outside this provider's supported subset, as for the bootstrap primitive.
+(define (string-split/raw repeat? trim? str sep)
+  (unless (string? str)
+    (raise-argument-error 'string-split "string?" str))
+  (cond
+    [(eq? sep omitted-separator) (split-default-whitespace str trim?)]
+    [else (split-literal-options str sep trim? repeat?)]))
+
+;; split-literal-options : string? string? any/c any/c -> (listof string?)
+;;   Split literal separators with the host worker's trimming and repetition rules.
+(define (split-literal-options str sep trim? repeat?)
+  (unless (string? sep)
+    (raise-argument-error 'string-split "string?" sep))
+  (define len (string-length str))
+  (define width (string-length sep))
+  ;; match-at? : exact-integer? -> boolean?
+  ;;   Check a separator without reading outside the original string.
+  (define (match-at? i)
+    (and (<= 0 i) (<= (+ i width) len)
+         (string=? (substring str i (+ i width)) sep)))
+  (cond
+    [(zero? width)
+     (when repeat?
+       (raise-arguments-error 'string-split "repeated separator must not be empty"))
+     (cons "" (append (for/list ([ch (in-string str)]) (string ch)) '("")))]
+    [else
+     (define start
+       (if (and trim? (match-at? 0))
+           (let loop ([i width])
+             (if (and repeat? (match-at? i)) (loop (+ i width)) i))
+           0))
+     (define end
+       (max start
+            (if (and trim? (match-at? (- len width)))
+                (let loop ([i (- len width)])
+                  (if (and repeat? (match-at? (- i width))) (loop (- i width)) i))
+                len)))
+     (if (= start end)
+         '()
+         (let loop ([pos start] [parts '()])
+           (define next (string-find str sep pos))
+           (cond
+             [(and next (<= (+ next width) end))
+              (define after
+                (let skip ([i (+ next width)])
+                  (if (and repeat? (<= (+ i width) end) (match-at? i))
+                      (skip (+ i width))
+                      i)))
+              (loop after (cons (substring str pos next) parts))]
+             [else (reverse (cons (substring str pos end) parts))])))]))
+
+;; split-default-whitespace : string? any/c -> (listof string?)
+;;   Split runs of Racket's default ASCII whitespace, retaining ends when requested.
+(define (split-default-whitespace str trim?)
+  (define len (string-length str))
+  ;; space-at? : exact-nonnegative-integer? -> any/c
+  ;;   Recognize the five characters matched by the host's default separator.
+  (define (space-at? i)
+    (memv (string-ref str i) '(#\space #\tab #\newline #\return #\page)))
+  (let loop ([start 0] [i 0] [parts '()])
+    (cond
+      [(= i len)
+       (define last-part (substring str start len))
+       (reverse (if (or (zero? len) (and trim? (= start len)))
+                    parts
+                    (cons last-part parts)))]
+      [(space-at? i)
+       (define next
+         (let skip ([j (add1 i)])
+           (if (and (< j len) (space-at? j)) (skip (add1 j)) j)))
+       (loop next next
+             (if (and trim? (zero? i))
+                 parts
+                 (cons (substring str start i) parts)))]
+      [else (loop start (add1 i) parts)])))
+
 ;; string-normalize-spaces : string? -> string?
 ;;   Collapse whitespace runs to single spaces after trimming.
 (define string-normalize-spaces
@@ -134,6 +217,35 @@
     [(str) (string-join (string-split str) " ")]
     [(str _sep) (string-normalize-spaces str)]
     [(str _sep _replacement) (string-normalize-spaces str)]))
+
+;; string-join/raw : any/c any/c any/c (listof string?) string? -> string?
+;;   Adapt the host worker's keyword-first order independently of the public join.
+;;   after-last and before-first may be the host's omitted-argument sentinel;
+;;   before-last defaults to sep when omitted and separates the final element.
+(define (string-join/raw after-last before-first before-last strings sep)
+  (unless (and (list? strings) (andmap string? strings))
+    (raise-argument-error 'string-join "(listof string?)" strings))
+  (unless (or (string? before-first) (eq? before-first omitted-separator))
+    (raise-argument-error 'string-join "string?" before-first))
+  (unless (string? sep)
+    (raise-argument-error 'string-join "string?" sep))
+  (unless (or (string? after-last) (eq? after-last omitted-separator))
+    (raise-argument-error 'string-join "string?" after-last))
+  (define final-separator
+    (if (eq? before-last omitted-separator) sep before-last))
+  (define pieces
+    (if (null? strings)
+        '()
+        (let loop ([rest (cdr strings)] [acc (list (car strings))])
+          (cond
+            [(null? rest) (reverse acc)]
+            [else (loop (cdr rest)
+                        (cons (car rest)
+                              (cons (if (null? (cdr rest)) final-separator sep)
+                                    acc)))]))))
+  (string-append (if (eq? before-first omitted-separator) "" before-first)
+                 (apply string-append pieces)
+                 (if (eq? after-last omitted-separator) "" after-last)))
 
 ;; string-join : (listof string?) [string?] [symbol?] -> string?
 ;;   Join strings with a separator; before/after modes follow racket/string.

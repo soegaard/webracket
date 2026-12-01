@@ -98,12 +98,14 @@
             const controlsDoc = frameDocFrom(controlsFrame);
             const dialogDoc = frameDocFrom(dialogFrame);
             if (menuDoc && tabsDoc && controlsDoc && dialogDoc) {
-              const menuItem = firstBySelector(menuDoc, ".we-menu-item");
+              const menuPopup = firstBySelector(menuDoc, ".we-menu-popup");
               const tabButton = firstBySelector(tabsDoc, ".we-tab-btn");
-              const input = firstBySelector(controlsDoc, "input");
+              const tabContent = firstBySelector(tabsDoc, ".we-tab-content");
+              const choice = firstBySelector(controlsDoc, ".we-choice");
+              const slider = firstBySelector(controlsDoc, ".we-slider");
               const openDialogBtn = Array.from(dialogDoc.querySelectorAll("button"))
                 .find((b) => (b.textContent || "").trim() === "open-dialog");
-              if (menuItem && tabButton && input && openDialogBtn) {
+              if (menuPopup && tabButton && tabContent && choice && slider && openDialogBtn) {
                 return {
                   demoDoc,
                   current,
@@ -114,9 +116,11 @@
                   tabsDoc,
                   controlsDoc,
                   dialogDoc,
-                  menuItem,
+                  menuPopup,
                   tabButton,
-                  input,
+                  tabContent,
+                  choice,
+                  slider,
                   openDialogBtn
                 };
               }
@@ -144,10 +148,18 @@
 
     function captureStyleSet(ui, dialogPanel) {
       return {
-        menuBg: normalizedCssColor(getComputedStyle(ui.menuItem).backgroundColor),
-        tabBg: normalizedCssColor(getComputedStyle(ui.tabButton).backgroundColor),
-        inputBg: normalizedCssColor(getComputedStyle(ui.input).backgroundColor),
-        dialogBg: normalizedCssColor(getComputedStyle(dialogPanel).backgroundColor)
+        // Light/dark items are transparent; their popup owns the visible surface.
+        menuBg: normalizedCssColor(getComputedStyle(ui.menuPopup).backgroundColor),
+        // Tab buttons can be transparent; the panel and text carry theme colors.
+        tabBg: normalizedCssColor(getComputedStyle(ui.tabContent).backgroundColor),
+        tabColor: normalizedCssColor(getComputedStyle(ui.tabButton).color),
+        choiceBg: normalizedCssColor(getComputedStyle(ui.choice).backgroundColor),
+        // The controls capsule has a native range input, themed through its accent.
+        sliderAccent: normalizedCssColor(getComputedStyle(ui.slider).accentColor),
+        // The dialog can paint its surface with a gradient over a base color.
+        dialogBg: normalizedCssColor(getComputedStyle(dialogPanel).backgroundColor),
+        dialogImage: normalizedCssColor(getComputedStyle(dialogPanel).backgroundImage),
+        dialogColor: normalizedCssColor(getComputedStyle(dialogPanel).color)
       };
     }
 
@@ -190,20 +202,28 @@
         const darkDialogPanel = firstBySelector(ui.dialogDoc, ".we-dialog-panel") || solarDialogPanel;
         const dark = captureStyleSet(ui, darkDialogPanel);
 
-        assertTrue(dark.menuBg !== light.menuBg, "menu item background differs dark vs light");
-        assertTrue(dark.tabBg !== light.tabBg, "tab button background differs dark vs light");
-        assertTrue(dark.inputBg !== light.inputBg, "input background differs dark vs light");
-        assertTrue(dark.dialogBg !== light.dialogBg, "dialog panel background differs dark vs light");
+        assertTrue(dark.menuBg !== light.menuBg, "menu popup background differs dark vs light");
+        assertTrue(dark.tabBg !== light.tabBg, "tab content background differs dark vs light");
+        assertTrue(dark.tabColor !== light.tabColor, "tab text color differs dark vs light");
+        assertTrue(dark.choiceBg !== light.choiceBg, "choice background differs dark vs light");
+        assertTrue(dark.sliderAccent !== light.sliderAccent, "slider accent differs dark vs light");
+        assertTrue(dark.dialogBg !== light.dialogBg || dark.dialogImage !== light.dialogImage,
+          "dialog panel background differs dark vs light");
+        assertTrue(light.dialogBg !== "rgba(0,0,0,0)" && dark.dialogBg !== "rgba(0,0,0,0)",
+          "light and dark dialogs retain an opaque base surface");
+        assertTrue(dark.dialogColor !== light.dialogColor, "dialog text color differs dark vs light");
 
         ui.btnSolar.click();
         await sleep(220);
         assertTrue((ui.current.textContent || "").includes("solar"), "theme switched to solar");
 
         const solar2 = captureStyleSet(ui, darkDialogPanel);
-        assertTrue(solar2.menuBg === solar.menuBg, "menu background restored after switching back to solar");
+        for (const key of Object.keys(solar)) {
+          assertTrue(solar2[key] === solar[key], key + " restored after switching back to solar");
+        }
 
         setStatus(
-          "PASS\nexternal CSS theme contract: menu/tab/input/dialog change across solar/light/dark",
+          "PASS\nexternal CSS theme contract: menu/tab/controls/dialog change across solar/light/dark",
           "pass"
         );
       } catch (err) {

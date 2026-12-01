@@ -1590,6 +1590,8 @@
            (define make-children (alist-ref (view-props v) 'make-children 'render))
            (define equal-proc (alist-ref (view-props v) 'equal-proc 'render))
            (define raw-after-render (alist-ref (view-props v) 'after-render 'render))
+           (define reconcile-entry (assq 'reconcile-children (view-props v)))
+           (define reconcile-children (and reconcile-entry (cdr reconcile-entry)))
            (define initial-tag
              (let ([v0 (maybe-observable-value raw-tag)])
                (if (symbol? v0) v0 'div)))
@@ -1699,13 +1701,19 @@
                      (cleanup-scope-run! generation-scope)))
              (set! have-last? #t)
              (set! last-value value)
-             (define children
-               (map (lambda (child)
-                      (build-node child current-generation-register-cleanup!))
-                    (ensure-list (make-children value)
-                                 'observable-element-children
-                                 "children")))
-             (backend-replace-children! node children)
+             (cond
+               [reconcile-children
+                (reconcile-children node value
+                                    current-generation-register-cleanup!
+                                    after-render-api)]
+               [else
+                (define children
+                  (map (lambda (child)
+                         (build-node child current-generation-register-cleanup!))
+                       (ensure-list (make-children value)
+                                    'observable-element-children
+                                    "children")))
+                (backend-replace-children! node children)])
              (when after-render
                (after-render node value
                              current-generation-register-cleanup!

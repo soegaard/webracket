@@ -19,8 +19,9 @@ mkdir -p generated
 
 BASENAME="${EXAMPLE_RKT%.rkt}"
 
-# Lock per compile target so concurrent jobs cannot clobber shared outputs.
+# Serialize repeated builds of one target; different targets compile independently.
 LOCK_DIR=".compile-lock-${BASENAME}"
+BUILD_DIR=""
 LOCK_WAIT_SECONDS=60
 lock_start="$(date +%s)"
 while ! mkdir "$LOCK_DIR" 2>/dev/null; do
@@ -31,10 +32,13 @@ while ! mkdir "$LOCK_DIR" 2>/dev/null; do
   fi
   sleep 0.05
 done
-cleanup_lock() {
+cleanup_build() {
+  if [ -n "$BUILD_DIR" ]; then
+    rm -rf -- "$BUILD_DIR"
+  fi
   rmdir "$LOCK_DIR" >/dev/null 2>&1 || true
 }
-trap cleanup_lock EXIT
+trap cleanup_build EXIT
 
 mtime_seconds() {
   local path="$1"
@@ -74,18 +78,22 @@ if [ "${SMOKE_FORCE_COMPILE:-0}" != "1" ]; then
 fi
 
 # Module dependencies select their FFI bundles; do not require a legacy --ffi flag.
-racket ../../../webracket.rkt --browser "$EXAMPLE_RKT"
+BUILD_DIR="$(mktemp -d "$WEB_EASY_DIR/smoke/generated/.compile-${BASENAME}.XXXXXX")"
+racket ../../../webracket.rkt --browser --dest "$BUILD_DIR" "$EXAMPLE_RKT"
 
-for ext in html js wasm wasm.map.sexp wat; do
-  SRC="$BASENAME.$ext"
+# Keep compiler outputs private until compilation succeeds. Moving shared files
+# out of the working directory used to race with other targets' final checks.
+# Renames within generated/ publish complete sidecars before their HTML loader.
+for SRC in "$BUILD_DIR"/webracket-runtime-*.wasm "$BUILD_DIR"/webracket-runtime-*.wat \
+           "$BUILD_DIR"/webracket-ffi-*.wasm "$BUILD_DIR"/webracket-ffi-*.wat; do
   if [ -f "$SRC" ]; then
-    mv -f "$SRC" "generated/$SRC"
+    mv -f "$SRC" "generated/$(basename "$SRC")"
   fi
 done
-for SRC in webracket-runtime-*.wasm webracket-runtime-*.wat \
-           webracket-ffi-*.wasm webracket-ffi-*.wat; do
+for ext in js wasm wasm.map.sexp wat html; do
+  SRC="$BUILD_DIR/$BASENAME.$ext"
   if [ -f "$SRC" ]; then
-    mv -f "$SRC" "generated/$SRC"
+    mv -f "$SRC" "generated/$BASENAME.$ext"
   fi
 done
 

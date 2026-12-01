@@ -736,24 +736,27 @@
             (handle-menu-popup-open-transition! native)
             (focus-native-later! native))))
 
-    ;; handle-node-removal! : view-node? -> void?
-    ;;   Run close-transition cleanup for nodes that are about to leave the DOM.
-    (define (handle-node-removal! n)
-      (for-each handle-node-removal! (view-node-record-children n))
-      (define native (view-node-record-native n))
-      (define attrs  (view-node-record-attrs n))
-      (remove-view-node-listeners! native)
-      (remove-scrollspy-bindings! native)
-      (when (menu-popup-attr? attrs)
-        (handle-menu-popup-close-transition! native)
-        (set! menu-typeahead-state
-              (native-mapping-remove menu-typeahead-state native)))
-      (when (and (eq? (view-node-record-tag n) 'dialog)
-                 (dialog-open-attr? attrs))
-        (handle-dialog-close-transition! native))
-      (when (and (popover-panel-attr? attrs)
-                 (not (popover-hidden-attr? attrs)))
-        (handle-popover-close-transition! native))
+    ;; handle-node-removal! : view-node? [list?] -> void?
+    ;;   Clean up departing nodes, preserving retained subtrees by identity.
+    ;;   Optional retained roots default to '() when the whole subtree is removed.
+    (define (handle-node-removal! n [retained '()])
+      (unless (memq n retained)
+        (for-each (lambda (child) (handle-node-removal! child retained))
+                  (view-node-record-children n))
+        (define native (view-node-record-native n))
+        (define attrs  (view-node-record-attrs n))
+        (remove-view-node-listeners! native)
+        (remove-scrollspy-bindings! native)
+        (when (menu-popup-attr? attrs)
+          (handle-menu-popup-close-transition! native)
+          (set! menu-typeahead-state
+                (native-mapping-remove menu-typeahead-state native)))
+        (when (and (eq? (view-node-record-tag n) 'dialog)
+                   (dialog-open-attr? attrs))
+          (handle-dialog-close-transition! native))
+        (when (and (popover-panel-attr? attrs)
+                   (not (popover-hidden-attr? attrs)))
+          (handle-popover-close-transition! native)))
       (void))
 
     ;; apply-text! : any/c any/c -> void?
@@ -1988,7 +1991,8 @@
     ;; backend-set-single-child! : view-node? view-node? -> void?
     ;;   Replace children with one node in model and browser DOM.
     (define (backend-set-single-child! parent child)
-      (for-each handle-node-removal! (view-node-record-children parent))
+      (for-each (lambda (old-child) (handle-node-removal! old-child (list child)))
+                (view-node-record-children parent))
       (set-view-node-record-children! parent (list child))
       (js-replace-children! (view-node-record-native parent)
                                       (view-node-record-native child))
@@ -1997,7 +2001,8 @@
     ;; backend-replace-children! : view-node? list? -> void?
     ;;   Replace children list in model and browser DOM.
     (define (backend-replace-children! parent children)
-      (for-each handle-node-removal! (view-node-record-children parent))
+      (for-each (lambda (old-child) (handle-node-removal! old-child children))
+                (view-node-record-children parent))
       (set-view-node-record-children! parent children)
       (define fragment (js-create-document-fragment))
       (for-each (lambda (child)

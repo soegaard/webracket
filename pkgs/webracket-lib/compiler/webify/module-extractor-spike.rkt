@@ -1889,12 +1889,12 @@
   (for/list ([row (in-list (dependency-export-cache-rows cache))])
     (car row)))
 
-;; host-string-trim-raw-export? : symbol? -> boolean?
-;;   Identify the host's fixed five-argument helper from its compiled definition.
-(define (host-string-trim-raw-export? external)
+;; host-string-raw-export? : symbol? symbol? exact-positive-integer? -> boolean?
+;;   Identify a host keyword worker by its compiled definition and fixed arity.
+(define (host-string-raw-export? external public-name arity)
   (define helper-names
     (module-analysis-cache-ref!
-     'module-extractor/string-trim-raw-exports 'racket/string
+     'module-extractor/string-raw-exports (list public-name arity)
      (lambda ()
        (define report (webify-module-path->extractor-spike 'racket/string))
        (define linklet (webify-module-extractor-spike-phase0-linklet-datum report))
@@ -1902,8 +1902,8 @@
                   #:do [(define helper
                            (match form
                              [`(define-values (,name) (lambda ,(? list? args) . ,_))
-                              (and (symbolic-name=? name 'string-trim)
-                                   (= (length args) 5)
+                              (and (symbolic-name=? name public-name)
+                                   (= (length args) arity)
                                    name)]
                              [_ #f]))]
                   #:when helper)
@@ -1934,14 +1934,19 @@
                  #:when provider
                  [binding (in-list group)]
                  #:do [(match-define (list local external) binding)
-                       (define trim-raw?
+                       (define string-worker
                          (and (eq? provider 'racket/string)
-                              (symbolic-name=? external 'string-trim)
-                              (exact-export? 'webracket/private/string-trim-public
-                                             'string-trim/raw)
-                              (host-string-trim-raw-export? external)))]
+                              (for/or ([worker (in-list
+                                                '((string-trim 5 webracket/private/string-trim-public string-trim/raw)
+                                                  (string-split 4 racket/string string-split/raw)
+                                                  (string-join 5 racket/string string-join/raw)))])
+                                (match-define (list public-name arity target target-export) worker)
+                                (and (symbolic-name=? external public-name)
+                                     (exact-export? target target-export)
+                                     (host-string-raw-export? external public-name arity)
+                                     (list local target target-export)))))]
                  #:when (and (not (memq local known-locals))
-                             (or trim-raw?
+                             (or string-worker
                                  (and (exact-export? provider external)
                                       (or
                                        (eq? provider 'webracket/private/string-trim-public)
@@ -1953,9 +1958,7 @@
                                               (exact-export? provider (cadr other)))
                                             (or (symbolic-name=? external 'stream?)
                                                 (ambiguous-local-export? provider external))))))))
-       (if trim-raw?
-           (list local 'webracket/private/string-trim-public 'string-trim/raw)
-           (list local provider external)))]
+       (or string-worker (list local provider external)))]
     [else '()]))
 
 ;; resolve-compiled-rename-aliases : aliases dependency-export-cache? -> aliases

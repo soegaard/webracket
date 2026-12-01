@@ -4649,24 +4649,28 @@
        #:attrs (list (cons 'data-we-widget "observable-view")
                      (cons 'class "we-observable-view"))))
 
-    ;; observable-element-children : symbol? (or/c any/c observable?) (-> any/c list?) [(-> any/c any/c boolean?)] [list?] [(or/c #f procedure?)] -> view?
+    ;; observable-element-children : symbol? any/c procedure? [procedure?] [list?] [(or/c #f procedure?)] [(or/c #f procedure?)] -> view?
     ;;   Construct a primitive element view with dynamic children and stable root identity.
     ;;   Optional parameter equal-proc defaults to equal?.
     ;;   Optional parameter attrs defaults to '().
     ;;   Optional parameter after-render defaults to #f and is invoked by renderer after each children update.
     ;;   after-render receives an update-scoped cleanup registrar; use the API lifetime registrar for keyed reuse.
+    ;;   Optional reconcile-children defaults to #f; a supplied callback owns child replacement.
+    ;;   It receives the same arguments as after-render and preserves reusable nodes until reconciliation.
     (define (observable-element-children tag
                                          data
                                          make-children
                                          [equal-proc equal?]
                                          #:attrs [attrs '()]
-                                         #:after-render [after-render #f])
+                                         #:after-render [after-render #f]
+                                         #:reconcile-children [reconcile-children #f])
       (view kind/observable-element-children
             (list (cons 'tag tag)
                   (cons 'data data)
                   (cons 'make-children make-children)
                   (cons 'equal-proc equal-proc)
                   (cons 'after-render after-render)
+                  (cons 'reconcile-children reconcile-children)
                   (cons 'extra-attrs attrs))
             '()))
 
@@ -6826,7 +6830,9 @@
         (for-each item-cleanup! items)
         (set! items '())
         (set! cleanup-registered? #f))
-      (define (list-view-after-render node entries0 register-cleanup! api)
+      ;; reconcile-list-children! : view-node? list? procedure? list? -> void?
+      ;;   Replace the keyed list once, retaining unchanged nodes and their handlers.
+      (define (reconcile-list-children! node entries0 register-cleanup! api)
         (define backend-replace-children!/api
           (cdr (assq 'backend-replace-children! api)))
         (define build-node/scoped/api
@@ -6878,7 +6884,7 @@
        (lambda (_value) '())
        #:attrs (list (cons 'data-we-widget "list-view")
                      (cons 'class "we-list-view"))
-       #:after-render list-view-after-render))
+       #:reconcile-children reconcile-list-children!))
 
 
     ;; rich-list-group : list? (or/c any/c observable?) (-> any/c any/c) -> view?

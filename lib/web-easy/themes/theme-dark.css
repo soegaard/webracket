@@ -1606,15 +1606,17 @@ html.we-theme-dark .we-tab-style-pills .we-tab-list > .we-tab-btn[aria-selected=
   border-bottom-left-radius: var(--we-pill-border-bottom-left-radius, var(--we-pill-radius, var(--we-radius-md)));
 }
 
-/* Dialog surface colors are theme-owned, so theme switching updates overlays. */
+/* Dialog surface colors are theme-owned, so theme switching updates overlays.
+ * Use shared tokens when a theme omits dialog-specific overrides. */
 html.we-theme-dark .we-dialog-panel {
-  border-color: var(--we-dialog-border-color);
-  border-width: var(--we-dialog-border-width);
+  border-color: var(--we-dialog-border-color, var(--we-border));
+  border-width: var(--we-dialog-border-width, 1px);
   border-style: var(--we-dialog-border-style, solid);
-  border-radius: var(--we-dialog-radius);
-  background: var(--we-dialog-bg);
-  color: var(--we-dialog-color);
-  box-shadow: var(--we-dialog-shadow);
+  border-radius: var(--we-dialog-radius, var(--we-radius-lg, 8px));
+  /* Keep an opaque shared surface beneath a translucent dialog override. */
+  background: linear-gradient(var(--we-dialog-bg, var(--we-surface)), var(--we-dialog-bg, var(--we-surface))), var(--we-surface);
+  color: var(--we-dialog-color, var(--we-fg));
+  box-shadow: var(--we-dialog-shadow, var(--we-shadow-lg));
   text-shadow: var(--we-dialog-text-shadow, var(--we-text-shadow, none));
 }
 
@@ -3503,11 +3505,12 @@ html.we-theme-dark .we-dialog-panel,
 html.we-theme-dark .we-modal-panel {
   display: flex;
   flex-direction: column;
-  border: var(--we-dialog-border-width) var(--we-dialog-border-style, solid) var(--we-dialog-border-color);
-  border-radius: var(--we-dialog-radius);
-  background: var(--we-dialog-bg);
-  color: var(--we-dialog-color);
-  box-shadow: var(--we-dialog-shadow);
+  border: var(--we-dialog-border-width, 1px) var(--we-dialog-border-style, solid) var(--we-dialog-border-color, var(--we-border));
+  border-radius: var(--we-dialog-radius, var(--we-radius-lg, 8px));
+  /* Keep an opaque shared surface beneath a translucent dialog override. */
+  background: linear-gradient(var(--we-dialog-bg, var(--we-surface)), var(--we-dialog-bg, var(--we-surface))), var(--we-surface);
+  color: var(--we-dialog-color, var(--we-fg));
+  box-shadow: var(--we-dialog-shadow, var(--we-shadow-lg));
 }
 
 html.we-theme-dark .we-offcanvas-backdrop {
