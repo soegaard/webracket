@@ -27,9 +27,10 @@ for (const name of ['keydown', 'keyup', 'beforeinput', 'input']) {
 }
 </script>`;
 
-// checkWebDriverPage : string, string, string[], object[] -> Promise<object>
+// checkWebDriverPage : string, string, string[], object[], object? -> Promise<object>
 //   Check exact output and DOM actions in an installed browser; always close its session.
-export async function checkWebDriverPage(engine, url, expected, actions) {
+//   Certificate checking stays enabled unless a test explicitly opts out.
+export async function checkWebDriverPage(engine, url, expected, actions, {acceptInsecureCerts = false} = {}) {
   const listener = net.createServer();
   await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
   const port = listener.address().port;
@@ -63,6 +64,7 @@ export async function checkWebDriverPage(engine, url, expected, actions) {
     }
     const started = await request('/session', 'POST', {capabilities: {alwaysMatch: {
       browserName: engine === 'safari' ? 'Safari' : 'firefox',
+      acceptInsecureCerts,
       ...(engine === 'firefox' ? {'moz:firefoxOptions': {binary: process.env.FIREFOX_EXECUTABLE || '/Applications/Firefox.app/Contents/MacOS/firefox', args: ['-headless']}} : {})}}});
     session = started.sessionId;
     capabilities = started.capabilities;

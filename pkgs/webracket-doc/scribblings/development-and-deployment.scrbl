@@ -1,6 +1,7 @@
 #lang scribble/manual
 
-@(require (only-in scribble-tools shellblock))
+@(require (only-in scribble-tools shellblock)
+          (for-label racket/base webracket-lib/deployment/serve))
 
 @title[#:tag "development-and-deployment"]{Development and Deployment}
 
@@ -136,6 +137,107 @@ caching guidance} for these directives.
 Upload new Wasm files before switching the HTML that references them. Retain
 older files long enough for existing loaders and rollback; avoid deleting them
 as part of the same deployment that replaces the HTML.
+
+@subsection[#:tag "brotli-deployment"]{Preparing and Serving Compressed Files}
+
+WebRacket includes a preparation command and a server built on Racket's
+@hyperlink["https://docs.racket-lang.org/web-server/index.html"]{web-server}.
+They work with ordinary and separate browser builds, including Web Easy
+applications. See @secref["deployment-tool-requirements"] for dependencies.
+
+After building the application, prepare its public loader and referenced Wasm
+files in a separate deployment directory:
+
+@shellblock{
+racket -l webracket/precompress -- \
+  --dest local/app-deployment local/app/main.html
+racket -l webracket/serve -- --port 8000 local/app-deployment
+}
+
+Open @url{http://localhost:8000/main.html}. The preparation command accepts
+@tt{--quality} from @tt{0} to @tt{11}, with @tt{11} as the default. Lower
+qualities usually prepare faster but produce larger files. Add other assets
+explicitly with repeated @tt{--asset} arguments, relative to the loader's
+directory:
+
+@shellblock{
+racket -l webracket/precompress -- \
+  --quality 11 --asset assets/site.css --asset assets/logo.svg \
+  --dest local/app-deployment local/app/main.html
+}
+
+The command finds literal local Wasm URLs in the generated loader. It does not
+scan application code, stylesheets, or JavaScript for other assets. Only the
+loader, its referenced Wasm files, and explicitly selected assets are included;
+private build files are excluded. Inputs must use relative paths within the
+loader's directory, without symbolic links.
+
+The prepared directory contains @filepath{deployment.json} and an
+@filepath{objects/} directory with original files and Brotli representations.
+Deploy that entire directory with this server. The manifest maps the original
+URLs to those objects; a generic static-file server cannot serve this layout
+without equivalent routing. Preparation and serving need no application
+sources, interface files, or compiler caches. Serving does not load a Brotli
+encoder or compress responses.
+
+Repeated preparation verifies and reuses unchanged objects. A change to one
+input recompresses that input; a change to the quality or encoder version
+invalidates compression reuse. Preparation verifies decompression against the
+original bytes before publishing the new manifest. An unchanged run preserves
+file contents and timestamps. An unsuccessful run leaves the previous manifest
+in place; unused staged objects may remain. Run one preparation process per
+deployment directory at a time.
+
+The server negotiates Brotli using @tt{Accept-Encoding}, including quality
+values and exclusions, and serves the original representation when appropriate.
+It returns @tt{406} when neither representation is acceptable. Responses use
+the original media type, accurate byte lengths, @tt{Vary: Accept-Encoding}, and
+distinct ETags for each encoding. Conditional requests and @tt{HEAD} are
+supported. Range requests receive the complete representation with status
+@tt{200}; partial responses are not implemented.
+
+Only Wasm URLs with a verified content digest in their filename receive
+@tt{immutable} caching. Stable HTML and other URLs revalidate. Preparation
+retains previously published immutable Wasm URLs so older loaders can still
+fetch them. It does not prune deployment history automatically. Keep older
+files for the lifetime of those loaders and any rollback you need before
+retiring an old deployment directory.
+
+The server validates and loads a snapshot into memory at startup, including
+both representations. Allow memory for the total prepared payload. Restart
+the server after preparing a new deployment; an existing server continues to
+serve its original snapshot. Invalid or missing objects prevent startup.
+The default listen address is @tt{127.0.0.1}; use @tt{--listen} to select another
+address. For delivery comparisons, @tt{--identity-only} disables Brotli, and
+@tt{--log-requests} reports the encoding and body-byte count for each response.
+
+Use HTTPS in production. Browsers can omit Brotli support from their HTTP
+requests; for example, the tested Safari used the original representation on
+local HTTP and Brotli on HTTPS. Supply a certificate and private key together
+to enable HTTPS directly:
+
+@shellblock{
+racket -l webracket/serve -- --port 8443 \
+  --certificate certificate.pem --key private-key.pem local/app-deployment
+}
+
+Use a certificate trusted by the clients, or terminate HTTPS at a reverse proxy
+that preserves the negotiated response headers. A test with a self-signed
+certificate does not establish production certificate trust.
+
+For an existing Racket server, use the dispatcher directly:
+
+@defmodule[webracket-lib/deployment/serve]
+
+@defproc[(make-deployment-dispatcher [directory path-string?]
+                                   [#:brotli? brotli? boolean? #t]
+                                   [#:log log procedure? void]) procedure?]{
+Creates a Racket web-server dispatcher from a prepared deployment. Validates
+and loads the snapshot before returning. The dispatcher handles @tt{GET} and
+@tt{HEAD}, returns @tt{404} for unlisted URLs and @tt{405} for other methods,
+and maps @tt{/} to the prepared loader. The optional @racket[log] function
+receives a hash describing each response. Supply the returned dispatcher to
+Racket web-server's @tt{serve} function.}
 
 @subsection{Browser Load Concurrency}
 

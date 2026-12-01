@@ -101,3 +101,20 @@ raco static-web
 
 Then open:
 @url{http://localhost:8000/}
+
+@section[#:tag "deployment-tool-requirements"]{Compressed Deployment Tools}
+
+The compressed deployment tools depend on @tt{web-server-lib} and
+@hyperlink["https://docs.racket-lang.org/libbrotli/index.html"]{@tt{libbrotli}}.
+They are declared dependencies of @tt{webracket-lib}. When updating an existing
+linked checkout, install any missing dependencies with:
+
+@shellblock{
+raco pkg install --auto --skip-installed web-server-lib libbrotli
+}
+
+The Brotli package supplies native libraries for its supported platforms.
+Preparation calls those libraries from host Racket; it does not require Node.js
+or a separate Brotli executable. The serving process uses Racket's web-server
+and already prepared bytes. See @secref["brotli-deployment"] for the commands
+and HTTPS configuration.

@@ -420,8 +420,21 @@ def web_easy_startup(args, run):
 # startup_browser : Namespace, Path, Path -> dict
 #   Run the repeatable startup benchmark separately from functional dashboards.
 def startup_browser(args, run, manifest):
-    if args.engine != "chromium" or args.case:
-        raise ValueError("the startup benchmark uses Chromium and cannot select individual cases")
+    if args.engine != "chromium":
+        expected = json.loads(manifest.read_text())
+        if not expected.get("deployment") or expected["delivery"]["fixture"] != "tiny":
+            raise ValueError("native browser deployment checks require a prepared tiny startup fixture")
+        receipt, out, err = invoke(run, "deployment-browser", [executable("node"),
+            str(REPO / "test/check-deployment-browser.mjs"), str(manifest), args.engine],
+            os.environ.copy(), args.timeout)
+        data = json.loads(out)
+        if err or not data.get("passed"):
+            raise ValueError("deployment browser check failed; inspect saved receipts")
+        save(run / "browser-results.json", data)
+        return {"passed": True, "browserChecksPassed": 1, "results": str(run / "browser-results.json"),
+                "elapsedSeconds": receipt["elapsedSeconds"]}
+    if args.case:
+        raise ValueError("the startup benchmark cannot select individual cases")
     result = run / "startup-results.json"
     baseline = str(local_path(args.startup_baseline)) if args.startup_baseline else ""
     percentage = str(args.startup_regression_pct) if args.startup_regression_pct is not None else ""
@@ -436,6 +449,74 @@ def startup_browser(args, run, manifest):
         raise ValueError(f"startup benchmark result mismatch: {result}")
     return {"passed": True, "startupBenchmark": str(result), "statistics": data["statistics"],
             "comparison": data.get("comparison"), "elapsedSeconds": receipt["elapsedSeconds"]}
+
+
+# deployment : Namespace, Path -> dict
+#   Prepare copied public startup artifacts, checking reuse without compiler inputs.
+def deployment(args, run):
+    racket, env = racket_environment(args, run)
+    original = json.loads(local_path(args.manifest).read_text())
+    if original.get("kind") != "web-easy-startup":
+        raise ValueError("deployment requires a web-easy-startup manifest")
+    host = local_path(original["host"])
+    dest = run / "deployment"
+    prepare = [racket, "-y", str(REPO / "pkgs/webracket-lib/deployment/prepare.rkt"),
+               "--dest", str(dest), "--quality", str(args.quality)]
+    first_receipt, out, _ = invoke(run, "prepare", [*prepare, str(host)], env, args.timeout)
+    first = json.loads(out)
+    public = run / "public-input"
+    public.mkdir()
+    index = json.loads((dest / "deployment.json").read_text())
+    for entry in index["files"]:
+        target = public / entry["url"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(dest / entry["identity"]["object"], target)
+    copied_host = public / index["entry"]
+    if args.capture_console:
+        # Instrument the test HTML before compression; never rewrite compressed HTTP bodies.
+        _, script, _ = invoke(run, "capture-script", [executable("node"), "--input-type=module", "-e",
+            "import {captureConsoleScript} from './test/webdriver-browser.mjs'; process.stdout.write(captureConsoleScript);"],
+            env, args.timeout)
+        text = copied_host.read_text()
+        text, count = re.subn(r"<head[^>]*>", lambda match: match[0] + script, text, count=1, flags=re.I)
+        if count != 1:
+            raise ValueError("missing HTML head for browser console capture")
+        copied_host.write_text(text)
+    # This invocation sees only copied HTML/Wasm, with no build.json, .wri, source, or artifact cache.
+    source_free_receipt, out, _ = invoke(run, "source-free-prepare", [*prepare, str(copied_host)], env, args.timeout)
+    source_free = json.loads(out)
+    expected_changed = 1 if args.capture_console else 0
+    if source_free["compressed"] != expected_changed:
+        raise ValueError("source-free preparation unexpectedly recompressed unchanged Wasm")
+    before = {str(file.relative_to(dest)): (file.stat().st_mtime_ns, hashlib.sha256(file.read_bytes()).hexdigest())
+              for file in dest.rglob("*") if file.is_file()}
+    noop_receipt, out, _ = invoke(run, "no-op-prepare", [*prepare, str(copied_host)], env, args.timeout)
+    noop = json.loads(out)
+    after = {str(file.relative_to(dest)): (file.stat().st_mtime_ns, hashlib.sha256(file.read_bytes()).hexdigest())
+             for file in dest.rglob("*") if file.is_file()}
+    if noop["compressed"] != 0 or noop["published"] or before != after:
+        raise ValueError("no-op preparation changed the deployment")
+    result = {"initial": first, "sourceFree": source_free, "noop": noop,
+              "wallSeconds": {"initial": first_receipt["elapsedSeconds"],
+                              "sourceFree": source_free_receipt["elapsedSeconds"], "noop": noop_receipt["elapsedSeconds"]}}
+    save(run / "preparation-results.json", result)
+    original["host"] = str(copied_host)
+    original["deployment"] = {"directory": str(dest), "racket": racket, "captureConsole": args.capture_console}
+    if args.tls:
+        tls = run / "tls"
+        tls.mkdir()
+        cert, key = tls / "certificate.pem", tls / "key.pem"
+        invoke(run, "test-certificate", [executable("openssl"), "req", "-x509", "-newkey", "rsa:2048",
+            "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "1", "-subj", "/CN=localhost",
+            "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"], env, args.timeout)
+        original["deployment"].update(certificate=str(cert), key=str(key))
+    original["preparation"] = result
+    original["delivery"]["compression"] = args.compression
+    original["delivery"]["cache"] = "immutable-wasm"
+    original["delivery"]["network"] = args.network
+    cases = run / "browser-cases.json"
+    save(cases, original)
+    return {"passed": True, "browserCases": str(cases), "preparation": result}
 
 
 # browser : Namespace, Path -> dict
@@ -488,12 +569,12 @@ def interrupted(_signum, _frame):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("tests", "build", "web-easy-startup"):
+    for name in ("tests", "build", "web-easy-startup", "deployment"):
         command = commands.add_parser(name)
         command.add_argument("--racket", default=os.environ.get("WEBRACKET_TEST_RACKET", "racket"))
         command.add_argument("--fresh", action="store_true", help="use new caches without deleting old runs")
         command.add_argument("--timeout", type=float, default=1800, help="seconds per subprocess (default: 1800)")
-        if name != "web-easy-startup":
+        if name not in ("web-easy-startup", "deployment"):
             command.add_argument("--wasm-worker-backend", choices=["processes", "threads"],
                                  help="Wasm worker backend; expansion continues to use processes")
         if name == "tests":
@@ -514,6 +595,13 @@ def main():
             command.add_argument("--cache-policy", choices=["revalidate", "immutable-wasm"], default="revalidate")
             command.add_argument("--cpu-slowdown", type=float, default=1)
             command.add_argument("--phase-timing", action="store_true", help="observe native Wasm API waits; run an uninstrumented control too")
+        elif name == "deployment":
+            command.add_argument("manifest", help="startup build manifest under local/")
+            command.add_argument("--quality", type=int, default=11)
+            command.add_argument("--compression", choices=["identity", "br"], default="br")
+            command.add_argument("--network", choices=["loopback", "broadband", "constrained"], default="broadband")
+            command.add_argument("--capture-console", action="store_true", help="prepare instrumented HTML for native browser checks")
+            command.add_argument("--tls", action="store_true", help="generate a local test certificate; browser checks explicitly accept it")
         else:
             command.add_argument("--browser-load-concurrency", type=int, help="separate browser loader limit (default: 4)")
             command.add_argument("source")
@@ -563,7 +651,7 @@ def main():
     status = 1
     try:
         result.update({"tests": tests, "build": build, "browser": browser,
-                       "web-easy-startup": web_easy_startup}[args.action](args, run))
+                       "web-easy-startup": web_easy_startup, "deployment": deployment}[args.action](args, run))
         status = 0
     except (ValueError, OSError, KeyError, TypeError, TimeoutError, subprocess.SubprocessError) as error:
         result["error"] = str(error)
