@@ -15,6 +15,7 @@ Examples (from the repository root):
   python3 tools/verify-separate.py tests --suite focused --racket /path/to/racket
   python3 tools/verify-separate.py build test/separate-modules/main.rkt --browser
   python3 tools/verify-separate.py browser local/.../browser-cases.json
+  python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket
 
 Use --racket (or WEBRACKET_TEST_RACKET) to select the installed Racket version.
 Use --fresh for an isolated cache; it never deletes previous runs. To reuse that
@@ -346,9 +347,61 @@ def build(args, run):
                               "expansionWorkerProcesses", "peakExpansionWorkers")}}
 
 
+# web_easy_startup : Namespace, Path -> dict
+#   Build the fixed ordinary-browser startup sample without launching a browser.
+def web_easy_startup(args, run):
+    racket, env = racket_environment(args, run)
+    source = REPO / "lib/web-easy/smoke/example-browser-startup.rkt"
+    dest = run / "startup"
+    dest.mkdir()
+    command = [racket, "-y", str(REPO / "webracket.rkt"), "--browser", "--dest", str(dest), str(source)]
+    receipt, _, _ = invoke(run, "startup-build", command, env, args.timeout)
+    host = dest / "example-browser-startup.html"
+    if not host.is_file():
+        raise ValueError(f"missing startup sample: {host}")
+    cases = run / "browser-cases.json"
+    save(cases, {"kind": "web-easy-startup", "host": str(host), "samples": args.samples,
+                 "warmupLoads": args.warmups, "fixtureSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                 "build": {"mode": "ordinary-browser-default-split", "racket": racket,
+                           "compilerCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
+                           "elapsedSeconds": receipt["elapsedSeconds"]}})
+    return {"passed": True, "buildCompleted": True, "runtimeChecked": False,
+            "browserCases": str(cases), "host": str(host), "elapsedSeconds": receipt["elapsedSeconds"]}
+
+
+# startup_browser : Namespace, Path, Path -> dict
+#   Run the repeatable startup benchmark separately from functional dashboards.
+def startup_browser(args, run, manifest):
+    if args.engine != "chromium" or args.case:
+        raise ValueError("the startup benchmark uses Chromium and cannot select individual cases")
+    result = run / "startup-results.json"
+    baseline = str(local_path(args.startup_baseline)) if args.startup_baseline else ""
+    percentage = str(args.startup_regression_pct) if args.startup_regression_pct is not None else ""
+    receipt, _, _ = invoke(run, "startup-browser", [executable("node"),
+        str(REPO / "lib/web-easy/smoke/benchmark-startup.mjs"), str(manifest), str(result),
+        baseline, percentage], os.environ.copy(), args.timeout)
+    data = json.loads(result.read_text())
+    expected = json.loads(manifest.read_text())
+    if (data.get("passed") is not True or any(
+            len(data["samples"][mode]) != expected["samples"] for mode in ("cold", "warm")) or
+            len(data["samples"]["warmup"]) != expected["warmupLoads"]):
+        raise ValueError(f"startup benchmark result mismatch: {result}")
+    return {"passed": True, "startupBenchmark": str(result), "statistics": data["statistics"],
+            "comparison": data.get("comparison"), "elapsedSeconds": receipt["elapsedSeconds"]}
+
+
 # browser : Namespace, Path -> dict
 #   Batch exact-output browser checks without compiling or accepting shell commands.
 def browser(args, run):
+    sources = [local_path(source) for source in args.results]
+    startup = [source for source in sources if isinstance(data := json.loads(source.read_text()), dict)
+               and data.get("kind") == "web-easy-startup"]
+    if startup:
+        if len(sources) != 1:
+            raise ValueError("run the startup benchmark separately from other browser batches")
+        return startup_browser(args, run, startup[0])
+    if args.startup_baseline or args.startup_regression_pct is not None:
+        raise ValueError("startup baseline options require a web-easy-startup manifest")
     cases = [case for source in args.results for case in browser_cases(Path(source).resolve())]
     if args.case:
         cases = [case for case in cases if case["case"] in args.case]
@@ -387,17 +440,21 @@ def interrupted(_signum, _frame):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("tests", "build"):
+    for name in ("tests", "build", "web-easy-startup"):
         command = commands.add_parser(name)
         command.add_argument("--racket", default=os.environ.get("WEBRACKET_TEST_RACKET", "racket"))
         command.add_argument("--fresh", action="store_true", help="use new caches without deleting old runs")
         command.add_argument("--timeout", type=float, default=1800, help="seconds per subprocess (default: 1800)")
-        command.add_argument("--wasm-worker-backend", choices=["processes", "threads"],
-                             help="Wasm worker backend; expansion continues to use processes")
+        if name != "web-easy-startup":
+            command.add_argument("--wasm-worker-backend", choices=["processes", "threads"],
+                                 help="Wasm worker backend; expansion continues to use processes")
         if name == "tests":
             command.add_argument("files", nargs="*")
             command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")
             command.add_argument("--jobs", type=int, help="worker limit for graph builds through the source-isolation test driver")
+        elif name == "web-easy-startup":
+            command.add_argument("--samples", type=int, default=5, help="measured navigations per cold/warm condition (minimum: 3)")
+            command.add_argument("--warmups", type=int, default=2, help="unmeasured navigations before warm samples (minimum: 1)")
         else:
             command.add_argument("source")
             command.add_argument("--project-root")
@@ -413,6 +470,8 @@ def main():
     command.add_argument("--engine", choices=["chromium", "safari", "firefox"], default="chromium",
                          help="Chromium via Playwright, or installed Safari/Firefox via WebDriver")
     command.add_argument("--timeout", type=float, default=60)
+    command.add_argument("--startup-baseline", help="compare a startup benchmark with a successful local startup-results.json")
+    command.add_argument("--startup-regression-pct", type=float, help="explicit allowed increase in cold and warm medians")
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -420,6 +479,13 @@ def main():
         parser.error("--jobs must be positive")
     if getattr(args, "cache", None) and args.fresh:
         parser.error("--cache and --fresh cannot be combined")
+    if getattr(args, "samples", 3) < 3 or getattr(args, "warmups", 1) < 1:
+        parser.error("startup benchmarks require at least three samples and one warmup")
+    if args.action == "browser":
+        if bool(args.startup_baseline) != (args.startup_regression_pct is not None):
+            parser.error("--startup-baseline and --startup-regression-pct must be specified together")
+        if args.startup_regression_pct is not None and not 0 <= args.startup_regression_pct < float("inf"):
+            parser.error("--startup-regression-pct must be finite and nonnegative")
     runs = local_path(WORK / "runs")
     runs.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S-") + args.action + "-", dir=runs))
@@ -429,7 +495,8 @@ def main():
     result = {"passed": False, "action": args.action, "receiptDirectory": str(run)}
     status = 1
     try:
-        result.update({"tests": tests, "build": build, "browser": browser}[args.action](args, run))
+        result.update({"tests": tests, "build": build, "browser": browser,
+                       "web-easy-startup": web_easy_startup}[args.action](args, run))
         status = 0
     except (ValueError, OSError, KeyError, TypeError, TimeoutError, subprocess.SubprocessError) as error:
         result["error"] = str(error)

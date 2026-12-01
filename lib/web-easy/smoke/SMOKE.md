@@ -91,7 +91,7 @@ Fast local headless gate (contract + theme + guard, skips full dashboard run):
 | Theme-only dashboard headless | `./headless.sh theme` |
 | Theme visual-diff lane (separate from contracts) | `./headless.sh theme-visual` |
 | Demo-vs-generated showcase diff | `./check-theme-showcase-diff.sh` |
-| Refresh contract timing baseline | `./refresh-contract-timing-baseline.sh` |
+| Refresh informational contract timing baseline | `./refresh-contract-timing-baseline.sh` |
 | Solar Forms-only screenshot+computed diff | `./check-solar-forms-diff.sh` |
 | Solar post-cards diff gate (`containers/cards/accordions/dialogs`) | `./check-solar-post-cards.sh` |
 | Solar list-group contract (computed style) | `node ./check-solar-list-group-contract.mjs` |
@@ -551,6 +551,12 @@ Additional dashboard guard:
 Headless timing behavior:
 
 - runners print `TIMING\tpage\tduration_ms` rows
+- contract timings and historical baseline comparisons are informational: they
+  never change the functional result or trigger a second dashboard run
+- contract assertions, DOM guards, browser errors, and completion timeouts remain
+  mandatory; a slow successful page is distinct from a page that never completes
+- `SMOKE_TIMING_BASELINE` and `SMOKE_TIMING_REGRESSION_PCT` select the historical
+  comparison and warning margin; `SMOKE_TIMING_RETRY_ON_REGRESSION` is obsolete
 - warning threshold from `SMOKE_WARN_MS` (default `2000`)
 - style-only warning override: `SMOKE_WARN_MS_STYLE` (falls back to `SMOKE_WARN_MS`)
 - per-suite timing TSV files in `/tmp`:
@@ -563,6 +569,77 @@ Headless timing behavior:
   - `./headless.sh timings`
   - writes `/tmp/web-easy-all-timings.tsv`
   - includes suites: contract, smoke, parity, theme, style
+
+### Startup benchmark
+
+Dashboard durations include iframe navigation, sometimes several complete
+application loads, polling, and cleanup. Use the separate startup benchmark for
+performance comparisons. It builds `example-browser-startup.rkt`, a small Web Easy
+application with a counter and a reactive text input. Compilation and browser
+execution are separate commands, and all generated files stay under `local/`.
+
+From the repository root, select the installed Racket executable explicitly:
+
+```bash
+python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket
+```
+
+The build prints a `browserCases` path. Pass that exact path to the browser runner:
+
+```bash
+python3 /absolute/path/to/webracket/tools/verify-separate.py browser \
+  /absolute/path/to/webracket/local/verify-separate/runs/BUILD/browser-cases.json \
+  --timeout 120
+```
+
+The default batch records five cold samples, two excluded warmup loads, and five
+warm samples. Override counts on the build command with `--samples` (at least
+three) and `--warmups` (at least one). Cold samples each use a fresh Chromium
+process and temporary profile. Warm samples reuse one process and page after the
+explicit warmups. Browser launch and compilation time are outside the measured
+navigation interval. The local HTTP server uses cache revalidation; OS file
+caches are not cleared, and these results do not simulate a remote network.
+
+Each sample measures navigation until the expected UI exists, followed by two
+animation frames to allow a paint. This is a startup measurement, not LCP or input
+latency. Afterward, the benchmark clicks the counter and edits the input, checking
+the actual observable updates. Missing UI, incorrect updates, failed resource
+loads, and browser errors fail the run regardless of its speed.
+
+`startup-results.json` contains all samples, medians, ranges, actual interaction
+results, artifact sizes and hashes, and the browser, machine, Node, viewport,
+fixture, and measurement-code identities. Use `SMOKE_BROWSER_EXECUTABLE_PATH` or
+`SMOKE_BROWSER_CHANNEL` to select Chromium; the actual version is recorded. Run
+timing batches serially on an idle machine, with the same browser build.
+
+Start with several report-only batches to establish normal variation. A
+successful result can then be used as a machine-specific baseline:
+
+```bash
+python3 /absolute/path/to/webracket/tools/verify-separate.py browser \
+  /absolute/path/to/webracket/local/verify-separate/runs/BUILD/browser-cases.json \
+  --startup-baseline /absolute/path/to/webracket/local/BASELINE/startup-results.json \
+  --startup-regression-pct 25 --timeout 120
+```
+
+The percentage is an explicit budget, not a universal recommendation. This
+optional gate compares cold and warm medians independently and rejects
+incompatible environments or incomplete baselines. Artifact hashes may change
+when the compiler changes; measurement conditions and fixture identity must
+match. Keep older receipts when establishing a new baseline. There is no shared
+hardware-independent startup threshold in the functional smoke suite.
+
+Focused runner regressions:
+
+```bash
+node --test lib/web-easy/smoke/test-startup-metrics.mjs
+node --test lib/web-easy/smoke/test-contract-timing-policy.mjs
+node --test lib/web-easy/smoke/test-startup-browser.mjs
+```
+
+The browser regressions verify that large contract timing overruns remain
+warnings, functional failures and browser errors remain fatal, and a quickly
+rendered page with broken controls cannot pass the startup benchmark.
 
 ## CI
 

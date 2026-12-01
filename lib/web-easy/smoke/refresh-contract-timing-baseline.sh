@@ -7,4 +7,4 @@ TMP_OUT="/tmp/web-easy-contract-timings.tsv"
 
 SMOKE_TIMING_OUT="$TMP_OUT" "$SCRIPT_DIR/check-contract-headless.sh"
 cp "$TMP_OUT" "$BASELINE"
-echo "Refreshed contract timing baseline: $BASELINE"
+echo "Refreshed informational contract timing baseline: $BASELINE (warnings only)"
