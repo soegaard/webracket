@@ -27,7 +27,7 @@
          (struct-out compilation-output-paths)
          (struct-out compilation-timings)
          resolve-compilation-output-paths
-         (all-from-out "webify/provider-cache.rkt")
+         (all-from-out "webify/provider-cache.rkt" "private/require-paths.rkt")
          (all-defined-out))
 
 
@@ -36,6 +36,7 @@
 ;;;
 
 (require "runtime-wasm/packed-constants.rkt"
+         "private/require-paths.rkt"
          (only-in syntax/modread    with-module-reading-parameterization)
          (only-in racket/path       file-name-from-path
                                     find-relative-path
@@ -7128,6 +7129,20 @@
 ;; A separate build supplies an export-aware policy in its native namespace.
 ;; Ordinary compilation retains its existing provider selection policy.
 (define current-provider-expansion-substitute (make-parameter webracket/base-provider-substitute))
+(define current-provider-include-rewrite? (make-parameter #f))
+
+;; provider-include-form : any/c phase? -> any/c
+;;   Let Racket expand an include before applying this build's provider policy.
+(define (provider-include-form form phase)
+  (define wrapper (gensym 'provider-include))
+  (define policy
+    (for/list ([entry (in-list webracket/base-provider-substitution-pairs)]
+               #:do [(define routed ((current-provider-expansion-substitute) (car entry) 0))]
+               #:unless (eq? routed (car entry)))
+      (cons (car entry) routed)))
+  `(begin
+     (require (only-in webracket-lib/compiler/private/include-provider [rewrite-include ,wrapper]))
+     (,wrapper ,phase ,policy ,form)))
 
 ;; substitute-require-module-path : any/c [phase?] -> any/c
 ;;   Rewrite selected source-level require paths to WebRacket-owned providers.
@@ -7135,36 +7150,6 @@
   (define name (module-path-compile-stub-name module-path))
   (define routed (and name ((current-provider-expansion-substitute) name phase)))
   (if (and routed (not (eq? routed name))) routed module-path))
-
-;; require-phase+ : phase? phase? -> phase?
-;;   Compose integer shifts; the label phase is absorbing.
-(define (require-phase+ phase shift)
-  (and phase shift (+ phase shift)))
-
-;; map-require-spec-paths : procedure? any/c [phase?] [boolean?] -> any/c
-;;   Visit module paths, preserving identifiers, filters, spaces, and composed shifts.
-(define (map-require-spec-paths visit spec [phase 0] [selected? #t]) ; Defaults: unfiltered runtime bindings.
-  ;; recur : any/c [phase?] [boolean?] -> any/c
-  ;;   Keep the enclosing filter when descending through a require combinator.
-  (define (recur inner [at phase] [select? selected?])
-    (map-require-spec-paths visit inner at select?))
-  (match spec
-    [(? module-path?) (visit spec phase selected?)]
-    [`(,(and form (or 'only-in 'except-in 'rename-in)) ,inner ,identifiers ...)
-     `(,form ,(recur inner) ,@identifiers)]
-    [`(prefix-in ,prefix ,inner) `(prefix-in ,prefix ,(recur inner))]
-    [`(combine-in ,inner ...) `(combine-in ,@(map recur inner))]
-    [`(,(and form (or 'for-space 'only-space-in)) ,space ,inner ...)
-     `(,form ,space ,@(map recur inner))]
-    [`(only-meta-in ,mode ,inner ...)
-     `(only-meta-in ,mode
-        ,@(map (lambda (part) (recur part phase (and selected? (eqv? (require-phase+ phase mode) 0)))) inner))]
-    [`(for-meta ,shift ,inner ...)
-     `(for-meta ,shift ,@(map (lambda (part) (recur part (require-phase+ phase shift))) inner))]
-    [`(,(and form (or 'for-syntax 'for-template 'for-label)) ,inner ...)
-     (define shift (case form [(for-syntax) 1] [(for-template) -1] [else #f]))
-     `(,form ,@(map (lambda (part) (recur part (require-phase+ phase shift))) inner))]
-    [_ spec]))
 
 ;; substitute-require-spec : any/c [phase?] -> any/c
 ;;   Apply runtime provider policy only at the effective runtime phase.
@@ -7176,6 +7161,9 @@
 ;;   Traverse declaration contexts without rewriting quoted data or expression bodies.
 (define (substitute-require-form form [phase 0]) ; Default: a module's runtime body.
   (match form
+    [`(,(or 'include 'include/reader 'include-at/relative-to 'include-at/relative-to/reader) ,_ ...)
+     #:when (current-provider-include-rewrite?)
+     (provider-include-form form phase)]
     [`(,(and head (or 'require '#%require)) ,specs ...)
      `(,head ,@(map (lambda (spec) (substitute-require-spec spec phase)) specs))]
     [`(,(and head (or 'begin '#%module-begin)) ,body ...)
@@ -7589,32 +7577,6 @@
         (set-box! shared-webify-contract-erasing-module-name-resolver/cache
                   resolver)
         resolver)))
-
-;; lib-module-path->symbol : any/c -> (or/c symbol? #f)
-;;   Convert simple `(lib "x.rkt" "collection" ...)` paths to shorthand names.
-(define (lib-module-path->symbol module-path)
-  (define (join-path-parts parts)
-    (cond
-      [(null? parts) ""]
-      [(null? (cdr parts)) (car parts)]
-      [else (string-append (car parts) "/" (join-path-parts (cdr parts)))]))
-  (match module-path
-    [`(lib ,file ,collections ...)
-     (and (string? file)
-          (andmap string? collections)
-          (regexp-match? #rx"[.]rkt$" file)
-          (string->symbol
-           (join-path-parts
-            (append collections
-                    (list (regexp-replace #rx"[.]rkt$" file ""))))))]
-    [_ #f]))
-
-;; module-path-compile-stub-name : any/c -> (or/c symbol? #f)
-;;   Recognize module-path spellings that should resolve to a local stub.
-(define (module-path-compile-stub-name module-path)
-  (cond
-    [(symbol? module-path) module-path]
-    [else (lib-module-path->symbol module-path)]))
 
 ;; webracket-owned-module-name? : symbol? -> boolean?
 ;;   Recognize modules that should be compiled directly from this collection.

@@ -105,9 +105,9 @@
 ;; expansion-host-identity : -> list?
 ;;   Gate host bytecode separately from the Wasm core's semantic ABI.
 (define (expansion-host-identity)
-  ;; Version 10 preserves the FFI placeholder's native binding origin for core
-  ;; imports. Older manifests compile it as an ordinary runtime dependency.
-  (list 'racket-expansion-directory 10 (version) (system-type 'vm)))
+  ;; Version 11 preserves native ownership for installed macro templates and
+  ;; applies phase-aware provider selection to included declarations.
+  (list 'racket-expansion-directory 11 (version) (system-type 'vm)))
 
 ;; expansion-binary-path : path-string? hash? -> path?
 ;;   Resolve only a published basename, so an artifact can be relocated.
@@ -479,10 +479,35 @@
                       (and (not owner) (not from-file) (syntax-transforming?)
                            (equal? (current-load-relative-directory) (path-only source-path))
                            (lookup spec file-id)))))
+           ;; A host macro's template can introduce requires absent from the
+           ;; source inventory. Its lexical module, not its source location,
+           ;; identifies the native declaration supplying the surrounding code.
+           ;; Keep that declaration and its installed helper imports together.
+           ;; User templates and relative imports still use dependency discovery.
+           (define native-template-context
+             (and stx (not (file-module-path? spec))
+                  (with-handlers ([exn:fail? (lambda (_) #f)])
+                    (parameterize ([current-module-name-resolver base-resolver])
+                      (define origin (syntax-source-module stx))
+                      (define resolved-origin
+                        (cond [(module-path-index? origin) (module-path-index-resolve origin)]
+                              [(resolved-module-path? origin) origin]
+                              [else #f]))
+                      (define origin-file (and resolved-origin (module-name-file (resolved-module-path-name resolved-origin))))
+                      (cond
+                        [(and origin-file (not (equal? origin-file source-path))
+                              (installed-host-module? `(file ,(path->string origin-file))))
+                         (define native (base-resolver spec from stx #f))
+                         (define file (module-name-file (resolved-module-path-name native)))
+                         (and file (installed-host-module? `(file ,(path->string file))) native)]
+                        [else #f])))))
+           (when (and owner native-template-context)
+             (hash-set! host-resolutions (list (module-id-base owner) spec) spec))
            ;; Unqualified host lookups retain native ownership. Artifact MPIs
            ;; are anchored to their declaring module before they are evaluated.
            (define native-context
-             (or (and native-from? (base-resolver spec from stx #f))
+             (or native-template-context
+                 (and native-from? (base-resolver spec from stx #f))
               (and (not owner) (not stx) (not queried)
                   (with-handlers ([exn:fail? (lambda (_) #f)])
                     (define native (base-resolver spec from stx #f))
@@ -753,6 +778,7 @@
                       [compile-context-preservation-enabled #t]
                       [current-load observe-host-load]
                       [current-expansion-provider-inputs provider-policy-inputs]
+                      [current-provider-include-rewrite? #t]
                       [current-provider-expansion-substitute
                        (lambda (name phase)
                          (define routed (webracket/base-provider-substitute name phase))
@@ -919,9 +945,14 @@
        ;;   Compare declared binding origins with the supported core primitive surface.
        (define (primitive-origin origin binding phase)
          (and (compiler-primitive? binding)
-              (not (memq binding (provider-owned-primitive-alias-symbols
-                                  #:expander-read-provider? #t #:io-format-provider? #t
-                                  #:io-print-provider? #t #:formatting-numbers? #t)))
+              ;; The reader has its own string->number implementation, while
+              ;; the native kernel binding is also implemented by the core.
+              ;; Prove the origin below; never capture a reader/user definition
+              ;; merely because it has this public name.
+              (or (eq? binding 'string->number)
+                  (not (memq binding (provider-owned-primitive-alias-symbols
+                                      #:expander-read-provider? #t #:io-format-provider? #t
+                                      #:io-print-provider? #t #:formatting-numbers? #t))))
               (parameterize ([current-namespace namespace] [current-module-name-resolver base-resolver])
                 (define actual (binding-origin origin binding phase))
                 (and actual

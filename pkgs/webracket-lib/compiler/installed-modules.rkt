@@ -21,7 +21,8 @@
        ;; The FFI facade declares a host-only placeholder. Its proven binding
        ;; origin is supplied by the core, just like webracket/primitives; making
        ;; it an opaque runtime provider hides that origin and compiles the stub.
-       (or (memq name '(racket webracket/full racket/runtime-config webracket/private/ffi))
+       (or (memq name '(racket webracket/full racket/runtime-config webracket/private/ffi
+                       webracket-lib/compiler/private/include-provider))
            (webracket/base-language-provider-name? name))))
 
 ;; installed-module-source : module-path? -> path?

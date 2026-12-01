@@ -61,6 +61,7 @@ SUITES = {
         "test/test-separate-format-provider.rkt",
         "test/test-native-runtime-discovery.rkt",
         "test/test-phase-provider-substitutions.rkt",
+        "test/test-generated-import-ownership.rkt",
         "test/test-mixed-phase-providers.rkt",
         "test/test-provider-submodule-identity.rkt",
         "test/test-native-reexports.rkt",
@@ -348,23 +349,40 @@ def build(args, run):
 
 
 # web_easy_startup : Namespace, Path -> dict
-#   Build the fixed ordinary-browser startup sample without launching a browser.
+#   Build the same startup sample in either compilation mode without launching a browser.
 def web_easy_startup(args, run):
     racket, env = racket_environment(args, run)
-    source = REPO / "lib/web-easy/smoke/example-browser-startup.rkt"
+    basename = "example-browser-startup" + ("-workspace" if args.fixture == "workspace" else "")
+    source = REPO / "lib/web-easy/smoke" / (basename + ".rkt")
     dest = run / "startup"
     dest.mkdir()
-    command = [racket, "-y", str(REPO / "webracket.rkt"), "--browser", "--dest", str(dest), str(source)]
+    command = [racket, "-y", str(REPO / "webracket.rkt"), "--browser", "--dest", str(dest)]
+    mode = "ordinary-browser-default-split"
+    if args.compilation == "separate":
+        mode = "separate-modules-browser"
+        key = hashlib.sha256(json.dumps([str(source), racket]).encode()).hexdigest()[:20]
+        cache = run / "artifact-cache" if args.fresh else WORK / "startup-artifact-cache" / key
+        command.extend(["--separate-modules", "--project-root", str(source.parent),
+                        "--prefix", "startup-" + args.fixture, "--artifact-cache", str(cache),
+                        "--jobs", str(args.jobs)])
+    command.append(str(source))
     receipt, _, _ = invoke(run, "startup-build", command, env, args.timeout)
-    host = dest / "example-browser-startup.html"
+    host = dest / (basename + ".html")
     if not host.is_file():
         raise ValueError(f"missing startup sample: {host}")
     cases = run / "browser-cases.json"
+    fixture_inputs = source.read_bytes()
+    if args.fixture == "workspace":
+        fixture_inputs += (source.parent / "smoke-capsule-parity-workspace.rkt").read_bytes()
     save(cases, {"kind": "web-easy-startup", "host": str(host), "samples": args.samples,
-                 "warmupLoads": args.warmups, "fixtureSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-                 "build": {"mode": "ordinary-browser-default-split", "racket": racket,
+                 "warmupLoads": args.warmups, "fixtureSha256": hashlib.sha256(fixture_inputs).hexdigest(),
+                 "delivery": {"fixture": args.fixture, "network": args.network,
+                              "compression": args.compression, "cache": args.cache_policy,
+                              "cpuSlowdown": args.cpu_slowdown, "phaseTiming": args.phase_timing},
+                 "build": {"mode": mode, "racket": racket,
                            "compilerCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-                           "elapsedSeconds": receipt["elapsedSeconds"]}})
+                           "elapsedSeconds": receipt["elapsedSeconds"],
+                           "moduleBuild": json.loads((dest / "build.json").read_text()) if args.compilation == "separate" else None}})
     return {"passed": True, "buildCompleted": True, "runtimeChecked": False,
             "browserCases": str(cases), "host": str(host), "elapsedSeconds": receipt["elapsedSeconds"]}
 
@@ -453,8 +471,17 @@ def main():
             command.add_argument("--suite", choices=[*SUITES, "full"], help="full means the separate-compilation suites, not every repository test")
             command.add_argument("--jobs", type=int, help="worker limit for graph builds through the source-isolation test driver")
         elif name == "web-easy-startup":
+            command.add_argument("--compilation", choices=["ordinary", "separate"], default="ordinary",
+                                 help="ordinary split runtime or independently compiled modules")
+            command.add_argument("--jobs", type=int, default=1, help="separate build worker limit; does not affect browser execution")
             command.add_argument("--samples", type=int, default=5, help="measured navigations per cold/warm condition (minimum: 3)")
             command.add_argument("--warmups", type=int, default=2, help="unmeasured navigations before warm samples (minimum: 1)")
+            command.add_argument("--fixture", choices=["tiny", "workspace"], default="tiny")
+            command.add_argument("--network", choices=["loopback", "broadband", "constrained"], default="loopback")
+            command.add_argument("--compression", choices=["identity", "br"], default="identity")
+            command.add_argument("--cache-policy", choices=["revalidate", "immutable-wasm"], default="revalidate")
+            command.add_argument("--cpu-slowdown", type=float, default=1)
+            command.add_argument("--phase-timing", action="store_true", help="observe native Wasm API waits; run an uninstrumented control too")
         else:
             command.add_argument("source")
             command.add_argument("--project-root")
@@ -481,6 +508,8 @@ def main():
         parser.error("--cache and --fresh cannot be combined")
     if getattr(args, "samples", 3) < 3 or getattr(args, "warmups", 1) < 1:
         parser.error("startup benchmarks require at least three samples and one warmup")
+    if not 1 <= getattr(args, "cpu_slowdown", 1) < float("inf"):
+        parser.error("--cpu-slowdown must be finite and at least 1")
     if args.action == "browser":
         if bool(args.startup_baseline) != (args.startup_regression_pct is not None):
             parser.error("--startup-baseline and --startup-regression-pct must be specified together")

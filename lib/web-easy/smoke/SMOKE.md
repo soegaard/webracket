@@ -595,6 +595,14 @@ From the repository root, select the installed Racket executable explicitly:
 python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket
 ```
 
+The default is `--compilation ordinary`, with the ordinary split runtime. Use
+`--compilation separate --jobs 8` to build the identical fixture as independent
+Wasm modules. Both modes use the compiler's default Wasm naming policy. The
+separate build reuses an artifact cache under `local/verify-separate/`; `--fresh`
+selects new artifact and host caches. Worker jobs affect compilation, not browser
+execution. Keep fixture and delivery options identical when comparing modes;
+the result records the mode, build time, and separate-module build counters.
+
 The build prints a `browserCases` path. Pass that exact path to the browser runner:
 
 ```bash
@@ -606,7 +614,8 @@ python3 /absolute/path/to/webracket/tools/verify-separate.py browser \
 The default batch records five cold samples, two excluded warmup loads, and five
 warm samples. Override counts on the build command with `--samples` (at least
 three) and `--warmups` (at least one). Cold samples each use a fresh Chromium
-process and temporary profile. Warm samples reuse one process and page after the
+process and temporary on-disk profile. Warm samples reuse one persistent context,
+process, and page after the
 explicit warmups. Browser launch and compilation time are outside the measured
 navigation interval. The local HTTP server uses cache revalidation; OS file
 caches are not cleared, and these results do not simulate a remote network.
@@ -622,6 +631,43 @@ results, artifact sizes and hashes, and the browser, machine, Node, viewport,
 fixture, and measurement-code identities. Use `SMOKE_BROWSER_EXECUTABLE_PATH` or
 `SMOKE_BROWSER_CHANNEL` to select Chromium; the actual version is recorded. Run
 timing batches serially on an idle machine, with the same browser build.
+
+For a larger sample, `--fixture workspace` builds the existing settings workspace
+with tabs, forms, a summary table, and a preset menu, without the other smoke
+capsules. Every measured navigation checks editing, security/theme changes,
+saving/loading a preset, and reset after recording startup.
+
+Delivery experiments use explicit options on `web-easy-startup`:
+
+```bash
+python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket \
+  --fixture workspace --compression br --cache-policy immutable-wasm \
+  --network broadband --phase-timing
+```
+
+- `--compression identity` (default) or `br` serves the original or precompressed
+  Brotli quality-11 bodies. Compression happens before the measured loads.
+- `--network loopback` (default) leaves throughput unrestricted; `broadband`
+  configures 20 Mbit/s download, 5 Mbit/s upload, and 40 ms minimum response
+  latency; `constrained` configures 4/1 Mbit/s and 150 ms. These are Chromium
+  DevTools experiments, not measurements of a named real network.
+- `--cache-policy revalidate` (default) revalidates every artifact.
+  `immutable-wasm` uses a versioned URL path derived from the build hashes and
+  long-lived Wasm caching, while the HTML revalidates. Receipts record actual
+  cache hits and transferred bodies: browser eviction or size limits can still
+  cause downloads on a warm load.
+- `--cpu-slowdown N` applies an explicit DevTools CPU slowdown (default: 1).
+  It does not reproduce a particular phone or throttle all hardware uniformly.
+- `--phase-timing` observes native compile/instantiate Promise waits without
+  replacing Wasm instances or exports. Run an otherwise identical batch without
+  it as a control. The interval from final instantiation to UI readiness includes
+  bridge setup, application initialization, DOM creation, and possible lazy Wasm
+  compilation. Resource waits can overlap; phase columns are not additive.
+
+Receipts include encoded/decoded sizes, actual HTTP requests, resource timing,
+phase events when enabled, and functional outcomes for each load. First-visit
+network experiments still exclude real DNS/TLS/server geography and use the
+desktop machine's CPU. These results are independent of the WebRacket website.
 
 Start with several report-only batches to establish normal variation. A
 successful result can then be used as a machine-specific baseline:
@@ -646,6 +692,7 @@ Focused runner regressions:
 node --test lib/web-easy/smoke/test-startup-metrics.mjs
 node --test lib/web-easy/smoke/test-contract-timing-policy.mjs
 node --test lib/web-easy/smoke/test-startup-browser.mjs
+node --test lib/web-easy/smoke/test-startup-delivery.mjs
 ```
 
 The browser regressions verify that large contract timing overruns remain
