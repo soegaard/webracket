@@ -43,8 +43,10 @@
                                     (lambda (a hc)
                                       (hc (rx:regexp-source a)))))
 
+;; make-regexp : symbol? (or/c string? bytes?) boolean? boolean? any/c -> any
+;;   Construct a regexp, or pass its diagnostic to the optional public handler.
 (define (make-regexp who orig-p px? as-bytes? handler)
-  (call-with-continuation-prompt
+  (call-with-regexp-error-handler
    (lambda ()
      (define p (if (bytes? orig-p)
                    (bytes->immutable-bytes orig-p)
@@ -57,7 +59,6 @@
                 matcher num-groups references? max-lookbehind
                 (anchored? rx) (get-must-string rx)
                 (get-start-range rx)))
-   regexp-error-tag
    (lambda (str)
      (if handler
          (handler str)

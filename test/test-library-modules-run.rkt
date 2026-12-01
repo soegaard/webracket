@@ -46,6 +46,7 @@
                     ("test/repro-module-string-trim-options.rkt" "string-trim-options-ok\n")
                     ("test/repro-module-string-trim-value.rkt" "string-trim-value-ok\n")
                     ("test/repro-module-string-trim-provider.rkt" "string-trim-provider-ok: 70 checks\n")
+                    ("test/repro-module-regexp-errors.rkt" "regexp-errors-ok: 60 checks\n")
                     ("test/repro-module-byte-regexp-error.rkt" "byte-regexp-error-ok\n")
                     ("test/repro-module-byte-regexp-trim-error.rkt" "byte-regexp-trim-error-ok\n")
                     ("test/repro-module-regexp-printing.rkt" "regexp-printing-ok\n")

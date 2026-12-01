@@ -76,6 +76,17 @@ The shared `racket-src/common/check.rkt` helper is included because
 `regexp/main.rkt` requires it through the same relative path that the upstream
 `src/regexp/` tree uses.
 
+Local adaptation: `regexp/common/error.rkt` and `regexp/match/regexp.rkt`
+use a private raised value and a matching exception handler for parser and
+validator failures. WebRacket does not yet support the upstream continuation
+prompt used for this escape. The adapter catches only that private value and
+runs the public regexp error callback outside the catch, preserving callback
+results, multiple values, nested construction, and callback exceptions. Without
+a callback, the existing constructor code raises the usual contract exception
+with the constructor name, diagnostic, and pattern. The module regression
+`test/repro-module-regexp-errors.rkt` covers these paths and repeated empty
+separators in `string-trim`.
+
 ### `expander/read` Slice
 
 ```text

@@ -2641,27 +2641,33 @@
       (path->complete-path collection-path)))))
 
 ;; provider-module-source-fingerprint : symbol? -> any/c
-;;   Include provider sources and substituted contract code in disk cache keys.
+;;   Include staged provider sources and substituted contract code in disk cache keys.
 (define (provider-module-source-fingerprint name)
   (define original-source
-    (with-handlers ([exn:fail? (lambda (_exn) `(module-source unresolved ,name))])
-      (define resolved
-        (module-path-index-resolve
-         (module-path-index-join name #f)))
-      (define resolved-name (resolved-module-path-name resolved))
-      (cond
-        [(and (path? resolved-name) (file-exists? resolved-name))
-         `(module-source
-           path+textual-includes
-           1
-           ,(path->string (simplify-path resolved-name))
-           ,(source-path-fingerprint 'module-source-files 1 (list resolved-name)))]
-        [else
-         `(module-source
-           resolved
-           ,(if (path-string? resolved-name)
-                (path->string resolved-name)
-                resolved-name))])))
+    (cond
+      ;; This synthetic bridge module comes from staged sources, not a collection
+      ;; named regexp. Composed results must invalidate when those sources change.
+      [(eq? name 'regexp)
+       `(staged-regexp-provider-source ,(webify-regexp-source-fingerprint))]
+      [else
+       (with-handlers ([exn:fail? (lambda (_exn) `(module-source unresolved ,name))])
+         (define resolved
+           (module-path-index-resolve
+            (module-path-index-join name #f)))
+         (define resolved-name (resolved-module-path-name resolved))
+         (cond
+           [(and (path? resolved-name) (file-exists? resolved-name))
+            `(module-source
+              path+textual-includes
+              1
+              ,(path->string (simplify-path resolved-name))
+              ,(source-path-fingerprint 'module-source-files 1 (list resolved-name)))]
+           [else
+            `(module-source
+              resolved
+              ,(if (path-string? resolved-name)
+                   (path->string resolved-name)
+                   resolved-name))]))]))
   ;; Reports retain their requested Racket module names after substitution.
   ;; Their bodies come from these adapters, so graph/result caches track them.
   (define adapter-name

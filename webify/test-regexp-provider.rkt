@@ -7,7 +7,9 @@
          racket/system
          rackunit
          (only-in "../pkgs/webracket-lib/compiler/driver.rkt"
-                  regexp-provider-forms)
+                  regexp-provider-forms
+                  read-module-bridge-result-cache
+                  write-module-bridge-result-cache!)
          "../pkgs/webracket-lib/compiler/webify/provider-slices.rkt"
          "../pkgs/webracket-lib/compiler/webify/regexp-provider.rkt")
 
@@ -106,6 +108,44 @@
   (define forms-2 (regexp-provider-forms #:public-aliases? #t))
   (check-equal? (length forms-2) (length forms-1))
   (check-true (positive? (length forms-2))))
+
+(test-case "composed module caches track staged regexp source changes"
+  (define local-root (build-path repo-root "local"))
+  (make-directory* local-root)
+  (define work (make-temporary-file "regexp-composed-cache-~a" 'directory local-root))
+  (define cache-path (build-path work "composed.rktd"))
+  ;; write-current! : -> void?
+  ;;   Publish a composed module result with the actual staged provider dependency.
+  (define (write-current!)
+    (write-module-bridge-result-cache!
+     cache-path '() '(regexp) (hasheq 'regexp 'support-provider)
+     #f '() #f '() '() #f #f #t '(begin (void))))
+  (dynamic-wind
+    void
+    (lambda ()
+      (write-current!)
+      (check-not-false (read-module-bridge-result-cache cache-path))
+      (define cached (call-with-input-file cache-path read))
+      (define source-recorded? #f)
+      ;; older-source : any/c -> any/c
+      ;;   Simulate a cache made before an implementation edit, without editing the checkout.
+      (define (older-source datum)
+        (cond
+          [(and (list? datum) (= (length datum) 3)
+                (equal? (car datum) "racket-src/regexp/common/error.rkt"))
+           (set! source-recorded? #t)
+           (list (car datum) (add1 (cadr datum)) (caddr datum))]
+          [(pair? datum) (cons (older-source (car datum)) (older-source (cdr datum)))]
+          [else datum]))
+      (define stale-fingerprint (older-source (car cached)))
+      (check-true source-recorded? "composed cache omits the regexp implementation")
+      (call-with-output-file cache-path
+        (lambda (out) (write (list stale-fingerprint (cadr cached)) out))
+        #:exists 'truncate/replace)
+      (check-false (read-module-bridge-result-cache cache-path))
+      (write-current!)
+      (check-not-false (read-module-bridge-result-cache cache-path)))
+    (lambda () (delete-directory/files work))))
 
 (test-case "regexp portability repro compiles and runs with bootstrap formatting"
   (define local-root (build-path repo-root "local"))
