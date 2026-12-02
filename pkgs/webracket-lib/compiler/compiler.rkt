@@ -4728,6 +4728,120 @@
                  (define id (namespace-symbol->identifier sym))
                  (and (identifier-binding id) id)))))
 
+;; same-expression-variable? : variable? variable? -> boolean?
+;;   Require binding identity, retaining scopes when an identifier is unbound.
+(define (same-expression-variable? x y)
+  (define a (variable-id x))
+  (define b (variable-id y))
+  (define a-binding (identifier-binding a))
+  (define b-binding (identifier-binding b))
+  (cond
+    [(and a-binding b-binding) (free-identifier=? a b)]
+    [(or a-binding b-binding)  #f]
+    [else                     (bound-identifier=? a b)]))
+
+;; same-LFE-expression? : LFE Expr LFE Expr -> boolean?
+;;   Compare expression structure and bindings without erasing literal identity.
+(define (same-LFE-expression? a b)
+  ;; same-list? : (any/c any/c -> boolean?) list? list? -> boolean?
+  ;;   Compare corresponding children only when both sequences have equal length.
+  (define (same-list? same? xs ys)
+    (and (= (length xs) (length ys)) (andmap same? xs ys)))
+  ;; same-bindings? : (listof variable?) (listof variable?) -> boolean?
+  ;;   Require the same binding sites instead of proving alpha-equivalence.
+  (define (same-bindings? xs ys)
+    (same-list? (lambda (x y) (bound-identifier=? (variable-id x) (variable-id y))) xs ys))
+  ;; same-formals? : LFE Formals LFE Formals -> boolean?
+  ;;   Preserve fixed, dotted and rest-only formal shapes and their binding sites.
+  (define (same-formals? a b)
+    (nanopass-case (LFE Formals) a
+      [(formals (,x0 ...))
+       (nanopass-case (LFE Formals) b
+         [(formals (,x1 ...)) (same-bindings? x0 x1)]
+         [else #f])]
+      [(formals (,x0 ,x1 ... . ,xd0))
+       (nanopass-case (LFE Formals) b
+         [(formals (,x2 ,x3 ... . ,xd1))
+          (and (same-bindings? (cons x0 x1) (cons x2 x3))
+               (same-bindings? (list xd0) (list xd1)))]
+         [else #f])]
+      [(formals ,x0)
+       (nanopass-case (LFE Formals) b
+         [(formals ,x1) (same-bindings? (list x0) (list x1))]
+         [else #f])]))
+  ;; same? : LFE Expr LFE Expr -> boolean?
+  ;;   Ignore source annotations only for forms whose semantics do not use them.
+  (define (same? a b)
+    (or (eq? a b)
+        (nanopass-case (LFE Expr) a
+          [,x0
+           (and (variable? b) (same-expression-variable? x0 b))]
+          [(quote ,s0 ,d0)
+           (nanopass-case (LFE Expr) b
+             ;; eqv? compares scalar values but keeps equal, distinct containers
+             ;; separate; quoted symbols are data, not variable references.
+             [(quote ,s1 ,d1) (eqv? (datum-value d0) (datum-value d1))]
+             [else #f])]
+          [(top ,s0 ,x0)
+           (nanopass-case (LFE Expr) b
+             [(top ,s1 ,x1) (same-expression-variable? x0 x1)]
+             [else #f])]
+          [(app ,s0 ,e0 ,e1 ...)
+           (nanopass-case (LFE Expr) b
+             [(app ,s1 ,e2 ,e3 ...) (and (same? e0 e2) (same-list? same? e1 e3))]
+             [else #f])]
+          [(if ,s0 ,e0 ,e1 ,e2)
+           (nanopass-case (LFE Expr) b
+             [(if ,s1 ,e3 ,e4 ,e5) (and (same? e0 e3) (same? e1 e4) (same? e2 e5))]
+             [else #f])]
+          [(begin ,s0 ,e0 ,e1 ...)
+           (nanopass-case (LFE Expr) b
+             [(begin ,s1 ,e2 ,e3 ...) (and (same? e0 e2) (same-list? same? e1 e3))]
+             [else #f])]
+          [(begin0 ,s0 ,e0 ,e1 ...)
+           (nanopass-case (LFE Expr) b
+             [(begin0 ,s1 ,e2 ,e3 ...) (and (same? e0 e2) (same-list? same? e1 e3))]
+             [else #f])]
+          [(set! ,s0 ,x0 ,e0)
+           (nanopass-case (LFE Expr) b
+             [(set! ,s1 ,x1 ,e1) (and (same-expression-variable? x0 x1) (same? e0 e1))]
+             [else #f])]
+          [(λ ,s0 ,f0 ,e0 ...)
+           (nanopass-case (LFE Expr) b
+             [(λ ,s1 ,f1 ,e1 ...) (and (same-formals? f0 f1) (same-list? same? e0 e1))]
+             [else #f])]
+          [(case-lambda ,s0 (,f0 ,e0 ,e1 ...) ...)
+           (nanopass-case (LFE Expr) b
+             [(case-lambda ,s1 (,f1 ,e2 ,e3 ...) ...)
+              (and (same-list? same-formals? f0 f1)
+                   (same-list? same? e0 e2)
+                   (same-list? (lambda (xs ys) (same-list? same? xs ys)) e1 e3))]
+             [else #f])]
+          [(let-values ,s0 ([(,x0 ...) ,e0] ...) ,e1 ,e2 ...)
+           (nanopass-case (LFE Expr) b
+             [(let-values ,s1 ([(,x1 ...) ,e3] ...) ,e4 ,e5 ...)
+              (and (same-list? same-bindings? x0 x1)
+                   (same-list? same? e0 e3)
+                   (same? e1 e4)
+                   (same-list? same? e2 e5))]
+             [else #f])]
+          [(letrec-values ,s0 ([(,x0 ...) ,e0] ...) ,e1 ,e2 ...)
+           (nanopass-case (LFE Expr) b
+             [(letrec-values ,s1 ([(,x1 ...) ,e3] ...) ,e4 ,e5 ...)
+              (and (same-list? same-bindings? x0 x1)
+                   (same-list? same? e0 e3)
+                   (same? e1 e4)
+                   (same-list? same? e2 e5))]
+             [else #f])]
+          [(wcm ,s0 ,e0 ,e1 ,e2)
+           (nanopass-case (LFE Expr) b
+             [(wcm ,s1 ,e3 ,e4 ,e5) (and (same? e0 e3) (same? e1 e4) (same? e2 e5))]
+             [else #f])]
+          ;; Quoted syntax and variable-reference objects carry context beyond
+          ;; their printed form. Only the identical IR object is accepted above.
+          [else #f])))
+  (same? a b))
+
 (define-pass simplify-LFE/pass1 : LFE (T κ) -> LFE (κ)
   (definitions
     ;; Cache by syntax identity within this pass. Provider ownership can change
@@ -4870,19 +4984,17 @@
         [else
          #f]))
     ;; same-expression? : LFE Expr LFE Expr -> boolean?
-    ;;   Compare expressions while ignoring syntax-object identity details.
+    ;;   Compare expression structure and bindings, optionally measuring the work.
     (define (same-expression? e1 e2)
       (if simplify-profile-enabled?
           (let-values ([(same? ms)
                         (with-timing
                           (λ ()
-                            (equal? (unparse-all (unparse-LFE e1))
-                                    (unparse-all (unparse-LFE e2)))))])
+                            (same-LFE-expression? e1 e2)))])
             (simplify-profile-inc! 'same-expression-calls)
             (simplify-profile-inc! 'same-expression-ms ms)
             same?)
-          (equal? (unparse-all (unparse-LFE e1))
-                  (unparse-all (unparse-LFE e2)))))
+          (same-LFE-expression? e1 e2)))
     ;; formals-bind-variable? : LFE Formals variable? -> boolean?
     ;;   Check whether formals bind x.
     (define (formals-bind-variable? f x)
