@@ -60,7 +60,9 @@
 ;; frame-type? : datum? -> boolean?
 ;;   Accept only non-null GC values that fit the existing core Array type.
 (define (frame-type? type)
-  (and (member type '((ref eq) (ref $Free) (ref $Args) (ref $Array)
+  ;; Case-lambda arity tables are non-null GC arrays, so the existing Array
+  ;; frame can carry them and read-slot restores their precise type.
+  (and (member type '((ref eq) (ref $Free) (ref $Args) (ref $Array) (ref $I32Array)
                      (ref $Closure) (ref $Procedure) (ref $Values))) #t))
 
 ;; initializer-prologue? : datum? -> boolean?

@@ -19504,7 +19504,58 @@
 
 (define (label-map->sexp)
   `(wasm-label-map ,@(reverse (current-label-map))))
-  
+
+;; module-initializer-continuation-labels : (listof LANF+closure TopLevelForm)
+;;   (set/c symbol?) -> (set/c symbol?)
+;;   Follow immediately invoked closures and primitive multiple-value continuations.
+(define (module-initializer-continuation-labels definitions roots)
+  (define bodies (make-hasheq))
+  (for ([form (in-list definitions)])
+    (nanopass-case (LANF+closure TopLevelForm) form
+      [(define-label ,l (λ ,s ,ar ,f ,e))
+       (hash-set! bodies (syntax-e (variable-id l)) e)]))
+  (define labels (list->mutable-seteq (set->list roots)))
+  (define pending (set->list roots))
+  ;; invoke! : LANF+closure AExpr -> void?
+  ;;   Record only a fresh closure used directly as a synchronous callee.
+  (define (invoke! allocation)
+    (nanopass-case (LANF+closure AExpr) allocation
+      [(closure ,s ,k ,in ,l ,ar ,ae ...)
+       (define label (syntax-e (variable-id l)))
+       (unless (set-member? labels label)
+         (set-add! labels label)
+         (set! pending (cons label pending)))]
+      [(case-closure ,s ,in ,l [,ar ,ca] ...)
+       (for-each invoke! ca)]
+      [else (void)]))
+  ;; visit! : LANF+closure Expr -> void?
+  ;;   Inspect executed expressions, leaving stored, returned and passed closures alone.
+  (define (visit! expression)
+    (nanopass-case (LANF+closure Expr) expression
+      [(closedapp ,s ,ca ,ae ...) (invoke! ca)]
+      [(primapp ,s ,pr ,ae ...)
+       ;; `primapp` already verifies primitive ownership; a user binding with
+       ;; this spelling must not confer initializer status on its arguments.
+       (when (and (eq? (primitive-symbol pr) 'call-with-values) (= (length ae) 2))
+         (for-each invoke! ae))]
+      [(let-values ,s ([(,x ...) ,ce] ...) ,e)
+       (for-each visit! ce) (visit! e)]
+      [(letrec-values ,s ([(,x ...) ,ce] ...) ,e)
+       (for-each visit! ce) (visit! e)]
+      [(if ,s ,ae ,e1 ,e2) (visit! e1) (visit! e2)]
+      [(wcm ,s ,ae0 ,ae1 ,e) (visit! e)]
+      [(begin ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
+      [(begin0 ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
+      [else (void)]))
+  (let loop ()
+    (unless (null? pending)
+      (define label (car pending))
+      (set! pending (cdr pending))
+      (define body (hash-ref bodies label #f))
+      (when body (visit! body))
+      (loop)))
+  (list->seteq (set->list labels)))
+
 
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
@@ -22077,7 +22128,11 @@
                      #:do [(define label (module-initializer-label form))]
                      #:when label)
            label))
+       (define initialization-labels
+         (module-initializer-continuation-labels dls initializer-labels))
        (define label-functions
+         ;; Continuations qualify for outlining, but retain their ordinary
+         ;; prologue until the existing cell-wrapper recognizers have run.
          (parameterize ([current-module-initializer-labels initializer-labels])
            (flatten-func-forms (TopLevelForm* dls dd))))
        (define literal-targets
@@ -22110,7 +22165,7 @@
                                                       #:binding-roles wasm-binding-roles)
                         (bypass-bridge-startup-thunks initializer-functions label-functions
                                                      #:binding-roles wasm-binding-roles))
-                (list->seteq (append (for/list ([label (in-set initializer-labels)]) ($ label))
+                (list->seteq (append (for/list ([label (in-set initialization-labels)]) ($ label))
                                      (map cadr initializer-functions))))
                modules
                (if (null? initializer-calls)

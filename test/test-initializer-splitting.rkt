@@ -40,6 +40,13 @@
       (drop (local.tee $saved (array.get $Array (local.get $arr) (i32.const 0))))
       (array.set $Array (local.get $arr) (i32.const 0) (ref.i31 (i32.const 10)))
       (return (i31.get_u (ref.cast (ref i31) (local.get $saved)))))
+    (func $arity-table (export "arity-table") (result i32)
+      (local $arities (ref $I32Array))
+      (local.set $arities (array.new_fixed $I32Array 3 (i32.const 0) (i32.const 1) (i32.const -1)))
+      (call $callback (i32.const 0))
+      (array.set $I32Array (local.get $arities) (i32.const 1) (i32.const 7))
+      (return (i32.add (array.get $I32Array (local.get $arities) (i32.const 1))
+                       (array.len (local.get $arities)))))
     (func $callback (param $n i32) (call $notify (local.get $n)))))
 
 (test-case "real Wasm preserves nested operands, conditional state, reentry and exception order"
@@ -50,10 +57,14 @@
       (define outlined (split-startup-initializers functions (list->seteq (map cadr functions))
                                                   #:max-expressions 5))
       (check-true (> (length outlined) (length functions)))
+      (check-true
+       (for/or ([f outlined]) (string-prefix? (symbol->string (cadr f)) "$startup-stage:$arity-table:"))
+       "integer arity arrays cross private stage boundaries")
       (for ([forms (list functions outlined)] [label '("original" "split")])
         (check-true
          (wat->wasm
           `(module (type $Array (array (mut (ref eq))))
+             (type $I32Array (array (mut i32)))
              (import "test" "notify" (func $notify (param i32)))
              (global $completed (export "completed") (mut i32) (i32.const 0))
              ,@forms)
@@ -87,6 +98,7 @@ for (const name of ['original', 'split']) {
   assert.equal(instance.exports.conditional(0), 3);
   assert.equal(instance.exports.conditional(1), 7);
   assert.equal(instance.exports.typed(), 9);
+  assert.equal(instance.exports['arity-table'](), 10);
 }
 console.log('initializer-engine-ok');
 JS
@@ -124,3 +136,54 @@ JS
     (for ([stage stages])
       (check-true (<= (count (lambda (x) (and (pair? x) (eq? (car x) 'local))) (cddr stage)) 128))
       (check-false (ormap (lambda (x) (and (pair? x) (eq? (car x) 'export))) (cddr stage))))))
+
+;; constructor-body : symbol? -> datum?
+;;   Reproduce a large factory whose case-lambda arity arrays survive stage boundaries.
+(define (constructor-body seed)
+  (define names (for/list ([i (in-range 192)]) (string->symbol (format "constructor~a" i))))
+  `(let-values ,(for/list ([name names])
+                  `[(,name) (case-lambda [() ,seed] [(value) (cons value ,seed)])])
+     (vector ,@names)))
+
+;; generated-functions : datum? -> (listof datum?)
+;;   Select lifted source functions without fixing any generated label number.
+(define (generated-functions program)
+  (filter (lambda (f) (match f [`(func ,name ,_ ...)
+                               (string-prefix? (symbol->string name) "$label.")] [_ #f]))
+          (cdr program)))
+
+;; local-count : datum? -> natural?
+;;   Count locals in one generated function.
+(define (local-count function)
+  (count (lambda (x) (and (pair? x) (eq? (car x) 'local))) (cddr function)))
+
+;; compile-factory : datum? -> datum?
+;;   Preserve real initializer metadata through independent linklet lowering.
+(define (compile-factory rhs)
+  (define roles (make-hasheq))
+  (define forms
+    (webify-lower-independent-linklet
+     (webify-linklet-slice-spec 'factory `(linklet () (constructors) (define-values (constructors) ,rhs)) '())
+     #:binding-roles roles))
+  (parameterize ([current-enable-simplify? #f] [current-frontend-cache-enabled? #f]
+                 [current-module-unit-interface (hasheq 'binding-roles roles)])
+    (comp (datum->syntax #f forms))))
+
+(test-case "immediate multiple-value factory continuations are split"
+  (define program
+    (compile-factory
+     `((lambda ()
+         (call-with-values (lambda () (values (box 7)))
+           (case-lambda [(seed) ,(constructor-body 'seed)]
+                        [args (error 'factory "wrong values")]))))))
+  (check-true (<= (apply max (map local-count (generated-functions program))) 128)
+              "the nested consumer and its arity arrays must be outlined"))
+
+(test-case "returned closures and user-defined call-with-values are not initializers"
+  (for ([rhs (list `(lambda (seed) ,(constructor-body 'seed))
+                   `(let-values ([(call-with-values) (lambda (producer consumer) (vector producer consumer))])
+                      (call-with-values (lambda () (box 7))
+                                        (lambda (seed) ,(constructor-body 'seed)))))])
+    (define program (compile-factory rhs))
+    (check-true (> (apply max (map local-count (generated-functions program))) 128)
+                "an escaping constructor factory retains its ordinary function body")))

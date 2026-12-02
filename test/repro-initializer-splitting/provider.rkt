@@ -39,3 +39,26 @@
 ;; odd-step? : exact-nonnegative-integer? -> boolean?
 ;;   Retain the mutually recursive binding identity across initialization stages.
 (define (odd-step? n) (if (= n 0) #f (even-step? (sub1 n))))
+
+;; define-factories : syntax? -> syntax?
+;;   Reproduce Web Easy's large initialization continuation after a local struct.
+(define-syntax (define-factories stx)
+  (with-syntax ([(factory ...)
+                 (for/list ([i (in-range 192)])
+                   (datum->syntax stx (string->symbol (format "factory~a" i))))]
+                [(index ...) (for/list ([i (in-range 192)]) (datum->syntax stx i))])
+    #'(begin
+        (provide factories factory-value factory-shared factory-order)
+        (define-values (factories factory-value factory-shared factory-order)
+          (let ()
+            (struct item (value shared marker) #:transparent)
+            (define captured (box 7))
+            (define steps '())
+            (define factory
+              (begin
+                (set! steps (cons index steps))
+                (case-lambda
+                  [() (item index captured 'default)]
+                  [(delta) (item (+ index delta) captured 'adjusted)]))) ...
+            (values (vector factory ...) item-value item-shared (reverse steps)))))))
+(define-factories)
