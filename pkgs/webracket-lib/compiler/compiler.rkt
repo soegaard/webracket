@@ -5723,7 +5723,9 @@
                   (with-output-language (LFE Expr)
                     `(app ,s ,(PrimitiveVar 'list*) ,tail ...))])))))
     ;; constructor-constant-result : syntax? (listof LFE Expr) any/c -> LFE Expr
-    ;;   Evaluate constructor operands left-to-right and then return the quoted constant `v`.
+    ;;   Evaluate supplied expressions left-to-right and return the quoted constant `v`.
+    ;; Pass the whole constructor call when it has contracts or size checks;
+    ;; passing only its operands is safe only when the constructor can be elided.
     (define (constructor-constant-result s e* v)
       (let-values*-bind s e*
         (λ (x*)
@@ -6412,45 +6414,45 @@
                [es (constructor-constant-result s es #t)])
              (match (primitive-application-arguments e0 'vector->immutable-vector)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f])
              (match (primitive-application-arguments e0 'make-vector)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'bytes)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'make-bytes)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'bytes->immutable-bytes)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f])
              (match (primitive-application-arguments e0 'string)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'make-string)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'string-copy)
                [(list e1)
-                (constructor-constant-result s (list e1) #f)]
+                (constructor-constant-result s (list e0) #f)]
                [_ #f])
              (match (primitive-application-arguments e0 'string->immutable-string)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f])
              (match (primitive-application-arguments e0 'string-append-immutable)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
+               [es (constructor-constant-result s (list e0) #t)])
              (match (primitive-application-arguments e0 'symbol->immutable-string)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f])
              (match (primitive-application-arguments e0 'keyword->immutable-string)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f]))]
         [(list 'pair? (list e0))
          ; (pair? '(a . d)) => #t/#f
@@ -6618,17 +6620,17 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'string)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'make-string)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (constructor-constant-result s (list e0) #f)])
              (match (primitive-application-arguments e0 'string-copy)
                [(list e1)
-                (constructor-constant-result s (list e1) #f)]
+                (constructor-constant-result s (list e0) #f)]
                [_ #f])
              (match (primitive-application-arguments e0 'string->immutable-string)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f]))]
         [(list 'mutable-string? (list e0))
          ; (mutable-string? 'v) => #f
@@ -6643,17 +6645,17 @@
                 #f])
              (match (primitive-application-arguments e0 'string)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
+               [es (constructor-constant-result s (list e0) #t)])
              (match (primitive-application-arguments e0 'make-string)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
+               [es (constructor-constant-result s (list e0) #t)])
              (match (primitive-application-arguments e0 'string-copy)
                [(list e1)
-                (constructor-constant-result s (list e1) #t)]
+                (constructor-constant-result s (list e0) #t)]
                [_ #f])
              (match (primitive-application-arguments e0 'string->immutable-string)
                [(list e1)
-                (constructor-constant-result s (list e1) #f)]
+                (constructor-constant-result s (list e0) #f)]
                [_ #f]))]
         [(list 'unbox (list e0))
          ; (unbox (box x)) => x
@@ -6931,7 +6933,7 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'bytes)
                [#f #f]
-               [es (constructor-constant-result s es #f)]))]
+               [es (constructor-constant-result s (list e0) #f)]))]
         [(list 'mutable-bytes? (list e0))
          ; (mutable-bytes? 'v) => #f
          ; (mutable-bytes? (bytes ...)) => #t
@@ -6942,7 +6944,7 @@
                 #f])
              (match (primitive-application-arguments e0 'bytes)
                [#f #f]
-               [es (constructor-constant-result s es #t)]))]
+               [es (constructor-constant-result s (list e0) #t)]))]
         [(list 'bytes-length (list e0))
          ; (bytes-length #"...") => 'n
          (quote-when-found s (quoted-bytes-length e0))]
