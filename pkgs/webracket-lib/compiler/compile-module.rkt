@@ -43,6 +43,7 @@
         (emit-unit! cfg (string->path (hash-ref job 'directory))
                     (hash-ref job 'forms) (hash-ref job 'imports) (hash-ref job 'exports)
                     (hash-ref job 'descriptor) #t
+                    #:binding-roles (hash-ref job 'binding-roles (hasheq))
                     #:observer (lambda (program _) (check-core-imports! program runtime))))))
   (hasheq 'binary (path->string binary) 'timings timings
           'emissionMilliseconds (- (current-inexact-milliseconds) start)))
@@ -179,6 +180,7 @@
 ;;   Lowered forms compile once; application artifacts never assemble a core.
 (define (emit-unit! cfg directory forms imports exports descriptor artifact-only?
                     #:observer [observer (lambda _ (void))]
+                    #:binding-roles [roles (hasheq)] ; Internal generated-binding roles; default: none.
                     #:core-only? [core-only? #f]) ; Default: assemble a reusable unit.
   (make-directory* directory)
   (define source (build-path directory "unit.rkt"))
@@ -203,6 +205,7 @@
   (define-values (status timings _paths)
     (parameterize ([current-module-unit-interface
                     (hasheq 'imports imports 'exports exports
+                            'binding-roles roles
                             'initializer? (if artifact-only? 'reusable #t)
                             'artifact-only? artifact-only?
                             'observer observer 'core-only? core-only?
@@ -212,15 +215,16 @@
   (unless (zero? status) (error 'compile-module "unit compilation failed"))
   (values (build-path directory "unit.wasm") stage-timings))
 
-;; lower-inputs : (listof webify-module-linklet-input?) -> list?
+;; lower-inputs : (listof webify-module-linklet-input?) [#:binding-roles (or/c hash? #f)] -> list?
 ;;   Preserve separate module cells while lowering only owned implementations.
-(define (lower-inputs inputs)
+(define (lower-inputs inputs #:binding-roles [roles #f]) ; Default: do not collect internal roles.
   (parameterize ([current-composer-primitive-import-cell-overrides (module-composer-primitive-overrides)])
     (for/list ([input (in-list inputs)])
       (webify-lower-independent-linklet
        (webify-linklet-slice-spec (webify-module-linklet-input-name input)
                                  (webify-module-linklet-input-linklet input)
-                                 (webify-module-linklet-input-imports input))))))
+                                 (webify-module-linklet-input-imports input))
+       #:binding-roles roles))))
 
 ;; save-report! : path? hash? -> hash?
 ;;   Keep operation timings separate from the portable public interface.
@@ -290,12 +294,15 @@
     (call-with-artifact-config
      cfg
      (lambda ()
-       (emit-unit! cfg (build-path directory ".build") (lower-inputs (list webify-module-protocol-input))
+       (define roles (make-hasheq))
+       (define forms (lower-inputs (list webify-module-protocol-input) #:binding-roles roles))
+       (emit-unit! cfg (build-path directory ".build") forms
                    (hasheq)
                    (for/hasheq ([row (in-list public)])
                      (define cell (webify-module-cell-id id (car row)))
                      (values cell (symbol->string cell)))
-                   descriptor #t #:observer (lambda (program _) (check-core-imports! program core))))))
+                   descriptor #t #:binding-roles roles
+                   #:observer (lambda (program _) (check-core-imports! program core))))))
   (materialize-artifact! binary (build-path directory "module-protocol.wasm"))
   (define interface (build-path directory "module-protocol.wri"))
   (write-module-interface! interface (hash-set descriptor 'wasm-hash (artifact-file-digest binary)))
@@ -347,8 +354,10 @@
                'target (if (webracket-compile-config-browser cfg) 'browser 'node)
                'exports provider-exports 'wasm "providers.wasm" 'core "core.wasm"))
      (define build (build-path directory ".runtime-build" (artifact-interface-hash descriptor)))
+     (define roles (make-hasheq))
+     (define forms (lower-inputs inputs #:binding-roles roles))
      (define-values (binary _timings)
-       (emit-unit! cfg build (lower-inputs inputs) (hasheq) exports descriptor #f))
+       (emit-unit! cfg build forms (hasheq) exports descriptor #f #:binding-roles roles))
      (define cores (filter (lambda (p) (regexp-match? #rx"^webracket-runtime-.*[.]wasm$" p))
                            (directory-list build)))
      (unless (= (length cores) 1) (error 'prepare-runtime "expected one shared core: ~a" cores))
@@ -661,8 +670,9 @@
        (for/hasheq ([row (in-list public)])
          (define cell (webify-module-cell-id id (car row)))
          (values cell (symbol->string cell))))
+     (define roles (make-hasheq))
      (define forms
-       (append (lower-inputs inputs)
+       (append (lower-inputs inputs #:binding-roles roles)
                (for/list ([row (in-list aliases)])
                  `(define ,(car row)
                     ,(if (primitive-module-name? (cadr row))
@@ -677,6 +687,7 @@
        (and independent?
             (artifact-digest (list (compiler-identity cfg #:independent? #t)
                                    (and (not expansion?) (artifact-file-digest source)) forms imports exports
+                                   (sort (hash->list roles) symbol<? #:key car)
                                    (artifact-interface-hash descriptor) requirements))))
      (define cached
        (and independent? (file-exists? interface)
@@ -719,7 +730,8 @@
         ((current-module-compilation-submit)
          (hasheq 'module (symbol->string id) 'config (compile-config->datum cfg)
                  'directory (path->string (build-path directory (string-append ".build-" stem)))
-                 'forms forms 'imports imports 'exports exports 'descriptor descriptor 'runtime runtime)
+                 'forms forms 'imports imports 'exports exports 'descriptor descriptor 'runtime runtime
+                 'binding-roles (make-immutable-hasheq (hash->list roles)))
          finish!)
         (hash-set* base-report 'pendingCompilation #t 'compileMilliseconds 0 'assemblyMilliseconds 0)]
        [else
@@ -728,6 +740,7 @@
               (values (artifact-binary-path interface cached) (hasheq 'compileMilliseconds 0 'assemblyMilliseconds 0))
               (emit-unit! cfg (build-path directory (string-append ".build-" stem))
                           forms imports exports descriptor #t
+                          #:binding-roles roles
                           #:observer (lambda (program _) (when independent? (check-core-imports! program runtime))))))
         (finish! (hasheq 'binary (path->string binary) 'timings timings))]))))
 

@@ -19539,6 +19539,11 @@
     (define current-module-initializer-labels
       (make-parameter (seteq)))
     (define current-module-initializer? (make-parameter #f))
+    ;; Separate units preserve roles through their internal worker metadata.
+    ;; Ordinary compilation keeps the legacy generated-name recognizers.
+    (define module-binding-roles
+      (and (current-module-unit-interface)
+           (hash-ref (current-module-unit-interface) 'binding-roles (hasheq))))
     (define checked-global-scratch-names (mutable-seteq))
     (define entry-result-locals (mutable-seteq))
 
@@ -19548,7 +19553,9 @@
       (nanopass-case (LANF+closure TopLevelForm) form
         [(define-values ,s (,x) ,e)
          (define name (syntax-e (variable-id x)))
-         (and (regexp-match? #rx"^webify-linklet-proc[$][0-9]+$" (symbol->string name))
+         (and (if module-binding-roles
+                  (eq? (hash-ref module-binding-roles name #f) 'initializer)
+                  (regexp-match? #rx"^webify-linklet-proc[$][0-9]+$" (symbol->string name)))
               (nanopass-case (LANF+closure Expr) e
                 [(closure ,s ,k ,in ,l ,ar ,ae1 ...) (syntax-e (variable-id l))]
                 [else #f]))]
@@ -22056,6 +22063,13 @@
        (define-values (dls ts1) (partition define-label? t))
        (define-values (tms ts)  (partition topmodule?    ts1))
 
+       (define wasm-binding-roles
+         (and module-binding-roles
+              (for/hasheq ([x (in-list (id-set->list top-vars))]
+                          #:do [(define role (hash-ref module-binding-roles (syntax-e (variable-id x)) #f))]
+                          #:when role)
+                (values (Var x) role))))
+
        (define initializer-labels
          (for/seteq ([form (in-list ts)]
                      #:do [(define label (module-initializer-label form))]
@@ -22089,8 +22103,10 @@
           (batch-top-level-initializers
            (bypass-literal-startup-thunks initializers label-functions literal-targets))
           #:result-locals entry-result-locals))
-       (values (append (bypass-linklet-startup-thunks label-functions initializer-labels)
-                       (bypass-bridge-startup-thunks initializer-functions label-functions))
+       (values (append (bypass-linklet-startup-thunks label-functions initializer-labels
+                                                     #:binding-roles wasm-binding-roles)
+                       (bypass-bridge-startup-thunks initializer-functions label-functions
+                                                    #:binding-roles wasm-binding-roles))
                modules
                (if (null? initializer-calls)
                    `(global.set $result (global.get $void))

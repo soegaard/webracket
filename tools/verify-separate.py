@@ -72,6 +72,8 @@ SUITES = {
         "test/test-module-interface.rkt",
         "test/test-literal-startup-thunks.rkt",
         "test/test-literal-startup-artifacts.rkt",
+        "test/test-startup-binding-roles.rkt",
+        "test/test-startup-binding-roles-artifacts.rkt",
         "test/test-safari-loader.rkt",
         "test/test-browser-module-loader.rkt",
         "test/test-import-ownership.rkt",
@@ -543,12 +545,16 @@ def browser(args, run):
             raise ValueError(f"unknown browser cases: {sorted(missing)}")
     if not cases:
         raise ValueError("no browser checks selected")
+    if args.startup_profile and args.engine != "chromium":
+        raise ValueError("generic startup profiling currently requires Chromium")
     node = executable("node")
     results = []
     for index, case in enumerate(cases):
+        diagnostic = {"startupProfile": args.startup_profile,
+                      "tracePath": str(run / f"{index:02d}-startup-trace.json") if args.trace_startup else None}
         receipt, out, err = invoke(run, f"{index:02d}-browser", [node, str(REPO / "test/check-separate-modules-browser.mjs"),
             case["host"], json.dumps(case["expected"]), str(case["wasmRequests"]),
-            json.dumps(case["actions"]), args.engine], os.environ.copy(), args.timeout)
+            json.dumps(case["actions"]), args.engine, json.dumps(diagnostic)], os.environ.copy(), args.timeout)
         data = json.loads(out)
         requests = data.get("wasmRequests", [])
         if (err or data.get("passed") is not True or
@@ -624,6 +630,8 @@ def main():
     command.add_argument("--engine", choices=["chromium", "safari", "firefox"], default="chromium",
                          help="Chromium via Playwright, or installed Safari/Firefox via WebDriver")
     command.add_argument("--timeout", type=float, default=60)
+    command.add_argument("--startup-profile", action="store_true", help="collect startup spans for generic Chromium cases")
+    command.add_argument("--trace-startup", action="store_true", help="save a Chromium trace for each generic case; requires --startup-profile")
     command.add_argument("--startup-baseline", help="compare a startup benchmark with a successful local startup-results.json")
     command.add_argument("--startup-regression-pct", type=float, help="explicit allowed increase in cold and warm medians")
     args = parser.parse_args()

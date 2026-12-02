@@ -17,6 +17,7 @@ const expected = JSON.parse(process.argv[3] ??
 const expectedWasmCount = Number(process.argv[4] ?? 4);
 const actions = JSON.parse(process.argv[5] ?? '[]');
 const engine = process.argv[6] ?? 'chromium';
+const diagnostic = JSON.parse(process.argv[7] ?? '{}');
 const require = createRequire(import.meta.url);
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let playwright;
@@ -88,6 +89,16 @@ try {
     browser = await playwright.chromium.launch({headless: true,
       executablePath: process.env.SMOKE_CHROME_EXECUTABLE || findCachedPlaywrightHeadlessShell() || undefined});
     const page = await browser.newPage();
+    let cdp;
+    if (diagnostic.startupProfile) {
+      await page.addInitScript(() => { globalThis.__WEBRACKET_PROFILE_STARTUP__ = true; });
+      if (diagnostic.tracePath) {
+        cdp = await page.context().newCDPSession(page);
+        await cdp.send('Tracing.start', {
+          categories: 'devtools.timeline,v8,v8.wasm,blink.user_timing,disabled-by-default-v8.wasm',
+          transferMode: 'ReturnAsStream'});
+      }
+    }
     let finish;
     const completed = new Promise(resolve => { finish = resolve; });
     page.on('console', msg => {
@@ -116,8 +127,29 @@ try {
     assert.deepEqual(messages, ['WebRacket browser runtime starting', ...expected]);
     assert.equal(wasmRequests.length, expectedWasmCount, 'all reachable artifacts must load exactly once');
     assert.ok(wasmRequests.every(request => request.status === 200));
+    let startupProfile;
+    if (diagnostic.startupProfile) {
+      startupProfile = await page.evaluate(() => globalThis.__webracketStartupProfile?.snapshot());
+      assert.equal(startupProfile?.outcome, 'ok');
+      assert.deepEqual(startupProfile.diagnostics, []);
+      assert.ok(startupProfile.spans.every(span => span.status === 'ok' && span.end !== null));
+      if (cdp) {
+        const complete = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
+        await cdp.send('Tracing.end');
+        const {stream} = await complete;
+        const chunks = [];
+        try {
+          while (true) {
+            const part = await cdp.send('IO.read', {handle: stream});
+            chunks.push(Buffer.from(part.data, part.base64Encoded ? 'base64' : 'utf8'));
+            if (part.eof) break;
+          }
+        } finally { await cdp.send('IO.close', {handle: stream}); }
+        await fs.writeFile(diagnostic.tracePath, Buffer.concat(chunks));
+      }
+    }
     console.log(JSON.stringify({passed: true, browser: browser.version(), messages, wasmRequests,
-      actions: observations}, null, 2));
+      actions: observations, startupProfile, trace: diagnostic.tracePath ?? undefined}, null, 2));
   }
 } catch (error) {
   console.error(JSON.stringify({passed: false, messages, failures, actions: observations,

@@ -50,14 +50,17 @@
 (define (startup-args-probes args)
   (if (equal? args '(array.new_fixed $Args 0)) '() (list startup-args-allocation-tick)))
 
-;; bridge-binding? : regexp? datum? -> boolean?
+;; bridge-binding? : regexp? datum? [hash?] [symbol?] -> boolean?
 ;;   Recognize a generated bridge global of the requested kind.
-(define (bridge-binding? pattern name)
-  (and (symbol? name) (regexp-match? pattern (symbol->string name))))
+(define (bridge-binding? pattern name [roles #f] [role #f]) ; Defaults: legacy names, no role restriction.
+  (and (symbol? name)
+       (if (and roles role)
+           (eq? (hash-ref roles name #f) role)
+           (regexp-match? pattern (symbol->string name)))))
 
-;; checked-cell-read-result : symbol? symbol? list? list? -> (or/c datum? #f)
+;; checked-cell-read-result : symbol? symbol? list? list? [hash?] -> (or/c datum? #f)
 ;;   Copy a checked cell read into the caller's scratch and keep its runtime primitive.
-(define (checked-cell-read-result primitive scratch locals body)
+(define (checked-cell-read-result primitive scratch locals body [roles #f]) ; Default: legacy generated names.
   (match body
     [`((local.set ,prefill-tmp ,(== (Undefined)))
        (return_call ,(== primitive)
@@ -69,29 +72,57 @@
            (local.get ,read-tmp))))
      #:when (and (equal? locals `((local ,tmp (ref eq))))
                  (eq? tmp prefill-tmp) (eq? tmp check-tmp) (eq? tmp read-tmp)
-                 (bridge-binding? bridge-cell-name cell))
+                 (bridge-binding? bridge-cell-name cell roles 'cell))
      `(call ,primitive
         (block (result (ref eq))
           (local.set ,scratch ,read-cell)
           (if (ref.eq (local.get ,scratch) (global.get $undefined)) ,fail)
           (local.get ,scratch)))]
+    [`((local.set ,checked-prefill ,(== (Undefined)))
+       (local.set ,prefill-tmp ,(== (Undefined)))
+       (block (result (ref eq))
+         (block
+           (local.set ,tmp
+             (block (result (ref eq))
+               (local.set ,checked-tmp
+                 ,(and read-cell `(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get ,cell)))))
+               (if (ref.eq (local.get ,check-tmp) (global.get $undefined))
+                   ,(and fail `(then (drop (call $raise-unbound-variable-reference (global.get ,_))))))
+               (local.get ,read-tmp)))
+           (local.set ,values-tmp (call $expect-one-value (local.get ,values-read-tmp))))
+         (return_call ,(== primitive) (local.get ,result-tmp))))
+     #:when (and (equal? locals `((local ,tmp (ref eq)) (local ,checked-tmp (ref eq))))
+                 (not (eq? tmp checked-tmp))
+                 (eq? tmp prefill-tmp) (eq? tmp values-tmp)
+                 (eq? tmp values-read-tmp) (eq? tmp result-tmp)
+                 (eq? checked-tmp checked-prefill)
+                 (eq? checked-tmp check-tmp) (eq? checked-tmp read-tmp)
+                 (bridge-binding? bridge-cell-name cell roles 'cell))
+     ;; Independent units retain a value-count check around the checked global
+     ;; read. Keep both checks, in the same order, when copying the payload.
+     `(call ,primitive
+        (call $expect-one-value
+          (block (result (ref eq))
+            (local.set ,scratch ,read-cell)
+            (if (ref.eq (local.get ,scratch) (global.get $undefined)) ,fail)
+            (local.get ,scratch))))]
     [_ #f]))
 
-;; bridge-thunk-result : symbol? list? list? -> (or/c datum? #f)
+;; bridge-thunk-result : symbol? list? list? (or/c hash? #f) -> (or/c datum? #f)
 ;;   Lower the exact entry-helper bridge payload to an expression with a result.
-(define (bridge-thunk-result target locals body)
+(define (bridge-thunk-result target locals body roles)
   (match body
     [`((return_call $module-variable-make ,(and name `(global.get ,_))))
-     #:when (and (null? locals) (bridge-binding? bridge-cell-name target))
+     #:when (and (null? locals) (bridge-binding? bridge-cell-name target roles 'cell))
      `(call $module-variable-make ,name)]
     [`((return ,(and value
                     `(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get ,source))))))
-     #:when (and (null? locals) (bridge-binding? bridge-value-name source))
+     #:when (and (null? locals) (bridge-binding? bridge-value-name source roles 'value))
      value]
     [_
      ;; The enclosing assignment stores its result only after this read finishes.
-     (and (bridge-binding? bridge-value-name target)
-          (checked-cell-read-result '$module-variable-ref entry-result-scratch locals body))]))
+     (and (bridge-binding? bridge-value-name target roles 'value)
+          (checked-cell-read-result '$module-variable-ref entry-result-scratch locals body roles))]))
 
 ;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) -> (or/c list? #f)
 ;;   Recognize the exported nullary entry point and retain its debug instructions.
@@ -176,9 +207,10 @@
         [_ body]))
     (top-level-initializer rewritten (top-level-initializer-locals initializer))))
 
-;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
+;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) [#:binding-roles hash?] -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
-(define (bypass-bridge-startup-thunks initializers lifted-functions)
+(define (bypass-bridge-startup-thunks initializers lifted-functions
+                                     #:binding-roles [roles #f]) ; Default: legacy generated names.
   (define functions (lifted-function-index lifted-functions))
 
   ;; bypass : datum? -> datum?
@@ -192,7 +224,7 @@
                                   (call $expect-one-value (local.get ,(== entry-result-scratch))))))
        (define instructions
          (bridge-thunk-instructions (hash-ref functions callee #f)
-                                    (λ (locals body) (bridge-thunk-result target locals body))))
+                                    (λ (locals body) (bridge-thunk-result target locals body roles))))
        ;; The fixed array proves arity zero. The dummy closure's environment
        ;; load cannot trap. The copied payload consumes neither operand.
        (cond
@@ -213,9 +245,10 @@
     (match-define (list* 'func name parts) initializer)
     `(func ,name ,@(map bypass parts))))
 
-;; bypass-linklet-startup-thunks : (listof datum?) (set/c symbol?) -> (listof datum?)
+;; bypass-linklet-startup-thunks : (listof datum?) (set/c symbol?) [#:binding-roles hash?] -> (listof datum?)
 ;;   Inline exact cell operations and capture returns at linklet startup call sites.
-(define (bypass-linklet-startup-thunks lifted-functions initializer-labels)
+(define (bypass-linklet-startup-thunks lifted-functions initializer-labels
+                                      #:binding-roles [roles #f]) ; Default: legacy generated names.
   (define roots (for/seteq ([label (in-set initializer-labels)]) ($ label)))
   (define functions (and (not (set-empty? roots)) (lifted-function-index lifted-functions)))
 
@@ -233,7 +266,7 @@
          `(call $module-variable-make (global.get ,symbol-name))]
         [_
          (define read-result
-           (checked-cell-read-result '$module-variable-ref/no-check linklet-cell-read-scratch locals body))
+           (checked-cell-read-result '$module-variable-ref/no-check linklet-cell-read-scratch locals body roles))
          (when read-result (set! needs-scratch? #t))
          read-result]))
 
@@ -306,6 +339,53 @@
 
 (module+ test
   (require rackunit)
+
+  (test-case "independent checked reads preserve both checks and require binding roles"
+    (define roles (hasheq '$opaque-cell 'cell))
+    (define locals '((local $value (ref eq)) (local $checked (ref eq))))
+    (define read-cell '(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get $opaque-cell))))
+    (define fail '(then (drop (call $raise-unbound-variable-reference (global.get $symbol:cell)))))
+    (define body
+      `((local.set $checked ,(Undefined))
+        (local.set $value ,(Undefined))
+        (block (result (ref eq))
+          (block
+            (local.set $value
+              (block (result (ref eq))
+                (local.set $checked ,read-cell)
+                (if (ref.eq (local.get $checked) (global.get $undefined)) ,fail)
+                (local.get $checked)))
+            (local.set $value (call $expect-one-value (local.get $value))))
+          (return_call $module-variable-ref (local.get $value)))))
+    (check-equal?
+     (checked-cell-read-result '$module-variable-ref '$scratch locals body roles)
+     `(call $module-variable-ref
+        (call $expect-one-value
+          (block (result (ref eq))
+            (local.set $scratch ,read-cell)
+            (if (ref.eq (local.get $scratch) (global.get $undefined)) ,fail)
+            (local.get $scratch)))))
+    (check-false (checked-cell-read-result '$module-variable-ref '$scratch locals body))
+    (for ([invalid-roles (list (hasheq) (hasheq '$opaque-cell 'value))])
+      (check-false (checked-cell-read-result '$module-variable-ref '$scratch locals body invalid-roles)))
+    ;; replace : datum? datum? datum? -> datum?
+    ;;   Change one instruction or operand to challenge the exact safety proof.
+    (define (replace old new form)
+      (cond [(equal? old form) new]
+            [(pair? form) (cons (replace old new (car form)) (replace old new (cdr form)))]
+            [else form]))
+    (for ([rejected
+           (list (replace '(local.get $checked) '(local.get $other) body)
+                 (replace '(local.get $value) '(local.get $other) body)
+                 (replace read-cell '(call $side-effect) body)
+                 (replace '(local.set $value (call $expect-one-value (local.get $value)))
+                          '(call $side-effect) body))])
+      (check-false (checked-cell-read-result '$module-variable-ref '$scratch locals rejected roles)))
+    (check-false (checked-cell-read-result '$module-variable-ref '$scratch
+                                          (cons '(local $extra (ref eq)) locals) body roles))
+    (check-false (checked-cell-read-result '$module-variable-ref/no-check '$scratch locals body roles))
+    (check-false (bridge-binding? bridge-cell-name '$$webify-export-cell1$1 (hasheq) 'cell)
+                 "a familiar spelling cannot replace missing separate-unit metadata"))
 
   ;; thunk : symbol? list? datum? -> datum?
   ;;   Build a nullary exported startup wrapper with its invocation diagnostics.

@@ -62,9 +62,9 @@
 (define (webify-module-cell-id name export)
   (module-binding-id name (list 'cell export)))
 
-;; webify-lower-independent-linklet : webify-linklet-slice-spec? -> datum?
+;; webify-lower-independent-linklet : webify-linklet-slice-spec? [#:binding-roles (or/c hash? #f)] -> datum?
 ;;   Lower one linklet with opaque cell imports and module-local generated names.
-(define (webify-lower-independent-linklet spec)
+(define (webify-lower-independent-linklet spec #:binding-roles [roles #f]) ; Default: do not collect internal roles.
   (define name (webify-linklet-slice-spec-name spec))
   (define-values (expr importss exports _keys abis _info)
     (webify-linklet-first-slice
@@ -88,6 +88,7 @@
                                          (hasheq) source abi))]
             [else
              (define cell (webify-module-cell-id dependency export))
+             (when roles (hash-set! roles cell 'cell))
              (if abi `(module-variable-ref ,cell) cell)]))
         (values local argument))))
   (parameterize ([current-module-bridge-elide-public-cells? #f])
@@ -106,6 +107,14 @@
       (hash-set! renames id (module-binding-id name (list 'private id))))
     (for ([(export id) (in-hash (webify-module-instance-export-cell-ids instance))])
       (hash-set! renames id (webify-module-cell-id name export)))
+    ;; Preserve compiler-owned identities before readable helper names become
+    ;; stable hashes. These roles never come from the user's binding spelling.
+    (when roles
+      (hash-set! roles (hash-ref renames (car (webify-module-instance-helper-ids instance))) 'initializer)
+      (for ([id (in-hash-values (webify-module-instance-export-cell-ids instance))])
+        (hash-set! roles (hash-ref renames id) 'cell))
+      (for ([id (in-hash-values (webify-module-instance-export-value-ids instance))])
+        (hash-set! roles (hash-ref renames id) 'value)))
     ;; rename : any/c -> any/c
     ;;   Rename generated bindings while preserving literal symbol identities.
     (define (rename value)

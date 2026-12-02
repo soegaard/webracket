@@ -129,6 +129,20 @@ generated loader on disk. Separate loaders check interface markers directly in
 the validated Wasm export section before instantiation: this also works when a
 browser cannot reflect exported GC reference types through `Module.exports`.
 
+For a focused Chromium startup investigation, add `--startup-profile` to the
+browser command. Add `--trace-startup` to also save a Chromium trace beside each
+case's receipt. These options work with the same exact-output assertions as an
+ordinary browser check. Tracing affects timings, so keep a separate run without
+these options when comparing overall startup latency. Neither option changes
+the deployed files.
+
+Separate units carry compiler-owned binding roles through lowering and worker
+serialization. This lets startup optimizations recognize module initializers
+and bridge cells after their identifiers become stable artifact names. The
+roles are internal compiler data: public interfaces and initialization order
+stay the same, and source-free Wasm recovery reconstructs the roles from the
+published expansion artifact. No application option is needed.
+
 An initial comparison on the five-module example, using installed Racket
 9.3.0.2, gave these mean complete CLI times over two runs per configuration.
 Each run used empty artifact/output directories and reused host bytecode; the
