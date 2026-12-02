@@ -8695,6 +8695,13 @@
           [(? box? b)       `(app ,h ,(var:box-immutable) ,(loop (unbox b)))]
           [(? keyword? kw) (let ([s (loop (keyword->string kw))])
                              `(app ,h ,(var:string->keyword) ,s))]
+          [(? prefab-struct-key p)
+           (define key (loop (prefab-struct-key p)))
+           ;; The vector's first slot is its type name. The remaining slots
+           ;; include inherited and automatic fields, in storage order.
+           (define fields (struct->vector p))
+           (define es (for/list ([field (in-vector fields 1)]) (loop field)))
+           `(app ,h ,(var:make-prefab-struct) ,key ,es ...)]
           [(? hash? ht)    (define kvs
                               (for*/list ([kv (in-list (stable-hash-entries ht))]
                                            [v  (in-list (list (car kv) (cdr kv)))])
