@@ -128,7 +128,14 @@
     (raise-argument-error who "exact-nonnegative-integer?" v)))
 
 (define first car)
-(define rest cdr)
+
+;; rest : (and/c list? pair?) -> list?
+;;   Return the tail after validating the whole nonempty proper list.
+(define (rest xs)
+  (unless (and (pair? xs) (list? xs))
+    (raise-argument-error 'rest "(and/c list? (not/c empty?))" xs))
+  (cdr xs))
+
 (define empty null)
 (define empty? null?)
 (define sort public-sort)

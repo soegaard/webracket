@@ -4230,6 +4230,8 @@
   (definitions
     (reset-ffi-primitives)
     (reset-runtime-constants)
+    (define source-assigned (make-free-id-table))
+    (define variable-references? #f)
     (define (Datum E d)                (datum E (syntax->datum d)))
     (define (Expr* es)                 (map Expr              (stx->list es)))
     (define (Expr** ess)               (map Expr*             (stx->list ess)))
@@ -4488,18 +4490,38 @@
                       (#%plain-app call-with-parameterization
                                    #,paramz
                                    (#%plain-lambda () e0 e1 ...)))))]
-        [(set! x:id e)                              `(set! ,E ,(variable #'x) ,(Expr #'e))]
+        [(set! x:id e)
+         (free-id-table-set! source-assigned #'x #t)
+         `(set! ,E ,(variable #'x) ,(Expr #'e))]
         [(with-continuation-mark e0 e1 e2)          `(wcm ,E ,(Expr #'e0) ,(Expr #'e1) ,(Expr #'e2))]
         [(#%plain-app e0 e1 ...)                    `(app ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
         [(#%top . x)                                `(top ,E ,(variable #'x))]
         [(#%variable-reference)                     `(variable-reference ,E (anonymous ,E))]
         [(#%variable-reference (#%top . x:id))      `(variable-reference ,E (top       ,E ,(variable #'x)))]
-        [(#%variable-reference x:id)                `(variable-reference ,E (non-top   ,E ,(variable #'x)))]
+        [(#%variable-reference x:id)
+         (set! variable-references? #t)
+         `(variable-reference ,E (non-top ,E ,(variable #'x)))]
         [_ (displayln E)
            (error 'parse "expected <expression> got: ~a" E)])))
   
   ; start parsing
-  (TopLevelForm stx))
+  (let ([parsed (TopLevelForm stx)])
+    (if variable-references?
+        (preserve-variable-reference-constance parsed source-assigned)
+        parsed)))
+
+;; preserve-variable-reference-constance : LFE TopLevelForm free-id-table? -> LFE TopLevelForm
+;;   Record source mutation before simplification removes sets or lowering adds them.
+;; The reference's syntax survives renaming and boxing. Scan only programs with
+;; named references, after parse has seen even assignments following a reference.
+(define-pass preserve-variable-reference-constance : LFE (T assigned) -> LFE ()
+  (TopLevelForm : TopLevelForm (T) -> TopLevelForm ())
+  (VariableReferenceId : VariableReferenceId (VRX) -> VariableReferenceId ()
+    [(non-top ,s ,x)
+     `(non-top ,(syntax-property s 'webracket-source-assigned?
+                                (free-id-table-ref assigned (variable-id x) #f))
+               ,x)])
+  (TopLevelForm T))
 
 ;;; 
 ;;; Print Top Level Results
@@ -5240,6 +5262,37 @@
                              (obviously-single-valued-expression? e)))
                       e1))]
         [else #f]))
+    ;; repeatable-comparison-expression? : LFE Expr -> boolean?
+    ;;   Prove repeated evaluation cannot change the value being compared.
+    ;; Keep both evaluations to preserve errors. This deliberately does not use
+    ;; primitive purity metadata: user callbacks and mutable reads can invalidate
+    ;; repeatability. Memoization bounds recursive proof work within this pass.
+    (define repeatable-comparison-cache (make-hasheq))
+    (define (repeatable-comparison-expression? e)
+      (hash-ref!
+       repeatable-comparison-cache e
+       (lambda ()
+         (nanopass-case (LFE Expr) e
+           [,x (lexical-bound-variable? x)]
+           [(quote ,s ,d) #t]
+           [(if ,s ,e0 ,e1 ,e2)
+            (andmap repeatable-comparison-expression? (list e0 e1 e2))]
+           [(begin ,s ,e0 ,e1 ...)
+            (andmap repeatable-comparison-expression? (cons e0 e1))]
+           [(begin0 ,s ,e0 ,e1 ...)
+            (andmap repeatable-comparison-expression? (cons e0 e1))]
+           [(let-values ,s ([(,x* ...) ,e*] ...) ,e0 ,e1 ...)
+            (and (andmap repeatable-comparison-expression? e*)
+                 (andmap repeatable-comparison-expression? (cons e0 e1)))]
+           [(app ,s ,e0 ,e1 ...)
+            (and (memq (primitive-reference-symbol e0)
+                       '(not boolean? char? string? symbol?
+                         char-upcase char-downcase char-foldcase char-titlecase
+                         integer->char char->integer string-ref
+                         string string-copy string-append string-append-immutable
+                         string->immutable-string string->symbol))
+                 (andmap repeatable-comparison-expression? e1))]
+           [else #f]))))
     ;; pure-expression? : LFE Expr -> boolean?
     ;;   Estimate primitive-metadata purity for profiling.
     ;; Purity does not establish discardability; deletion uses the proof above.
@@ -5667,7 +5720,8 @@
          (or (string? v)
              (bytes? v)
              (vector? v)
-             (box? v))]
+             (box? v)
+             (hash? v))]
         [else
          no-partial-fold]))
     ;; known-proper-list-result? : LFE Expr -> (or/c boolean? symbol?)
@@ -6160,7 +6214,8 @@
              (define result
                (call-with-values
                 (λ ()
-                  (apply (primitive-value/ref sym) vals))
+                  ;; Host fixnums are wider than WebRacket's signed 30 bits.
+                  (apply (if (eq? sym 'fixnum?) wr-signed-fixnum? (primitive-value/ref sym)) vals))
                 (case-lambda
                   [(v) v]
                   [vs (raise-arguments-error 'simplify-LFE
@@ -6326,21 +6381,25 @@
         [(list 'boolean=? e*)
          ; (boolean=? b ... b) => #t
          (and (all-same-expression? e*)
+              (andmap repeatable-comparison-expression? e*)
               (andmap obviously-boolean-valued-expression? e*)
               (constructor-constant-result s e* #t))]
         [(list 'char=? e*)
          ; (char=? c ... c) => #t
          (and (all-same-expression? e*)
+              (andmap repeatable-comparison-expression? e*)
               (andmap obviously-char-valued-expression? e*)
               (constructor-constant-result s e* #t))]
         [(list 'string=? e*)
          ; (string=? s ... s) => #t
          (and (all-same-expression? e*)
+              (andmap repeatable-comparison-expression? e*)
               (andmap obviously-string-valued-expression? e*)
               (constructor-constant-result s e* #t))]
         [(list 'symbol=? e*)
          ; (symbol=? s ... s) => #t
          (and (all-same-expression? e*)
+              (andmap repeatable-comparison-expression? e*)
               (andmap obviously-symbol-valued-expression? e*)
               (constructor-constant-result s e* #t))]
         [(list 'procedure? (list e0))
@@ -6836,23 +6895,25 @@
                [es (and (>= (length es) 10)
                         (constructor-access-result s es 9))]))]
         [(list 'rest (list e0))
-         ; (rest '(a . d)) => 'd
-         ; (rest (cons x y)) => y
+         ; Unlike cdr, rest requires a proper, nonempty list.
+         ; (rest '(a b ...)) => '(b ...)
+         ; (rest (cons x y)) => y, when y is known to be a proper list
          ; (rest (list a b ...)) => (list b ...)
          ; (rest (list* a b ...)) => (list* b ...)
-         (or (quote-when-found s (quoted-list-tail e0 1))
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-access-result s (list a d) 1)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (pair? es)
-                        (constructor-list-tail-result s es 1))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-list*-tail-result s es 1))]))]
+         (and (eq? (known-proper-list-result? e0) #t)
+              (or (quote-when-found s (quoted-list-tail e0 1))
+                  (match (primitive-application-arguments e0 'cons)
+                    [(list a d)
+                     (constructor-access-result s (list a d) 1)]
+                    [_ #f])
+                  (match (primitive-application-arguments e0 'list)
+                    [#f #f]
+                    [es (and (pair? es)
+                             (constructor-list-tail-result s es 1))])
+                  (match (primitive-application-arguments e0 'list*)
+                    [#f #f]
+                    [es (and (>= (length es) 2)
+                             (constructor-list*-tail-result s es 1))])))]
         [(list 'vector-length (list e0))
          ; (vector-length '#(...)) => 'n
          ; (vector-length (vector ...)) => 'n
@@ -7042,9 +7103,12 @@
          (or (and (= (length e*) 2)
                   (quoted-one? (second e*))
                   (keep-valued obviously-number-valued-expression? (first e*)))
-             (and (andmap obviously-exact-integer-valued-expression? e*)
-                  (fold-left-associative-exact-integer-runs s x e* / * 1
-                                                          obviously-number-valued-expression?)))]
+             ;; A failing constant run must stay at its original runtime site,
+             ;; including in a handler or an uncalled procedure body.
+             (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) #f)])
+               (and (andmap obviously-exact-integer-valued-expression? e*)
+                    (fold-left-associative-exact-integer-runs s x e* / * 1
+                                                            obviously-number-valued-expression?))))]
         [_ #f]))
     ;; constant-binding : variable? LFE Expr -> (or/c (cons/c variable? LFE Expr) #f)
     ;;   Return a constant binding for a single-variable clause when possible.
@@ -7455,6 +7519,7 @@
            (and (not folded)
                 primitive-sym
                 (partial-foldable? primitive-sym)
+                (primitive-arity-accepts? primitive-sym (length e1))
                 (partial-fold-primitive-application s e0 e1)))
          (when folded
            (simplify-profile-note! 'primitive-constant-fold
@@ -20437,7 +20502,7 @@
      (define-values (constant? from-unsafe?)
        (nanopass-case (LANF+closure VariableReferenceId) vrx
          [(anonymous ,s0)        (values #f #f)]
-         [(non-top ,s0 ,x0)      (values #t #f)]
+         [(non-top ,s0 ,x0)      (values (not (syntax-property s0 'webracket-source-assigned?)) #f)]
          [(top ,s0 ,x0)          (values #f #f)]))
      `(struct.new $VariableReference
                   (i32.const 0)
@@ -21172,10 +21237,11 @@
           ;; Narrow optimization:
           ;; For fixed-arity lambdas classified as trivial-closed, the body
           ;; does not use any closure environment. We can therefore jump
-          ;; directly to the lifted label and pass a dummy closure.
+          ;; directly to the lifted label and pass a dummy closure, provided
+          ;; the call cannot need the real procedure's arity-error metadata.
           (define work
             (cond
-              [(and trivial-closed? fixed-arity?)
+              [(and trivial-closed? fixed-arity? (= ar (length ae2)))
                (if tc
                    `(return_call ,(Label l) (global.get $dummy-closure) ,args)
                    (cond
