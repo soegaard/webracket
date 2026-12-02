@@ -680,7 +680,9 @@ python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket \
 - `--cpu-slowdown N` applies an explicit DevTools CPU slowdown (default: 1).
   It does not reproduce a particular phone or throttle all hardware uniformly.
 - `--phase-timing` observes native compile/instantiate Promise waits without
-  replacing Wasm instances or exports. Run an otherwise identical batch without
+  replacing Wasm instances or exports. Streaming calls are recorded as
+  `kind: "compile", method: "compileStreaming"`; their wait includes receiving
+  the streamed body. Run an otherwise identical batch without
   it as a control. The interval from final instantiation to UI readiness includes
   bridge setup, application initialization, DOM creation, and possible lazy Wasm
   compilation. Resource waits can overlap; phase columns are not additive.

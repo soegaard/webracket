@@ -70,6 +70,8 @@ SUITES = {
     ],
     "interfaces": [
         "test/test-module-interface.rkt",
+        "test/test-literal-startup-thunks.rkt",
+        "test/test-literal-startup-artifacts.rkt",
         "test/test-safari-loader.rkt",
         "test/test-browser-module-loader.rkt",
         "test/test-import-ownership.rkt",

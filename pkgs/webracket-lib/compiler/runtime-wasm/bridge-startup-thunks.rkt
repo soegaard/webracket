@@ -5,16 +5,23 @@
 ;;; boxed binding. The constructor still checks that its argument is a symbol.
 ;;; A linklet initializer can also read the sole capture from a closure
 ;;; it just allocated and stored in $closedapp-clos.
+;;; Proven literal-pair constructors can run in the bounded entry helpers too,
+;;; retaining constant identity without compiling one wrapper per pair at startup.
 
 #lang racket/base
 
 (provide bypass-bridge-startup-thunks
+         bypass-literal-startup-thunks
          bypass-linklet-startup-thunks)
 
 (require racket/list
          racket/match
          racket/set
-         (only-in "initializer-batches.rkt" entry-result-scratch)
+         (only-in "initializer-batches.rkt"
+                  entry-result-scratch
+                  top-level-initializer
+                  top-level-initializer-body
+                  top-level-initializer-locals)
          (only-in "../private/wasm-utils.rkt" $ Undefined))
 
 (define bridge-cell-name  #rx"^\\$\\$webify-export-cell[0-9]+\\$[0-9]+$")
@@ -126,6 +133,48 @@
 ;;   Preserve any allocation probe before the copied debug instructions and payload.
 (define (inlined-startup-call instructions args)
   `(block (result (ref eq)) ,@(startup-args-probes args) ,@instructions))
+
+;; literal-operand? : datum? -> boolean?
+;;   Accept only constant values and already constructed literal bindings.
+(define (literal-operand? form)
+  (match form
+    [`(global.get ,(? symbol?)) #t]
+    [`(ref.i31 (i32.const ,(? exact-integer?))) #t]
+    [`(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get ,(? symbol?)))) #t]
+    [_ #f]))
+
+;; literal-pair-result : list? list? -> (or/c datum? #f)
+;;   Copy a closed pair construction without caller locals or control transfers.
+(define (literal-pair-result locals body)
+  (match body
+    [`((return_call $cons ,(? literal-operand? head) ,(? literal-operand? tail)))
+     #:when (null? locals)
+     `(call $cons ,head ,tail)]
+    [_ #f]))
+
+;; bypass-literal-startup-thunks : (listof top-level-initializer?) (listof datum?)
+;;   (set/c symbol?) -> (listof top-level-initializer?)
+;;   Inline proven pair literals before batching, so size limits see the copied code.
+(define (bypass-literal-startup-thunks initializers lifted-functions literal-targets)
+  (define functions (lifted-function-index lifted-functions))
+  (for/list ([initializer (in-list initializers)])
+    (define body (top-level-initializer-body initializer))
+    (define rewritten
+      (match body
+        [`(block
+           (local.set ,tmp
+             (call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args)))
+           ,(and store
+                 `(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target))
+                    (call $expect-one-value (local.get ,read-tmp)))))
+         #:when (and (eq? tmp read-tmp) (set-member? literal-targets target))
+         (define instructions
+           (bridge-thunk-instructions (hash-ref functions callee #f) literal-pair-result))
+         (if instructions
+             `(block (local.set ,tmp ,(inlined-startup-call instructions args)) ,store)
+             body)]
+        [_ body]))
+    (top-level-initializer rewritten (top-level-initializer-locals initializer))))
 
 ;; bypass-bridge-startup-thunks : (listof datum?) (listof datum?) -> (listof datum?)
 ;;   Bypass proven bridge calls in the entry helpers while leaving lifted functions intact.
@@ -386,3 +435,58 @@
             (struct.get $Closure $free
               (block (result (ref $Closure)) (global.get $closedapp-clos) ,@(startup-args-probes args)))
             (i32.const 0)))))))
+
+(module+ test
+  (for* ([allocation? '(#f #t)] [procedure? '(#f #t)])
+    (test-case (format "literal constructor proofs and probes: ~a ~a" allocation? procedure?)
+      (define args
+        (if allocation?
+            `(block (result (ref $Args)) ,startup-args-allocation-tick (array.new_fixed $Args 0))
+            '(array.new_fixed $Args 0)))
+      (define head '(ref.i31 (i32.const 12)))
+      (define tail '(struct.get $Boxed $v (ref.cast (ref $Boxed) (global.get $earlier))))
+      (define constructor
+        ((if procedure? values without-procedure-probes)
+         (thunk 'pair-helper '() `(return_call $cons ,head ,tail))))
+      (define store
+        '(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get $literal))
+           (call $expect-one-value (local.get $result-temp))))
+      (define initializer
+        (top-level-initializer
+         `(block (local.set $result-temp (call $pair-helper (global.get $dummy-closure) ,args)) ,store)
+         '(($result-temp (ref eq) (global.get $undefined)))))
+      (define targets (seteq '$literal))
+      (define result (car (bypass-literal-startup-thunks (list initializer) (list constructor) targets)))
+      (check-equal? (top-level-initializer-locals result) (top-level-initializer-locals initializer))
+      (check-equal?
+       (top-level-initializer-body result)
+       `(block
+          (local.set $result-temp
+            (block (result (ref eq))
+              ,@(startup-args-probes args)
+              ,@(if procedure?
+                    '((global.set $debug-current-procedure-name (global.get $symbol:pair-helper))
+                      (global.set $debug-current-procedure (global.get $false))
+                      (call $debug-invoke-tick))
+                    '())
+              (call $cons ,head ,tail)))
+          ,store))
+      (check-equal? (bypass-literal-startup-thunks (list initializer) (list constructor) (seteq))
+                    (list initializer) "source provenance is required")
+      (for ([payload (in-list
+                      (list `(return_call $cons (local.get $free) ,tail)
+                            `(return_call $cons (call $side-effect) ,tail)
+                            `(return_call $other-constructor ,head ,tail)
+                            `(return (block (result (ref eq))
+                                       (call $side-effect) (call $cons ,head ,tail)))))])
+        (define rejected (thunk 'pair-helper '() payload))
+        (check-equal? (bypass-literal-startup-thunks (list initializer) (list rejected) targets)
+                      (list initializer)))
+      (define nonempty-args
+        (top-level-initializer
+         `(block (local.set $result-temp
+                   (call $pair-helper (global.get $dummy-closure)
+                         (array.new_fixed $Args 1 (global.get $false)))) ,store)
+         (top-level-initializer-locals initializer)))
+      (check-equal? (bypass-literal-startup-thunks (list nonempty-args) (list constructor) targets)
+                    (list nonempty-args) "arity failures must remain observable"))))

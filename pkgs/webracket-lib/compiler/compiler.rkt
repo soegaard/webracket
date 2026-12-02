@@ -64,6 +64,7 @@
                   initializer-batch-function-forms)
          (only-in "runtime-wasm/bridge-startup-thunks.rkt"
                   bypass-bridge-startup-thunks
+                  bypass-literal-startup-thunks
                   bypass-linklet-startup-thunks)
          (only-in "runtime-wasm/initializer-definite-assignment.rkt"
                   remove-redundant-initializer-prefills)
@@ -8633,8 +8634,14 @@
                          (if ,s ,id ,id (begin ,s (set! ,s ,id ,e) ,id))))))
                  (with-output-language (LFE Expr) `(app ,s ,getter))]
                 [else
+                 ;; Carry provenance through renaming and closure conversion;
+                 ;; a user's similarly named binding is not a literal initializer.
+                 (define initializer-source
+                   (if (pair? v)
+                       (syntax-property s 'webracket-pair-literal-initializer #t)
+                       s))
                  (with-output-language (LFE GeneralTopLevelForm)
-                   (add-quotation! `(define-values ,s (,id) ,e)))
+                   (add-quotation! `(define-values ,initializer-source (,id) ,e)))
                  id]))
             (hash-set! quotation-vars v reference)
             reference])]))
@@ -22057,6 +22064,16 @@
        (define label-functions
          (parameterize ([current-module-initializer-labels initializer-labels])
            (flatten-func-forms (TopLevelForm* dls dd))))
+       (define literal-targets
+         (for/seteq ([form (in-list ts)]
+                     #:do [(define target
+                             (nanopass-case (LANF+closure TopLevelForm) form
+                               [(define-values ,s (,x) ,e)
+                                (and (syntax-property s 'webracket-pair-literal-initializer)
+                                     (Var x))]
+                               [else #f]))]
+                     #:when target)
+           target))
        (define modules (TopLevelForm* tms dd))
        (define last-index (sub1 (length ts)))
        (define initializers
@@ -22068,8 +22085,10 @@
                     #:unless (and (< i last-index) (equal? body '(nop))))
            (top-level-initializer body locals)))
        (define-values (initializer-functions initializer-calls)
-         (initializer-batch-function-forms (batch-top-level-initializers initializers)
-                                           #:result-locals entry-result-locals))
+         (initializer-batch-function-forms
+          (batch-top-level-initializers
+           (bypass-literal-startup-thunks initializers label-functions literal-targets))
+          #:result-locals entry-result-locals))
        (values (append (bypass-linklet-startup-thunks label-functions initializer-labels)
                        (bypass-bridge-startup-thunks initializer-functions label-functions))
                modules
