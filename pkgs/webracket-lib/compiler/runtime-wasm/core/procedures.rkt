@@ -2871,8 +2871,7 @@
 
                (loop $scan
                      (if (i32.ge_u (local.get $i) (array.len (local.get $arms)))
-                         (then (drop (call $js-log (call $format/display (local.get $clos))))
-                               (call $raise-arity-error/case-lambda/arities
+                         (then (call $raise-arity-error/case-lambda/arities
                                      (local.get $clos) (local.get $argc) (local.get $arities))
                                (unreachable)))
                      (local.set $m
