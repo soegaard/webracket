@@ -45,6 +45,10 @@
     (list-index-predicate "(-> any/c any/c)")
     (list-index-comparator "(-> any/c any/c any/c)")
     (list-binary-comparator "(any/c any/c . -> . any/c)")
+    (all-lists-same-size "all lists must have same size")
+    (list-first-length "first list length")
+    (list-other-length "other list length")
+    (list-length-procedure "procedure")
     (member-comparator "(procedure-arity-includes/c 2)")
     (argminmax-procedure "(any/c . -> . real?)")
     (range:non-zero-step "(and/c real? (not/c zero?))")))
@@ -3231,9 +3235,10 @@
                                          (local.get $xs0)
                                          (local.get $rest)))
 
-             ;; 3) Walk outer list xss to count #lists; ensure xss is proper and each element is a list head
-             (local.set $nlists (call $validate-list-args
+             ;; 3) Validate proper lists and equal lengths before invoking proc.
+             (local.set $nlists (call $validate-andmap-ormap-lists
                                       (global.get $symbol:andmap)
+                                      (local.get $proc)
                                       (local.get $xss)))
 
              ;; Racket's andmap requires at least one list argument
@@ -3250,7 +3255,7 @@
 
              (call $seed-list-args (local.get $xss) (local.get $lists))
 
-             ;; 5) Main loop: stop at the shortest list or when f returns #f
+             ;; 5) Lists have equal lengths; stop at their end or when f returns #f.
              (loop $loop
                    ;; (a) Check state of all lists; determine if we stop (empty)
                    (local.set $stop (i32.const 0))
@@ -3356,9 +3361,10 @@
                                          (local.get $xs0)
                                          (local.get $rest)))
 
-             ;; 3) Walk outer list xss to count #lists; ensure xss is proper and each element is a list head
-             (local.set $nlists (call $validate-list-args
+             ;; 3) Validate proper lists and equal lengths before invoking proc.
+             (local.set $nlists (call $validate-andmap-ormap-lists
                                       (global.get $symbol:ormap)
+                                      (local.get $proc)
                                       (local.get $xss)))
 
              ;; Racket's ormap requires at least one list argument
@@ -3375,7 +3381,7 @@
 
              (call $seed-list-args (local.get $xss) (local.get $lists))
 
-             ;; 5) Main loop: stop at the shortest list or when f returns truthy
+             ;; 5) Lists have equal lengths; stop at their end or when f returns truthy.
              (loop $loop
                    ;; (a) Check state of all lists; determine if we stop
                    (local.set $stop (i32.const 0))
@@ -5931,6 +5937,98 @@
     ;;   Return the element whose projected value is smallest.
     (argminmax-runtime-helper '$argmin '$symbol:argmin '$>/2)
 
+    ;; list-length/validate/who : symbol? any/c -> i32
+    ;;   Count a proper list, reporting improper tails or cycles under who.
+    ;; The slow cursor advances every other step, detecting cycles in constant space.
+    (core-runtime-helper
+     '$list-length/validate/who
+     "$list-length/validate/who"
+     (lambda ()
+       `(func $list-length/validate/who
+             (param $who (ref eq)) ;; operation name
+             (param $xs  (ref eq)) ;; candidate list, retained for diagnostics
+             (result i32)         ;; unboxed list length
+             (local $cur    (ref eq))
+             (local $slow   (ref eq))
+             (local $length i32)
+
+             (local.set $cur  (local.get $xs))
+             (local.set $slow (local.get $xs))
+             (loop $count
+                   (if (ref.eq (local.get $cur) (global.get $null))
+                       (then (return (local.get $length))))
+                   (if (i32.eqz (ref.test (ref $Pair) (local.get $cur)))
+                       (then (call $raise-argument-error1
+                                   (local.get $who) (global.get $string:list?) (local.get $xs))
+                             (unreachable)))
+                   (local.set $cur
+                              (struct.get $Pair $d (ref.cast (ref $Pair) (local.get $cur))))
+                   (local.set $length (i32.add (local.get $length) (i32.const 1)))
+                   (if (i32.eqz (i32.and (local.get $length) (i32.const 1)))
+                       (then
+                        (if (i32.eqz (ref.test (ref $Pair) (local.get $slow)))
+                            (then (call $raise-argument-error1
+                                        (local.get $who) (global.get $string:list?) (local.get $xs))
+                                  (unreachable)))
+                        (local.set $slow
+                                   (struct.get $Pair $d (ref.cast (ref $Pair) (local.get $slow))))))
+                   (if (ref.eq (local.get $cur) (local.get $slow))
+                       (then (call $raise-argument-error1
+                                   (local.get $who) (global.get $string:list?) (local.get $xs))
+                             (unreachable)))
+                   (br $count))
+             (unreachable))))
+
+    ;; validate-andmap-ormap-lists : symbol? procedure? list? -> i32
+    ;;   Validate proper, equal-length inputs before callbacks and return the list count.
+    (core-runtime-helper
+     '$validate-andmap-ormap-lists
+     "$validate-andmap-ormap-lists"
+     (lambda ()
+       `(func $validate-andmap-ormap-lists
+             (param $who  (ref eq)) ;; operation name
+             (param $proc (ref eq)) ;; validated procedure, used in length errors
+             (param $xss  (ref eq)) ;; argument list of candidate lists
+             (result i32)          ;; number of lists
+             (local $outer        (ref eq))
+             (local $pair         (ref $Pair))
+             (local $nlists       i32)
+             (local $first-length i32)
+             (local $length       i32)
+
+             (local.set $outer (local.get $xss))
+             (loop $validate
+                   (if (ref.eq (local.get $outer) (global.get $null))
+                       (then (return (local.get $nlists))))
+                   (if (i32.eqz (ref.test (ref $Pair) (local.get $outer)))
+                       (then (call $raise-argument-error1
+                                   (local.get $who) (global.get $string:list?) (local.get $outer))
+                             (unreachable)))
+                   (local.set $pair (ref.cast (ref $Pair) (local.get $outer)))
+                   (local.set $length
+                              (call $list-length/validate/who
+                                    (local.get $who) (struct.get $Pair $a (local.get $pair))))
+                   (if (i32.and (i32.ne (local.get $nlists) (i32.const 0))
+                                (i32.ne (local.get $length) (local.get $first-length)))
+                       (then
+                        (drop (call $raise-arguments-error
+                                    (local.get $who)
+                                    (global.get $string:all-lists-same-size)
+                                    (array.new_fixed $Args 6
+                                                     (global.get $string:list-first-length)
+                                                     (ref.i31 (i32.shl (local.get $first-length) (i32.const 1)))
+                                                     (global.get $string:list-other-length)
+                                                     (ref.i31 (i32.shl (local.get $length) (i32.const 1)))
+                                                     (global.get $string:list-length-procedure)
+                                                     (local.get $proc))))
+                        (unreachable)))
+                   (if (i32.eqz (local.get $nlists))
+                       (then (local.set $first-length (local.get $length))))
+                   (local.set $nlists (i32.add (local.get $nlists) (i32.const 1)))
+                   (local.set $outer (struct.get $Pair $d (local.get $pair)))
+                   (br $validate))
+             (unreachable))))
+
     ;; Walks the outer list of lists to count the arity while validating
     ;; that the outer list is proper and every element is either null or
     ;; a pair (i.e. a list head). Uses `who` for raised argument errors
@@ -7841,6 +7939,8 @@
      $map
      $andmap
      $ormap
+     $list-length/validate/who
+     $validate-andmap-ormap-lists
      $validate-list-args
      $seed-list-args
      $append-map
