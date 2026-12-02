@@ -5012,12 +5012,13 @@
       (nanopass-case (LFE Formals) f
         [(formals (,x ...)) x]
         [else               #f]))
-    ;; formals-arity-matches? : LFE Formals exact-nonnegative-integer? -> boolean?
-    ;;   Check whether `f` is fixed-arity and accepts exactly `argc` arguments.
-    (define (formals-arity-matches? f argc)
-      (match (fixed-formals->variables/maybe f)
-        [#f #f]
-        [xs (= (length xs) argc)]))
+    ;; formals-accept-arity? : LFE Formals exact-nonnegative-integer? -> boolean?
+    ;;   Check whether fixed, dotted or rest-only formals accept `argc` arguments.
+    (define (formals-accept-arity? f argc)
+      (nanopass-case (LFE Formals) f
+        [(formals (,x ...))            (= argc (length x))]
+        [(formals (,x0 ,x1 ... . ,xd)) (>= argc (add1 (length x1)))]
+        [(formals ,x)                  #t]))
     ;; simple-expression? : LFE Expr -> boolean?
     ;;   Recognize cheap, obviously single-valued arguments worth reporting as foldable-looking.
     (define (simple-expression? e)
@@ -6078,14 +6079,14 @@
          (and (= (length xs) (length es))
               (>= (length xs) 2)
               (LetValues* s xs es body))]))
-    ;; case-lambda-select-fixed-arm : syntax? (listof LFE Formals) (listof (listof LFE Expr)) (listof LFE Expr)
-    ;;                              -> (or/c LFE Expr #f)
-    ;;   Select one fixed-arity `case-lambda` arm for an immediate application.
-    (define (case-lambda-select-fixed-arm s fs bodies es)
+    ;; case-lambda-select-arm : syntax? (listof LFE Formals) (listof (listof LFE Expr)) (listof LFE Expr)
+    ;;                        -> (or/c LFE Expr #f)
+    ;;   Select the first accepting clause in source order, or leave an unmatched call intact.
+    (define (case-lambda-select-arm s fs bodies es)
       (define argc (length es))
       (for/or ([f (in-list fs)]
                [body (in-list bodies)])
-        (and (formals-arity-matches? f argc)
+        (and (formals-accept-arity? f argc)
              (App s (Lambda s f body) es))))
     ;; self-test-lambda? : LFE Formals LFE Expr -> boolean?
     ;;   Check whether `e` has the form `(if x x e2)` for the unary formal `x`.
@@ -7438,10 +7439,10 @@
                              rewritten)
      (Expr rewritten κ)]
 
-    ;; Immediate case-lambda arm selection
+    ;; Immediate case-lambda arm selection, preserving first-match semantics
     ;   ((case-lambda [(x) e] [(x y) e]) a b) => ((lambda (x y) e) a b)
     [(app ,s (case-lambda ,s0 (,f ,e0 ,e1 ...) ...) ,e2 ...)
-     (guard (case-lambda-select-fixed-arm
+     (guard (case-lambda-select-arm
              s
              f
              (for/list ([e0i (in-list e0)]
@@ -7453,7 +7454,7 @@
                   [e1i (in-list e1)])
          (cons e0i e1i)))
      (define rewritten
-       (case-lambda-select-fixed-arm s f bodies e2))
+       (case-lambda-select-arm s f bodies e2))
      (simplify-profile-note! 'case-lambda-arm-selection
                              `(app ,s (case-lambda ,s0 (,f ,e0 ,e1 ...) ...) ,e2 ...)
                              rewritten)
