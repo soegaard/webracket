@@ -7308,8 +7308,13 @@
     [(let-values ,s ([(,x) ,e]) ,xd)
      (guard (id=? x xd))
      (letv ((e κ) (Expr e κ))
-       (simplify-profile-note! 'let-trivial `(let-values ,s ([(,x) ,e]) ,xd) e)
-       (values e κ))]
+       ;; The binding also checks the initializer's result arity.
+       (cond
+         [(obviously-single-valued-expression? e)
+          (simplify-profile-note! 'let-trivial `(let-values ,s ([(,x) ,e]) ,xd) e)
+          (values e κ)]
+         [else
+          (values `(let-values ,s ([(,x) ,e]) ,xd) κ)]))]
 
     [(let-values ,s ([(,x) ,e]) ,e0)
      (when simplify-profile-enabled?
@@ -7351,7 +7356,8 @@
            [else
              (nanopass-case (LFE Expr) e0
                [,xd
-                (if (id=? x xd)
+                (if (and (id=? x xd)
+                         (obviously-single-valued-expression? e*))
                    (begin
                      (simplify-profile-note! 'let-trivial `(let-values ,s ([(,x) ,e]) ,e0) e*)
                      (values e* κ-out))
