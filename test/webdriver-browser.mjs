@@ -117,8 +117,9 @@ export async function checkWebDriverPage(engine, url, expected, actions, {accept
     state = await execute('return globalThis.__webracketBrowserCheck;');
     assert.deepEqual(state.failures, []);
     assert.deepEqual(state.messages, expectedMessages);
+    const startupProfile = await execute('return globalThis.__webracketStartupProfile?.snapshot() ?? null;');
     return {passed: true, engine, browser: capabilities.browserVersion, capabilities,
-      messages: state.messages, failures: state.failures, actions: observations};
+      messages: state.messages, failures: state.failures, actions: observations, startupProfile};
   } catch (error) {
     if (session) state = await execute('return globalThis.__webracketBrowserCheck;').catch(() => state);
     error.observation = {engine, browser: capabilities?.browserVersion, ...state, actions: observations};

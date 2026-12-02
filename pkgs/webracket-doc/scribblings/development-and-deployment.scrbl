@@ -1,7 +1,11 @@
 #lang scribble/manual
 
 @(require (only-in scribble-tools shellblock)
-          (for-label racket/base webracket-lib/deployment/serve))
+          (for-label racket/base racket/contract/base
+                     web-server/dispatch web-server/http
+                     (only-in web-server/web-server serve)
+                     (prefix-in lift: web-server/dispatchers/dispatch-lift)
+                     webracket-lib/deployment/serve))
 
 @title[#:tag "development-and-deployment"]{Development and Deployment}
 
@@ -225,19 +229,112 @@ Use a certificate trusted by the clients, or terminate HTTPS at a reverse proxy
 that preserves the negotiated response headers. A test with a self-signed
 certificate does not establish production certificate trust.
 
-For an existing Racket server, use the dispatcher directly:
+@subsubsection[#:tag "brotli-existing-server"]{Using an Existing Racket Server}
+
+Run the preparation command from @secref["brotli-deployment"] as part of your
+deployment step. Keep your existing HTTP listener and add the prepared
+deployment to its routing with this module:
 
 @defmodule[webracket-lib/deployment/serve]
+
+For a server that serves only the prepared application, pass
+@racket[(make-deployment-dispatcher "local/app-deployment")] as the
+@racket[#:dispatch] argument to @racket[serve].
+
+For a project with API or servlet routes, use
+@racket[make-deployment-handler] in its request routing. Construct the handler
+once at server startup. This complete example keeps an @tt{/api/health} route
+and sends other requests to the prepared application:
+
+@racketmod[racket/base
+(require web-server/dispatch
+         web-server/http
+         web-server/web-server
+         (prefix-in lift: web-server/dispatchers/dispatch-lift)
+         (only-in webracket-lib/deployment/serve make-deployment-handler))
+
+(define deployment
+  (make-deployment-handler "local/app-deployment"))
+
+(define (health req)
+  (response/xexpr '(p "ok")))
+
+(define-values (app app-url)
+  (dispatch-rules
+   [("api" "health") health]
+   [else deployment]))
+
+(define stop
+  (serve #:listen-ip "127.0.0.1"
+         #:port 8000
+         #:dispatch (lift:make app)))
+
+(dynamic-wind void (lambda () (sync never-evt)) stop)
+]
+
+Save the example as @filepath{server.rkt} and run @tt{racket server.rkt} from
+the project directory containing @filepath{local/app-deployment}. Visit
+@url{http://localhost:8000/main.html} for the application and
+@url{http://localhost:8000/api/health} for the API response. In an existing
+project, keep its routes before the deployment fallback. When its servlet
+already accepts a request and returns a response, call @racket[deployment]
+directly for asset requests; @racket[lift:make] is needed only to adapt that
+kind of handler to the lower-level dispatcher interface used by @racket[serve].
+
+The deployment handler returns a @tt{404} response for an unknown URL; it does
+not fall through to another dispatcher. Route requests for other static-file
+directories before this fallback too. The example serves the application at
+the URL root. Mounting it under a prefix such as @tt{/app/} requires your router
+to remove that prefix from asset requests before passing them to the handler.
+
+Keep the project's HTTPS configuration or HTTPS reverse proxy. Preserve
+@tt{Content-Encoding}, @tt{Vary}, @tt{Content-Type}, @tt{Content-Length},
+@tt{ETag}, and @tt{Cache-Control} on these responses. Recreate the handler when
+publishing a new snapshot, for example by restarting the server after
+preparation finishes.
+
+To check negotiation independently of a browser, compare these requests:
+
+@shellblock{
+curl -I -H 'Accept-Encoding: br' http://localhost:8000/main.html
+curl -I -H 'Accept-Encoding: identity' http://localhost:8000/main.html
+}
+
+The first response should include @tt{Content-Encoding: br}; the second should
+omit @tt{Content-Encoding}. Both should include @tt{Vary: Accept-Encoding},
+with different ETags and lengths for the two representations. Then inspect a
+fresh HTTPS browser load: Wasm responses should retain
+@tt{Content-Type: application/wasm} and use Brotli when the browser requests it.
+Check transferred bytes and application interactions, then repeat the visit
+with the browser cache enabled. An explicit @tt{curl} header on HTTP verifies
+server negotiation, not a browser's willingness to request Brotli over HTTP.
+
+For dynamically generated responses, the optional
+@hyperlink["https://docs.racket-lang.org/web-server-compress/index.html"]{@tt{web-server-compress}}
+package provides @tt{wrap-brotli-compress}, which wraps a request-to-response
+handler and compresses its responses while serving them. Apply it to dynamic
+routes separately. Prepared WebRacket assets already have compressed
+representations and should bypass that middleware.
+
+@defproc[(make-deployment-handler [directory path-string?]
+                                [#:brotli? brotli? boolean? #t]
+                                [#:log log procedure? void])
+         (-> request? response?)]{
+Creates a request handler from a prepared deployment. Validates and loads both
+representations before returning. The handler handles @tt{GET} and @tt{HEAD},
+maps @tt{/} to the prepared loader, and returns @tt{404} for unlisted URLs or
+@tt{405} for other methods. Brotli negotiation is enabled by default; passing
+@racket[#f] for @racket[brotli?] makes only the original representation
+available. The optional @racket[log] function receives a hash describing each
+response. The handler retains its snapshot until replaced and needs no
+application sources, compiler caches, or Brotli encoder.}
 
 @defproc[(make-deployment-dispatcher [directory path-string?]
                                    [#:brotli? brotli? boolean? #t]
                                    [#:log log procedure? void]) procedure?]{
-Creates a Racket web-server dispatcher from a prepared deployment. Validates
-and loads the snapshot before returning. The dispatcher handles @tt{GET} and
-@tt{HEAD}, returns @tt{404} for unlisted URLs and @tt{405} for other methods,
-and maps @tt{/} to the prepared loader. The optional @racket[log] function
-receives a hash describing each response. Supply the returned dispatcher to
-Racket web-server's @tt{serve} function.}
+Creates a Racket web-server dispatcher with the same snapshot, negotiation,
+and routing behavior as @racket[make-deployment-handler]. Supply the returned
+dispatcher to @racket[serve] as its @racket[#:dispatch] argument.}
 
 @subsection{Browser Load Concurrency}
 
@@ -315,3 +412,55 @@ Also compare ordinary compilation when download size and first-visit startup
 are priorities. Separate compilation saves build work, but its additional
 modules and interfaces do not guarantee the smallest or fastest deployment
 for every application.
+
+@subsection[#:tag "profiling-browser-startup"]{Profiling Initialization}
+
+To inspect startup in a browser build, load its page with the query parameter
+@tt{webracket-profile-startup=1}, for example
+@tt{https://example.com/main.html?webracket-profile-startup=1}. Profiling is
+disabled by default. The query enables it on the existing deployment without
+changing Wasm files or invalidating build caches. A loader generated before
+this feature was available must first be regenerated.
+
+Alternatively, set @tt{globalThis.__WEBRACKET_PROFILE_STARTUP__ = true} in a
+script that runs before the generated loader. After startup, inspect the
+snapshot in the browser's JavaScript console:
+
+@verbatim{
+const profile = globalThis.__webracketStartupProfile.snapshot();
+console.table(profile.spans.map(
+  ({kind, name, durationMs, selfMs, status}) =>
+    ({kind, name, durationMs, selfMs, status})));
+}
+
+Each span records its start and end on the browser's performance clock, its
+parent span, and its status. The @tt{durationMs} field includes nested spans;
+@tt{selfMs} excludes them. Do not add a parent's inclusive time to its children's
+times. These are elapsed times, which can include garbage collection and native
+Wasm compilation during execution; they are not CPU samples.
+
+The loader records callback and console-bridge setup, runtime initialization,
+each separately compiled module's initializer, and the application entry call.
+The @tt{program-instantiated} mark identifies completion of the final program
+instantiation. Core and FFI initialization can precede this mark. Module names
+identify logical modules rather than generated function names.
+
+Snapshots are independent copies. A successful profile stops collecting when
+the entry call and result output finish; later interactions do not extend it.
+A failing initializer retains an error span and propagates the original error.
+If startup ends before the loader reaches its completion handler,
+@tt{finished} can remain @tt{null}; inspect the recorded spans and browser error.
+
+The browser's performance tools also receive
+@hyperlink["https://developer.mozilla.org/en-US/docs/Web/API/Performance/measure"]{User Timing measurements}
+with names beginning @tt{webracket:}. Use a separate browser performance recording
+to investigate layout, paint, garbage collection, or delayed compilation. A
+pair of animation frames provides a paint opportunity; it does not establish
+an exact paint time or input latency.
+
+The Web Easy benchmark fixtures add nested spans for view construction, DOM
+tree construction, and mounting. The loader cannot infer those boundaries in
+arbitrary applications. The fixtures also report their readiness observer's
+cost, including any layout it forces. Compare enabled and disabled profiling
+on the same artifacts, and keep detailed browser traces separate from the
+timing samples used to assess startup speed.

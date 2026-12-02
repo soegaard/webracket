@@ -8,7 +8,7 @@
 ;; smoke capsules. Its tabs, forms, summary table, and menu provide a larger
 ;; interactive sample alongside the minimal counter/input startup sample.
 
-(require web-easy
+(require (rename-in web-easy [render render/plain] [mount-renderer! mount-renderer!/plain])
          browser/dom
          (only-in racket/format ~a)
          (only-in racket/include include/reader)
@@ -21,9 +21,12 @@
     (read-line in)
     (read-syntax source in)))
 
+(include/reader "startup-spans.rkt" read-syntax/skip-first-line)
 (include/reader "smoke-capsule-parity-workspace.rkt" read-syntax/skip-first-line)
 
 (define root (js-create-element "div"))
 (js-set-attribute! root "id" "startup-workspace")
 (js-append-child! (js-document-body) root)
-(parity-workspace-make-page root)
+(call-with-startup-span
+ "globalThis.__webracketStartupProfile.begin('application', 'workspace-setup')"
+ (lambda () (parity-workspace-make-page root)))

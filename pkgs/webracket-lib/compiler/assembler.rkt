@@ -22,6 +22,7 @@
 (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
 (define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
 (define-runtime-path runtime-js-module-loader-path "runtime-js/module-loader.js")
+(define-runtime-path runtime-js-startup-profile-path "runtime-js/startup-profile.js")
 
 ;; Register the generated-host source with Racket's compilation manager, so a
 ;; normal `raco make` rebuilds this assembler whenever the injected JavaScript
@@ -30,9 +31,11 @@
   (define-runtime-path runtime-js-imports-path "runtime-js/imports.js")
   (define-runtime-path runtime-js-module-interface-path "runtime-js/module-interface.js")
   (define-runtime-path runtime-js-module-loader-path "runtime-js/module-loader.js")
+  (define-runtime-path runtime-js-startup-profile-path "runtime-js/startup-profile.js")
   (register-external-file runtime-js-imports-path)
   (register-external-file runtime-js-module-interface-path)
-  (register-external-file runtime-js-module-loader-path))
+  (register-external-file runtime-js-module-loader-path)
+  (register-external-file runtime-js-startup-profile-path))
 
 ;; runtime-js-imports : string?
 ;;   JavaScript host imports spliced into generated Node/browser runtimes.
@@ -47,6 +50,10 @@
 ;; runtime-js-module-loader : string?
 ;;   Prepare browser artifacts concurrently without executing them.
 (define runtime-js-module-loader (file->string runtime-js-module-loader-path))
+
+;; runtime-js-startup-profile : string?
+;;   Optional browser startup measurements, independent of compiled Wasm artifacts.
+(define runtime-js-startup-profile (file->string runtime-js-startup-profile-path))
 
 ;;;
 ;;; ASSEMBLER
@@ -356,13 +363,17 @@ imports["core"] = splitRuntimeCoreExports;
 @|(if provider-imports-from-core?
       "imports[\"provider\"] = splitRuntimeCoreExports;\n"
       "")|@|(if initialize-core?
-              @~a{splitRuntimeCoreExports["$initialize-split-runtime-before-constants!"]();
+              @~a{const initializeCore = () => {
+splitRuntimeCoreExports["$initialize-split-runtime-before-constants!"]();
 splitRuntimeCoreExports["$initialize-split-runtime-constants!"]();
 splitRuntimeCoreExports["$initialize-split-runtime-after-constants!"]();
 const initializeCoreFfi = splitRuntimeCoreExports["$initialize-split-runtime-ffi-primitives!"];
 if (typeof initializeCoreFfi === "function") initializeCoreFfi();
 splitRuntimeCoreExports["$initialize-unsafe-ffi-primitive-table"]();
 splitRuntimeCoreExports["$initialize-split-runtime-after-ffi!"]();
+};
+if (startupProfile) startupProfile.run('initialize', 'core', initializeCore);
+else initializeCore();
 }
               "")|
 
@@ -375,7 +386,8 @@ splitRuntimeCoreExports["$initialize-split-runtime-after-ffi!"]();
 (define (split-core-provider-entry-call core-buffer-name provider-entry)
   (cond
     [(and core-buffer-name provider-entry)
-     @~a{splitRuntimeCoreExports[@|(jsexpr->string provider-entry)|]();
+     @~a{if (startupProfile) startupProfile.run('initialize', 'core-provider', () => splitRuntimeCoreExports[@|(jsexpr->string provider-entry)|]());
+else splitRuntimeCoreExports[@|(jsexpr->string provider-entry)|]();
 
 }]
     [provider-entry
@@ -393,7 +405,8 @@ const splitRuntimeFfiExports = ffiRuntimeInstance.exports;
 imports["ffi"] = splitRuntimeFfiExports;
 const splitRuntimeFfiInitializer = splitRuntimeFfiExports["$initialize-split-ffi-sidecar-primitives!"];
 if (typeof splitRuntimeFfiInitializer === "function") {
-  splitRuntimeFfiInitializer();
+  if (startupProfile) startupProfile.run('initialize', 'ffi', () => splitRuntimeFfiInitializer());
+  else splitRuntimeFfiInitializer();
 }
 
 }
@@ -433,6 +446,8 @@ imports["provider"] = providerInstance.exports;
   (when (and ffi-buffer-name (not core-buffer-name))
     (error 'runtime "FFI sidecar output requires a split runtime core output"))
 	@~a{
+@|(if browser? runtime-js-startup-profile "")|
+const startupProfile = @|(if browser? "startWebRacketStartupProfile(globalThis)" "null")|;
 const hostWebAssembly = typeof WebAssembly === 'undefined' ? null : WebAssembly;
 const hostWebAssemblyTag = hostWebAssembly && hostWebAssembly.Tag;
 const hostWebAssemblyException = hostWebAssembly && hostWebAssembly.Exception;
@@ -3609,7 +3624,9 @@ assert_ffi_exception_bridge_visible_imports(programModule, imports, "program mod
 const wasmModule
       = await hostWebAssembly
       .instantiate(programModule, imports)
-      .then(instance => { const programExports = instance.exports;
+      .then(instance => { startupProfile?.mark('program-instantiated');
+                          const bridgeSpan = startupProfile?.begin('bridge', 'callbacks');
+                          const programExports = instance.exports;
                           const { entry, get_bytes, copy_bytes_to_memory } = programExports;
                           const callback = programExports.callback ?? splitRuntimeCoreExports.callback;
                           const callback_accepts_argc =
@@ -3640,6 +3657,8 @@ const wasmModule
                           callback_expected_arity_export = callback_expected_arity;
                           callback_name_export = callback_name;
                           callback_debug_id_export = callback_debug_id;
+                          startupProfile?.end(bridgeSpan);
+                          const consoleSpan = startupProfile?.begin('bridge', 'console');
                           install_console_bridge({
                             wr_ref,
                             wr_call,
@@ -3649,14 +3668,20 @@ const wasmModule
                             wr_names_detailed,
                             wr_format,
                           });
+                          startupProfile?.end(consoleSpan);
                           var result;
                           try {
                             @|(if provider-buffer-name
-                                  "providerInstance.exports.initialize();"
+                                  "if (startupProfile) startupProfile.run('initialize', 'provider', () => providerInstance.exports.initialize());\nelse providerInstance.exports.initialize();"
                                   "")|
-                            for (const module of separateModuleInstances) module.exports.initialize();
-                            result = entry();
+                            for (let index = 0; index < separateModuleInstances.length; index++) {
+                              const module = separateModuleInstances[index];
+                              if (startupProfile) startupProfile.run('initialize', separateModuleSpecs[index].id, () => module.exports.initialize());
+                              else module.exports.initialize();
+                            }
+                            result = startupProfile ? startupProfile.run('entry', 'program', () => entry()) : entry();
                           } catch (err) {
+                            startupProfile?.finish('error');
                             const isWasmException =
                               err instanceof hostWebAssemblyException;
                             if (isWasmException) {
@@ -3673,6 +3698,7 @@ const wasmModule
                           // console.log( "Result bytes:" )
                           const bytes  = new hostUint8Array(memory.buffer, 0, result);
                           console.log(utf8_decode_bytes(bytes));
+                          startupProfile?.finish();
                         });
 
 })

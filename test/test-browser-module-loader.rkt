@@ -81,27 +81,45 @@
 ;;   Freeze a deployment; optionally make export reflection fail in every browser.
 (define (queue! label result expected [force? #f]) ; Default: native reflection behavior.
   (define host (string->path (hash-ref result 'host)))
-  (define destination (build-path work "browsers" label))
-  (make-directory* (path-only destination))
-  (copy-directory/files (path-only host) destination)
-  (define copied (build-path destination (file-name-from-path host)))
-  (when force?
-    (check-true (string-contains? (file->string copied) "<head>"))
-    (put! copied (string-replace (file->string copied) "<head>"
-      "<head><script>WebAssembly.Module.exports = () => { throw new TypeError('forced reflection failure'); };</script>")))
-  (set! browsers (append browsers
-    (list (hasheq 'case label 'host (path->string copied) 'expected (list (string-append expected "\n#<void>"))
-                  'wasmRequests (add1 (length (hash-ref result 'interfaces))))))))
+  (for ([profile? '(#f #t)])
+    (define name (if profile? (string-append label "-profile") label))
+    (define destination (build-path work "browsers" name))
+    (make-directory* (path-only destination))
+    (copy-directory/files (path-only host) destination)
+    (define copied (build-path destination (file-name-from-path host)))
+    (define html (file->string copied))
+    (define specs (string->jsexpr (cadr (regexp-match #px"const separateModuleSpecs = ([^;]+);" html))))
+    (define enabled
+      (if profile?
+          (string-append
+           "globalThis.__WEBRACKET_PROFILE_STARTUP__ = true;\n"
+           "const timer = setInterval(() => { const p = globalThis.__webracketStartupProfile;"
+           "if (!p || p.snapshot().finished === null) return; clearInterval(timer); const s=p.snapshot();"
+           "if (s.outcome !== 'ok' || s.diagnostics.length || s.spans.some(x => x.status !== 'ok' || x.selfMs < 0)) throw new Error('invalid startup profile');"
+           "const actual=s.spans.filter(x => x.kind==='initialize' && x.name.startsWith('module/')).map(x => x.name);"
+           "if (JSON.stringify(actual)!==JSON.stringify(" (jsexpr->string (map (lambda (s) (hash-ref s 'id)) specs)) ")) throw new Error('initializer profile order differs');"
+           "if (s.spans.filter(x => x.kind==='entry').length !== 1 || s.marks.filter(x => x.name==='program-instantiated').length !== 1) throw new Error('missing entry/instantiation boundary');"
+           "document.body.setAttribute('data-startup-profile','PASS'); }, 10);\n")
+          ""))
+    (put! copied (string-replace html "<head>"
+      (string-append "<head><script>" enabled
+        (if force? "WebAssembly.Module.exports = () => { throw new TypeError('forced reflection failure'); };" "")
+        "</script>")))
+    (set! browsers (append browsers
+      (list (hasheq 'case name 'host (path->string copied) 'expected (list (string-append expected "\n#<void>"))
+                    'actions (if profile? (list (hasheq 'action "attribute" 'selector "body" 'name "data-startup-profile" 'expected "PASS")) '())
+                    'wasmRequests (add1 (length (hash-ref result 'interfaces)))))))))
 
 (test-case "deterministic preparation bounds and failure regressions"
   (define out (open-output-string))
   (define status
     (parameterize ([current-output-port out] [current-error-port out])
       (system*/exit-code (find-executable-path "node") "--test" "--test-reporter=tap"
-                        (build-path repo "test/check-browser-module-loader.mjs"))))
+                        (build-path repo "test/check-browser-module-loader.mjs")
+                        (build-path repo "test/check-startup-profile.mjs"))))
   (put! (build-path work "queue-tests.log") (get-output-string out))
   (check-equal? status 0)
-  (check-regexp-match #rx"# pass 12" (get-output-string out))
+  (check-regexp-match #rx"# pass 20" (get-output-string out))
   (check-regexp-match #rx"# fail 0" (get-output-string out)))
 
 (test-case "native control and cold browser build preserve shared initialization"

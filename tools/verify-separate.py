@@ -398,6 +398,7 @@ def web_easy_startup(args, run):
         raise ValueError(f"missing startup sample: {host}")
     cases = run / "browser-cases.json"
     fixture_inputs = source.read_bytes()
+    fixture_inputs += (source.parent / "startup-spans.rkt").read_bytes()
     if args.fixture == "workspace":
         fixture_inputs += (source.parent / "smoke-capsule-parity-workspace.rkt").read_bytes()
     fixture_hash = hashlib.sha256(fixture_inputs).hexdigest()
@@ -407,7 +408,8 @@ def web_easy_startup(args, run):
                  "warmupLoads": args.warmups, "fixtureSha256": fixture_hash,
                  "delivery": {"fixture": args.fixture, "network": args.network,
                               "compression": args.compression, "cache": args.cache_policy,
-                              "cpuSlowdown": args.cpu_slowdown, "phaseTiming": args.phase_timing},
+                              "cpuSlowdown": args.cpu_slowdown, "phaseTiming": args.phase_timing,
+                              "startupProfile": args.startup_profile, "trace": args.trace_startup},
                  "build": {"mode": mode, "racket": racket,
                            "compilerCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
                            "elapsedSeconds": receipt["elapsedSeconds"],
@@ -595,6 +597,8 @@ def main():
             command.add_argument("--cache-policy", choices=["revalidate", "immutable-wasm"], default="revalidate")
             command.add_argument("--cpu-slowdown", type=float, default=1)
             command.add_argument("--phase-timing", action="store_true", help="observe native Wasm API waits; run an uninstrumented control too")
+            command.add_argument("--startup-profile", action="store_true", help="enable loader and Web Easy startup spans at page load")
+            command.add_argument("--trace-startup", action="store_true", help="capture separate cold/warm Chromium traces; requires --startup-profile")
         elif name == "deployment":
             command.add_argument("manifest", help="startup build manifest under local/")
             command.add_argument("--quality", type=int, default=11)
@@ -622,6 +626,8 @@ def main():
     command.add_argument("--startup-regression-pct", type=float, help="explicit allowed increase in cold and warm medians")
     args = parser.parse_args()
     limit = getattr(args, "browser_load_concurrency", None)
+    if getattr(args, "trace_startup", False) and not args.startup_profile:
+        parser.error("--trace-startup requires --startup-profile")
     if limit is not None and not 1 <= limit <= 9007199254740991:
         parser.error("--browser-load-concurrency must be a positive JavaScript-safe integer")
     if limit is not None and args.action == "web-easy-startup" and args.compilation != "separate":

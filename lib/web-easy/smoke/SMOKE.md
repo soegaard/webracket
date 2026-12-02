@@ -684,6 +684,29 @@ python3 tools/verify-separate.py web-easy-startup --racket /path/to/racket \
   it as a control. The interval from final instantiation to UI readiness includes
   bridge setup, application initialization, DOM creation, and possible lazy Wasm
   compilation. Resource waits can overlap; phase columns are not additive.
+- `--startup-profile` enables the loader's synchronous spans at page load, using
+  `?webracket-profile-startup=1`. It records early core/FFI initialization,
+  callback/console bridge setup, each module initializer, and entry. The two
+  startup fixtures add view-construction, tree-construction, and mount spans;
+  the workspace also records its enclosing application setup. The production
+  renderer is unchanged. Snapshots include parent IDs, inclusive and self wall
+  time, status, and a final-instantiation marker. The report partitions nested
+  work and separately records the readiness observer's cost. Normal browser
+  builds can use the same query parameter without rebuilding Wasm.
+- `--trace-startup` requires `--startup-profile` and records Chromium traces for
+  the first cold and first measured warm navigation. Use a separate diagnostic
+  batch: traced samples remain in that batch's statistics and must not be mixed
+  into the untraced benchmark comparison. Receipts retain both JSON traces for
+  inspecting lazy native compilation, GC, layout, and paint alongside the
+  `webracket:` User Timing spans.
+
+For Brotli measurements through Racket's server, pass the build manifest to
+`tools/verify-separate.py deployment --tls`, then give its resulting manifest
+to the `browser` subcommand. Keep network conditions and the Wasm files fixed
+when comparing profiling on and off. The startup wrappers add a little code to
+the benchmark fixtures even when disabled; preserve a baseline from before
+adding wrappers when assessing that change. Build caches are unrelated to the
+fresh browser profiles and observed HTTP cache hits used by these measurements.
 
 Receipts include encoded/decoded sizes, actual HTTP requests, resource timing,
 phase events when enabled, and functional outcomes for each load. First-visit
@@ -714,6 +737,8 @@ node --test lib/web-easy/smoke/test-startup-metrics.mjs
 node --test lib/web-easy/smoke/test-contract-timing-policy.mjs
 node --test lib/web-easy/smoke/test-startup-browser.mjs
 node --test lib/web-easy/smoke/test-startup-delivery.mjs
+node --test lib/web-easy/smoke/test-startup-profile-summary.mjs
+node --test test/check-startup-profile.mjs
 ```
 
 The browser regressions verify that large contract timing overruns remain
