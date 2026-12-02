@@ -68,6 +68,8 @@
                   bypass-linklet-startup-thunks)
          (only-in "runtime-wasm/initializer-definite-assignment.rkt"
                   remove-redundant-initializer-prefills)
+         (only-in "runtime-wasm/initializer-splitting.rkt"
+                  split-startup-initializers)
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
                   defer-private-undefined-diagnostics)
          "private/define-foreign.rkt"
@@ -22103,10 +22105,13 @@
           (batch-top-level-initializers
            (bypass-literal-startup-thunks initializers label-functions literal-targets))
           #:result-locals entry-result-locals))
-       (values (append (bypass-linklet-startup-thunks label-functions initializer-labels
-                                                     #:binding-roles wasm-binding-roles)
-                       (bypass-bridge-startup-thunks initializer-functions label-functions
-                                                    #:binding-roles wasm-binding-roles))
+       (values (split-startup-initializers
+                (append (bypass-linklet-startup-thunks label-functions initializer-labels
+                                                      #:binding-roles wasm-binding-roles)
+                        (bypass-bridge-startup-thunks initializer-functions label-functions
+                                                     #:binding-roles wasm-binding-roles))
+                (list->seteq (append (for/list ([label (in-set initializer-labels)]) ($ label))
+                                     (map cadr initializer-functions))))
                modules
                (if (null? initializer-calls)
                    `(global.set $result (global.get $void))
