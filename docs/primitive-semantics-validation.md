@@ -2,9 +2,9 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses eight argument arities and five single-result proofs through
-restricted adapters. Other facts remain descriptive, with existing optimization
-and lowering decisions unchanged. The [schema guide](primitive-semantics.md)
+The compiler uses eight argument arities and six single-result proofs through
+restricted adapters. Other facts remain descriptive; their consumers and lowering
+implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
 ## Evidence and scope
@@ -76,7 +76,7 @@ instead of flattening them into an equivalence assertion.
 | --- | --- |
 | `not` | Arity, one result and constant folding agree. The new record separates effects and allocation rather than using `pure`. |
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The current discard whitelist is more conservative and omits this predicate; no change is made to it. |
-| `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the existing single-value check remains conservative despite the reviewed target helper returning one value. No algebraic rewrites have been migrated. |
+| `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
 | `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. Existing partial folds remain separate. |
@@ -98,13 +98,17 @@ first-class arity queries. It runs a native control and eight Wasm configuration
 - Split and monolithic runtimes.
 - Simplification disabled and enabled.
 
-There are also 26 focused single-result contexts per configuration: successful
-calls, zero/multiple-valued operands, type/size failures, effect order, port
-updates, lexical shadows and deferred multiple-value cases. Module configurations
-add a foreign `box` that returns multiple values, ensuring the enclosing let
-still checks its result count. The five adopted decisions and simplified IR
-agree with the legacy path; `vector-ref`, `values` and `call-with-values` keep
-their existing decisions.
+There are also 78 focused single-result contexts per configuration. The original
+26 check successful calls, zero/multiple-valued operands, type/size failures,
+effect order, port updates, lexical shadows and deferred multiple-value cases.
+The additional 52 vector-read cases check the repro, mutations, element identity,
+type/index/bounds errors, operand counts and evaluation order, and preservation
+of reads through consumers of the stronger proof. Module configurations add
+renamed core imports and foreign `box` and `vector-ref` bindings that return
+multiple values, ensuring the enclosing lets still check their result counts.
+The original five adopted decisions and simplified IR agree with the legacy
+path. `vector-ref` has the reviewed refinement below; `values` and
+`call-with-values` retain their existing decisions.
 
 Both the metadata validator and the independent native comparison must pass.
 Transcripts must have exactly the expected suffix; extra diagnostics are failures.
@@ -130,9 +134,41 @@ host `not`, then compare with observed results. They are not a production foldin
 API. Character and numeric payloads remain checked even when their `eq?`
 observations are excluded from cross-runtime identity comparisons.
 
+## Review of the vector-ref precision increase
+
+Before adoption, the minimal `(lambda (v i) (let ([x (vector-ref v i)]) x))`
+repro retained its `let-values` in both legacy and metadata modes. The legacy
+single-result proof was `#f`. With the sixth entry adopted, metadata mode removes
+the redundant binding and retains exactly one `vector-ref`. Comparison mode
+continues to return the legacy answer, permitting only this binding's
+unknown-to-one refinement. Negative controls reject unrelated disagreements and
+the reverse vector-result disagreement. Ownership checks cover renamed core
+bindings, lexical shadows, unbound names, foreign providers and FFI overrides.
+
+The review followed every consumer of `obviously-single-valued-expression?`:
+
+| Consumer | Required behavior with the stronger proof |
+| --- | --- |
+| Trivial lets and identity `values`, `append` and `list*` wrappers | Remove the redundant wrapper while retaining the read and its operand evaluation. |
+| Identical or constant-outcome conditionals | Preserve the evaluated test in a sequence even when its value is no longer needed. |
+| Pair-access and empty-search/removal folds | Preserve the read through the existing ordered sequencing helper. |
+| Numeric, integer, boolean, character, string and symbol proofs | Require an independent result-type proof. A one-result vector read is not a type proof. Prefix reads remain observable. |
+| Unused expressions and bindings | Still require the separate discardability check, whose primitive whitelist excludes `vector-ref`. |
+| Repeated comparison operands | Still require the separate repeatability check, whose whitelist excludes mutable vector reads. |
+| Simple-expression profiling | Changes classification counters only; it grants no optimization permission. |
+
+The host regression checks the intended IR changes and retained reads. Runtime
+cases exercise failing reads through the rewrite families, zero/multiple-valued
+operands, mutation before and after reads, left-to-right argument effects, and
+reads returning values of the wrong type for the enclosing operation. The cache
+fixture also reads across mutation and catches a bounds error after publishing
+its dependency and removing that dependency's source. Existing ordinary and
+separate-compilation cache checks cover edits to the metadata and both adapters,
+followed by unchanged no-op builds. These checks do not claim a measured speedup.
+
 ## Before further adoption
 
-Argument arity and the five single-result proofs are adopted consumers; their
+Argument arity and the six single-result proofs are adopted consumers; their
 comparison and fallback tests do not grant permission to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,

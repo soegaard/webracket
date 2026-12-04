@@ -39,7 +39,8 @@
   stdout)
 
 (define module-imports
-  '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values])
+  '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values]
+                     [vector-ref renamed-vector-ref])
              (prefix-in foreign: "provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?
@@ -79,7 +80,7 @@
                 (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
-  (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7) arity) 'module-free))
+  (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7) arity (returned 17) arity) 'module-free))
   (check-equal? single-results (map (lambda (row) (list (car row) (caddr row))) single-result-cases) label)
   (printf "~a single-result contexts: ~s\n" label single-results)
   (cond
@@ -159,7 +160,7 @@
                                     [behavior (transform (primitive-signature-behavior signature))]))))
 
 (display-to-file
- "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n"
+ "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box vector-ref)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n(define (vector-ref v i) (core-values 7 8))\n"
  (build-path work "provider.rkt"))
 (define native (build-path work "native.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))

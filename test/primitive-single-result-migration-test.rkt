@@ -19,7 +19,7 @@
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
                   [make-vector renamed-make-vector] [box renamed-box]
-                  [current-output-port renamed-port]))
+                  [current-output-port renamed-port] [vector-ref renamed-vector-ref]))
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
 
@@ -34,9 +34,9 @@
          [requirements '()]
          [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))]))
 
-(test-case "only five unconditional normal-result facts cross the adapter boundary"
+(test-case "only six unconditional normal-result facts cross the adapter boundary"
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
-                '((core box) (core current-output-port) (core fixnum?) (core make-vector) (core not)))
+                '((core box) (core current-output-port) (core fixnum?) (core make-vector) (core not) (core vector-ref)))
   (check-true (immutable? results))
   (check-true (andmap values (hash-values results)))
   (check-equal? (make-primitive-single-result-table
@@ -49,7 +49,7 @@
              (lambda () (make-primitive-single-result-table (hash-remove primitive-semantics-table '(core not))))))
 
 (test-case "all five legacy and metadata decisions agree before selecting metadata"
-  (for ([name (in-list primitive-single-result-pilot-names)])
+  (for ([name (in-list primitive-single-result-pilot-names)] #:unless (eq? name 'vector-ref))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -82,7 +82,7 @@
   (check-exn exn:fail:contract? (lambda () (current-primitive-single-result-mode 'typo))))
 
 (test-case "renaming preserves identity; lexical, foreign and unbound references stay conservative"
-  (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-make-vector #'renamed-box #'renamed-port)]
+  (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-make-vector #'renamed-box #'renamed-port #'renamed-vector-ref)]
         [name (in-list primitive-single-result-pilot-names)])
     (check-equal? (primitive-single-result-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
     (check-true (compiler:single-valued-primitive? id))
@@ -112,12 +112,12 @@
         compiler:reset-ffi-primitives)
       (check-true (compiler:single-valued-primitive? 'not)))))
 
-(test-case "non-adopted primitives retain legacy decisions, including the three deferred entries"
+(test-case "non-adopted primitives retain legacy decisions, including the two deferred entries"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-single-result-mode mode])
-      (for ([name '(vector-ref values call-with-values + car void apply)])
+      (for ([name '(values call-with-values + car void apply)])
         (check-equal? (compiler:single-valued-primitive? name) (compiler:single-valued-primitive?/legacy name) (~a name)))
-      (for ([key '(not (provider elsewhere not) (core vector-ref) (core values) (core call-with-values) (core future))])
+      (for ([key '(not (provider elsewhere not) (core values) (core call-with-values) (core future))])
         (define called? #f)
         (check-false (primitive-single-result-ref key (lambda () (set! called? #t) #f)))
         (check-true called?))))
@@ -132,7 +132,6 @@
                    #'(lambda (p) (let ([r (current-output-port p)]) r))
                    #'(let ([r (box (values))]) r)
                    #'(let ([r (not (values 1 2))]) r)
-                   #'(lambda (v i) (let ([r (vector-ref v i)]) r))
                    #'(lambda (producer consumer) (let ([r (call-with-values producer consumer)]) r))
                    #'(lambda (box) (let ([r (box 7)]) r)))])
     (define input (compiler:parse (compiler:unexpand (topexpand stx))))

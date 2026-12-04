@@ -4,7 +4,7 @@
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
 ;; Experimental metadata. Restricted adapters expose eight argument arities and
-;; five single-result proofs to the compiler; all other facts stay descriptive.
+;; six single-result proofs to the compiler; all other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
 ;; Rule/evaluator/lowering names below are interface declarations, not executable
@@ -411,7 +411,7 @@
 (define (primitive-semantics-ref table binding)
   (and (binding-key? binding) (hash-ref table binding #f)))
 
-;; Pilot declarations. Only arities and the five approved single-result proofs
+;; Pilot declarations. Only arities and the six approved single-result proofs
 ;; are adopted by the compiler.
 ;; Other properties are not optimization permissions; omissions stay visible.
 

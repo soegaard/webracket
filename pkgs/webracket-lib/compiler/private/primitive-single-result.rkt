@@ -12,10 +12,10 @@
          make-primitive-single-result-table primitive-single-result-ref
          primitive-single-result-binding-key current-primitive-single-result-mode)
 
-;; Deliberate adoption list. vector-ref and call-specific values facts require
-;; separate review; adding a descriptive entry cannot opt it in.
+;; Deliberate adoption list. Call-specific values facts require separate review;
+;; adding a descriptive entry cannot opt it in.
 (define primitive-single-result-pilot-names
-  '(not fixnum? make-vector box current-output-port))
+  '(not fixnum? make-vector box current-output-port vector-ref))
 
 ;; make-primitive-single-result-table : hash? -> immutable-hash?
 ;;   Project a conservative one-result proof for all signatures of each entry.
@@ -54,13 +54,18 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     (when (and adopted? (not (equal? single? previous)))
+     ;; Racket CS can leave vector-ref's result count unconstrained. The target
+     ;; helper was reviewed to return one element normally. Only this exact
+     ;; unknown-to-one refinement is allowed; comparison still returns legacy.
+     (define reviewed-refinement?
+       (and (equal? key '(core vector-ref)) (eq? previous #f) (eq? single? #t)))
+     (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))
      previous]
     [(metadata) (if adopted? single? (legacy))]))
 
 ;; primitive-single-result-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
-;;   Resolve the five approved bindings, preserving identity through renaming.
+;;   Resolve the approved bindings, preserving identity through renaming.
 (define (primitive-single-result-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))

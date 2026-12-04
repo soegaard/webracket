@@ -2,7 +2,7 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes argument arities for eight pilot entries and
-single-result proofs for five of them**, through restricted adapters. Effects,
+single-result proofs for six of them**, through restricted adapters. Effects,
 result types, folding and lowering descriptions remain descriptive; their existing
 compiler implementations are unchanged. Adding an entry does not automatically
 adopt it.
@@ -175,6 +175,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-validation-regression.rkt \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
+  test/vector-ref-single-result-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -234,6 +235,8 @@ checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
 All three files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
+That dependency exercises all six adopted single-result proofs, including vector
+reads across mutation and a caught bounds error.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
@@ -241,8 +244,8 @@ copied installation, outputs and private caches, while retaining receipts.
 ## Second compiler consumer: single-result proofs
 
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
-`box`, and `current-output-port`. For each entry, every declared signature must
-have exactly one fixed result. Both the getter and setter signatures of
+`box`, `current-output-port`, and `vector-ref`. For each entry, every declared
+signature must have exactly one fixed result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
 adapter boundary. Unknown, `never`, conditional and varying result counts produce
 no proof; a missing entry uses the legacy lookup. A present entry with no proof
@@ -252,23 +255,45 @@ The compiler's `single-valued-primitive?` query uses this projection for verifie
 core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are
 excluded before consulting the cache. Other primitives retain the independent
-`single-valued-primitive?/legacy` decision, including `vector-ref`, `values` and
-`call-with-values`. Adopting more precise facts for those entries is a separate
+`single-valued-primitive?/legacy` decision, including `values` and
+`call-with-values`. Adopting call-specific facts for those entries is a separate
 optimization change.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
-raises on disagreement; it was exercised before selecting the metadata default.
+raises on disagreement, except for the reviewed `vector-ref` refinement from
+`#f` (unknown) to `#t` (one result). It still rejects the reverse disagreement
+and discrepancies for other bindings. The original five entries agree with the
+legacy proof; comparison was exercised before selecting the metadata default.
 Memoization distinguishes modes and is cleared by the per-parse FFI reset.
 The evidence report uses the legacy query so comparison stays independent.
 
-This changes where the existing single-result proof comes from. It does not
-prove that a call succeeds or permit removing its effects. Trivial-let
-elimination retains operand value-count checks, constructor failures, port writes
-and evaluation order. The runtime matrix adds 26 cases for these contexts, plus
-a same-spelled foreign `box` returning multiple values in module configurations.
-Host regressions compare simplified expressions across all three modes, and
-negative controls verify that false declarations are rejected during comparison.
+The first five entries change where an existing proof comes from. Adopting
+`vector-ref` adds precision: Racket CS can reflect an unconstrained result count,
+while WebRacket's reviewed helper returns exactly one element on normal return.
+The saved repro shows the resulting simplification:
+
+```racket
+;; Legacy proof retains the binding's result-count check.
+(lambda (v i) (let ([x (vector-ref v i)]) x))
+;; Metadata proves that a normal return has one result.
+(lambda (v i) (vector-ref v i))
+```
+
+This does not prove that the call succeeds, is discardable, has a particular
+result type, or can be shared across mutable reads. The read and its vector,
+index and bounds checks remain. Operand value-count checks and evaluation order
+also remain. The consumer review covers trivial lets, identity wrappers,
+conditionals, pair access and empty-list folds, typed-expression proofs, and
+discard/repetition checks; see the [validation review](primitive-semantics-validation.md).
+
+The runtime matrix has 78 focused single-result contexts: the original 26 plus
+52 vector-read cases covering errors, mutation, identity and consumers of the
+stronger proof. Module configurations also check renamed core imports and
+same-spelled foreign `box` and `vector-ref` bindings returning multiple values.
+Host regressions compare simplified expressions across all three modes, assert
+the intended `vector-ref` IR change, and reject unrelated comparison mismatches.
+No compile-time or startup speed benefit has been measured for this refinement.
 
 Adopting result types, call-specific result counts, effects, folding, or a new
 lowering rule requires a separate review and regressions.

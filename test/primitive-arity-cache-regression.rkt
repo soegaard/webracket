@@ -14,10 +14,19 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t)\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract)\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
-  "#lang webracket/base\n(provide answer)\n(define (predicate x) (let ([result (not x)]) result))\n(define (integer-test x) (let ([result (fixnum? x)]) result))\n(define (allocate-vector n) (let ([result (make-vector n 'seven)]) result))\n(define (allocate-box x) (let ([result (box x)]) result))\n(define (port) (let ([result (current-output-port)]) result))\n(define (answer) (list (predicate #f) (integer-test 7) (vector-ref (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port))))\n")
+  (string-append
+   "#lang webracket/base\n(provide answer)\n"
+   "(define (predicate x) (let ([result (not x)]) result))\n"
+   "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
+   "(define (allocate-vector n) (let ([result (make-vector n 'seven)]) result))\n"
+   "(define (allocate-box x) (let ([result (box x)]) result))\n"
+   "(define (port) (let ([result (current-output-port)]) result))\n"
+   "(define (read-element v i) (let ([result (vector-ref v i)]) result))\n"
+   "(define (read-across-mutation) (define v (vector 1)) (define before (read-element v 0)) (vector-set! v 0 2) (list before (read-element v 0)))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0))))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.

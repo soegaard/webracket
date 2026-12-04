@@ -3,7 +3,8 @@
 ;; Test-only generation and interpretation. The compiler does not import this
 ;; module. Observers classify runtime values independently of the metadata, and
 ;; native Racket supplies a second oracle for the finite, resource-bounded probes.
-(require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
+(require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         "vector-ref-single-result-cases.rkt")
 
 (provide (struct-out semantic-probe) (struct-out semantic-failure)
          make-semantic-probes observation-definitions probe-expression
@@ -208,7 +209,9 @@
   '(list (renamed-not #f) (renamed-fixnum? 0)
          (call-with-values (lambda () (renamed-values 1 2)) list)
          (foreign:not #f 'second) (foreign:fixnum? 0) (foreign:values 7)
-         (observe-single-result (lambda () (let ([x (foreign:box 7)]) x)))))
+         (observe-single-result (lambda () (let ([x (foreign:box 7)]) x)))
+         (observe-single-result (lambda () (let ([x (renamed-vector-ref (vector 17) 0)]) x)))
+         (observe-single-result (lambda () (let ([x (foreign:vector-ref #f 0)]) x)))))
 
 ;; Observe first-class procedure arities, including optional and variadic cases.
 (define arity-expression
@@ -254,7 +257,8 @@
    (for*/list ([name '(not fixnum? make-vector box current-output-port)] [count '(0 2)])
      (list (string->symbol (format "~a-argument-values-~a" name count))
            `(let ([x (,name (values ,@(make-list count 0)))]) x)
-           'arity))))
+           'arity))
+   vector-ref-single-result-cases))
 
 ;; descriptor-has-type? : datum? datum? -> boolean?
 ;;   Interpret metadata types against independent runtime type observations.
