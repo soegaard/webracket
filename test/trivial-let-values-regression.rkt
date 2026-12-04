@@ -73,15 +73,19 @@
   (define label (format "~a-simplify-~a" (substring runtime 2) simplify?))
   (test-case label
     (define dest (build-path work label))
-    (invoke! (string-append label "-compile") (find-system-path 'exec-file)
-             (append (list "-y" compiler "--node" "--no-stdlib" "--no-io-format-provider" runtime
-                           "--dest" dest "--dump-passes" (build-path work (string-append label "-passes"))
-                           "--dump-passes-limit" "4")
-                     (if simplify? '("--enable-simplify") '())
-                     (list source)))
-    (define actual (invoke! label (find-executable-path "node") (list (build-path dest "repro.js"))))
-    (printf "~a actual output: ~s\n" label actual)
-    (check-equal? actual (string-append expected "#<void>\n"))))
+    (dynamic-wind
+      void
+      (lambda ()
+        (invoke! (string-append label "-compile") (find-system-path 'exec-file)
+                 (append (list "-y" compiler "--node" "--no-stdlib" "--no-io-format-provider" runtime
+                               "--dest" dest "--dump-passes" (build-path work (string-append label "-passes"))
+                               "--dump-passes-limit" "4")
+                         (if simplify? '("--enable-simplify") '())
+                         (list source)))
+        (define actual (invoke! label (find-executable-path "node") (list (build-path dest "repro.js"))))
+        (printf "~a actual output: ~s\n" label actual)
+        (check-equal? actual (string-append expected "#<void>\n")))
+      (lambda () (when (directory-exists? dest) (delete-directory/files dest))))))
 
 (call-with-output-file (build-path work "results.json")
   (lambda (out) (write-json (hasheq 'operations operations 'browsers '()) out) (newline out)))

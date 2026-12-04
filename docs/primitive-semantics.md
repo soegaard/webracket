@@ -1,10 +1,11 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes only the argument arities of the eight pilot
-entries**, through `private/primitive-arity.rkt`. Effects, results, folding and
-lowering descriptions remain descriptive; their existing compiler implementations
-are unchanged. Adding an entry does not automatically adopt it.
+table. **The compiler consumes argument arities for eight pilot entries and
+single-result proofs for five of them**, through restricted adapters. Effects,
+result types, folding and lowering descriptions remain descriptive; their existing
+compiler implementations are unchanged. Adding an entry does not automatically
+adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
 `call-with-values`, and `current-output-port`. Its validation checks declarations
@@ -173,12 +174,15 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-evidence-test.rkt \
   test/primitive-semantics-validation-regression.rkt \
   test/primitive-arity-migration-test.rkt \
-  test/primitive-arity-cache-regression.rkt
+  test/primitive-single-result-migration-test.rkt \
+  test/primitive-arity-cache-regression.rkt \
+  test/trivial-let-values-test.rkt \
+  test/trivial-let-values-regression.rkt
 ```
 
 The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
-interfaces, and the compiler's restricted arity-adapter boundary. The original
+interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
 suite generates calls for all eight entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
@@ -225,14 +229,46 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and adapter, then
+The cache regression edits an isolated copy of the metadata and both adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-Both files are already included in the existing compiler-source fingerprints.
+All three files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
 
-Adopting result analysis, effects, folding, or a new lowering rule requires a
-separate review and regressions. None of those consumers is enabled here.
+## Second compiler consumer: single-result proofs
+
+`private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
+`box`, and `current-output-port`. For each entry, every declared signature must
+have exactly one fixed result. Both the getter and setter signatures of
+`current-output-port` must satisfy this check. Result types do not cross the
+adapter boundary. Unknown, `never`, conditional and varying result counts produce
+no proof; a missing entry uses the legacy lookup. A present entry with no proof
+does not fall back to a more optimistic answer.
+
+The compiler's `single-valued-primitive?` query uses this projection for verified
+core bindings. Source identifiers and IR variables require actual binding
+identity, including renamed imports. Provider aliases and FFI declarations are
+excluded before consulting the cache. Other primitives retain the independent
+`single-valued-primitive?/legacy` decision, including `vector-ref`, `values` and
+`call-with-values`. Adopting more precise facts for those entries is a separate
+optimization change.
+
+The internal `current-primitive-single-result-mode` parameter provides `legacy`,
+`compare`, and `metadata` (the default). Comparison returns the old answer and
+raises on disagreement; it was exercised before selecting the metadata default.
+Memoization distinguishes modes and is cleared by the per-parse FFI reset.
+The evidence report uses the legacy query so comparison stays independent.
+
+This changes where the existing single-result proof comes from. It does not
+prove that a call succeeds or permit removing its effects. Trivial-let
+elimination retains operand value-count checks, constructor failures, port writes
+and evaluation order. The runtime matrix adds 26 cases for these contexts, plus
+a same-spelled foreign `box` returning multiple values in module configurations.
+Host regressions compare simplified expressions across all three modes, and
+negative controls verify that false declarations are rejected during comparison.
+
+Adopting result types, call-specific result counts, effects, folding, or a new
+lowering rule requires a separate review and regressions.

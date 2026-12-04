@@ -55,6 +55,8 @@
          "private/priminfo.rkt" ; information on Racket primitives
          (only-in "private/primitive-arity.rkt"
                   primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
+         (only-in "private/primitive-single-result.rkt"
+                  primitive-single-result-ref primitive-single-result-binding-key current-primitive-single-result-mode)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1115,7 +1117,7 @@
 ;; Verification can switch modes in one process. Keep cached legacy answers
 ;; from bypassing the comparison or the metadata path.
 (define primitive-arity-cache (make-hash))
-(define primitive-single-value-cache (make-hasheq))
+(define primitive-single-value-cache (make-hash))
 (define primitive-info-cache #f)
 (define primitive-value-cache (make-hasheq))
 (define-runtime-path primitives-module-path "../../webracket/primitives.rkt")
@@ -1205,25 +1207,46 @@
     [(values void) #t]
     [else #f]))
 
-;; single-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
-;;   Prove that `v` names a built-in primitive returning exactly one value.
-(define (single-valued-primitive? v)
+;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
+;;   Retain the independent reflection-based decision for comparison and fallback.
+(define (single-valued-primitive?/legacy v)
   (define sym (primitive-symbol v))
   (and (primitive? v)
        (not (ffi-primitive? sym))
        (not (primitive-has-property? sym 'multi))
-       (hash-ref!
-        primitive-single-value-cache sym
-        (lambda ()
-          ;; Missing `multi` metadata is not proof: apply and other callback
-          ;; wrappers use the database's generic `ordered` classification.
-          ;; Only trust reflected built-ins, not bootstrap wrapper descriptions.
-          (define desc
-            (with-handlers ([exn:fail? (lambda (_) #f)])
-              (primitive->description sym)))
-          (and desc
-               (primitive-description-primitive? desc)
-               (equal? (primitive-description-result-arity desc) 1))))))
+       (let ()
+         ;; Missing `multi` metadata is not proof: apply and other callback
+         ;; wrappers use the database's generic `ordered` classification.
+         ;; Only trust reflected built-ins, not bootstrap wrapper descriptions.
+         (define desc
+           (with-handlers ([exn:fail? (lambda (_) #f)])
+             (primitive->description sym)))
+         (and desc
+              (primitive-description-primitive? desc)
+              (equal? (primitive-description-result-arity desc) 1)))))
+
+;; single-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
+;;   Prove one normal result for verified primitives, keeping other call checks.
+;; Symbol callers supply compiler-owned IDs; source references must establish
+;; binding identity. Provider/FFI exclusions are checked before using the cache.
+(define (single-valued-primitive? v)
+  (cond
+    [(variable? v) (single-valued-primitive? (variable-id v))]
+    [(syntax? v)
+     (and (identifier? v)
+          (pair? (identifier-binding v))
+          (let* ([key (primitive-single-result-binding-key v simplify-primitive-identifier)]
+                 [sym (if key (cadr key) (syntax-e v))]
+                 [canonical (simplify-primitive-identifier sym)])
+            (and canonical (free-identifier=? v canonical) (single-valued-primitive? sym))))]
+    [else
+     (define sym (primitive-symbol v))
+     (and (compiler-primitive? v)
+          (not (ffi-primitive? sym))
+          (hash-ref! primitive-single-value-cache (list (current-primitive-single-result-mode) sym)
+            (lambda ()
+              (primitive-single-result-ref (list 'core sym)
+                                           (lambda () (single-valued-primitive?/legacy sym))))))]))
 
 ;; primitive-value/ref : symbol? -> any/c
 ;;   Look up the host Racket binding for primitive `sym`.
@@ -3528,6 +3551,7 @@
 (define (reset-ffi-primitives)
   ; called by `parse` before parsing begins
   (hash-clear! primitive-arity-cache)
+  (hash-clear! primitive-single-value-cache)
   (set-clear! ffi-primitives-set)
   (define-ffi-primitives (foreigns->primitive-names (current-ffi-foreigns))))
 

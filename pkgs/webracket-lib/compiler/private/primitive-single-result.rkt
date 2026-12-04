@@ -1,0 +1,69 @@
+#lang racket/base
+
+;; See docs/primitive-semantics.md. This adapter exposes only whether every
+;; declared call shape returns one value normally, never permission to discard
+;; evaluation, omit argument checks, or assume that a call succeeds.
+(require racket/match
+         (only-in "primitive-semantics.rkt"
+                  primitive-semantics-table primitive-semantics-ref
+                  primitive-semantics-signatures primitive-signature-results))
+
+(provide primitive-single-result-pilot-names
+         make-primitive-single-result-table primitive-single-result-ref
+         primitive-single-result-binding-key current-primitive-single-result-mode)
+
+;; Deliberate adoption list. vector-ref and call-specific values facts require
+;; separate review; adding a descriptive entry cannot opt it in.
+(define primitive-single-result-pilot-names
+  '(not fixnum? make-vector box current-output-port))
+
+;; make-primitive-single-result-table : hash? -> immutable-hash?
+;;   Project a conservative one-result proof for all signatures of each entry.
+(define (make-primitive-single-result-table table)
+  (for/hash ([name (in-list primitive-single-result-pilot-names)])
+    (define key (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-single-result "missing approved declaration: ~s" key))
+    (define signatures (primitive-semantics-signatures entry))
+    (values key
+            (and (pair? signatures)
+                 (for/and ([signature (in-list signatures)])
+                   (match (primitive-signature-results signature)
+                     [(list 'values _) #t]
+                     [_ #f]))))))
+
+(define pilot-results (make-primitive-single-result-table primitive-semantics-table))
+
+;; current-primitive-single-result-mode : (parameter/c (or/c 'legacy 'compare 'metadata))
+;;   Select the migration path for verification, without adding a CLI option.
+(define current-primitive-single-result-mode
+  (make-parameter 'metadata
+    (lambda (mode)
+      (unless (memq mode '(legacy compare metadata))
+        (raise-argument-error 'current-primitive-single-result-mode "(or/c 'legacy 'compare 'metadata)" mode))
+      mode)))
+
+;; primitive-single-result-ref : any/c (-> boolean?) [#:results hash?] -> boolean?
+;;   Use approved core proofs, distinguishing unknown (#f) from an absent entry.
+;; The caller certifies internal core keys; source syntax needs binding checks.
+;; The optional projection defaults to the live pilot and supports negative tests.
+(define (primitive-single-result-ref key legacy #:results [results pilot-results])
+  (define adopted? (hash-has-key? results key))
+  (define single? (hash-ref results key #f))
+  (case (current-primitive-single-result-mode)
+    [(legacy) (legacy)]
+    [(compare)
+     (define previous (legacy))
+     (when (and adopted? (not (equal? single? previous)))
+       (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))
+     previous]
+    [(metadata) (if adopted? single? (legacy))]))
+
+;; primitive-single-result-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
+;;   Resolve the five approved bindings, preserving identity through renaming.
+(define (primitive-single-result-binding-key id canonical-identifier)
+  (and (identifier? id)
+       (pair? (identifier-binding id))
+       (for/or ([name (in-list primitive-single-result-pilot-names)])
+         (define canonical (canonical-identifier name))
+         (and canonical (free-identifier=? id canonical) (list 'core name)))))

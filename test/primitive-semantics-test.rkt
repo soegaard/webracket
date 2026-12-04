@@ -6,6 +6,7 @@
 (define-runtime-path compiler "../pkgs/webracket-lib/compiler/compiler.rkt")
 (define-runtime-path semantics "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
 (define-runtime-path arity-adapter "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt")
+(define-runtime-path result-adapter "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt")
 
 ;; parse : list? -> primitive-semantics?
 ;;   Build a test entry without adding it to any registry or compiler table.
@@ -39,7 +40,7 @@
   (check-equal? (hash-count primitive-semantics-table) 8)
   (check-true (immutable? primitive-semantics-table)))
 
-(test-case "the compiler loads the arity adapter without exposing semantic facts"
+(test-case "the compiler loads restricted adapters without exposing general semantic facts"
   (parameterize ([current-namespace (make-base-namespace)])
     (dynamic-require compiler #f)
     (check-true (module-declared? semantics #f))
@@ -52,6 +53,7 @@
                    #:when (path? name))
         (simplify-path name)))
     (check-not-false (member (simplify-path arity-adapter) direct-imports) (format "~s" direct-imports))
+    (check-not-false (member (simplify-path result-adapter) direct-imports) (format "~s" direct-imports))
     (check-false (member (simplify-path semantics) direct-imports))
     ;; Compare against the live, unchanged compiler tables, not copies in the test.
     (define current-arity (dynamic-require compiler 'primitive-arity))
@@ -65,8 +67,8 @@
       (define inline (inline-ref name))
       (when inline
         (check-true (inline-covers? inline (primitive-semantics-arity description)) (symbol->string name))))
-    ;; No metadata records, behavior accessors, or result queries are exported
-    ;; from compiler.rkt; its only metadata require is the arity adapter.
+    ;; No metadata records, behavior accessors, or general result queries are
+    ;; exported from compiler.rkt; metadata is accessed through the adapters.
     (for ([name '(primitive-semantics-ref primitive-semantics-table primitive-signature-result-arity
                   primitive-signature-behavior primitive-behavior-fold)])
       (check-exn exn:fail? (lambda () (dynamic-require compiler name))))))

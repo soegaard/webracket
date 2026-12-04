@@ -14,7 +14,7 @@
                                  primitive-arity/legacy primitive-inline-spec-ref
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
-                                 single-valued-primitive? foldable? partial-foldable?
+                                 single-valued-primitive?/legacy foldable? partial-foldable?
                                  discardable-primitive-call? simplify-primitive-identifier)))
 
 (module foreign-provider racket/base
@@ -146,7 +146,7 @@
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
    'oldProperties (map ~a (primitive-info-properties info))
-   'oldSingleValued (and (old:single-valued-primitive? name) #t)
+   'oldSingleValued (and (old:single-valued-primitive?/legacy name) #t)
    'hostResultArity (~s (primitive-description-result-arity reflected))
    'oldFoldable (and (old:foldable? name) #t)
    'oldPartialFoldable (and (old:partial-foldable? name) #t)

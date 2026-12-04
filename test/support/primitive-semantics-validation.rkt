@@ -8,6 +8,7 @@
 (provide (struct-out semantic-probe) (struct-out semantic-failure)
          make-semantic-probes observation-definitions probe-expression
          witness-expression bootstrap-binding-expression module-binding-expression arity-expression
+         single-result-cases
          validate-semantic-observations descriptor-has-type? descriptor-value)
 
 (struct semantic-probe (id name style arguments) #:transparent)
@@ -142,7 +143,18 @@
       (define same-port? (eq? saved-port (current-output-port)))
       (define events (reverse probe-events))
       (current-output-port saved-port)
-      (list 'observation id primitive style before after same-port? events result))))
+      (list 'observation id primitive style before after same-port? events result))
+    ;; observe-single-result : (-> any) -> any/c
+    ;;   Capture result counts/errors and restore output after setter probes.
+    (define (observe-single-result thunk)
+      (define original (current-output-port))
+      (define result
+        (with-handlers ([exn:fail:contract:arity? (lambda (e) 'arity)]
+                        [exn:fail:contract? (lambda (e) 'contract)]
+                        [exn:fail? (lambda (e) 'failure)])
+          (call-with-values thunk (lambda results (cons 'returned results)))))
+      (current-output-port original)
+      result)))
 
 ;; probe-expression : semantic-probe? boolean? -> datum?
 ;;   Emit one call, using only the native control's explicit target-range oracle.
@@ -195,13 +207,54 @@
 (define module-binding-expression
   '(list (renamed-not #f) (renamed-fixnum? 0)
          (call-with-values (lambda () (renamed-values 1 2)) list)
-         (foreign:not #f 'second) (foreign:fixnum? 0) (foreign:values 7)))
+         (foreign:not #f 'second) (foreign:fixnum? 0) (foreign:values 7)
+         (observe-single-result (lambda () (let ([x (foreign:box 7)]) x)))))
 
 ;; Observe first-class procedure arities, including optional and variadic cases.
 (define arity-expression
   '(map (lambda (proc)
           (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
         (list not fixnum? vector-ref make-vector box values call-with-values current-output-port)))
+
+;; Each row supplies a name, expression and independent expected observation.
+;; These deliberately put the adopted calls in the trivial-let consumer's path.
+(define single-result-cases
+  (append
+   '((not-result (let ([x (not #f)]) x) (returned #t))
+     (fixnum-result (let ([x (fixnum? 7)]) x) (returned #t))
+     (vector-result (vector->list (let ([x (make-vector 2 7)]) x)) (returned (7 7)))
+     (box-result (unbox (let ([x (box 9)]) x)) (returned 9))
+     (port-getter (output-port? (let ([x (current-output-port)]) x)) (returned #t))
+     (port-setter
+      (let ([p (open-output-string)])
+        (define result (let ([x (current-output-port p)]) x))
+        (display "ok")
+        (list (void? result) (eq? (current-output-port) p) (string=? (get-output-string p) "ok")))
+      (returned (#t #t #t)))
+     (vector-contract (let ([x (make-vector -1)]) x) contract)
+     (vector-size (let ([x (make-vector 18446744073709551616)]) x) failure)
+     (port-contract (let ([x (current-output-port #f)]) x) contract)
+     (unused-constructor-error (begin (let ([x (make-vector -1)]) x) 'done) contract)
+     (box-effects
+      (let ([events '()])
+        (define b (let ([x (box (begin (set! events '(operand)) 9))])
+                    (set! events (cons 'body events)) x))
+        (list (unbox b) (reverse events)))
+      (returned (9 (operand body))))
+     (port-unused-result
+      (let ([p (open-output-string)])
+        (let ([x (current-output-port p)]) x)
+        (display "kept")
+        (string=? (get-output-string p) "kept"))
+      (returned #t))
+     (shadow-not (let ([not (lambda (x) (values x x))]) (let ([x (not #f)]) x)) arity)
+     (shadow-box (let ([box (lambda (x) (values))]) (let ([x (box 7)]) x)) arity)
+     (deferred-values-zero (let ([x (values)]) x) arity)
+     (deferred-values-many (let ([x (values 1 2)]) x) arity))
+   (for*/list ([name '(not fixnum? make-vector box current-output-port)] [count '(0 2)])
+     (list (string->symbol (format "~a-argument-values-~a" name count))
+           `(let ([x (,name (values ,@(make-list count 0)))]) x)
+           'arity))))
 
 ;; descriptor-has-type? : datum? datum? -> boolean?
 ;;   Interpret metadata types against independent runtime type observations.

@@ -1,6 +1,6 @@
 #lang racket
 
-;; Validate all pilot claims; the compiler consumes argument arities only.
+;; Validate all pilot claims and the restricted arity/single-result consumers.
 ;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
          "support/primitive-semantics-validation.rkt"
@@ -49,6 +49,9 @@
     (lambda (out)
       (cond [native? (displayln "#lang racket/base" out)]
             [module? (displayln "#lang webracket/base" out)])
+      (define single-results-expression
+        `(list ,@(for/list ([row (in-list single-result-cases)])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -60,14 +63,15 @@
          (list `(displayln
                  (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
                        ,witness-expression ,bootstrap-binding-expression
-                       ,(if module? module-binding-expression ''module-free) ,arity-expression)))))
+                       ,(if module? module-binding-expression ''module-free) ,arity-expression
+                       ,single-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -75,7 +79,9 @@
                 (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
-  (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7)) 'module-free))
+  (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7) arity) 'module-free))
+  (check-equal? single-results (map (lambda (row) (list (car row) (caddr row))) single-result-cases) label)
+  (printf "~a single-result contexts: ~s\n" label single-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -96,6 +102,7 @@
   (set! validations (cons (hasheq 'case label 'observations (length observations)
                                 'returned returned 'raised raised 'witnesses (length witnesses)
                                 'firstClassArityChecks (* 5 (length arities))
+                                'singleResultChecks (length single-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -152,7 +159,7 @@
                                     [behavior (transform (primitive-signature-behavior signature))]))))
 
 (display-to-file
- "#lang racket/base\n(provide not fixnum? values)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n"
+ "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n"
  (build-path work "provider.rkt"))
 (define native (build-path work "native.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
