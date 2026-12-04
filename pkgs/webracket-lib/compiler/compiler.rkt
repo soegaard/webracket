@@ -72,6 +72,8 @@
                   primitive-repeatability-ref primitive-repeatability-binding-key)
          (only-in "private/primitive-result-mutability.rkt"
                   primitive-result-mutability-ref primitive-result-mutability-binding-key)
+         (only-in "private/primitive-result-predicate.rkt"
+                  primitive-result-predicate-ref primitive-result-predicate-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1352,6 +1354,32 @@
           (not (ffi-primitive? sym))
           (primitive-result-mutability-ref (list 'core sym)
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
+
+;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> #f
+;;   Preserve the old vector predicates' absence of a make-vector result rule.
+;; Existing rules for other constructors remain in their original branches.
+(define (primitive-result-predicate/legacy constructor predicate)
+  #f)
+
+;; primitive-result-predicate : any/c any/c -> (or/c list? #f)
+;;   Read a tagged normal-result answer after verifying both primitive bindings.
+(define (primitive-result-predicate constructor predicate)
+  ;; binding-key : any/c -> (or/c list? #f)
+  ;;   Resolve source bindings or already resolved internal primitive IDs.
+  (define (binding-key reference)
+    (cond
+      [(variable? reference) (binding-key (variable-id reference))]
+      [(syntax? reference)
+       (define key (primitive-result-predicate-binding-key reference simplify-primitive-identifier))
+       (and key (binding-key (cadr key)))]
+      [else
+       (define sym (primitive-symbol reference))
+       (and (compiler-primitive? reference) (not (ffi-primitive? sym)) (list 'core sym))]))
+  (define constructor-key (binding-key constructor))
+  (define predicate-key   (binding-key predicate))
+  (and constructor-key predicate-key
+       (primitive-result-predicate-ref constructor-key predicate-key
+         (lambda () (primitive-result-predicate/legacy (cadr constructor-key) (cadr predicate-key))))))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -6050,6 +6078,13 @@
       (let-values*-bind s e*
         (λ (x*)
           (Quote s v))))
+    ;; make-vector-predicate-result : syntax? LFE Expr symbol? -> (or/c LFE Expr #f)
+    ;;   Replace the reviewed predicate while evaluating the entire constructor once.
+    (define (make-vector-predicate-result s e predicate)
+      (and (primitive-application-arguments e 'make-vector)
+           (match (primitive-result-predicate 'make-vector predicate)
+             [(list 'constant value) (constructor-constant-result s (list e) value)]
+             [#f #f])))
     ;; pair-access-result : syntax? LFE Expr (listof LFE Expr) symbol? -> (or/c LFE Expr #f)
     ;;   Access the `car` or `cdr` of the pair produced by `e`, while still evaluating `trailing-e*`.
     (define (pair-access-result s e trailing-e* which)
@@ -6905,24 +6940,29 @@
         [(list 'vector? (list e0))
          ; (vector? '#(...)) => #t/#f
          ; (vector? (vector ...)) => #t
+         ; (vector? (make-vector ...)) => #t after retaining the constructor
          (or (match (quoted-vector? e0)
                [#:no-partial-fold #f]
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #t)]))]
+               [es (constructor-constant-result s es #t)])
+             (make-vector-predicate-result s e0 'vector?))]
         [(list 'immutable-vector? (list e0))
          ; (immutable-vector? '#(...)) => #t/#f
          ; (immutable-vector? (vector ...)) => #f
+         ; (immutable-vector? (make-vector ...)) => #f after retaining the constructor
          (or (match (quoted-vector? e0)
                [#:no-partial-fold #f]
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #f)]))]
+               [es (constructor-constant-result s es #f)])
+             (make-vector-predicate-result s e0 'immutable-vector?))]
         [(list 'mutable-vector? (list e0))
          ; (mutable-vector? 'v) => #f
          ; (mutable-vector? (vector ...)) => #t
+         ; (mutable-vector? (make-vector ...)) => #t after retaining the constructor
          (or (nanopass-case (LFE Expr) e0
                [(quote ,s0 ,d0)
                 (Quote s #f)]
@@ -6930,7 +6970,8 @@
                 #f])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #t)]))]
+               [es (constructor-constant-result s es #t)])
+             (make-vector-predicate-result s e0 'mutable-vector?))]
         [(list 'immutable-string? (list e0))
          ; (immutable-string? 'v) => #t/#f
          ; (immutable-string? (string ...)) => #f

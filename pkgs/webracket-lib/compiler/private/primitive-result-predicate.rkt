@@ -1,0 +1,79 @@
+#lang racket/base
+
+;; See docs/primitive-semantics.md. Only three predicates of core make-vector's
+;; normal result are adopted. Consumers must retain the complete constructor.
+(require "primitive-semantics.rkt")
+
+(provide make-primitive-result-predicate-table primitive-result-predicate-ref
+         primitive-result-predicate-binding-key current-primitive-result-predicate-mode)
+
+;; A tagged answer distinguishes a known false result from absence of a proof.
+;; These are reviewed predicate meanings, not a generic subtype inference rule.
+(define reviewed-answers
+  (hash '((core make-vector) (core vector?)) '(constant #t)
+        '((core make-vector) (core mutable-vector?)) '(constant #t)
+        '((core make-vector) (core immutable-vector?)) '(constant #f)))
+
+;; make-primitive-result-predicate-table : hash? -> immutable-hash?
+;;   Project the reviewed mutable-vector result type into three predicate answers.
+(define (make-primitive-result-predicate-table table)
+  (define key   '(core make-vector))
+  (define entry (primitive-semantics-ref table key))
+  (unless entry (error 'primitive-result-predicate "missing approved declaration: ~s" key))
+  (define signatures (primitive-semantics-signatures entry))
+  (define layouts
+    (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
+  (define supported?
+    (and (equal? (primitive-semantics-binding entry) key)
+         (eq? (primitive-semantics-lowering entry) 'make-vector)
+         (= (length signatures) 2)
+         (member '(exact-nonnegative-integer) layouts)
+         (member '(exact-nonnegative-integer any) layouts)
+         (for/and ([signature (in-list signatures)])
+           (and (not (primitive-signature-rest signature))
+                (not (primitive-signature-last signature))
+                (null? (primitive-signature-keywords signature))
+                (equal? (primitive-signature-results signature) '(values mutable-vector))))))
+  ;; Mutability or fresh allocation alone cannot establish that the result is
+  ;; a vector. Other behavior fields remain the retained call's responsibility.
+  (for/hash ([(pair answer) (in-hash reviewed-answers)])
+    (values pair (and supported? answer))))
+
+(define pilot-answers (make-primitive-result-predicate-table primitive-semantics-table))
+
+;; current-primitive-result-predicate-mode : (parameter/c (or/c 'legacy 'compare 'metadata))
+;;   Select independent comparison or metadata without adding a CLI flag.
+(define current-primitive-result-predicate-mode
+  (make-parameter 'metadata
+    (lambda (mode)
+      (unless (memq mode '(legacy compare metadata))
+        (raise-argument-error 'current-primitive-result-predicate-mode "(or/c 'legacy 'compare 'metadata)" mode))
+      mode)))
+
+;; primitive-result-predicate-ref : any/c any/c (-> (or/c list? #f)) [#:answers hash?] -> (or/c list? #f)
+;;   Allow only the three reviewed refinements, falling back only for other pairs.
+;; Optional answers defaults to the live projection and supports negative controls.
+(define (primitive-result-predicate-ref constructor predicate legacy #:answers [answers pilot-answers])
+  (define key      (list constructor predicate))
+  (define adopted? (hash-has-key? answers key))
+  (define proposed (hash-ref answers key #f))
+  (case (current-primitive-result-predicate-mode)
+    [(legacy) (legacy)]
+    [(compare)
+     (define previous (legacy))
+     (define reviewed-refinement?
+       (and (eq? previous #f) proposed (equal? proposed (hash-ref reviewed-answers key #f))))
+     (when (and adopted? (not (equal? previous proposed)) (not reviewed-refinement?))
+       (error 'primitive-result-predicate "predicate disagreement for ~s: legacy ~s, metadata ~s"
+              key previous proposed))
+     previous]
+    [(metadata) (if adopted? proposed (legacy))]))
+
+;; primitive-result-predicate-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
+;;   Recognize the constructor and predicates by binding identity, including renames.
+(define (primitive-result-predicate-binding-key id canonical-identifier)
+  (and (identifier? id)
+       (pair? (identifier-binding id))
+       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector?)])
+         (define canonical (canonical-identifier name))
+         (and canonical (free-identifier=? id canonical) (list 'core name)))))

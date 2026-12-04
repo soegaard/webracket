@@ -7,7 +7,8 @@
 ;; six single-result proofs, two boolean-result proofs, two constant-fold
 ;; policies, two unused-call permissions, values' call-specific result count
 ;; and unary identity rule, comparison repeatability for not and fixnum?,
-;; and the mutable normal result of make-vector.
+;; and the mutable normal result of make-vector, including three predicates
+;; of that result through a separately reviewed result-type adapter.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -422,6 +423,7 @@
 ;; Another adapter supplies values' existing direct unary identity rules.
 ;; Comparison repeatability for core not and fixnum? is also adopted.
 ;; The immutable? fold reads make-vector's mutable result and retains its call.
+;; Three vector predicates also read its result type while retaining the call.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not

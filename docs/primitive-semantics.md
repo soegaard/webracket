@@ -5,7 +5,8 @@ table. **The compiler consumes eight argument arities, six single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
-the mutable normal result of `make-vector`**, through restricted
+the mutable normal result of `make-vector`, and three vector predicates of that
+result**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -187,6 +188,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-repeatability-migration-test.rkt \
   test/fixnum-repeatability-test.rkt \
   test/primitive-result-mutability-test.rkt \
+  test/make-vector-predicate-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
@@ -705,6 +707,63 @@ fresh identity and lexical shadows. Source-free execution preserves the fold,
 errors and effects. Cache checks edit an isolated copy of the metadata and each
 adapter, require rebuilds followed by no-ops, and inspect exact output.
 This is a behavior-preserving migration; no speedup is claimed.
+
+## Tenth compiler consumer: predicates of make-vector results
+
+`private/primitive-result-predicate.rkt` uses the declared `(values mutable-vector)`
+result of core `make-vector` for three reviewed predicates:
+
+| Predicate | Normal result |
+| --- | --- |
+| `vector?` | `#t` |
+| `mutable-vector?` | `#t` |
+| `immutable-vector?` | `#f` |
+
+Before adoption, all three predicates remained around a nonconstant `make-vector`
+call after one or two simplifier passes. The new folds remove only the predicate:
+
+```racket
+(lambda (n fill) (vector? (make-vector n fill)))
+;; Becomes:
+(lambda (n fill)
+  (let ([result (make-vector n fill)]) #t))
+```
+
+The constructor still runs exactly once. Its operand evaluation, single-value
+requirements, size checks, allocation, instrumentation and failures remain. A
+wrongly aritied constructor keeps its existing failure. The enclosing predicate
+must pass its existing arity check before the rule is considered.
+
+The adapter admits only core `make-vector`, its reviewed lowering, the two
+positional argument layouts and the exact mutable-vector result from both
+signatures. The three predicate meanings are explicitly reviewed against their
+runtime implementations; this is not a general type inference engine. A mutable
+allocation or a mutability fact alone cannot establish that the result is a
+vector. Constructor effects and resource annotations provide no deletion
+permission. Other constructors and predicates retain their existing handling.
+
+Answers are tagged as `(constant #t)` or `(constant #f)`. Bare `#f` means no
+proof, so an unsupported result type cannot accidentally produce a false fold.
+Missing adopted declarations are errors; present unsupported declarations
+decline without a stronger legacy fallback. Both the constructor and predicate
+require verified core binding identity, including renamed imports. Lexical,
+unrelated provider, provider-owned and FFI bindings remain excluded.
+
+`current-primitive-result-predicate-mode` supports `legacy`, `compare` and
+`metadata` (the default). The independent legacy query reports no make-vector
+predicate rule. Comparison returns that old answer and accepts only the three
+reviewed changes from unknown to the specified tagged constant. Wrong constants,
+reverse changes and refinements for unrelated pairs are rejected. The projection
+is built once; each query does a bounded lookup with no recursive analysis.
+
+Host regressions retain the three original repros, check 48 constructor contexts
+with one/two passes and both debug settings, and compare unchanged cases for
+other constructors, wrong predicate arities and shadows. The full runtime matrix
+adds 99 cases per configuration and 18 module cases, checked against independent
+expected results and native Racket. The source-free and cache fixture checks all
+three predicates, both constructor arities, effects, errors and shadows, and
+includes isolated edits to this adapter. This enables three focused predicate
+folds; no runtime or startup speedup has been measured.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

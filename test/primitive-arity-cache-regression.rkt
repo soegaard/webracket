@@ -14,11 +14,11 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t))\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate))\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
-   "#lang webracket/base\n(require (only-in racket/bool boolean=?))\n(provide answer)\n"
+   "#lang webracket/base\n(require (only-in racket/bool boolean=?) (only-in webracket/primitives mutable-vector? immutable-vector?))\n(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
    "(define (allocate-vector n) (let ([result (make-vector n 'seven)]) result))\n"
@@ -64,7 +64,14 @@
    "(define (mutability-effects) (define events '()) (define result (immutable? (make-vector (begin (set! events (cons 'size events)) 0) (begin (set! events (cons 'fill events)) 7)))) (list result (reverse events)))\n"
    "(define (mutability-shadow) (define (make-vector n) (vector-immutable n)) (immutable? (make-vector 2)))\n"
    "(define (mutability-results) (list (vector-mutability 0) (vector-mutability/fill 2 'seven) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (vector-mutability -1)) (mutability-effects) (mutability-shadow)))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results)))\n"))
+   "(define (vector-predicate-defaults n) (list (vector? (make-vector n)) (mutable-vector? (make-vector n)) (immutable-vector? (make-vector n))))\n"
+   "(define (vector-predicate-fills n fill) (list (vector? (make-vector n fill)) (mutable-vector? (make-vector n fill)) (immutable-vector? (make-vector n fill))))\n"
+   "(define (vector-predicate-errors) (list (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (vector? (make-vector -1))) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (mutable-vector? (make-vector -1))) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (immutable-vector? (make-vector -1)))))\n"
+   "(define (vector-predicate-effects) (define events '()) (define result (list (vector? (make-vector (begin (set! events (cons 'vector events)) 0))) (mutable-vector? (make-vector (begin (set! events (cons 'mutable events)) 0))) (immutable-vector? (make-vector (begin (set! events (cons 'immutable events)) 0))))) (list result (reverse events)))\n"
+   "(define (vector-predicate-shadow) (define (make-vector n) (vector-immutable n)) (list (vector? (make-vector 0)) (mutable-vector? (make-vector 0)) (immutable-vector? (make-vector 0))))\n"
+   "(define (vector-predicate-outer-shadow) (define (vector? value) 'foreign-predicate) (vector? (make-vector 0)))\n"
+   "(define (vector-predicate-results) (list (vector-predicate-defaults 0) (vector-predicate-fills 2 'seven) (vector-predicate-errors) (vector-predicate-effects) (vector-predicate-shadow) (vector-predicate-outer-shadow)))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -181,8 +188,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt" "primitive-result-count.rkt" "primitive-values-identity.rkt" "primitive-repeatability.rkt" "primitive-result-mutability.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter" "count-adapter" "identity-adapter" "repeatability-adapter" "mutability-adapter")])
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt" "primitive-result-count.rkt" "primitive-values-identity.rkt" "primitive-repeatability.rkt" "primitive-result-mutability.rkt" "primitive-result-predicate.rkt")]
+             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter" "count-adapter" "identity-adapter" "repeatability-adapter" "mutability-adapter" "predicate-adapter")])
         (change-implementation! file)
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)
