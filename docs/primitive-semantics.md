@@ -2,8 +2,8 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes eight argument arities, six single-result proofs,
-two boolean-result proofs, two constant-fold policies and one unused-call
-permission**, through restricted adapters. Metadata outside these projections
+two boolean-result proofs, two constant-fold policies and two unused-call
+permissions**, through restricted adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
 
@@ -242,7 +242,7 @@ That dependency exercises all six adopted single-result proofs, including vector
 reads across mutation and a caught bounds error. It also checks the repeated
 `not` comparison, `fixnum?` results, effects and a same-named nonboolean function,
 plus direct constant folds including a false result and the target fixnum boundary.
-Unused `not` calls exercise ordinary and recursive bindings, observable operand
+Unused `not` and `fixnum?` calls exercise ordinary and recursive bindings, observable operand
 effects, an argument value-count error and a shadowed function's result-count error.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
@@ -402,8 +402,10 @@ consolidates existing behavior; no new optimization or speedup is claimed.
 
 ## Fifth compiler consumer: unused-call elimination
 
-`private/primitive-discard.rkt` adopts the existing deletion permission for core
-`not`. Its projection requires exactly one `any` argument, no rest/last or keyword
+`private/primitive-discard.rkt` adopts deletion permissions for core `not` and
+`fixnum?`. The `not` permission agrees with the old whitelist; `fixnum?` adds a
+reviewed optimization that the whitelist missed. The projection requires exactly
+one `any` argument, no rest/last or keyword
 arguments, no dependent requirements, and one known normal result. It also
 requires all four behavior facts: `effects none`, `allocation none`,
 `raises checks-only` and `termination guaranteed`. With that call shape, supplying
@@ -420,42 +422,52 @@ The two consumers retain their independent obligations:
 | Simplifier's `discardable-expression?` | Verified core ownership and call arity; every operand must be safe to discard and produce one value. Effects, exceptions and recursive reads remain observable. Unused bindings separately require the initializer's result count. |
 | SCC lowering's `discardable-result-count` | Verified primitive ownership after alpha-renaming; operand effects, initialization readiness and single-value checks; the complete initializer's result count must match the binding count before pruning. |
 
-The compiler query accepts verified source identifiers, including renamed `not`,
+The compiler query accepts verified source identifiers, including renamed predicates,
 and existing compiler-owned primitive IDs. Providers and FFI overrides are
-excluded before consulting metadata. Only core `not` is projected; `fixnum?`
-and every other primitive retain their existing whitelist decisions. The new
+excluded before consulting metadata. Only core `not` and `fixnum?` are projected;
+every other primitive retains its existing whitelist decision. The
 adapter does not grant repetition or code-motion permission.
 
 The internal `current-primitive-discard-mode` parameter provides `legacy`,
 `compare` and `metadata` (the default). Comparison returns the independent old
-whitelist decision and raises on either direction of disagreement. The adapter
-was compared against the original compiler before integration. Comparison mode
-then ran through the real simplifier, all three recursive-lowering strategies,
-and the full runtime matrix before enabling metadata by default. Per-call lookup
+whitelist decision and permits only one disagreement: a verified unary core
+`fixnum?` call may change from denied to permitted. Reverse changes and changes at
+other arities are rejected. The original `not` migration required exact agreement.
+Comparison mode runs through the real simplifier, all three recursive-lowering
+strategies, and the full runtime matrix before enabling metadata by default. Per-call lookup
 is constant-time; there is no new recursive analysis or decision cache.
 
-For example, the existing unused-binding optimization remains:
+The existing `not` optimization now also applies to `fixnum?`:
 
 ```racket
-(lambda (x) (let ([unused (not x)]) 42))
+(lambda (x) (let ([unused (fixnum? x)]) 42))
 ;; Simplifies to:
 (lambda (x) 42)
 ```
 
-An implicit multi-expression lambda body is retained at this simplifier stage;
-this migration does not add body-cleanup rules. Host regressions assert matching
-IR for removal and retention cases, including both debug settings. They also
-compare recursive lowering with simplification off/on and check that zero or
-multiple binders cannot accept `not`'s one result.
+Before adoption, this nonconstant call remained in the simplified IR. A second
+repro, `(letrec ([unused (fixnum? 17)]) 42)`, remained in SCC output with
+simplification disabled. It now becomes `42` without invoking constant folding.
+The old path remains independently executable and retains both calls.
 
-The runtime matrix adds 32 unused-call contexts per configuration, plus four
-module-only checks for renamed core imports and a same-named foreign function
+An implicit multi-expression lambda body is retained at this simplifier stage.
+Recursive pruning also retains a lambda-parameter operand when the existing
+readiness proof cannot establish it; this applies to `not` too. This migration
+does not extend those analyses. Host regressions check the exact removal cases
+and unchanged retention cases under both debug settings, plus all three recursive
+lowering strategies with simplification off/on. Zero or multiple binders still
+cannot accept either predicate's one result.
+
+The runtime matrix checks 71 unused-call contexts per configuration, plus eight
+module-only checks for renamed core imports and same-named foreign functions
 with effects and multiple results. It checks actual values, output characters,
 effect order, exceptions, zero/multiple-valued operands and recursive reads.
+The `fixnum?` cases also include both target fixnum boundaries and inexact values;
+an unused predicate result can be deleted regardless of its classification.
 The source-free/cache fixture checks these behaviors after publishing a dependency
 and removing its source; edits to the deletion adapter invalidate ordinary and
-separate-compilation caches. This is a behavior-preserving consolidation, with
-no new deletion or measured speedup.
+separate-compilation caches. The `fixnum?` extension removes additional safe calls;
+no runtime or startup speedup has been measured.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

@@ -5,7 +5,7 @@
 ;; Rows contain a label, bootstrap expression and independent expected outcome.
 ;; The suite supplies runtime-apply and observe-single-result. Parameters keep
 ;; successful calls nonconstant so folding cannot substitute for deletion.
-(define discard-cases
+(define not-discard-cases
   (append
    '((discard-not-prefix (runtime-apply (lambda (x) (not x) 42) (list #f)) (returned 42))
      (discard-not-let (runtime-apply (lambda (x) (let ([unused (not x)]) 42)) (list #t)) (returned 42))
@@ -79,7 +79,7 @@
      (list (string->symbol (format "discard-not-call-arity-~a" (length arguments)))
            `(begin (runtime-apply not (list ,@arguments)) 42) 'arity))))
 
-(define module-discard-cases
+(define module-not-discard-cases
   '((discard-renamed-core (runtime-apply (lambda (x) (renamed-not x) 42) (list #f)) (returned 42))
     (discard-foreign-prefix
      (let ([before discard-provider:calls])
@@ -93,3 +93,36 @@
      (let ([before discard-provider:calls])
        (define result (observe-single-result (lambda () (letrec ([unused (discard-provider:not #f)]) 42))))
        (list result (- discard-provider:calls before))) (returned (arity 1)))))
+
+;; fixnum-discard-expression : datum? -> datum?
+;;   Instantiate the same semantic obligations for the second unrestricted predicate.
+;; This also renames lexical shadows, so those calls must retain their own behavior.
+(define (fixnum-discard-expression datum)
+  (cond
+    [(pair? datum) (cons (fixnum-discard-expression (car datum))
+                        (fixnum-discard-expression (cdr datum)))]
+    [else (case datum
+            [(not) 'fixnum?]
+            [(renamed-not) 'renamed-fixnum?]
+            [(discard-provider:not) 'discard-provider:fixnum?]
+            [else datum])]))
+
+;; fixnum-discard-row : list? -> list?
+;;   Keep the independent expected effects/errors, since predicate results are unused.
+(define (fixnum-discard-row row)
+  (list (string->symbol (string-append "fixnum-" (symbol->string (car row))))
+        (fixnum-discard-expression (cadr row)) (caddr row)))
+
+(define discard-cases
+  (append not-discard-cases (map fixnum-discard-row not-discard-cases)
+          '((discard-fixnum-recursive-literal (letrec ([unused (fixnum? 17)]) 42) (returned 42)))
+          ;; These arguments straddle the target range or are inexact. Deletion
+          ;; must be safe regardless of the host and target classification.
+          (for/list ([argument '(536870911 536870912 -536870912 -536870913 1.0 +nan.0)]
+                     [index (in-naturals)])
+            (list (string->symbol (format "discard-fixnum-boundary-~a" index))
+                  `(runtime-apply (lambda (x) (let ([unused (fixnum? x)]) 42)) (list ,argument))
+                  '(returned 42)))))
+
+(define module-discard-cases
+  (append module-not-discard-cases (map fixnum-discard-row module-not-discard-cases)))

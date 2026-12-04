@@ -3,7 +3,7 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
-boolean-result proofs, two constant-fold policies and one unused-call permission
+boolean-result proofs, two constant-fold policies and two unused-call permissions
 through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
@@ -76,7 +76,7 @@ instead of flattening them into an equivalence assertion.
 | Entry | Classification of differences |
 | --- | --- |
 | `not` | Arity, one result, constant folding and unused-call permission agree. The deletion adapter uses the separately reviewed effects, allocation, raising and termination facts instead of a generic `pure` label. |
-| `fixnum?` | Arity and folding agree, with an explicit target evaluator. The current discard whitelist is more conservative and omits this predicate; no change is made to it. |
+| `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard whitelist omits this predicate. The reviewed metadata consumer now permits deletion of its unary core calls when operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
 | `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
@@ -234,12 +234,13 @@ must invalidate ordinary and separate-module output, followed by verified no-ops
 Before integration, the `not` projection agreed with the independent whitelist
 at argument counts 0, 1, 2, 3, 4, 8 and 1000. Only count 1 permits deletion. The
 production query retains the old whitelist as `discardable-primitive-call?/legacy`,
-and the evidence report continues to read that path. Comparison mode allows no
-precision change. `fixnum?` remains outside the deletion whitelist, even though
-its declaration has similar behavior facts.
+and the evidence report continues to read that path. Comparison mode requires
+exact agreement for `not`. The later `fixnum?` extension allows only its unary
+core call to change from denied to permitted; all other disagreements fail.
 
 The reviewed `$not` implementation compares its argument with false and returns
-one boolean. It has no calls, loops, allocation or writes. The adapter requires
+one boolean. `$fixnum?` tests the i31 representation and tag, guarding its cast
+with `ref.test`. Both have no calls, loops, allocation or writes. The adapter requires
 the corresponding four behavior facts plus an unrestricted unary call shape and
 one normal result. Negative controls independently remove each fact or introduce
 heap/parameter effects, callbacks, allocation, possible exceptions, divergence,
@@ -251,14 +252,14 @@ cannot supply the missing proof.
 The simplifier and SCC pruning retain separate checks for operand effects,
 single-value contexts and initialization readiness. SCC pruning also compares
 the initializer's result count with its binding count. Host comparisons cover
-four removal contexts and twelve retention contexts under both debug settings,
+four `not` removal contexts and twelve retention contexts under both debug settings,
 plus nine recursive-binding contexts in basic, Waddell and SCC lowering with
 simplification off/on. They compare the actual simplified/lowered IR in all
 three adapter modes, including the existing implicit-lambda-body retention.
 
-The full runtime matrix adds 32 contexts per configuration and four additional
-module checks. An imported, unary function also named `not` increments a counter
-and returns two values: its call must execute in a discarded prefix, and ordinary
+The full runtime matrix checks 71 contexts per configuration and eight additional
+module checks. Imported unary functions named `not` and `fixnum?` increment a counter
+and return two values: each call must execute in a discarded prefix, and ordinary
 and recursive single-variable bindings must still raise an arity error. Other
 cases cover core renaming, lexical shadows, output, mutation, exceptions,
 zero/multiple operand values, recursive reads and incorrect binder counts.
@@ -266,8 +267,22 @@ Expected outputs and exception categories are checked in native Racket and all
 eight Wasm configurations. Captured text is represented as character codes so
 the `displayln` transcript does not confuse unquoted strings with symbols.
 
-The source-free fixture exercises deleted calls, preserved effects and both
-argument/result-count errors. The isolated cache check now edits the metadata
+The new `fixnum?` repros retain an unused ordinary binding with a nonconstant
+argument in the old simplifier, and an unused recursive binding with a literal
+argument in old SCC lowering with simplification disabled. Metadata removes the
+ordinary call and prunes the recursive initializer. The literal repro isolates
+deletion from constant folding. The lambda-parameter recursive variant remains
+conservative under the existing readiness proof, as does the same `not` variant.
+
+Four `fixnum?` simplifier removal contexts and ten retention contexts are checked
+under both debug settings. Eight recursive retention contexts run in basic,
+Waddell and SCC modes with simplification off/on. Comparison still produces the
+old IR; metadata output must show the expected removal or match the retained IR.
+Both predicates run through the same independent side-effect/error expectations.
+Six additional `fixnum?` cases span the target range boundaries and inexact values.
+
+The source-free fixture exercises both predicates' deleted calls, preserved
+effects and argument/result-count errors. The isolated cache check edits the metadata
 and all five adapters, verifies rebuilds followed by no-ops, removes the library
 source and executes a newly compiled artifact-only consumer. No runtime or
 startup performance improvement is claimed for this migration.
@@ -275,7 +290,7 @@ startup performance improvement is claimed for this migration.
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
-constant-fold policies and the `not` unused-call permission are
+constant-fold policies and the `not`/`fixnum?` unused-call permissions are
 adopted consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

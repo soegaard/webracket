@@ -5,7 +5,7 @@
 ;;
 ;; Experimental metadata. Restricted adapters expose eight argument arities,
 ;; six single-result proofs, two boolean-result proofs, two constant-fold
-;; policies and one unused-call permission to the compiler. Other facts stay
+;; policies and two unused-call permissions to the compiler. Other facts stay
 ;; descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -414,8 +414,8 @@
   (and (binding-key? binding) (hash-ref table binding #f)))
 
 ;; Pilot declarations. Only arities, six approved single-result proofs, two
-;; boolean-result proofs, two constant-fold policies and not's unused-call
-;; permission are adopted by the compiler.
+;; boolean-result proofs, two constant-fold policies and the unused-call
+;; permissions for not and fixnum? are adopted by the compiler.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not

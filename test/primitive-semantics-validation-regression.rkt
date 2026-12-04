@@ -106,7 +106,7 @@
   (check-equal? discard-results
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append discard-cases (if module? module-discard-cases '()))) label)
-  (printf "~a unused-not contexts: ~s\n" label discard-results)
+  (printf "~a unused-predicate contexts: ~s\n" label discard-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -190,7 +190,7 @@
  "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box vector-ref)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n(define (vector-ref v i) (core-values 7 8))\n"
  (build-path work "provider.rkt"))
 (display-to-file
- "#lang racket/base\n(provide not calls)\n(define calls 0)\n(define (not value) (set! calls (add1 calls)) (values value value))\n"
+ "#lang racket/base\n(provide not fixnum? calls)\n(define calls 0)\n(define (not value) (set! calls (add1 calls)) (values value value))\n(define (fixnum? value) (set! calls (add1 calls)) (values value value))\n"
  (build-path work "discard-provider.rkt"))
 (define native (build-path work "native.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
