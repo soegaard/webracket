@@ -1,0 +1,500 @@
+#lang racket/base
+
+;; Syntax, validation policy, and adoption notes:
+;;   docs/primitive-semantics.md (relative to the repository root).
+;;
+;; Experimental, descriptive metadata. No compiler pass requires this module.
+;; Types and results describe normal calls/returns; they do not prove that an
+;; argument expression is valid, single-valued, effect-free, or initialized.
+;; Rule/evaluator/lowering names below are interface declarations, not executable
+;; handlers or optimization permissions.
+
+(require racket/list racket/match
+         (for-syntax racket/base racket/syntax))
+
+(provide define-primitive-semantics
+         parse-primitive-semantics
+         build-primitive-semantics-table
+         primitive-semantics-ref
+         primitive-semantics-arity
+         primitive-signature-arity
+         primitive-signature-result-arity
+         primitive-semantics-entries primitive-semantics-table
+         default-primitive-semantics-registry
+         (struct-out primitive-semantics)
+         (struct-out primitive-signature)
+         (struct-out primitive-argument)
+         (struct-out primitive-keyword)
+         (struct-out primitive-behavior)
+         (struct-out primitive-semantics-registry)
+         (struct-out primitive-lowering-interface))
+
+(struct primitive-semantics (name binding signatures predicate rewrites lowering notes) #:transparent)
+(struct primitive-signature (arguments rest last keywords results requirements behavior) #:transparent)
+(struct primitive-argument (name type) #:transparent)
+(struct primitive-keyword (keyword argument required?) #:transparent)
+(struct primitive-behavior (effects allocation raises termination fold) #:transparent)
+(struct primitive-semantics-registry
+  (types requirements result-rules evaluators fold-guards rewrites lowerings) #:transparent)
+(struct primitive-lowering-interface (arity required-keywords allowed-keywords) #:transparent)
+
+(define default-primitive-semantics-registry
+  (primitive-semantics-registry
+   '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum
+         pair list vector mutable-vector box procedure void output-port string symbol char bytes)
+   (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1)
+   '()
+   (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target)
+   '()
+   '()
+   (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
+                                 (make-vector . (1 2)) (box . 1)
+                                 (values . ,(arity-at-least 0))
+                                 (call-with-values . 2) (current-output-port . (0 1))))])
+     (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
+
+(define behavior-keys '(effects allocation raises termination fold))
+(define entry-keys (append '(binding signatures predicate rewrites lowering notes) behavior-keys))
+(define case-keys (append '(requires keywords) behavior-keys))
+
+;; bad : symbol? string? any/c ... -> nothing
+;;   Reject a malformed declaration with its entry name in the diagnostic.
+(define (bad name message . args)
+  (error 'primitive-semantics "~a: ~a" name (apply format message args)))
+
+;; clause-table : symbol? list? (listof symbol?) -> immutable-hash?
+;;   Index clauses while rejecting unknown and repeated fields.
+(define (clause-table name clauses allowed)
+  (unless (list? clauses) (bad name "expected a proper clause list"))
+  (define seen (make-hasheq))
+  (for/hasheq ([clause (in-list clauses)])
+    (unless (and (list? clause) (pair? clause) (memq (car clause) allowed))
+      (bad name "unknown or malformed clause: ~s" clause))
+    (define key (car clause))
+    (when (hash-ref seen key #f) (bad name "duplicate clause: ~s" key))
+    (hash-set! seen key #t)
+    (values key (cdr clause))))
+
+;; one : symbol? hash? symbol? any/c -> any/c
+;;   Read a singleton clause, or use its explicit conservative default.
+(define (one name table key default)
+  (cond
+    [(hash-ref table key #f)
+     => (lambda (items)
+          (unless (= (length items) 1) (bad name "~s expects one value" key))
+          (car items))]
+    [else default]))
+
+;; checked-member : symbol? symbol? any/c list? -> any/c
+;;   Check an enumerated property without interpreting its contents as code.
+(define (checked-member name kind value choices)
+  (unless (member value choices) (bad name "unknown ~a: ~s" kind value))
+  value)
+
+;; copy-datum : any/c -> any/c
+;;   Detach retained strings/bytes and pairs from caller-owned mutable data.
+(define (copy-datum datum)
+  (cond
+    [(string? datum) (string->immutable-string datum)]
+    [(bytes? datum) (bytes->immutable-bytes datum)]
+    [(pair? datum) (cons (copy-datum (car datum)) (copy-datum (cdr datum)))]
+    [else datum]))
+
+;; parse-type : symbol? any/c primitive-semantics-registry? -> any/c
+;;   Validate a registered type, nonempty union, or scalar singleton type.
+(define (parse-type name type registry)
+  (match type
+    [(? symbol?) (checked-member name 'type type (primitive-semantics-registry-types registry))]
+    [`(or ,types ...)
+     (when (null? types) (bad name "empty union type"))
+     `(or ,@(map (lambda (type) (parse-type name type registry)) types))]
+    [`(literal ,value)
+     (unless (or (boolean? value) (number? value) (char? value) (symbol? value)
+                 (keyword? value) (string? value) (bytes? value) (null? value))
+       (bad name "expected a scalar literal type: ~s" type))
+     `(literal ,(copy-datum value))]
+    [_ (bad name "unknown type: ~s" type)]))
+
+;; binding-key? : any/c -> boolean?
+;;   Recognize explicit ownership keys; never reinterpret a bare name as core.
+(define (binding-key? binding)
+  (match binding
+    [`(core ,(? symbol?)) #t]
+    [`(provider ,(? module-path?) ,(? symbol?)) #t]
+    [_ #f]))
+
+;; parse-argument : symbol? any/c primitive-semantics-registry? -> primitive-argument?
+;;   Read a named argument and its target type.
+(define (parse-argument name datum registry)
+  (match datum
+    [`(,(? symbol? id) ,type) (primitive-argument id (parse-type name type registry))]
+    [_ (bad name "expected [argument type]: ~s" datum)]))
+
+;; parse-formals : symbol? any/c primitive-semantics-registry? -> (values list? any/c any/c)
+;;   Parse fixed arguments followed by optional #:rest and #:last declarations.
+(define (parse-formals name formals registry)
+  (unless (list? formals) (bad name "expected a proper formals list"))
+  (let loop ([todo formals] [rev '()])
+    (match todo
+      ['() (values (reverse rev) #f #f)]
+      [`(#:rest ,rest)
+       (values (reverse rev) (parse-argument name rest registry) #f)]
+      [`(#:rest ,rest #:last ,last)
+       (values (reverse rev) (parse-argument name rest registry) (parse-argument name last registry))]
+      [(cons (? keyword?) _) (bad name "malformed #:rest/last formals: ~s" formals)]
+      [(cons arg more) (loop more (cons (parse-argument name arg registry) rev))])))
+
+;; parse-keywords : symbol? list? primitive-semantics-registry? -> (listof primitive-keyword?)
+;;   Record required/optional keywords without inventing default values.
+(define (parse-keywords name entries registry)
+  (define seen (make-hasheq))
+  (for/list ([entry (in-list entries)])
+    (match entry
+      [`(,(? keyword? key) ,id ,type ,mode)
+       (when (hash-ref seen key #f) (bad name "duplicate keyword: ~s" key))
+       (hash-set! seen key #t)
+       (checked-member name 'keyword-mode mode '(required optional))
+       (primitive-keyword key (parse-argument name (list id type) registry) (eq? mode 'required))]
+      [_ (bad name "expected [keyword name type required/optional]: ~s" entry)])))
+
+;; parse-results : symbol? any/c any/c primitive-semantics-registry? -> any/c
+;;   Keep zero values, void, nonreturn, and unknown result information distinct.
+(define (parse-results name results rest registry)
+  (match results
+    [(or 'unknown 'never) results]
+    [`(same-values ,id)
+     (unless (and rest (eq? id (primitive-argument-name rest)))
+       (bad name "same-values must name the #:rest argument: ~s" id))
+     results]
+    [`(result-rule ,id)
+     (checked-member name 'result-rule id (primitive-semantics-registry-result-rules registry))
+     results]
+    [`(values ,types ...)
+     (let loop ([todo types] [rev '()])
+       (match todo
+         ['() `(values ,@(reverse rev))]
+         [`(#:rest ,type) `(values ,@(reverse rev) #:rest ,(parse-type name type registry))]
+         [(cons (? keyword?) _) (bad name "malformed result sequence: ~s" results)]
+         [(cons type more) (loop more (cons (parse-type name type registry) rev))]))]
+    [_ (bad name "unknown result description: ~s" results)]))
+
+;; parse-requirements : symbol? list? list? primitive-semantics-registry? -> list?
+;;   Check requirement names, interface arities, and scoped argument references.
+(define (parse-requirements name requirements names registry)
+  (for/list ([requirement (in-list requirements)])
+    (unless (and (list? requirement) (pair? requirement))
+      (bad name "malformed requirement: ~s" requirement))
+    (define arity (hash-ref (primitive-semantics-registry-requirements registry) (car requirement) #f))
+    (unless arity (bad name "unknown requirement: ~s" (car requirement)))
+    (unless (= arity (length (cdr requirement)))
+      (bad name "requirement arity mismatch: ~s" requirement))
+    (for ([id (in-list (cdr requirement))])
+      (unless (memq id names) (bad name "unbound requirement argument: ~s" id)))
+    requirement))
+
+;; parse-effects : symbol? list? list? -> any/c
+;;   Validate complete effect descriptions, keeping callback effects transitive.
+(define (parse-effects name effects scalar-names)
+  (cond
+    [(member effects '((unknown) (none))) (car effects)]
+    [else
+     (when (null? effects) (bad name "use [effects none] for an empty effect set"))
+     (when (check-duplicates effects) (bad name "duplicate effect"))
+     (for ([effect (in-list effects)])
+       (match effect
+         [`(,(or 'read 'write 'io) ,region)
+          (checked-member name 'effect-region region '(heap parameters ports external runtime-state))]
+         [`(invoke ,id)
+          (unless (memq id scalar-names) (bad name "unbound or repeated callback argument: ~s" id))]
+         ['(control continuations) (void)]
+         [_ (bad name "unknown effect: ~s" effect)]))
+     effects]))
+
+;; parse-fold : symbol? any/c primitive-semantics-registry? -> any/c
+;;   Validate a symbolic evaluator reference without loading or running it.
+(define (parse-fold name fold registry)
+  (match fold
+    ['never 'never]
+    [`(,(and mode (or 'portable 'target)) ,id ,options ...)
+     (unless (eq? mode (hash-ref (primitive-semantics-registry-evaluators registry) id #f))
+       (bad name "unknown evaluator or wrong evaluator mode: ~s" fold))
+     (match options
+       ['() (void)]
+       [`(#:when ,guard)
+        (checked-member name 'fold-guard guard (primitive-semantics-registry-fold-guards registry))]
+       [_ (bad name "malformed fold options: ~s" options)])
+     fold]
+    [_ (bad name "unknown fold description: ~s" fold)]))
+
+;; parse-behavior : symbol? hash? list? primitive-semantics-registry? -> primitive-behavior?
+;;   Normalize inherited/per-case facts with unknown behavior and disabled folding.
+(define (parse-behavior name fields scalar-names registry)
+  (primitive-behavior
+   (parse-effects name (hash-ref fields 'effects '(unknown)) scalar-names)
+   (checked-member name 'allocation (one name fields 'allocation 'unknown)
+                   '(unknown none may (fresh mutable) (fresh immutable)))
+   (checked-member name 'raises (one name fields 'raises 'unknown) '(unknown checks-only may))
+   (checked-member name 'termination (one name fields 'termination 'unknown) '(unknown guaranteed may-diverge))
+   (parse-fold name (one name fields 'fold 'never) registry)))
+
+;; primitive-signature-arity : primitive-signature? -> procedure-arity?
+;;   Derive positional arity; keyword requirements remain separate.
+(define (primitive-signature-arity signature)
+  (define minimum (+ (length (primitive-signature-arguments signature))
+                     (if (primitive-signature-last signature) 1 0)))
+  (if (primitive-signature-rest signature) (arity-at-least minimum) minimum))
+
+;; arity-includes? : procedure-arity? exact-nonnegative-integer? -> boolean?
+;;   Test a declared positional arity without treating unknown as permission.
+(define (arity-includes? arity count)
+  (cond
+    [(arity-at-least? arity) (>= count (arity-at-least-value arity))]
+    [(list? arity) (ormap (lambda (part) (arity-includes? part count)) arity)]
+    [else (= arity count)]))
+
+;; primitive-signature-result-arity : primitive-signature? exact-nonnegative-integer? -> (or/c procedure-arity? #f)
+;;   Describe normal result counts conditionally, never proving that a call succeeds.
+(define (primitive-signature-result-arity signature count)
+  (and (arity-includes? (primitive-signature-arity signature) count)
+       (match (primitive-signature-results signature)
+         [`(same-values ,_)
+          (- count (length (primitive-signature-arguments signature))
+             (if (primitive-signature-last signature) 1 0))]
+         [`(values ,types ...)
+          (define tail (memq '#:rest types))
+          (if tail (arity-at-least (- (length types) 2)) (length types))]
+         [_ #f])))
+
+;; normalize-arity : (listof (or/c exact-nonnegative-integer? arity-at-least?)) -> procedure-arity?
+;;   Form an exact arity union without enumerating variadic ranges.
+(define (normalize-arity arities)
+  (define rests (filter arity-at-least? arities))
+  (define fixed (sort (remove-duplicates (filter exact-nonnegative-integer? arities)) <))
+  (define minimum
+    (and (pair? rests)
+         (for/fold ([minimum (apply min (map arity-at-least-value rests))])
+                   ([arity (in-list (reverse fixed))])
+           (if (= arity (sub1 minimum)) arity minimum))))
+  (define exacts
+    (filter (lambda (arity) (or (not minimum) (< arity minimum))) fixed))
+  (define normalized (append exacts (if minimum (list (arity-at-least minimum)) '())))
+  (if (= (length normalized) 1) (car normalized) normalized))
+
+;; primitive-semantics-arity : primitive-semantics? -> procedure-arity?
+;;   Derive a procedure's positional arity from all its signatures.
+(define (primitive-semantics-arity entry)
+  (normalize-arity (map primitive-signature-arity (primitive-semantics-signatures entry))))
+
+;; keyword-set : primitive-signature? boolean? -> (listof keyword?)
+;;   Return sorted required keywords, or all accepted keywords.
+(define (keyword-set signature required-only?)
+  (sort (for/list ([kw (in-list (primitive-signature-keywords signature))]
+                  #:when (or (not required-only?) (primitive-keyword-required? kw)))
+          (primitive-keyword-keyword kw)) keyword<?))
+
+;; signatures-overlap? : primitive-signature? primitive-signature? -> boolean?
+;;   Detect shared positional/keyword call shapes without considering argument types.
+(define (signatures-overlap? a b)
+  (define aa (primitive-signature-arity a))
+  (define ba (primitive-signature-arity b))
+  (and (cond
+         [(and (arity-at-least? aa) (arity-at-least? ba)) #t]
+         [(arity-at-least? aa) (arity-includes? aa ba)]
+         [else (arity-includes? ba aa)])
+       (andmap (lambda (key) (memq key (keyword-set b #f))) (keyword-set a #t))
+       (andmap (lambda (key) (memq key (keyword-set a #f))) (keyword-set b #t))
+       #t))
+
+;; parse-signature : symbol? any/c hash? primitive-semantics-registry? -> primitive-signature?
+;;   Parse a signature, merge case overrides, and validate scoped facts.
+(define (parse-signature name datum common registry)
+  (match datum
+    [`(,formals -> ,results ,clauses ...)
+     (define fields (clause-table name clauses case-keys))
+     (define-values (arguments rest last) (parse-formals name formals registry))
+     (define keywords (parse-keywords name (hash-ref fields 'keywords '()) registry))
+     (define scalar-args (append arguments (if last (list last) '())
+                                 (map primitive-keyword-argument keywords)))
+     (define scalar-names (map primitive-argument-name scalar-args))
+     (define names (append scalar-names (if rest (list (primitive-argument-name rest)) '())))
+     (when (check-duplicates names) (bad name "duplicate argument name"))
+     ;; An override must not hide a misspelled or out-of-scope common fact.
+     (parse-behavior name common scalar-names registry)
+     (define inherited
+       (for/hasheq ([key (in-list behavior-keys)])
+         (values key (hash-ref fields key (lambda () (hash-ref common key
+                                                  (if (eq? key 'fold) '(never) '(unknown))))))))
+     (define signature
+       (primitive-signature arguments rest last keywords
+                            (parse-results name results rest registry)
+                            (parse-requirements name (hash-ref fields 'requires '()) names registry)
+                            (parse-behavior name inherited scalar-names registry)))
+     (when (pair? (primitive-behavior-allocation (primitive-signature-behavior signature)))
+       ;; A rest-derived count of one at the minimum arity is insufficient.
+       (match (primitive-signature-results signature)
+         [`(values ,type)
+          (when (or (memq type '(boolean false fixnum char void))
+                    (and (pair? type) (eq? (car type) 'literal)))
+            (bad name "fresh allocation conflicts with result type: ~s" type))]
+         [_ (bad name "fresh allocation requires exactly one result")]))
+     signature]
+    [_ (bad name "expected [formals -> results clauses ...]: ~s" datum)]))
+
+;; parse-primitive-semantics : symbol? list? [#:registry primitive-semantics-registry?] -> primitive-semantics?
+;;   Validate descriptive metadata; the optional registry defaults to the pilot vocabulary.
+(define (parse-primitive-semantics name clauses #:registry [registry default-primitive-semantics-registry])
+  (unless (symbol? name) (raise-argument-error 'parse-primitive-semantics "symbol?" name))
+  (define fields (clause-table name clauses entry-keys))
+  (define binding (one name fields 'binding #f))
+  (unless (binding-key? binding) (bad name "expected an explicit core/provider binding: ~s" binding))
+  (define raw-signatures (hash-ref fields 'signatures '()))
+  (when (null? raw-signatures) (bad name "at least one signature is required"))
+  (define signatures (map (lambda (datum) (parse-signature name datum fields registry)) raw-signatures))
+  (for* ([a (in-list signatures)] [b (in-list signatures)] #:when (not (eq? a b)))
+    (when (signatures-overlap? a b) (bad name "overlapping call shapes")))
+  (define predicate (one name fields 'predicate 'unknown))
+  (unless (eq? predicate 'unknown)
+    (parse-type name predicate registry)
+    (for ([signature (in-list signatures)])
+      (unless (and (equal? (primitive-signature-arity signature) 1)
+                   (null? (primitive-signature-keywords signature))
+                   (equal? (primitive-signature-results signature) '(values boolean)))
+        (bad name "predicate requires unary, keyword-free, boolean signatures"))))
+  (define rewrites (hash-ref fields 'rewrites '()))
+  (when (check-duplicates rewrites) (bad name "duplicate rewrite rule"))
+  (for ([rule (in-list rewrites)])
+    (checked-member name 'rewrite rule (primitive-semantics-registry-rewrites registry)))
+  (define lowering (one name fields 'lowering 'unknown))
+  (define notes (hash-ref fields 'notes '()))
+  (unless (andmap string? notes) (bad name "notes must be strings"))
+  (define entry (primitive-semantics name (copy-datum binding) signatures (copy-datum predicate)
+                                     rewrites lowering (map string->immutable-string notes)))
+  (unless (eq? lowering 'unknown)
+    (define interface (hash-ref (primitive-semantics-registry-lowerings registry) lowering #f))
+    (unless interface (bad name "unknown lowering: ~s" lowering))
+    (define arity (primitive-lowering-interface-arity interface))
+    (unless (equal? (primitive-semantics-arity entry) (normalize-arity (if (list? arity) arity (list arity))))
+      (bad name "lowering arity mismatch: ~s" lowering))
+    (for ([signature (in-list signatures)])
+      (unless (and (equal? (keyword-set signature #t) (sort (primitive-lowering-interface-required-keywords interface) keyword<?))
+                   (equal? (keyword-set signature #f) (sort (primitive-lowering-interface-allowed-keywords interface) keyword<?)))
+        (bad name "lowering keyword mismatch: ~s" lowering))))
+  entry)
+
+;; define-primitive-semantics : syntax -> syntax
+;;   Define name:semantics, leaving the procedure name and compiler registries alone.
+(define-syntax (define-primitive-semantics stx)
+  (syntax-case stx ()
+    [(_ name clause ...)
+     (identifier? #'name)
+     (with-syntax ([record-name (format-id #'name "~a:semantics" #'name)])
+       #'(define record-name (parse-primitive-semantics 'name '(clause ...))))]
+    [_ (raise-syntax-error 'define-primitive-semantics "expected a name and metadata clauses" stx)]))
+
+;; build-primitive-semantics-table : (listof primitive-semantics?) -> immutable-hash?
+;;   Key entries by declared ownership and reject duplicate names or owners.
+(define (build-primitive-semantics-table entries)
+  (define names (make-hasheq))
+  (define owners (make-hash))
+  (for/hash ([entry (in-list entries)])
+    (define name (primitive-semantics-name entry))
+    (define owner (primitive-semantics-binding entry))
+    (when (hash-ref names name #f) (bad name "duplicate primitive entry"))
+    (when (hash-ref owners owner #f) (bad name "duplicate binding owner: ~s" owner))
+    (hash-set! names name #t)
+    (hash-set! owners owner #t)
+    (values owner entry)))
+
+;; primitive-semantics-ref : hash? any/c -> (or/c primitive-semantics? #f)
+;;   Look up an explicit ownership key; this does not resolve or certify bindings.
+(define (primitive-semantics-ref table binding)
+  (and (binding-key? binding) (hash-ref table binding #f)))
+
+;; Pilot declarations. These are candidates for validation, not trusted facts in
+;; any optimization pass. The omission of a property always remains visible.
+
+(define-primitive-semantics not
+  [binding (core not)]
+  [signatures [([x any]) -> (values boolean)]]
+  [effects none]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [fold (portable host-not)]
+  [lowering not])
+
+(define-primitive-semantics fixnum?
+  [binding (core fixnum?)]
+  [signatures [([x any]) -> (values boolean)]]
+  [effects none]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [predicate fixnum]
+  [fold (target wr-signed-fixnum?)]
+  [lowering fixnum?])
+
+(define-primitive-semantics vector-ref
+  [binding (core vector-ref)]
+  [signatures
+    [([v vector] [i exact-nonnegative-integer]) -> (values any)
+     [requires (vector-index-in-range v i)]]]
+  [effects (read heap)]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [lowering vector-ref])
+
+(define-primitive-semantics make-vector
+  [binding (core make-vector)]
+  [signatures
+    [([n exact-nonnegative-integer]) -> (values mutable-vector)
+     [requires (target-vector-length-valid n)]]
+    [([n exact-nonnegative-integer] [fill any]) -> (values mutable-vector)
+     [requires (target-vector-length-valid n)]]]
+  [effects none]
+  [allocation may]
+  [raises may]
+  [lowering make-vector]
+  [notes "The optional fill argument defaults to 0; length limits are target-specific."])
+
+(define-primitive-semantics box
+  [binding (core box)]
+  [signatures [([value any]) -> (values box)]]
+  [effects none]
+  [allocation (fresh mutable)]
+  [lowering box])
+
+(define-primitive-semantics values
+  [binding (core values)]
+  [signatures [(#:rest [xs any]) -> (same-values xs)]]
+  [effects none]
+  ;; The runtime helper packs multiple results into temporary $Values arrays.
+  ;; Identity of the returned values is preserved, but the operation allocates.
+  [allocation may]
+  [raises checks-only]
+  [termination guaranteed]
+  [lowering values]
+  [notes "Temporary result packaging may allocate; the individual values retain their identity."])
+
+(define-primitive-semantics call-with-values
+  [binding (core call-with-values)]
+  [signatures
+    [([producer procedure] [consumer procedure]) -> unknown
+     [effects (invoke producer) (invoke consumer)]]]
+  [lowering call-with-values])
+
+(define-primitive-semantics current-output-port
+  [binding (core current-output-port)]
+  [signatures
+    [() -> (values output-port) [effects (read parameters)]]
+    [([port output-port]) -> (values void) [effects (write parameters)]]]
+  [raises checks-only]
+  [termination guaranteed]
+  [lowering current-output-port]
+  [notes "Omitting the optional port argument reads the active parameterization."])
+
+(define primitive-semantics-entries
+  (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
+        box:semantics values:semantics call-with-values:semantics current-output-port:semantics))
+(define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))
