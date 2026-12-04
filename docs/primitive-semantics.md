@@ -6,10 +6,13 @@ does not enable folding, remove checks, change arity handling, or alter lowering
 The current compiler tables remain authoritative during this validation stage.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
-`call-with-values`, and `current-output-port`. Its tests compare their arities
-with the current compiler and check representative behavior in both runtimes,
-with simplification enabled and disabled. This is evidence for the declarations,
-not a proof of every claimed property.
+`call-with-values`, and `current-output-port`. Its validation checks declarations
+against observed behavior, audits runtime helpers, and compares the existing
+compiler tables. Module and module-free programs run in both runtimes, with
+simplification enabled and disabled. This is evidence for the declarations,
+not a proof of every claimed property. See the
+[validation review](primitive-semantics-validation.md) for the eight entries,
+classified differences, negative controls, and remaining adoption limits.
 
 ## Declaration syntax
 
@@ -105,12 +108,22 @@ Invoked callbacks have transitive effects that remain unknown unless separately
 established. Optional keyword callbacks may be absent; their effect is a possible
 invocation, not a promise that invocation occurs.
 
+These claims describe valid calls after the stated input checks, with optional
+debug instrumentation disabled. They concern observable state, rather than every
+machine load or store: reading immutable numeric representation is not a mutable
+heap read, and filling a newly allocated object is covered by allocation. Error
+formatting and exception handlers can allocate or invoke user code on invalid
+inputs. A future consumer must account for those paths before discarding checks.
+
 `checks-only` asserts that arity, argument types, and declared requirements account
 for all validation failures; after those checks succeed, the operation does not
 raise. `may` allows failures after validation. Termination describes completion
 of a valid call, normally or exceptionally. Allocation exhaustion and target
 resource behavior require separate review before using these claims in an
-optimization; no such permission is derived by this module.
+optimization; no such permission is derived by this module. The pilot leaves
+`raises` unknown for `values` and the `current-output-port` setter, whose helpers
+can allocate. The setter records both a parameter read (to choose the active
+binding) and a parameter write.
 
 Fresh allocation requires a fixed single result. It must not be used to replace
 repeated mutable constructors with a shared constant. Predicate information
@@ -155,18 +168,34 @@ Racket executable explicitly:
 python3 tools/verify-separate.py tests \
   --racket '/Applications/Racket v9.3.0.2/bin/racket' \
   test/primitive-semantics-test.rkt \
-  test/primitive-semantics-regression.rkt
+  test/primitive-semantics-regression.rkt \
+  test/primitive-semantics-evidence-test.rkt \
+  test/primitive-semantics-validation-regression.rkt
 ```
 
 The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
-interfaces, and that loading the compiler does not load this module. The runtime
-suite checks actual values, exception categories, mutations, identity, callbacks,
-and parameterization; it checks the exact transcript, including the module-free
-bootstrap printer's existing final `#<void>` line. Its native control uses an
-explicit signed 30-bit fixnum predicate rather than the host's fixnum range.
-Generated Wasm and JavaScript are removed; sources and receipts remain under
-`local/`.
+interfaces, and that loading the compiler does not load this module. The original
+runtime suite retains its 18 named regression groups. The additional validation
+suite generates calls for all eight entries, captures observations independently
+of metadata, then interprets the declarations against those observations. It
+checks result counts/types, input requirements, exceptions, mutations, identity,
+callbacks, parameterization and the declared fold evaluators. Structurally valid
+false declarations must produce counterexamples.
+
+Each Wasm transcript must agree with the native control, including its exception
+categories and ordered callback events. The native control uses an explicit signed
+30-bit fixnum predicate rather than the host's fixnum range. Numeric and character
+values are compared by their recorded payloads; their `eq?` results are not used
+as a portable object-identity oracle. Other objects exercise identity separately.
+Actual lexical bindings, renamed core imports and same-named foreign exports are
+checked in addition to the ownership-key API.
+
+The evidence suite writes the live compiler comparison and transitive helper
+inventories to `evidence.json`. The runtime suite saves complete stdout/stderr,
+timings and observation counts in `results.json`. Both use unique directories
+under `local/`. Generated Wasm and JavaScript are removed even on test failures;
+sources and receipts remain. These Node checks do not claim browser qualification.
 
 Next steps require a separate decision: resolve observed discrepancies, review
 the semantics of a particular consumer, and migrate that consumer with focused

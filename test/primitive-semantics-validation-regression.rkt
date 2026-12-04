@@ -1,0 +1,218 @@
+#lang racket
+
+;; Metadata is interpreted only by this host-side validator, never by the
+;; compiler. Run with tools/verify-separate.py tests and an explicit --racket.
+(require json rackunit racket/runtime-path
+         "support/primitive-semantics-validation.rkt"
+         "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
+
+(define-runtime-path repo "..")
+(define work (make-temporary-file "primitive-semantics-validation-~a" 'directory (build-path repo "local")))
+(define probes (make-semantic-probes primitive-semantics-entries))
+(define operations '())
+(define validations '())
+(define native-observations #f)
+(define native-witnesses #f)
+(define evaluators (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+
+;; invoke! : string? path? list? -> string?
+;;   Retain complete transcripts, not just subprocess status, for each operation.
+(define (invoke! label executable args)
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define start (current-inexact-monotonic-milliseconds))
+  (define status
+    (parameterize ([current-directory repo] [current-output-port out] [current-error-port err]
+                   [current-environment-variables (environment-variables-copy (current-environment-variables))])
+      (putenv "WEBRACKET_COMPILE_SERVER" "0")
+      (apply system*/exit-code executable (map ~a args))))
+  (define stdout (get-output-string out))
+  (define stderr (get-output-string err))
+  (display-to-file stdout (build-path work (string-append label ".stdout.log")))
+  (display-to-file stderr (build-path work (string-append label ".stderr.log")))
+  (set! operations (cons (hasheq 'case label 'status status
+                               'milliseconds (- (current-inexact-monotonic-milliseconds) start)) operations))
+  (unless (zero? status) (error 'primitive-semantics-validation "~a: ~a~a" label stdout stderr))
+  (check-equal? stderr "" label)
+  stdout)
+
+(define module-imports
+  '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values])
+             (prefix-in foreign: "provider.rkt"))))
+
+;; write-source! : path? boolean? boolean? -> void?
+;;   Emit identical observations; only native fixnum classification uses an oracle.
+(define (write-source! path native? module?)
+  (call-with-output-file path
+    (lambda (out)
+      (cond [native? (displayln "#lang racket/base" out)]
+            [module? (displayln "#lang webracket/base" out)])
+      (define forms
+        (append
+         (if module? module-imports '())
+         (list (if native?
+                   '(define (target-fixnum-under-test n)
+                      (and (exact-integer? n) (<= (- (expt 2 29)) n (sub1 (expt 2 29)))))
+                   '(define target-fixnum-under-test fixnum?)))
+         observation-definitions
+         (list `(displayln
+                 (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
+                       ,witness-expression ,bootstrap-binding-expression
+                       ,(if module? module-binding-expression ''module-free))))))
+      (for ([form (in-list forms)]) (write form out) (newline out)))))
+
+;; validate-output! : string? string? boolean? boolean? -> void?
+;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
+(define (validate-output! label output native? module?)
+  (define in (open-input-string output))
+  (match-define (list observations witnesses lexical imports) (read in))
+  ;; Both CLI forms use the bootstrap top-level printer with these flags.
+  (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
+  (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
+  (check-equal? (sort (remove-duplicates (map caddr observations)) symbol<?)
+                (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
+  (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
+  (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
+  (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7)) 'module-free))
+  (cond
+    [native? (set! native-observations observations) (set! native-witnesses witnesses)]
+    [else
+     (check-not-false native-observations)
+     ;; Report individual counterexamples instead of obscuring one mismatch in
+     ;; hundreds of otherwise equal records.
+     (for ([actual (in-list observations)] [expected (in-list native-observations)])
+       (check-equal? actual expected (format "~a ~a" label (cadr actual))))
+     (check-equal? witnesses native-witnesses label)])
+  (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
+  (check-equal? failures '() label)
+  (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
+  (define raised (- (length observations) returned))
+  (set! validations (cons (hasheq 'case label 'observations (length observations)
+                                'returned returned 'raised raised 'witnesses (length witnesses)
+                                'metadataFailures (length failures)) validations))
+  (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses; metadata failures ~a\n"
+          label (length observations) returned raised (length witnesses) (length failures)))
+
+;; reparse : primitive-semantics? -> primitive-semantics?
+;;   Pass every negative control through the real schema parser before validation.
+(define (reparse entry)
+  (define clauses
+    `([binding ,(primitive-semantics-binding entry)]
+      [signatures
+       ,@(for/list ([signature (in-list (primitive-semantics-signatures entry))])
+           (define rest (primitive-signature-rest signature))
+           (define behavior (primitive-signature-behavior signature))
+           (define effects (primitive-behavior-effects behavior))
+           `(,(append (for/list ([arg (in-list (primitive-signature-arguments signature))])
+                        (list (primitive-argument-name arg) (primitive-argument-type arg)))
+                      (if rest (list '#:rest (list (primitive-argument-name rest) (primitive-argument-type rest))) '()))
+             -> ,(primitive-signature-results signature)
+             [requires ,@(primitive-signature-requirements signature)]
+             [effects ,@(if (list? effects) effects (list effects))]
+             [allocation ,(primitive-behavior-allocation behavior)]
+             [raises ,(primitive-behavior-raises behavior)]
+             [termination ,(primitive-behavior-termination behavior)]
+             [fold ,(primitive-behavior-fold behavior)]))]
+      ,@(if (eq? (primitive-semantics-predicate entry) 'unknown) '()
+            `([predicate ,(primitive-semantics-predicate entry)]))
+      [lowering ,(primitive-semantics-lowering entry)]
+      [notes ,@(primitive-semantics-notes entry)]))
+  (parse-primitive-semantics (primitive-semantics-name entry) clauses))
+
+;; check-false-claim : symbol? symbol? procedure? -> void?
+;;   Require a counterexample to a structurally valid but semantically false entry.
+(define (check-false-claim name property transform)
+  (define entries
+    (for/list ([entry (in-list primitive-semantics-entries)])
+      (reparse (if (eq? name (primitive-semantics-name entry)) (transform entry) entry))))
+  (define failures (validate-semantic-observations entries native-observations native-witnesses evaluators))
+  (check-true (ormap (lambda (failure) (and (eq? name (semantic-failure-name failure))
+                                         (eq? property (semantic-failure-property failure)))) failures)
+              (format "mutant ~s ~s should fail: ~s" name property failures))
+  (printf "rejected false ~a ~a claim: ~s\n" name property (and (pair? failures) (car failures))))
+
+;; change-signatures : primitive-semantics? procedure? -> primitive-semantics?
+;;   Change only test-local signature records without touching the live table.
+(define (change-signatures entry transform)
+  (struct-copy primitive-semantics entry
+               [signatures (map transform (primitive-semantics-signatures entry))]))
+
+;; change-behavior : primitive-semantics? procedure? -> primitive-semantics?
+;;   Build a test-local behavior mutation for all signatures of one entry.
+(define (change-behavior entry transform)
+  (change-signatures entry
+    (lambda (signature) (struct-copy primitive-signature signature
+                                    [behavior (transform (primitive-signature-behavior signature))]))))
+
+(display-to-file
+ "#lang racket/base\n(provide not fixnum? values)\n(define (not x) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n"
+ (build-path work "provider.rkt"))
+(define native (build-path work "native.rkt"))
+(define bootstrap (build-path work "bootstrap.rkt"))
+(define module-source (build-path work "module.rkt"))
+(write-source! native #t #t)
+(write-source! bootstrap #f #f)
+(write-source! module-source #f #t)
+
+(test-case "native observations and the independent target-range oracle"
+  (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
+
+(test-case "structurally valid false metadata is rejected"
+  (for ([entry (in-list primitive-semantics-entries)]) (check-equal? (reparse entry) entry))
+  (check-false-claim 'values 'results
+    (lambda (entry) (change-signatures entry
+                     (lambda (signature) (struct-copy primitive-signature signature [results '(values any)])))))
+  (check-false-claim 'not 'result-type
+    (lambda (entry) (change-signatures entry
+                     (lambda (signature) (struct-copy primitive-signature signature [results '(values number)])))))
+  (check-false-claim 'fixnum? 'fold
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [fold '(portable host-not)])))))
+  (check-false-claim 'vector-ref 'effects
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [effects 'none])))))
+  (check-false-claim 'box 'allocation
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [allocation '(fresh immutable)])))))
+  (check-false-claim 'call-with-values 'effects
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [effects '((invoke producer))])))))
+  (check-false-claim 'call-with-values 'raises
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [raises 'checks-only])))))
+  (check-false-claim 'current-output-port 'effects
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [effects '((write parameters))])))))
+  ;; Preserve the getter: independently reject the setter's original omission.
+  (check-false-claim 'current-output-port 'effects
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (cond [(null? (primitive-signature-arguments signature)) signature]
+                [else
+                 (struct-copy primitive-signature signature
+                   [behavior (struct-copy primitive-behavior (primitive-signature-behavior signature)
+                               [effects '((write parameters))])])]))))))
+
+(for* ([module? '(#f #t)] [runtime '("--split-runtime" "--no-split-runtime")] [simplify? '(#f #t)])
+  (define label (format "~a-~a-simplify-~a" (if module? "module" "bootstrap") (substring runtime 2) simplify?))
+  (define dest (build-path work label))
+  (define source (if module? module-source bootstrap))
+  (test-case label
+    (dynamic-wind
+      void
+      (lambda ()
+        (invoke! (string-append label "-compile") (find-system-path 'exec-file)
+                 (append (list "-y" (build-path repo "webracket.rkt") "--node" "--no-stdlib"
+                               "--no-io-format-provider" runtime "--dest" dest)
+                         (if simplify? '("--enable-simplify") '()) (list source)))
+        (define output (invoke! label (find-executable-path "node")
+                                (list (build-path dest (if module? "module.js" "bootstrap.js")))))
+        (validate-output! label output #f module?))
+      (lambda () (when (directory-exists? dest) (delete-directory/files dest))))))
+
+(call-with-output-file (build-path work "results.json")
+  (lambda (out) (write-json (hasheq 'operations (reverse operations) 'validations (reverse validations)
+                                  'cases (length probes) 'browsers '()) out)))
+(printf "RESULTS ~a\n" (build-path work "results.json"))

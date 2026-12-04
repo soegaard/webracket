@@ -1,0 +1,126 @@
+# Review of the eight primitive semantics entries
+
+This review covers the descriptive pilot in
+[`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
+The compiler still uses its existing tables. The pilot has no optimization or
+code-generation consumers. The [schema guide](primitive-semantics.md) describes
+the notation and the command for reproducing this review's checks.
+
+## Evidence and scope
+
+There are three kinds of evidence, which must not be conflated:
+
+- Runtime observations check values, result counts, exception categories,
+  input mutation, callbacks, parameterization, and object identity on finite
+  examples. They can disprove a declaration, but cannot prove the absence of all
+  effects or establish termination for every input.
+- Source review follows successful paths through the actual runtime helpers,
+  including support helpers. It accounts for temporary allocation and separates
+  validation/error paths from behavior after valid inputs are established.
+- Comparison with the old compiler tables detects disagreements and differences
+  in precision. The old tables are not an independent semantic oracle.
+
+The review assumes well-formed runtime values and internal argument bundles,
+with allocation/procedure debugging disabled. It does not certify FFI-created
+malformed values, asynchronous interruption, allocation exhaustion, Wasm engine
+traps, or the costs of argument evaluation and call-site ABI packaging.
+Fields that need further review remain `unknown`. A `never` fold setting grants
+no permission; it does not assert that every conceivable rewrite is impossible.
+
+## Entry-by-entry source review
+
+Runtime paths below are relative to
+[`compiler/runtime-wasm/core`](../pkgs/webracket-lib/compiler/runtime-wasm/core).
+The test receipt also contains an inventory of reachable direct-call helpers,
+unresolved external calls and indirect-call sites. That inventory includes error
+handling; it is not an automatic proof of a primitive's effects.
+
+| Entry | Reviewed implementation and support | Evidence for declared facts | Remaining limits |
+| --- | --- | --- | --- |
+| `not` | `booleans.rkt`: `$not` | One comparison with the false immediate, two boolean result branches, no calls or allocation. Accepts any single value; normal execution terminates. The test-only `host-not` evaluator agrees across the input pool. | Arity/argument evaluation belongs to the calling convention. A compiler folding protocol is still required. |
+| `fixnum?` | `fixnums.rkt`: `$fixnum?`; `compiler.rkt`: `wr-signed-fixnum?` | Checks the i31 representation and tag, returns a boolean without calls or allocation. Tests independently define the target interval as `[-2^29, 2^29-1]`, including adjacent bignums, inexact values and nonnumbers. | Host `fixnum?` has a different range and cannot replace the target evaluator. |
+| `vector-ref` | `vectors.rkt`: `$vector-ref`, `$vector-ref/who`, `$vector-index/i32`; `bignums.rkt`: `$exact-nonnegative-integer->i32/saturating` | Checks vector type, exact nonnegative index and bounds before the array read. Valid paths return one existing element, allocate nothing and have no callbacks or loops. Changing an element between reads establishes the heap dependency. Integer representation reads are immutable. | Invalid inputs reach allocation/printing/exception helpers. Those effects cannot be removed merely from the valid-path allocation claim. |
+| `make-vector` | `vectors.rkt`: `$vector-length/i32/who`, `$make-vector`, `$make-vector/checked`; integer converter above | Checks the target maximum `536870911`, supplies default fill `0`, then allocates an array and a mutable vector. Probes check zero/nonzero lengths, explicit fills, types and oversized requests. | `allocation may`, `raises may`, termination unknown. The finite tests do not allocate a near-limit vector or prove that every permitted length is feasible. |
+| `box` | `boxes.rkt`: `$box` | `struct.new $Box` creates a fresh mutable object containing the supplied value. Two boxes remain distinct and mutating one leaves the other unchanged. No writes to previously existing state are needed. | Resource-related failure and termination remain unknown. Freshness does not permit sharing mutable constants. |
+| `values` | `control-flow.rkt`: `$values`; `arrays.rkt`: `$make-array`, `$list->array`, `$array-set!`; `lists.rkt`: `$length/i32` | Returns the supplied values in order. The helper allocates temporary arrays even for some zero/one-result paths; multi-result paths copy references into `$Values`. The list path traverses the finite proper argument bundle. No mutation of caller-owned data or callbacks on valid bundles. | Allocation is `may`; resource failure is unknown. Numeric/character `eq?` results are not portable identity evidence. ABI bundles are not arbitrary caller-supplied cyclic lists. |
+| `call-with-values` | `control-flow.rkt`: `$call-with-values`; procedure predicate and indirect invokers | Validates both procedures, invokes the producer with zero arguments, packages its results and invokes the consumer. Probes observe callback order, zero/one/many results and propagated callback/arity errors. | Result count, allocation, raising and termination remain unknown. Callback effects are transitive; no host fold is permitted. |
+| `current-output-port` | `ports.rkt`: `$current-output-port`; `parameters.rkt`: `$parameter-value-or-global`, `$parameterization-ref`, `$parameterization-set!`, `$extend-current-parameterization!` | Getter searches the active finite overlay then the root cell. Setter checks the port, reads the overlay to select a binding, and writes that binding or the root; it returns void. Scoped tests verify restoration and actual output routing. | Allocation stays unknown for the entry. Setter resource failure is unknown: inserting a binding allocates a parameterization and pairs. Getter retains `checks-only`; both valid paths traverse finite internal chains. |
+
+Error paths reach formatters, handlers, indirect calls and JS imports such as
+`$js-flonum->string` and `$js-lookup-external`. The inventory records these gaps
+instead of claiming that traversing the helper graph proves purity. Optional
+debug instrumentation is a separate effect boundary for any future consumer.
+
+## Corrections from this validation
+
+The port setter previously recorded only `(write parameters)`. Selecting the
+active binding also reads parameter state, so it now records `(read parameters)`
+and `(write parameters)`. A separate negative control preserves the getter and
+removes only this setter read, and must fail.
+
+`values` and the port setter no longer claim `raises checks-only`: their
+allocation-related failures have not been characterized. Their raising behavior
+is `unknown`. The getter keeps its separate `checks-only` declaration. These
+edits change only experimental metadata, not emitted code or runtime behavior.
+
+## Comparison with existing compiler tables
+
+`test/primitive-semantics-evidence-test.rkt` reads the live primitive database,
+effective arity, reflected result arity, single-value decision, folding flags,
+discard whitelist and inline calling shape. Its JSON report retains both sides
+instead of flattening them into an equivalence assertion.
+
+| Entry | Classification of differences |
+| --- | --- |
+| `not` | Arity, one result and constant folding agree. The new record separates effects and allocation rather than using `pure`. |
+| `fixnum?` | Arity and folding agree, with an explicit target evaluator. The current discard whitelist is more conservative and omits this predicate; no change is made to it. |
+| `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the existing single-value check remains conservative despite the reviewed target helper returning one value. No algebraic rewrites have been migrated. |
+| `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
+| `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
+| `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. Existing partial folds remain separate. |
+| `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
+| `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
+
+All eight effective arities agree, and existing inline shapes cover the declared
+call arities. Runtime probes cover both direct calls and calls through a
+procedure argument. Invalid outer arities use the latter, because a known direct
+arity mismatch can be rejected before runtime.
+
+## Regression coverage and negative controls
+
+The additional runtime matrix has 378 calls per configuration, with 248 normal
+returns and 130 caught exceptions, plus four state/identity witnesses. It runs a
+native control and eight Wasm configurations:
+
+- Module and module-free compilation.
+- Split and monolithic runtimes.
+- Simplification disabled and enabled.
+
+Both the metadata validator and the independent native comparison must pass.
+Transcripts must have exactly the expected suffix; extra diagnostics are failures.
+Actual lexical shadows, renamed core imports and same-spelled foreign exports
+exercise binding identity. A host test resolves syntax identifiers by
+`free-identifier=?` before looking up the table; this is test code, not a new
+compiler binding resolver.
+
+The schema parser accepts each test-local negative control before semantic
+validation rejects it. Runtime counterexamples cover wrong single-result claims
+for `values`, wrong `not` result types, an incorrect portable evaluator for
+`fixnum?`, missing heap/parameter reads, an immutable-result claim for `box`, an
+omitted consumer invocation and a no-post-check-error claim for callbacks.
+Reviewed allocation instructions separately refute no-allocation claims for
+`box`, `values` and `make-vector`.
+
+The native range oracle does not call either host `fixnum?` or the proposed fold
+evaluator. Test-only evaluator adapters call the actual `wr-signed-fixnum?` and
+host `not`, then compare with observed results. They are not a production folding
+API. Character and numeric payloads remain checked even when their `eq?`
+observations are excluded from cross-runtime identity comparisons.
+
+## Before adoption
+
+No consumer is enabled by these checks. Adoption still requires a separately
+reviewed consumer, binding ownership, explicit handling of unknown facts,
+validation of argument evaluation and exceptional paths, and an evaluator
+protocol that can decline a fold. Resource/trap behavior, instrumentation and
+call-site packaging must be accounted for before making stronger guarantees.

@@ -1,0 +1,361 @@
+#lang racket
+
+;; Test-only generation and interpretation. The compiler does not import this
+;; module. Observers classify runtime values independently of the metadata, and
+;; native Racket supplies a second oracle for the finite, resource-bounded probes.
+(require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
+
+(provide (struct-out semantic-probe) (struct-out semantic-failure)
+         make-semantic-probes observation-definitions probe-expression
+         witness-expression bootstrap-binding-expression module-binding-expression
+         validate-semantic-observations descriptor-has-type? descriptor-value)
+
+(struct semantic-probe (id name style arguments) #:transparent)
+(struct semantic-failure (name case property detail) #:transparent)
+
+;; These inputs are independent of declarations being validated. Large vector
+;; requests are deliberately beyond representable allocation sizes: never try to
+;; allocate a near-limit vector just to test its length requirement.
+(define scalar-inputs
+  '(#f #t 0 1 -1 -536870913 -536870912 536870911 536870912
+       18446744073709551616 0.0 -0.0 1.5 +nan.0 +inf.0
+       (quote token) (quote ()) #\a "text" #"ab" (void)
+       (vector 11 22) (box 7) (lambda () 8) (open-output-string)))
+
+;; argument-lists : symbol? -> (listof list?)
+;;   Supply valid, wrong-type, and boundary inputs independently of metadata.
+(define (argument-lists name)
+  (case name
+    [(not fixnum? box) (map list scalar-inputs)]
+    [(values) (append (map list scalar-inputs) '(() (1 2) (#f (box 7) (vector 11)) (1 2 3 4 5 6)))]
+    [(vector-ref)
+     (for*/list ([v '((vector) (vector 11 22) (quote #(11 22)) #f (quote (11 22)))]
+                 [i '(-1 0 1 2 #f 0.0 18446744073709551616)]) (list v i))]
+    [(make-vector)
+     (append* (for/list ([n '(-1 0 1 3 #f 1.0 18446744073709551616)])
+                (list (list n) (list n '(box 7)) (list n #f))))]
+    [(call-with-values)
+     '(((lambda () (values)) list)
+       ((lambda () 7) list)
+       ((lambda () (values 3 4)) list)
+       ((lambda () (values 3 4)) (lambda (x y) (values y x)))
+       ((lambda () (set! probe-events (cons (quote producer) probe-events)) (values 3 4))
+        (lambda (x y) (set! probe-events (cons (quote consumer) probe-events)) (+ x y)))
+       ((lambda () (raise-argument-error (quote producer) "probe value" #f)) list)
+       (#f list) ((lambda () 7) #f) ((lambda (x) x) list)
+       ((lambda () (values 1 2)) (lambda (x) x)))]
+    [(current-output-port) '(() ((open-output-string)) (#f) (7) ("port") ((open-input-string "")))]
+    [else (error 'argument-lists "no independent input pool for ~s" name)]))
+
+;; accepts-count? : procedure-arity? exact-nonnegative-integer? -> boolean?
+;;   Interpret an arity for probe generation, independently of the schema helpers.
+(define (accepts-count? arity n)
+  (cond [(arity-at-least? arity) (<= (arity-at-least-value arity) n)]
+        [(list? arity) (ormap (lambda (a) (accepts-count? a n)) arity)]
+        [else (= arity n)]))
+
+;; make-semantic-probes : (listof primitive-semantics?) -> (listof semantic-probe?)
+;;   Enumerate calls for every entry, adding rejected arities from its signatures.
+(define (make-semantic-probes entries)
+  (append*
+   (for/list ([entry (in-list entries)])
+     (define name (primitive-semantics-name entry))
+     (define arity (primitive-semantics-arity entry))
+     (define inputs
+       (remove-duplicates
+        (append (argument-lists name)
+                (for/list ([n '(0 1 2 3 6)] #:unless (accepts-count? arity n)) (make-list n 0)))))
+     (append*
+      (for/list ([args (in-list inputs)] [i (in-naturals)])
+        ;; Invalid direct arities can be rejected during lowering; exercise
+        ;; runtime rejection through a procedure argument instead. Valid arities
+        ;; (including wrong types/bounds) take both direct and first-class paths.
+        (for/list ([style (if (accepts-count? arity (length args)) '(direct indirect) '(indirect))])
+          (semantic-probe (string->symbol (format "~a-~a-~a" name i style)) name style args)))))))
+
+;; The generated observer knows no metadata types/signatures. Its fixed type
+;; predicates and state snapshots are the evidence checked by the host validator.
+(define observation-definitions
+  '((define probe-events '())
+    (define (describe value)
+      (define tags
+        (append '(any)
+                (if (boolean? value) '(boolean) '())
+                (if (eq? value #f) '(false) '())
+                (if (number? value) '(number) '())
+                (if (real? value) '(real) '())
+                (if (exact-integer? value) '(exact-integer) '())
+                (if (and (exact-integer? value) (>= value 0)) '(exact-nonnegative-integer) '())
+                (if (target-fixnum-under-test value) '(fixnum) '())
+                (if (flonum? value) '(flonum) '())
+                (if (pair? value) '(pair) '())
+                (if (list? value) '(list) '())
+                (if (vector? value) '(vector) '())
+                (if (and (vector? value) (not (immutable? value))) '(mutable-vector) '())
+                (if (box? value) '(box) '())
+                (if (procedure? value) '(procedure) '())
+                (if (void? value) '(void) '())
+                (if (output-port? value) '(output-port) '())
+                (if (input-port? value) '(input-port) '())
+                (if (string? value) '(string) '())
+                (if (symbol? value) '(symbol) '())
+                (if (char? value) '(char) '())
+                (if (bytes? value) '(bytes) '())))
+      (define payload
+        (cond [(boolean? value) value]
+              [(and (flonum? value) (not (= value value))) '(flonum nan)]
+              [(number? value) value]
+              [(symbol? value) value]
+              [(void? value) 'void]
+              [(null? value) 'null]
+              [(char? value) (list 'char (char->integer value))]
+              [(string? value) (cons 'string (map char->integer (string->list value)))]
+              [(bytes? value) (cons 'bytes (bytes->list value))]
+              [(vector? value) (list 'vector (immutable? value) (map describe (vector->list value)))]
+              [(box? value) (list 'box (immutable? value) (describe (unbox value)))]
+              [(pair? value) (list 'pair (describe (car value)) (describe (cdr value)))]
+              [(output-port? value) 'output-port]
+              [(input-port? value) 'input-port]
+              [(procedure? value) 'procedure]
+              [else 'opaque]))
+      (list tags payload))
+    (define (runtime-apply proc args) (apply proc args))
+    (define (identity-observation result arg)
+      ;; Numeric/character eq? is not a portable identity oracle. Payloads
+      ;; still check values; boxes, vectors, procedures and ports check identity.
+      (if (or (and (number? result) (number? arg)) (and (char? result) (char? arg)))
+          'unspecified
+          (eq? result arg)))
+    (define (observe id primitive style args thunk)
+      (define saved-port (current-output-port))
+      (define before (map describe args))
+      (set! probe-events '())
+      (define result
+        (with-handlers ([exn:fail:contract:arity? (lambda (e) '(raised arity))]
+                        [exn:fail:contract? (lambda (e) '(raised contract))]
+                        [exn:fail? (lambda (e) '(raised failure))])
+          (call-with-values thunk
+            (lambda results
+              (list 'returned (map describe results)
+                    (map (lambda (result) (map (lambda (arg) (identity-observation result arg)) args)) results))))))
+      (define after (map describe args))
+      (define same-port? (eq? saved-port (current-output-port)))
+      (define events (reverse probe-events))
+      (current-output-port saved-port)
+      (list 'observation id primitive style before after same-port? events result))))
+
+;; probe-expression : semantic-probe? boolean? -> datum?
+;;   Emit one call, using only the native control's explicit target-range oracle.
+(define (probe-expression probe native?)
+  (define name (semantic-probe-name probe))
+  (define operator (if (and native? (eq? name 'fixnum?)) 'target-fixnum-under-test name))
+  (define names (for/list ([arg (in-list (semantic-probe-arguments probe))] [i (in-naturals)])
+                  (string->symbol (format "arg~a" i))))
+  `(let ,(map list names (semantic-probe-arguments probe))
+     (observe ',(semantic-probe-id probe) ',name ',(semantic-probe-style probe) (list ,@names)
+              (lambda () ,(if (eq? (semantic-probe-style probe) 'direct)
+                              `(,operator ,@names)
+                              `(runtime-apply ,operator (list ,@names)))))))
+
+(define witness-expression
+  '(list
+    (list 'vector-read
+          (let ([v (vector 11)])
+            (define before (vector-ref v 0))
+            (vector-set! v 0 22)
+            (list before (vector-ref v 0))))
+    (list 'box-fresh
+          (let ([a (box 7)] [b (box 7)])
+            (set-box! a 8)
+            (list (eq? a b) (immutable? a) (unbox a) (unbox b))))
+    (list 'port-read
+          (let ([original (current-output-port)] [p (open-output-string)])
+            (list (eq? original p)
+                  (parameterize ([current-output-port p]) (eq? (current-output-port) p))
+                  (eq? (current-output-port) original))))
+    (list 'port-setter-scope
+          (let ([original (current-output-port)] [p (open-output-string)] [q (open-output-string)])
+            (define inside
+              (parameterize ([current-output-port p])
+                (let ([result (current-output-port q)])
+                  (display "scoped")
+                  (list (void? result) (eq? (current-output-port) q)))))
+            (list inside (eq? (current-output-port) original)
+                  (string=? (get-output-string p) "") (string=? (get-output-string q) "scoped"))))))
+
+(define bootstrap-binding-expression
+  '(list
+    (let ([not (lambda (x) 'local-not)]) (not #f))
+    (let ([fixnum? (lambda (x) 'local-fixnum)]) (fixnum? 0))
+    (let ([values (lambda (x) (list x x))]) (values 7))
+    (let ([saved-not not]) (let ([not (lambda (x) 'shadow)]) (list (saved-not #f) (not #f))))))
+
+;; In module fixtures these are actual renamed imports and a local provider's
+;; distinct, same-spelled exports, not fabricated metadata ownership keys.
+(define module-binding-expression
+  '(list (renamed-not #f) (renamed-fixnum? 0)
+         (call-with-values (lambda () (renamed-values 1 2)) list)
+         (foreign:not #f) (foreign:fixnum? 0) (foreign:values 7)))
+
+;; descriptor-has-type? : datum? datum? -> boolean?
+;;   Interpret metadata types against independent runtime type observations.
+(define (descriptor-has-type? type descriptor)
+  (match type
+    [`(or ,types ...) (ormap (lambda (type) (descriptor-has-type? type descriptor)) types)]
+    [`(literal ,value) (equal? value (descriptor-value descriptor))]
+    [(? symbol?) (and (memq type (car descriptor)) #t)]
+    [_ #f]))
+
+;; descriptor-value : datum? -> any/c
+;;   Reconstruct a finite probe value for evaluator-agreement checks only.
+(define (descriptor-value descriptor)
+  (define tags (car descriptor))
+  (define payload (cadr descriptor))
+  (cond
+    [(or (memq 'boolean tags) (memq 'symbol tags)) payload]
+    [(equal? payload '(flonum nan)) +nan.0]
+    [(memq 'number tags) payload]
+    [(memq 'void tags) (void)]
+    [(eq? payload 'null) '()]
+    [(memq 'char tags) (integer->char (cadr payload))]
+    [(memq 'string tags) (list->string (map integer->char (cdr payload)))]
+    [(memq 'bytes tags) (apply bytes (cdr payload))]
+    [(memq 'vector tags)
+     (define v (list->vector (map descriptor-value (caddr payload))))
+     (if (cadr payload) (vector->immutable-vector v) v)]
+    [(memq 'box tags)
+     ((if (cadr payload) box-immutable box) (descriptor-value (caddr payload)))]
+    [(memq 'pair tags) (cons (descriptor-value (cadr payload)) (descriptor-value (caddr payload)))]
+    [(memq 'output-port tags) (open-output-string)]
+    [(memq 'input-port tags) (open-input-string "")]
+    [(memq 'procedure tags) (lambda args (void))]
+    [else (error 'descriptor-value "unhandled probe value: ~s" descriptor)]))
+
+;; requirements-hold? : primitive-signature? list? -> boolean?
+;;   Check the two pilot requirements using independent mathematical definitions.
+(define (requirements-hold? signature args)
+  (define environment
+    (for/hasheq ([arg (in-list (primitive-signature-arguments signature))] [value (in-list args)])
+      (values (primitive-argument-name arg) value)))
+  (for/and ([requirement (in-list (primitive-signature-requirements signature))])
+    (match requirement
+      [`(vector-index-in-range ,v ,i)
+       (define vector (hash-ref environment v))
+       (define index (descriptor-value (hash-ref environment i)))
+       (and (descriptor-has-type? 'vector vector) (exact-nonnegative-integer? index)
+            (< index (length (caddr (cadr vector)))))]
+      [`(target-vector-length-valid ,n)
+       (define length (descriptor-value (hash-ref environment n)))
+       (and (exact-integer? length) (<= 0 length (- (expt 2 29) 1)))]
+      [_ (error 'requirements-hold? "unreviewed requirement: ~s" requirement)])))
+
+;; valid-inputs? : primitive-signature? list? -> boolean?
+;;   Require known types and dependent conditions before checking failure guarantees.
+(define (valid-inputs? signature args)
+  (define fixed (primitive-signature-arguments signature))
+  (define rest (primitive-signature-rest signature))
+  (and (for/and ([arg (in-list fixed)] [value (in-list args)])
+         (descriptor-has-type? (primitive-argument-type arg) value))
+       (or (not rest)
+           (andmap (lambda (value) (descriptor-has-type? (primitive-argument-type rest) value))
+                   (drop args (length fixed))))
+       (requirements-hold? signature args)))
+
+;; validate-semantic-observations : list? list? list? hash? -> (listof semantic-failure?)
+;;   Check declared claims against captured observations, never changing compilation.
+;; Evaluators are a test-only whitelist of procedures, supplied by the caller.
+(define (validate-semantic-observations entries observations witnesses evaluators)
+  (define table (build-primitive-semantics-table entries))
+  (define failures '())
+  ;; fail! : symbol? symbol? symbol? any/c -> void?
+  ;;   Retain a precise counterexample rather than accepting an unexplained mismatch.
+  (define (fail! name id property detail)
+    (set! failures (cons (semantic-failure name id property detail) failures)))
+  (for ([row (in-list observations)])
+    (match-define `(observation ,id ,name ,style ,args ,after ,same-port? ,events ,outcome) row)
+    (define entry (primitive-semantics-ref table `(core ,name)))
+    (unless entry (error 'validate-semantic-observations "missing entry: ~s" name))
+    (define signature
+      (findf (lambda (signature) (accepts-count? (primitive-signature-arity signature) (length args)))
+             (primitive-semantics-signatures entry)))
+    (cond
+      [(not signature)
+       (unless (equal? outcome '(raised arity)) (fail! name id 'arity outcome))]
+      [else
+       (define behavior (primitive-signature-behavior signature))
+       (define effects (primitive-behavior-effects behavior))
+       (define invokes? (and (list? effects) (ormap (lambda (effect) (eq? (car effect) 'invoke)) effects)))
+       ;; permits? : datum? -> boolean?
+       ;;   Unknown effects and invoked callbacks cannot establish an absence guarantee.
+       (define (permits? effect)
+         (or (eq? effects 'unknown) invokes? (and (list? effects) (member effect effects))))
+       (unless (or (equal? args after) (permits? '(write heap)))
+         (fail! name id 'effects 'argument-mutation))
+       (unless (or same-port? (permits? '(write parameters)))
+         (fail! name id 'effects 'parameter-mutation))
+       (for ([event (in-list events)])
+         (unless (or (eq? effects 'unknown) (and (list? effects) (member `(invoke ,event) effects)))
+           (fail! name id 'effects `(callback ,event))))
+       (define valid? (valid-inputs? signature args))
+       (match outcome
+         [`(raised ,category)
+          (when (and valid? (eq? (primitive-behavior-raises behavior) 'checks-only))
+            (fail! name id 'raises category))]
+         [`(returned ,results ,aliases)
+          (unless valid? (fail! name id 'inputs 'returned-outside-signature))
+          (define arity (primitive-signature-result-arity signature (length args)))
+          (when (and arity (not (accepts-count? arity (length results))))
+            (fail! name id 'results `(count ,(length results) expected ,arity)))
+          (match (primitive-signature-results signature)
+            ['never (fail! name id 'results 'unexpected-normal-return)]
+            [`(values ,types ...)
+             (for ([type (in-list types)] [value (in-list results)] #:break (eq? type '#:rest))
+               (unless (descriptor-has-type? type value) (fail! name id 'result-type `(,type ,value))))]
+            [`(same-values ,_)
+             (define offset (length (primitive-signature-arguments signature)))
+             (for ([row (in-list aliases)] [result (in-list results)] [i (in-naturals offset)])
+               (unless (and (< i (length row))
+                            (equal? result (list-ref args i))
+                            (memq (list-ref row i) '(#t unspecified)))
+                 (fail! name id 'identity 'rest-result-not-original-argument)))]
+            [_ (void)])
+          (unless (eq? (primitive-semantics-predicate entry) 'unknown)
+            (define expected (descriptor-has-type? (primitive-semantics-predicate entry) (car args)))
+            (unless (and (= (length results) 1) (equal? (cadar results) expected))
+              (fail! name id 'predicate expected)))
+          (match (primitive-behavior-fold behavior)
+            [`(,mode ,evaluator)
+             (define result (apply (hash-ref evaluators evaluator) (map descriptor-value args)))
+             (unless (and (= (length results) 1) (equal? result (descriptor-value (car results))))
+               (fail! name id 'fold `(,mode ,evaluator ,result)))]
+            ['never (void)]
+            [_ (fail! name id 'fold 'unreviewed-evaluator-shape)])])]))
+  ;; These positive witnesses establish particular reads/freshness properties.
+  ;; They do not purport to prove the absence of all other effects.
+  (for ([witness (in-list witnesses)])
+    (match witness
+      [`(vector-read (11 22))
+       (define entry (primitive-semantics-ref table '(core vector-ref)))
+       (define effects (primitive-behavior-effects
+                        (primitive-signature-behavior (car (primitive-semantics-signatures entry)))))
+       (unless (or (eq? effects 'unknown) (and (list? effects) (member '(read heap) effects)))
+         (fail! 'vector-ref 'vector-read 'effects 'observed-heap-read))]
+      [`(box-fresh (#f #f 8 7))
+       (define entry (primitive-semantics-ref table '(core box)))
+       (define allocation (primitive-behavior-allocation
+                           (primitive-signature-behavior (car (primitive-semantics-signatures entry)))))
+       (when (equal? allocation '(fresh immutable))
+         (fail! 'box 'box-fresh 'allocation 'observed-mutable-result))]
+      [`(port-read (#f #t #t))
+       (define getter (car (primitive-semantics-signatures (primitive-semantics-ref table '(core current-output-port)))))
+       (define effects (primitive-behavior-effects (primitive-signature-behavior getter)))
+       (unless (or (eq? effects 'unknown) (and (list? effects) (member '(read parameters) effects)))
+         (fail! 'current-output-port 'port-read 'effects 'observed-parameter-read))]
+      [`(port-setter-scope ((#t #t) #t #t #t))
+       (define setter (cadr (primitive-semantics-signatures (primitive-semantics-ref table '(core current-output-port)))))
+       (define effects (primitive-behavior-effects (primitive-signature-behavior setter)))
+       (for ([effect '((read parameters) (write parameters))])
+         (unless (or (eq? effects 'unknown) (and (list? effects) (member effect effects)))
+           (fail! 'current-output-port 'port-setter-scope 'effects effect)))]
+      [_ (fail! 'witness (car witness) 'behavior witness)]))
+  (reverse failures))

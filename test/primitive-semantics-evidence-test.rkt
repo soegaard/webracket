@@ -1,0 +1,200 @@
+#lang racket
+
+;; A review aid, not an optimizer or a proof of effect absence. Full transitive
+;; helper inventories include invalid-input/error paths and indirect-call gaps.
+(require json rackunit racket/runtime-path
+         "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
+         "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
+         "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
+         "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-debug-allocations? current-debug-procedures?)
+         (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
+                                 primitive-arity primitive-inline-spec-ref
+                                 primitive-inline-spec-covers-arity? primitive-inline-spec-kind
+                                 primitive-inline-spec-min primitive-inline-spec-max
+                                 single-valued-primitive? foldable? partial-foldable?
+                                 discardable-primitive-call? simplify-primitive-identifier)))
+
+(module foreign-provider racket/base
+  (provide not-id)
+  (define (not value) 'foreign)
+  (define not-id #'not))
+(require (submod "." foreign-provider)
+         (only-in racket/base [not renamed-not] [values renamed-values]))
+
+(define-runtime-path repo "..")
+(define work (make-temporary-file "primitive-semantics-evidence-~a" 'directory (build-path repo "local")))
+(define roots '((not . $not) (fixnum? . $fixnum?) (vector-ref . $vector-ref)
+                (make-vector . $make-vector) (box . $box) (values . $values)
+                (call-with-values . $call-with-values) (current-output-port . $current-output-port)))
+(define forms (make-hasheq))
+
+;; helper-form : symbol? -> datum?
+;;   Render the actual runtime implementation with optional debug probes disabled.
+(define (helper-form name)
+  (hash-ref! forms name
+    (lambda ()
+      (parameterize ([current-debug-allocations? #f] [current-debug-procedures? #f])
+        (core-runtime-helper->form (core-runtime-helper-ref runtime-helper-index name))))))
+
+;; instructions : datum? (listof symbol?) -> list?
+;;   Collect matching folded Wasm instructions, including nested operands.
+(define (instructions form operators)
+  (cond [(pair? form)
+         (append (if (memq (car form) operators) (list form) '())
+                 (instructions (car form) operators) (instructions (cdr form) operators))]
+        [else '()]))
+
+;; helper-inventory : symbol? -> hash?
+;;   Follow direct calls once, explicitly retaining unresolved and indirect edges.
+(define (helper-inventory root)
+  (define seen (make-hasheq))
+  (define unresolved (mutable-seteq))
+  (let walk ([pending (list root)])
+    (unless (null? pending)
+      (define name (car pending))
+      (cond
+        [(hash-has-key? seen name) (walk (cdr pending))]
+        [(not (hash-has-key? runtime-helper-index name))
+         (set-add! unresolved name)
+         (walk (cdr pending))]
+        [else
+         (define form (helper-form name))
+         (hash-set! seen name form)
+         (walk (append (map cadr (instructions form '(call return_call))) (cdr pending)))])))
+  (hasheq 'root (~a root)
+          'helpers (map ~a (sort (hash-keys seen) symbol<?))
+          'unresolved (map ~a (sort (set->list unresolved) symbol<?))
+          'indirectCallHelpers
+          (for/list ([name (in-list (sort (hash-keys seen) symbol<?))]
+                     #:when (pair? (instructions (hash-ref seen name) '(call_ref return_call_ref call_indirect return_call_indirect))))
+            (~a name))
+          'rootDirectCalls (map ~a (remove-duplicates (map cadr (instructions (helper-form root) '(call return_call)))))
+          'rootAllocations (map ~s (instructions (helper-form root) '(struct.new array.new array.new_default array.new_fixed)))))
+
+(define inventories (for/hasheq ([entry (in-list roots)]) (values (car entry) (helper-inventory (cdr entry)))))
+
+;; allocation-contradictions : (listof primitive-semantics?) -> list?
+;;   Reject 'none' when a reviewed successful path contains an actual allocation.
+;; These witnesses are source-reviewed paths, not whole error-handler closures.
+(define (allocation-contradictions entries)
+  (define witnesses '((box . $box) (values . $values) (make-vector . $make-vector/checked)))
+  (for*/list ([entry (in-list entries)]
+              [witness (in-value (assq (primitive-semantics-name entry) witnesses))]
+              #:when witness
+              [signature (in-list (primitive-semantics-signatures entry))]
+              #:when (and (eq? (primitive-behavior-allocation (primitive-signature-behavior signature)) 'none)
+                          (pair? (instructions (helper-form (cdr witness))
+                                               '(struct.new array.new array.new_default array.new_fixed)))))
+    (primitive-semantics-name entry)))
+
+;; verified-test-key : identifier? -> (or/c pair? #f)
+;;   Test binding identity before looking up metadata; never infer it from spelling.
+(define (verified-test-key id)
+  (and (identifier-binding id)
+       (for/first ([entry (in-list primitive-semantics-entries)]
+                    #:when (free-identifier=? id (old:simplify-primitive-identifier (primitive-semantics-name entry))))
+         (primitive-semantics-binding entry))))
+
+(test-case "real renamed, foreign, lexical, and unbound identifiers"
+  (check-equal? (syntax-e #'renamed-not) 'renamed-not)
+  (check-equal? (verified-test-key #'renamed-not) '(core not))
+  (check-equal? (verified-test-key #'renamed-values) '(core values))
+  (check-equal? (syntax-e not-id) 'not)
+  (check-not-false (identifier-binding not-id))
+  (check-false (verified-test-key not-id))
+  (define lexical (let ([not #f]) (quote-syntax not #:local)))
+  (check-equal? (identifier-binding lexical) 'lexical)
+  (check-false (verified-test-key lexical))
+  (check-false (verified-test-key (datum->syntax #f 'not)))
+  (check-equal? (primitive-semantics-name
+                (primitive-semantics-ref primitive-semantics-table (verified-test-key #'renamed-not))) 'not))
+
+(test-case "positive runtime allocation evidence rejects false no-allocation claims"
+  (check-equal? (allocation-contradictions primitive-semantics-entries) '())
+  (for ([name '(box values make-vector)])
+    (define original (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    ;; Reparse a minimal false declaration: schema validation must succeed.
+    (define mutant
+      (parse-primitive-semantics name
+        `([binding (core ,name)] [signatures [([x any]) -> (values any)]] [allocation none])))
+    (check-not-false (member name (allocation-contradictions (list mutant))))
+    (check-not-false original)))
+
+(define classifications
+  (hasheq 'not '(agreement)
+          'fixnum? '(target-specific-evaluator conservative-discard-whitelist)
+          'vector-ref '(separate-heap-read-fact conservative-reflected-result-count algebraic-rewrites-not-migrated)
+          'make-vector '(separate-size-requirement conservative-resource-facts)
+          'box '(freshness-and-mutability-refinement conservative-resource-facts)
+          'values '(legacy-pure-versus-temporary-allocation conditional-result-count algebraic-rewrites-not-migrated)
+          'call-with-values '(unknown-callback-behavior)
+          'current-output-port '(case-specific-effects conservative-resource-facts)))
+
+;; comparison-row : primitive-semantics? -> hash?
+;;   Record live old tables alongside descriptive facts without equating their meanings.
+(define (comparison-row entry)
+  (define name (primitive-semantics-name entry))
+  (define info (findf (lambda (info) (eq? name (primitive-info-name info))) primitive-db))
+  (define reflected (primitive->description name))
+  (define inline (old:primitive-inline-spec-ref name))
+  (hasheq
+   'name (~a name) 'classification (map ~a (hash-ref classifications name))
+   'oldDatabaseArity (~s (primitive-info-arity info))
+   'oldEffectiveArity (~s (old:primitive-arity name))
+   'declaredArity (~s (primitive-semantics-arity entry))
+   'oldProperties (map ~a (primitive-info-properties info))
+   'oldSingleValued (and (old:single-valued-primitive? name) #t)
+   'hostResultArity (~s (primitive-description-result-arity reflected))
+   'oldFoldable (and (old:foldable? name) #t)
+   'oldPartialFoldable (and (old:partial-foldable? name) #t)
+   'oldDiscardableAtCounts0To3 (for/list ([n (in-range 4)]) (and (old:discardable-primitive-call? name n) #t))
+   'inlineShape (if inline (list (~a (old:primitive-inline-spec-kind inline))
+                                (old:primitive-inline-spec-min inline) (old:primitive-inline-spec-max inline)) #f)
+   'declaredLowering (~a (primitive-semantics-lowering entry))
+   'signatures
+   (for/list ([signature (in-list (primitive-semantics-signatures entry))])
+     (define behavior (primitive-signature-behavior signature))
+     (hasheq 'arity (~s (primitive-signature-arity signature))
+             'results (~s (primitive-signature-results signature))
+             'effects (~s (primitive-behavior-effects behavior))
+             'allocation (~s (primitive-behavior-allocation behavior))
+             'raises (~s (primitive-behavior-raises behavior))
+             'termination (~s (primitive-behavior-termination behavior))
+             'fold (~s (primitive-behavior-fold behavior))))))
+
+(define comparison (map comparison-row primitive-semantics-entries))
+(test-case "comparison with existing arity, results, folding and lowering tables"
+  (for ([entry (in-list primitive-semantics-entries)] [row (in-list comparison)])
+    (define name (primitive-semantics-name entry))
+    (check-equal? (hash-ref row 'oldEffectiveArity) (hash-ref row 'declaredArity) (~a name))
+    (check-eq? (primitive-semantics-lowering entry) name)
+    ;; Reflection can be more conservative than a reviewed target implementation
+    ;; (notably vector-ref on Racket CS). A legacy #f is not a contrary claim.
+    (when (hash-ref row 'oldSingleValued)
+      (for ([signature (in-list (primitive-semantics-signatures entry))])
+        (define arity (primitive-signature-arity signature))
+        (check-equal? (primitive-signature-result-arity signature arity) 1 (~a name))))
+    (check-equal? (hash-ref row 'oldFoldable) (and (memq name '(not fixnum?)) #t))
+    (check-equal? (hash-ref row 'oldPartialFoldable) (and (memq name '(vector-ref values)) #t))
+    (define inline (old:primitive-inline-spec-ref name))
+    (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
+
+(test-case "all eight roots and reviewed support helpers are in the runtime inventory"
+  (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
+  (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
+               (make-vector $vector-length/i32/who $make-vector/checked)
+               (current-output-port $parameter-value-or-global $parameterization-ref $extend-current-parameterization!))])
+    (for ([helper (in-list (cdr item))])
+      (check-not-false (member (~a helper) (hash-ref (hash-ref inventories (car item)) 'helpers))))))
+
+(call-with-output-file (build-path work "evidence.json")
+  (lambda (out) (write-json (hasheq 'comparison comparison 'runtimeHelperInventories inventories
+                                  'scope "debug instrumentation disabled; transitive inventories include error paths and are not effect proofs") out)))
+(for ([row (in-list comparison)])
+  (printf "~a: arity ~a; single result ~a; fold ~a; partial fold ~a; classification ~a\n"
+          (hash-ref row 'name) (hash-ref row 'declaredArity) (hash-ref row 'oldSingleValued)
+          (hash-ref row 'oldFoldable) (hash-ref row 'oldPartialFoldable) (hash-ref row 'classification)))
+(printf "EVIDENCE ~a\n" (build-path work "evidence.json"))

@@ -472,7 +472,8 @@
   ;; The runtime helper packs multiple results into temporary $Values arrays.
   ;; Identity of the returned values is preserved, but the operation allocates.
   [allocation may]
-  [raises checks-only]
+  ;; Resource failures of result packaging have not been characterized.
+  [raises unknown]
   [termination guaranteed]
   [lowering values]
   [notes "Temporary result packaging may allocate; the individual values retain their identity."])
@@ -487,9 +488,11 @@
 (define-primitive-semantics current-output-port
   [binding (core current-output-port)]
   [signatures
-    [() -> (values output-port) [effects (read parameters)]]
-    [([port output-port]) -> (values void) [effects (write parameters)]]]
-  [raises checks-only]
+    [() -> (values output-port) [effects (read parameters)] [raises checks-only]]
+    [([port output-port]) -> (values void)
+     [effects (read parameters) (write parameters)]]]
+  ;; The setter reads the active overlay and can allocate a new binding.
+  ;; Leave its resource-failure behavior unknown pending a separate review.
   [termination guaranteed]
   [lowering current-output-port]
   [notes "Omitting the optional port argument reads the active parameterization."])
