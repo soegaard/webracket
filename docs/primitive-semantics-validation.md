@@ -1,4 +1,4 @@
-# Review of the eight primitive semantics entries
+# Review of the primitive semantics entries
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
@@ -7,7 +7,7 @@ boolean-result proofs, two constant-fold policies, two unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
 comparison repeatability for `not` and `fixnum?`, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
-`box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box`
+`box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`
 through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
@@ -48,6 +48,7 @@ handling; it is not an automatic proof of a primitive's effects.
 | `vector-ref` | `vectors.rkt`: `$vector-ref`, `$vector-ref/who`, `$vector-index/i32`; `bignums.rkt`: `$exact-nonnegative-integer->i32/saturating` | Checks vector type, exact nonnegative index and bounds before the array read. Valid paths return one existing element, allocate nothing and have no callbacks or loops. Changing an element between reads establishes the heap dependency. Integer representation reads are immutable. | Invalid inputs reach allocation/printing/exception helpers. Those effects cannot be removed merely from the valid-path allocation claim. |
 | `make-vector` | `vectors.rkt`: `$vector-length/i32/who`, `$make-vector`, `$make-vector/checked`; integer converter above | Checks the target maximum `536870911`, supplies default fill `0`, then allocates an array and a mutable vector. Probes check zero/nonzero lengths, explicit fills, types and oversized requests. | `allocation may`, `raises may`, termination unknown. The finite tests do not allocate a near-limit vector or prove that every permitted length is feasible. |
 | `box` | `boxes.rkt`: `$box` | `struct.new $Box` creates a fresh mutable object containing the supplied value. Two boxes remain distinct and mutating one leaves the other unchanged. No writes to previously existing state are needed. | Resource-related failure and termination remain unknown. Freshness does not permit sharing mutable constants. |
+| `box-immutable` | `boxes.rkt`: `$box-immutable` | A unary `$Prim1` helper constructs `$Box` with its immutable flag set to `1`, retaining the supplied value without callbacks or writes to existing state. Observations check type, mutability, contents, rejected mutation, and arities. | Allocation is `may`; resource failure and termination remain unknown. The declaration makes no freshness claim and grants no allocation-elision permission. Only four existing predicate folds are adopted. |
 | `values` | `control-flow.rkt`: `$values`; `arrays.rkt`: `$make-array`, `$list->array`, `$array-set!`; `lists.rkt`: `$length/i32` | Returns the supplied values in order. The helper allocates temporary arrays even for some zero/one-result paths; multi-result paths copy references into `$Values`. The list path traverses the finite proper argument bundle. No mutation of caller-owned data or callbacks on valid bundles. | Allocation is `may`; resource failure is unknown. Numeric/character `eq?` results are not portable identity evidence. ABI bundles are not arbitrary caller-supplied cyclic lists. |
 | `call-with-values` | `control-flow.rkt`: `$call-with-values`; procedure predicate and indirect invokers | Validates both procedures, invokes the producer with zero arguments, packages its results and invokes the consumer. Probes observe callback order, zero/one/many results and propagated callback/arity errors. | Result count, allocation, raising and termination remain unknown. Callback effects are transitive; no host fold is permitted. |
 | `current-output-port` | `ports.rkt`: `$current-output-port`; `parameters.rkt`: `$parameter-value-or-global`, `$parameterization-ref`, `$parameterization-set!`, `$extend-current-parameterization!` | Getter searches the active finite overlay then the root cell. Setter checks the port, reads the overlay to select a binding, and writes that binding or the root; it returns void. Scoped tests verify restoration and actual output routing. | Allocation stays unknown for the entry. Setter resource failure is unknown: inserting a binding allocates a parameterization and pairs. Getter retains `checks-only`; both valid paths traverse finite internal chains. |
@@ -90,15 +91,15 @@ instead of flattening them into an equivalence assertion.
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
 
-All eight effective arities agree, and existing inline shapes cover the declared
+All nine effective arities agree, and existing inline shapes cover the declared
 call arities. Runtime probes cover both direct calls and calls through a
 procedure argument. Invalid outer arities use the latter, because a known direct
 arity mismatch can be rejected before runtime.
 
 ## Regression coverage and negative controls
 
-The additional runtime matrix has 378 calls per configuration, with 248 normal
-returns and 130 caught exceptions, plus four state/identity witnesses and 40
+The additional runtime matrix has 432 calls per configuration, with 298 normal
+returns and 134 caught exceptions, plus four state/identity witnesses and 45
 first-class arity queries. It runs a native control and eight Wasm configurations:
 
 - Module and module-free compilation.
@@ -650,6 +651,31 @@ Constructor-result and trivial-let regressions remain part of the full checks.
 These migrations preserve existing allocation elimination and add no resource
 or instrumentation guarantee, new rewrite or performance claim.
 
+## Batched box-immutable predicate migration
+
+The new entry was validated before changing its compiler consumers. Its 54
+direct/indirect calls include 50 normal returns and four wrong-arity exceptions.
+The observer independently recognizes immutable boxes. A false mutable-box
+result claim is rejected, and successful-path allocation evidence rejects a
+false `allocation none` claim. No result or allocation annotation is used to
+infer general call-removal permission.
+
+The four predicate folds share one pre-migration native/Wasm baseline. Host
+checks then compare both paths in 100 contexts with one/two simplifier passes
+and both debug settings. Comparison mode requires exact answers for every new
+pair and exact simplified IR. Unknown results, changed signatures, callbacks,
+rest/keyword arguments, unrelated ownership and unreviewed lowering are covered
+by negative controls. Generic `box` proves only `box?`, not mutability.
+
+The final native control and eight Wasm configurations run 124 common cases;
+module configurations add 32 renamed/imported cases. Expected observations are
+independent of metadata and cover evaluation order, output, operand and
+constructor arities, errors, recursive reads, mutable contents, mutation
+rejection, and same-named foreign bindings. The cache suite embeds the same
+124 cases in its library and checks exact output and empty stderr on cold,
+warm, invalidated, and source-free runs. This shares the costly verification
+cycle without weakening the per-fold comparison checks.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
@@ -657,7 +683,7 @@ constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
 comparison repeatability for `not` and `fixnum?` and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
-`mutable-box?`, `immutable-box?` and `immutable?` facts around core `box`, are adopted
+`mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

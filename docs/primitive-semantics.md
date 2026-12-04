@@ -7,18 +7,18 @@ permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
-facts around core `box`**, through restricted
+facts around core `box` and `box-immutable`**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
-`call-with-values`, and `current-output-port`. Its validation checks declarations
+`call-with-values`, `current-output-port`, and `box-immutable`. Its validation checks declarations
 against observed behavior, audits runtime helpers, and compares the existing
 compiler tables. Module and module-free programs run in both runtimes, with
 simplification enabled and disabled. This is evidence for the declarations,
 not a proof of every claimed property. See the
-[validation review](primitive-semantics-validation.md) for the eight entries,
+[validation review](primitive-semantics-validation.md) for the nine entries,
 classified differences, negative controls, and remaining adoption limits.
 
 ## Declaration syntax
@@ -194,6 +194,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-result-mutability-test.rkt \
   test/box-mutability-migration-test.rkt \
   test/box-kind-predicate-migration-test.rkt \
+  test/box-immutable-migration-test.rkt \
   test/make-vector-predicate-test.rkt \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
@@ -207,7 +208,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all eight entries, captures observations independently
+suite generates calls for all nine entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -736,7 +737,7 @@ errors and recursive uninitialized reads retain their failures. As in the
 existing `box?`/`box` fold, the consumer elides the temporary box allocation;
 this policy is unchanged and is not inferred from the metadata. It grants no
 new resource-failure or instrumentation guarantees. The make-vector rule keeps
-its complete call. Rules for `box-immutable` are unchanged. The two box-specific
+its complete call. The later batch below adopts `box-immutable`. The two box-specific
 mutability predicates use the result-predicate adapter described below.
 
 Comparison requires exact agreement with the independent old rule. Host checks
@@ -813,8 +814,8 @@ The same result-predicate adapter also supplies the existing fact that core
 and lowering. This explicit recognition of the refined type preserves the
 earlier fold; it is not a general subtype engine. The adapter also uses the
 stronger mutable-box result for the two predicates below. The separate
-mutability adapter above supplies the `immutable?` decision. `box-immutable`
-is not adopted by either adapter.
+mutability adapter above supplies the `immutable?` decision. The later batch
+below adopts `box-immutable` through the same two adapters.
 
 The simplifier already performs this rewrite:
 
@@ -880,7 +881,8 @@ The constructor and predicate both require verified binding ownership. The
 existing arity guards, single-value operand binding, evaluation order, errors
 and initialization checks remain. These rules already elide the temporary
 box allocation; the metadata supplies no new deletion permission or resource
-guarantee. Quoted-value handling and rules for `box-immutable` are unchanged.
+guarantee. Quoted-value handling is unchanged; the later batch below adopts
+the corresponding `box-immutable` rules.
 
 Comparison requires exact equality for both pairs, without the make-vector
 refinement exceptions. Host checks compare 52 contexts after one/two passes
@@ -891,6 +893,45 @@ identity, renames and unrelated imports. The source-free and cache fixture
 executes both folds, their effects and errors after removing dependency source,
 and checks invalidation plus no-op reuse after isolated metadata/adapter edits.
 This changes the source of the decisions, with no claimed speedup.
+
+### Existing predicates of box-immutable results
+
+The ninth entry describes core `box-immutable` as a unary operation taking `any`
+and normally returning one `immutable-box`. The declaration records no effects
+on existing state and `allocation may`; raising and termination remain unknown,
+and constant folding remains `never`. It makes no freshness claim. Adding this
+entry does not expand the eight-entry arity adapter or any other consumer.
+
+Four existing folds now obtain their answers from the two result adapters:
+
+| Expression | Predicate result on a normal return | Adapter |
+| --- | --- | --- |
+| `(box? (box-immutable x))` | `#t` | Result predicate |
+| `(immutable? (box-immutable x))` | `#t` | Result mutability |
+| `(mutable-box? (box-immutable x))` | `#f` | Result predicate |
+| `(immutable-box? (box-immutable x))` | `#t` | Result predicate |
+
+Both adapters require the reviewed core binding, lowering, and exact unary
+`any` signature. A generic `(values box)` establishes only `box?`; the other
+three facts require `(values immutable-box)`. Missing or unsupported facts do
+not fall back to stronger old answers. The tagged false predicate answer is
+distinct from an absent proof. Allocation annotations cannot establish any of
+these result facts or grant permission to remove calls.
+
+Each consumer keeps the original operand-only policy: evaluate the operand once
+in a single-value binding, then return the predicate result. Effects, exceptions,
+wrong arities, zero/multiple values, and initialization checks are preserved.
+The existing temporary allocation elision is unchanged. The `unbox` rules and
+quoted-value handling are outside this migration.
+
+This batch shares one runtime baseline and one final full verification run.
+`box-immutable-migration-test.rkt` compares legacy, comparison and metadata paths
+in 100 contexts, with both debug settings and one/two simplifier passes. All
+four decisions require exact agreement; no new refinement exception is added.
+The runtime matrix includes 124 common cases plus 32 module cases with renamed
+and unrelated imports. The source-free/cache fixture reuses all 124 common
+cases after dependency-source removal and isolated metadata/adapter edits.
+This is a migration of existing behavior, with no claimed execution speedup.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

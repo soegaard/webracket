@@ -1,20 +1,22 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only core make-vector's and box's normal-result
-;; mutability is adopted. The consumers keep their reviewed evaluation policies:
-;; make-vector retains the complete call; box retains its operand's single-value
-;; context. This fact does not grant allocation or argument-check elimination.
+;; See docs/primitive-semantics.md. Only core make-vector's, box's and
+;; box-immutable's normal-result mutability is adopted. The consumers keep their
+;; reviewed policies: make-vector retains the complete call; both boxes retain
+;; the operand's single-value context. These facts do not grant allocation or
+;; argument-check elimination.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-mutability-table primitive-result-mutability-ref
          primitive-result-mutability-binding-key current-primitive-result-mutability-mode)
 
 ;; make-primitive-result-mutability-table : hash? -> immutable-hash?
-;;   Project the two reviewed mutable results, declining unsupported declarations.
+;;   Project three reviewed result types, declining unsupported declarations.
 (define (make-primitive-result-mutability-table table)
-  (for/hash ([name '(make-vector box)]
-             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)))]
-             [result-type '(mutable-vector mutable-box)])
+  (for/hash ([name '(make-vector box box-immutable)]
+             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)) ((any)))]
+             [result-type '(mutable-vector mutable-box immutable-box)]
+             [mutability '(mutable mutable immutable)])
     (define key   (list 'core name))
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-result-mutability "missing approved declaration: ~s" key))
@@ -32,7 +34,7 @@
                         (null? (primitive-signature-keywords signature))
                         (equal? (primitive-signature-results signature) (list 'values result-type))))
                  ;; Allocation metadata is not a result-type proof.
-                 'mutable))))
+                 mutability))))
 
 (define pilot-mutabilities (make-primitive-result-mutability-table primitive-semantics-table))
 
@@ -45,7 +47,7 @@
         (raise-argument-error 'current-primitive-result-mutability-mode "(or/c 'legacy 'compare 'metadata)" mode))
       mode)))
 
-;; primitive-result-mutability-ref : any/c (-> (or/c 'mutable #f)) [#:proofs hash?] -> (or/c 'mutable #f)
+;; primitive-result-mutability-ref : any/c (-> (or/c 'mutable 'immutable #f)) [#:proofs hash?] -> (or/c 'mutable 'immutable #f)
 ;;   Require exact old/new agreement, with fallback only for unadopted bindings.
 ;; Optional proofs defaults to the live projection and supports negative controls.
 (define (primitive-result-mutability-ref key legacy #:proofs [proofs pilot-mutabilities])
@@ -66,6 +68,6 @@
 (define (primitive-result-mutability-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector box)])
+       (for/or ([name '(make-vector box box-immutable)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))

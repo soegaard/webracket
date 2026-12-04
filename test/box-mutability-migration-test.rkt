@@ -95,7 +95,7 @@
 
 (test-case "projection adopts mutable-box without broadening the consumer policy"
   (define projection (make-primitive-result-mutability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable))
+  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable '(core box-immutable) 'immutable))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-mutability-table (hash-remove primitive-semantics-table '(core box)))))
@@ -167,7 +167,7 @@
       (check-exn #rx"mutability disagreement"
                  (lambda () (primitive-result-mutability-ref '(core box) (lambda () 'mutable)
                               #:proofs (hash '(core box) proposed))))))
-  (for* ([mode '(legacy compare metadata)] [name '(box-immutable vector future not values)])
+  (for* ([mode '(legacy compare metadata)] [name '(vector future not values)])
     (parameterize ([current-primitive-result-mutability-mode mode])
       (define calls 0)
       (check-false (primitive-result-mutability-ref (list 'core name) (lambda () (set! calls (add1 calls)) #f)))

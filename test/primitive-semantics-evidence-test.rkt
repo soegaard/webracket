@@ -28,7 +28,8 @@
 (define work (make-temporary-file "primitive-semantics-evidence-~a" 'directory (build-path repo "local")))
 (define roots '((not . $not) (fixnum? . $fixnum?) (vector-ref . $vector-ref)
                 (make-vector . $make-vector) (box . $box) (values . $values)
-                (call-with-values . $call-with-values) (current-output-port . $current-output-port)))
+                (call-with-values . $call-with-values) (current-output-port . $current-output-port)
+                (box-immutable . $box-immutable)))
 (define forms (make-hasheq))
 
 ;; helper-form : symbol? -> datum?
@@ -80,7 +81,7 @@
 ;;   Reject 'none' when a reviewed successful path contains an actual allocation.
 ;; These witnesses are source-reviewed paths, not whole error-handler closures.
 (define (allocation-contradictions entries)
-  (define witnesses '((box . $box) (values . $values) (make-vector . $make-vector/checked)))
+  (define witnesses '((box . $box) (box-immutable . $box-immutable) (values . $values) (make-vector . $make-vector/checked)))
   (for*/list ([entry (in-list entries)]
               [witness (in-value (assq (primitive-semantics-name entry) witnesses))]
               #:when witness
@@ -114,7 +115,7 @@
 
 (test-case "positive runtime allocation evidence rejects false no-allocation claims"
   (check-equal? (allocation-contradictions primitive-semantics-entries) '())
-  (for ([name '(box values make-vector)])
+  (for ([name '(box box-immutable values make-vector)])
     (define original (primitive-semantics-ref primitive-semantics-table `(core ,name)))
     ;; Reparse a minimal false declaration: schema validation must succeed.
     (define mutant
@@ -129,6 +130,7 @@
           'vector-ref '(separate-heap-read-fact conservative-reflected-result-count algebraic-rewrites-not-migrated)
           'make-vector '(separate-size-requirement conservative-resource-facts)
           'box '(freshness-and-mutability-refinement conservative-resource-facts)
+          'box-immutable '(immutable-result conservative-resource-facts)
           'values '(legacy-pure-versus-temporary-allocation conditional-result-count algebraic-rewrites-not-migrated)
           'call-with-values '(unknown-callback-behavior)
           'current-output-port '(case-specific-effects conservative-resource-facts)))
@@ -182,7 +184,7 @@
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
-(test-case "all eight roots and reviewed support helpers are in the runtime inventory"
+(test-case "all nine roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
                (make-vector $vector-length/i32/who $make-vector/checked)

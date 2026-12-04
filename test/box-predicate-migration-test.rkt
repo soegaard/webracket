@@ -95,7 +95,7 @@
 
 (test-case "projection adopts exactly the existing box result fact"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 6)
+  (check-equal? (hash-count projection) 9)
   (check-equal? (hash-ref projection '((core box) (core box?))) '(constant #t))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
@@ -175,7 +175,7 @@
                               (lambda () (original-answer 'box 'box?)) #:answers (hash key proposed))))))
   (for* ([mode '(legacy compare metadata)] [constructor '(box box-immutable vector future)]
          [predicate '(box? immutable? mutable-box? immutable-box?)])
-    (unless (and (eq? constructor 'box) (memq predicate '(box? mutable-box? immutable-box?)))
+    (unless (and (memq constructor '(box box-immutable)) (memq predicate '(box? mutable-box? immutable-box?)))
       (parameterize ([current-primitive-result-predicate-mode mode])
         (define fallback-count 0)
         (check-false (primitive-result-predicate-ref (list 'core constructor) (list 'core predicate)

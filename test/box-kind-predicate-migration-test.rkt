@@ -105,7 +105,7 @@
           (check-equal? (simplified source mode again?) previous (format "~s" expression))))))
   (printf "box kind comparison: ~a contexts, both debug settings and one/two passes\n" (* 2 contexts-per-predicate)))
 
-(test-case "projection adopts exactly six pairs without inferring deletion permissions"
+(test-case "projection adopts exactly nine pairs without inferring deletion permissions"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
   (check-equal? projection
                 (hash '((core make-vector) (core vector?)) '(constant #t)
@@ -113,7 +113,10 @@
                       '((core make-vector) (core immutable-vector?)) '(constant #f)
                       '((core box) (core box?)) '(constant #t)
                       '((core box) (core mutable-box?)) '(constant #t)
-                      '((core box) (core immutable-box?)) '(constant #f)))
+                      '((core box) (core immutable-box?)) '(constant #f)
+                      '((core box-immutable) (core box?)) '(constant #t)
+                      '((core box-immutable) (core mutable-box?)) '(constant #f)
+                      '((core box-immutable) (core immutable-box?)) '(constant #t)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-predicate-table (hash-remove primitive-semantics-table '(core box)))))
@@ -192,7 +195,7 @@
                                 (lambda () (original-answer 'box predicate)) #:answers (hash key wrong)))))))
   (for* ([mode '(legacy compare metadata)] [constructor '(box box-immutable vector future)]
          [predicate '(box? mutable-box? immutable-box? immutable? future?)])
-    (unless (and (eq? constructor 'box) (memq predicate '(box? mutable-box? immutable-box?)))
+    (unless (and (memq constructor '(box box-immutable)) (memq predicate '(box? mutable-box? immutable-box?)))
       (parameterize ([current-primitive-result-predicate-mode mode])
         (define calls 0)
         (check-false (primitive-result-predicate-ref (list 'core constructor) (list 'core predicate)

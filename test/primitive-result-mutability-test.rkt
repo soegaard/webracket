@@ -67,9 +67,9 @@
           (syntax->datum (second constructor-contexts)) (simplified (second constructor-contexts) 'legacy))
   (printf "make-vector mutability baseline: ~a constructor contexts retain exactly one call\n" (length constructor-contexts)))
 
-(test-case "projection adopts only the two reviewed constructor results"
+(test-case "projection adopts only the three reviewed constructor results"
   (define projection (make-primitive-result-mutability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable))
+  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable '(core box-immutable) 'immutable))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-mutability-table (hash-remove primitive-semantics-table '(core make-vector)))))
@@ -130,7 +130,7 @@
     (check-exn #rx"mutability disagreement"
                (lambda () (primitive-result-mutability-ref '(core make-vector) (lambda () 'mutable)
                                                            #:proofs (hash '(core make-vector) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(box-immutable vector make-string not values)])
+  (for* ([mode '(legacy compare metadata)] [name '(vector make-string not values)])
     (parameterize ([current-primitive-result-mutability-mode mode])
       (define calls 0)
       (check-false (primitive-result-mutability-ref (list 'core name) (lambda () (set! calls (add1 calls)) #f)))

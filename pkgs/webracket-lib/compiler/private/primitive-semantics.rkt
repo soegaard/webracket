@@ -13,6 +13,8 @@
 ;; immutable-box?/box result facts. Box's mutable-box
 ;; result supplies the existing immutable?/box decision through the mutability
 ;; adapter, with the consumer's original operand-evaluation policy.
+;; A ninth entry, box-immutable, supplies the same four existing predicate folds
+;; through these two adapters. Its arity and other properties are not adopted.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -51,14 +53,14 @@
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
    '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum
-         pair list vector mutable-vector box mutable-box procedure void output-port string symbol char bytes)
+         pair list vector mutable-vector box mutable-box immutable-box procedure void output-port string symbol char bytes)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target)
    '()
    '()
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
-                                 (make-vector . (1 2)) (box . 1)
+                                 (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (values . ,(arity-at-least 0))
                                  (call-with-values . 2) (current-output-port . (0 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
@@ -430,6 +432,7 @@
 ;; Three vector predicates also read its result type while retaining the call.
 ;; The box?, mutable-box?, immutable-box? and immutable? folds around box read its
 ;; result type with unchanged operand-only evaluation.
+;; The same four folds around box-immutable use its immutable-box result.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not
@@ -484,6 +487,15 @@
   [allocation (fresh mutable)]
   [lowering box])
 
+(define-primitive-semantics box-immutable
+  [binding (core box-immutable)]
+  [signatures [([value any]) -> (values immutable-box)]]
+  [effects none]
+  ;; A normal return is immutable; neither freshness nor resource behavior is
+  ;; needed by the four result-predicate consumers. Keep those claims narrow.
+  [allocation may]
+  [lowering box-immutable])
+
 (define-primitive-semantics values
   [binding (core values)]
   [signatures [(#:rest [xs any]) -> (same-values xs)]]
@@ -518,5 +530,6 @@
 
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
-        box:semantics values:semantics call-with-values:semantics current-output-port:semantics))
+        box:semantics values:semantics call-with-values:semantics current-output-port:semantics
+        box-immutable:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

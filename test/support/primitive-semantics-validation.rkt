@@ -28,7 +28,7 @@
 ;;   Supply valid, wrong-type, and boundary inputs independently of metadata.
 (define (argument-lists name)
   (case name
-    [(not fixnum? box) (map list scalar-inputs)]
+    [(not fixnum? box box-immutable) (map list scalar-inputs)]
     [(values) (append (map list scalar-inputs) '(() (1 2) (#f (box 7) (vector 11)) (1 2 3 4 5 6)))]
     [(vector-ref)
      (for*/list ([v '((vector) (vector 11 22) (quote #(11 22)) #f (quote (11 22)))]
@@ -96,6 +96,7 @@
                 (if (and (vector? value) (not (immutable? value))) '(mutable-vector) '())
                 (if (box? value) '(box) '())
                 (if (and (box? value) (not (immutable? value))) '(mutable-box) '())
+                (if (and (box? value) (immutable? value)) '(immutable-box) '())
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
                 (if (output-port? value) '(output-port) '())
@@ -222,7 +223,7 @@
 (define arity-expression
   '(map (lambda (proc)
           (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
-        (list not fixnum? vector-ref make-vector box values call-with-values current-output-port)))
+        (list not fixnum? vector-ref make-vector box values call-with-values current-output-port box-immutable)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

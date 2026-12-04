@@ -1333,12 +1333,15 @@
           (primitive-repeatability-ref (list 'core sym)
                                       (lambda () (repeatable-comparison-primitive?/legacy sym))))]))
 
-;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable #f)
-;;   Retain independent facts from the immutable?/make-vector and immutable?/box rules.
+;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable 'immutable #f)
+;;   Retain independent facts from the reviewed immutable? constructor rules.
 (define (primitive-result-mutability/legacy sym)
-  (and (memq sym '(make-vector box)) 'mutable))
+  (case sym
+    [(make-vector box) 'mutable]
+    [(box-immutable) 'immutable]
+    [else #f]))
 
-;; primitive-result-mutability : (or/c syntax? variable? symbol? #f) -> (or/c 'mutable #f)
+;; primitive-result-mutability : (or/c syntax? variable? symbol? #f) -> (or/c 'mutable 'immutable #f)
 ;;   Read the reviewed normal-result fact after establishing primitive ownership.
 ;; Each consumer keeps its reviewed evaluation policy; this query supplies no
 ;; deletion permission. Internal symbols have already resolved binding identity.
@@ -1356,14 +1359,21 @@
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
 
 ;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> (or/c list? #f)
-;;   Preserve the three box predicate answers and absent make-vector predicate rules.
+;;   Preserve the existing box predicate answers and absent make-vector predicate rules.
 ;; Existing rules for other constructors remain in their original branches.
 (define (primitive-result-predicate/legacy constructor predicate)
-  (and (eq? constructor 'box)
-       (case predicate
-         [(box? mutable-box?) '(constant #t)]
-         [(immutable-box?) '(constant #f)]
-         [else #f])))
+  (case constructor
+    [(box)
+     (case predicate
+       [(box? mutable-box?) '(constant #t)]
+       [(immutable-box?) '(constant #f)]
+       [else #f])]
+    [(box-immutable)
+     (case predicate
+       [(box? immutable-box?) '(constant #t)]
+       [(mutable-box?) '(constant #f)]
+       [else #f])]
+    [else #f]))
 
 ;; primitive-result-predicate : any/c any/c -> (or/c list? #f)
 ;;   Read a tagged normal-result answer after verifying both primitive bindings.
@@ -6765,7 +6775,8 @@
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)
-                (constructor-constant-result s (list a) #t)]
+                (and (eq? (primitive-result-mutability 'box-immutable) 'immutable)
+                     (constructor-constant-result s (list a) #t))]
                [_ #f])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
@@ -6912,7 +6923,9 @@
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)
-                (constructor-constant-result s (list a) #t)]
+                (match (primitive-result-predicate 'box-immutable 'box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f]))]
         [(list 'immutable-box? (list e0))
          ; (immutable-box? 'v) => #t/#f
@@ -6929,7 +6942,9 @@
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)
-                (constructor-constant-result s (list a) #t)]
+                (match (primitive-result-predicate 'box-immutable 'immutable-box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f]))]
         [(list 'mutable-box? (list e0))
          ; (mutable-box? 'v) => #f
@@ -6948,7 +6963,9 @@
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)
-                (constructor-constant-result s (list a) #f)]
+                (match (primitive-result-predicate 'box-immutable 'mutable-box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f]))]
         [(list 'vector? (list e0))
          ; (vector? '#(...)) => #t/#f

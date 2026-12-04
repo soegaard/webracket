@@ -37,7 +37,7 @@
   (check-true (not #f))
   (check-equal? (primitive-semantics-name not:semantics) 'not)
   (check-equal? (primitive-semantics-binding not:semantics) '(core not))
-  (check-equal? (hash-count primitive-semantics-table) 8)
+  (check-equal? (hash-count primitive-semantics-table) 9)
   (check-true (immutable? primitive-semantics-table)))
 
 (test-case "the compiler loads restricted adapters without exposing general semantic facts"
@@ -134,12 +134,20 @@
   (check-equal? (primitive-behavior-raises (primitive-signature-behavior (signature 'box))) 'unknown)
   (check-equal? (primitive-behavior-termination (primitive-signature-behavior (signature 'box))) 'unknown)
   (check-equal? (primitive-behavior-fold (primitive-signature-behavior (signature 'box))) 'never)
-  (for ([type '(box mutable-box)])
+  (for ([type '(box mutable-box immutable-box)])
     (define description (parse `([binding (core probe)] [signatures [([x any]) -> (values ,type)]])))
     (define sig (car (primitive-semantics-signatures description)))
     (check-equal? (primitive-signature-results sig) (list 'values type))
     (check-equal? (primitive-signature-behavior sig)
                   (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never))))
+
+(test-case "immutable-box describes normal returns without broad optimization permissions"
+  (define sig (signature 'box-immutable))
+  (check-equal? (primitive-signature-results sig) '(values immutable-box))
+  (check-equal? (primitive-semantics-arity (entry 'box-immutable)) 1)
+  (check-equal? (primitive-signature-result-arity sig 1) 1)
+  (check-equal? (primitive-signature-behavior sig)
+                (primitive-behavior 'none 'may 'unknown 'unknown 'never)))
 
 (test-case "zero results, void, arbitrary results, nonreturn, and rest aliases differ"
   (for ([count '(0 1 2 17 1000000)])

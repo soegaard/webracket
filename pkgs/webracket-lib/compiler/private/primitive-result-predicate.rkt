@@ -1,8 +1,9 @@
 #lang racket/base
 
 ;; See docs/primitive-semantics.md. Only three predicates of core make-vector's
-;; normal result and three predicates of core box are adopted. These are result
-;; facts; each consumer retains its reviewed constructor-evaluation policy.
+;; normal result and three predicates each of core box and box-immutable are
+;; adopted. These are result facts; each consumer retains its reviewed
+;; constructor-evaluation policy.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-predicate-table primitive-result-predicate-ref
@@ -14,14 +15,19 @@
   (hash '((core make-vector) (core vector?)) '(constant #t)
         '((core make-vector) (core mutable-vector?)) '(constant #t)
         '((core make-vector) (core immutable-vector?)) '(constant #f)))
-(define reviewed-answers
+(define box-answers
   (for/fold ([answers reviewed-refinements])
             ([predicate '(box? mutable-box? immutable-box?)]
              [answer '((constant #t) (constant #t) (constant #f))])
     (hash-set answers (list '(core box) (list 'core predicate)) answer)))
+(define reviewed-answers
+  (for/fold ([answers box-answers])
+            ([predicate '(box? mutable-box? immutable-box?)]
+             [answer '((constant #t) (constant #f) (constant #t))])
+    (hash-set answers (list '(core box-immutable) (list 'core predicate)) answer)))
 
 ;; make-primitive-result-predicate-table : hash? -> immutable-hash?
-;;   Project the reviewed constructor result types into six predicate answers.
+;;   Project the reviewed constructor result types into nine predicate answers.
 (define (make-primitive-result-predicate-table table)
   ;; supported-result? : symbol? (listof list?) (listof symbol?) -> boolean?
   ;;   Require the exact reviewed fixed signatures, ownership and lowering.
@@ -46,8 +52,11 @@
     (hash '(core make-vector)
           (supported-result? 'make-vector '((exact-nonnegative-integer) (exact-nonnegative-integer any)) '(mutable-vector))
           '(core box)
-          (supported-result? 'box '((any)) '(box mutable-box))))
+          (supported-result? 'box '((any)) '(box mutable-box))
+          '(core box-immutable)
+          (supported-result? 'box-immutable '((any)) '(box immutable-box))))
   (define mutable-box-supported? (supported-result? 'box '((any)) '(mutable-box)))
+  (define immutable-box-supported? (supported-result? 'box-immutable '((any)) '(immutable-box)))
   ;; Allocation annotations cannot establish a result type or authorize call
   ;; deletion. Generic box proves only box?; the two mutability predicates need
   ;; the stronger mutable-box result, independently of allocation metadata.
@@ -56,6 +65,9 @@
       (cond [(and (equal? (car pair) '(core box))
                   (member (cadr pair) '((core mutable-box?) (core immutable-box?))))
              mutable-box-supported?]
+            [(and (equal? (car pair) '(core box-immutable))
+                  (member (cadr pair) '((core mutable-box?) (core immutable-box?))))
+             immutable-box-supported?]
             [else (hash-ref supported (car pair))]))
     (values pair (and supported? answer))))
 
@@ -71,7 +83,7 @@
       mode)))
 
 ;; primitive-result-predicate-ref : any/c any/c (-> (or/c list? #f)) [#:answers hash?] -> (or/c list? #f)
-;;   Require equality for box and permit only the three make-vector refinements.
+;;   Require equality for both boxes and permit only the three make-vector refinements.
 ;; Unadopted pairs retain the legacy fallback; unsupported adopted facts do not.
 ;; Optional answers defaults to the live projection and supports negative controls.
 (define (primitive-result-predicate-ref constructor predicate legacy #:answers [answers pilot-answers])
@@ -95,6 +107,6 @@
 (define (primitive-result-predicate-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector? box box? mutable-box? immutable-box?)])
+       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector? box box-immutable box? mutable-box? immutable-box?)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))
