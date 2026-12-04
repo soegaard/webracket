@@ -2,8 +2,9 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes eight argument arities, six single-result proofs,
-two boolean-result proofs, two constant-fold policies and two unused-call
-permissions**, through restricted adapters. Metadata outside these projections
+two boolean-result proofs, two constant-fold policies, two unused-call
+permissions and the call-specific result count for `values`**, through restricted
+adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
 
@@ -179,6 +180,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-boolean-result-test.rkt \
   test/primitive-fold-migration-test.rkt \
   test/primitive-discard-migration-test.rkt \
+  test/primitive-result-count-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -233,9 +235,9 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and all five adapters, then
+The cache regression edits an isolated copy of the metadata and all six adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All six files are included in the existing compiler-source fingerprints.
+All seven files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
@@ -244,6 +246,9 @@ reads across mutation and a caught bounds error. It also checks the repeated
 plus direct constant folds including a false result and the target fixnum boundary.
 Unused `not` and `fixnum?` calls exercise ordinary and recursive bindings, observable operand
 effects, an argument value-count error and a shadowed function's result-count error.
+The `values` checks cover zero/one/multiple results, mismatched binders, operand
+value-count errors, evaluation order and a shadowed variadic function whose
+result count differs from its argument count.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
@@ -263,8 +268,9 @@ core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are
 excluded before consulting the cache. Other primitives retain the independent
 `single-valued-primitive?/legacy` decision, including `values` and
-`call-with-values`. Adopting call-specific facts for those entries is a separate
-optimization change.
+`call-with-values`. The separate SCC result-count adapter described below does
+not change this query. Using call-specific facts in the simplifier would require
+another reviewed change.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
@@ -468,6 +474,56 @@ The source-free/cache fixture checks these behaviors after publishing a dependen
 and removing its source; edits to the deletion adapter invalidate ordinary and
 separate-compilation caches. The `fixnum?` extension removes additional safe calls;
 no runtime or startup speedup has been measured.
+
+## Sixth compiler consumer: call-specific result counts
+
+`private/primitive-result-count.rkt` adopts only the normal result count of core
+`values`. Its reviewed signature has no fixed, keyword or last arguments, one
+unrestricted rest argument, and `(same-values rest-name)` as its result relation.
+The adapter passes that projected signature and the positional argument count to
+`primitive-signature-result-arity`. Thus zero arguments give zero results, one
+argument gives one result, and so on. It does not interpret `(same-values ...)`
+as permission to substitute arguments or exploit their identity.
+
+Only SCC pruning's existing count calculation uses this adapter. Before asking
+for the count, the caller still verifies core ownership, deletion permission,
+operand effects, readiness and exactly one value from every operand. The final
+count must match the number of binders. For example:
+
+```racket
+(letrec-values ([() (values)]) 42)           ; matching zero results: may prune
+(letrec-values ([(x y) (values 1 2)]) 42)   ; matching two results: may prune
+(letrec-values ([(x) (values 1 2)]) 42)     ; result-count error: retain
+(letrec-values ([(x) (values (values))]) 42) ; operand value-count error: retain
+```
+
+This migrates the former `(if (eq? sym 'values) argc 1)` calculation without
+changing pruning decisions. `pruning-primitive-result-count/legacy` retains the
+old formula. Its default answer of one for other primitives is valid only after
+SCC's existing safety checks; this is not a general result-count analysis.
+The primitive-wide single-result query still does not classify `values` as
+single-valued, and the simplifier gains no new rule.
+
+Unknown, `never`, variadic, mismatched or unsupported result descriptions produce
+`#f`, never zero. A present unsupported entry cannot fall back to a stronger
+legacy count. Missing approved entries are errors. Behavior, allocation, folding,
+lowering and predicate fields do not affect this count projection or grant any
+new deletion permission. In particular, `values`' temporary allocation and
+unknown resource-failure behavior remain separate from normal result counts.
+
+`current-primitive-result-count-mode` supplies `legacy`, `compare` and `metadata`
+(the default). Comparison requires exact agreement, including zero versus
+unknown, and returns the old count. Before integration, counts 0, 1, 2, 3, 4, 8
+and 1000 were checked against the old formula and native `values`. Integrated
+host checks compare actual lowered code for 18 contexts across basic, Waddell
+and SCC lowering, simplification off/on and both debug settings. The adapter
+adds no recursive analysis or decision cache.
+
+The full runtime matrix includes 34 result-count contexts per configuration and
+six extra module cases for renamed and foreign bindings. The tests inspect
+values, identity/order, output, effects and exception categories. Source-free
+execution and cache invalidation cover the new adapter as well. This is a
+behavior-preserving migration; no speedup is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

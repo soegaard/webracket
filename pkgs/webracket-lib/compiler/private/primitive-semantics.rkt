@@ -5,8 +5,8 @@
 ;;
 ;; Experimental metadata. Restricted adapters expose eight argument arities,
 ;; six single-result proofs, two boolean-result proofs, two constant-fold
-;; policies and two unused-call permissions to the compiler. Other facts stay
-;; descriptive.
+;; policies, two unused-call permissions and values' call-specific result count
+;; to the compiler. Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
 ;; Rule/evaluator/lowering names below are interface declarations. Only explicit,
@@ -415,7 +415,8 @@
 
 ;; Pilot declarations. Only arities, six approved single-result proofs, two
 ;; boolean-result proofs, two constant-fold policies and the unused-call
-;; permissions for not and fixnum? are adopted by the compiler.
+;; permissions for not and fixnum? are adopted by the compiler. SCC pruning also
+;; adopts values' call-specific normal result count through a separate adapter.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not

@@ -64,6 +64,8 @@
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitive-discard.rkt"
                   primitive-discard-ref primitive-discard-binding-key)
+         (only-in "private/primitive-result-count.rkt"
+                  primitive-result-count-ref primitive-result-count-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1250,6 +1252,28 @@
           (not (ffi-primitive? sym))
           (primitive-discard-ref (list 'core sym) argc
                                  (lambda () (discardable-primitive-call?/legacy sym argc))))]))
+
+;; pruning-primitive-result-count/legacy : symbol? exact-nonnegative-integer? -> exact-nonnegative-integer?
+;;   Preserve SCC's original count calculation for calls already proved discardable.
+(define (pruning-primitive-result-count/legacy sym argc)
+  (if (eq? sym 'values) argc 1))
+
+;; pruning-primitive-result-count : (or/c syntax? variable? symbol? #f) exact-nonnegative-integer? -> (or/c exact-nonnegative-integer? #f)
+;;   Read a normal result count after the caller proves deletion and operand safety.
+;; This is not a general result-count analysis: unadopted primitives retain SCC's
+;; old answer, valid only after its separate whitelist and argument checks.
+(define (pruning-primitive-result-count reference argc)
+  (cond
+    [(variable? reference) (pruning-primitive-result-count (variable-id reference) argc)]
+    [(syntax? reference)
+     (define key (primitive-result-count-binding-key reference simplify-primitive-identifier))
+     (and key (pruning-primitive-result-count (cadr key) argc))]
+    [else
+     (define sym (primitive-symbol reference))
+     (and (compiler-primitive? reference)
+          (not (ffi-primitive? sym))
+          (primitive-result-count-ref (list 'core sym) argc
+                                      (lambda () (pruning-primitive-result-count/legacy sym argc))))]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -10621,10 +10645,11 @@
           [(app ,s ,e0 ,e1 ...)
            (define sym (discardable-primitive-symbol e0))
            (and sym
-                (discardable-primitive-call? sym (length e1))
-                ;; Every argument must return one value, even for values/void.
-                (andmap (lambda (e) (equal? (Expr e) 1)) e1)
-                (if (eq? sym 'values) (length e1) 1))]
+                (let ([argc (length e1)])
+                  (and (discardable-primitive-call? sym argc)
+                       ;; Every argument must return one value, even for values/void.
+                       (andmap (lambda (e) (equal? (Expr e) 1)) e1)
+                       (pruning-primitive-result-count sym argc))))]
           [else #f]))
       (Expr e))
     

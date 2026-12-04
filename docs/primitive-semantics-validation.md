@@ -3,8 +3,8 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
-boolean-result proofs, two constant-fold policies and two unused-call permissions
-through restricted adapters.
+boolean-result proofs, two constant-fold policies, two unused-call permissions
+and the call-specific result count for `values` through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -64,7 +64,7 @@ removes only this setter read, and must fail.
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
 edits change only experimental behavior metadata, not emitted code or runtime
-behavior. They are outside all five adapters' projections.
+behavior. They are outside all six adapters' projections.
 
 ## Comparison with existing compiler tables
 
@@ -171,7 +171,7 @@ operands, mutation before and after reads, left-to-right argument effects, and
 reads returning values of the wrong type for the enclosing operation. The cache
 fixture also reads across mutation and catches a bounds error after publishing
 its dependency and removing that dependency's source. Existing ordinary and
-separate-compilation cache checks cover edits to the metadata and all five adapters,
+separate-compilation cache checks cover edits to the metadata and all six adapters,
 followed by unchanged no-op builds. These checks do not claim a measured speedup.
 
 ## Review of the boolean-result consumer
@@ -226,7 +226,7 @@ bindings, effects, failures, recursive reads, zero/multiple-valued operands and
 first-class invalid arities against independent expected results. Existing module
 probes include renamed core and same-named foreign bindings. The source-free
 fixture also returns direct folded constants from a published dependency whose
-source is removed. Isolated edits to each of the six metadata/adapter files
+source is removed. Isolated edits to each of the seven metadata/adapter files
 must invalidate ordinary and separate-module output, followed by verified no-ops.
 
 ## Review of the unused-call consumer
@@ -283,15 +283,53 @@ Six additional `fixnum?` cases span the target range boundaries and inexact valu
 
 The source-free fixture exercises both predicates' deleted calls, preserved
 effects and argument/result-count errors. The isolated cache check edits the metadata
-and all five adapters, verifies rebuilds followed by no-ops, removes the library
+and all six adapters, verifies rebuilds followed by no-ops, removes the library
 source and executes a newly compiled artifact-only consumer. No runtime or
 startup performance improvement is claimed for this migration.
+
+## Review of the SCC result-count consumer
+
+The new adapter projects only core `values`' unrestricted rest-argument result
+relation. Before compiler integration, it agreed with the existing count formula
+and native execution at counts 0, 1, 2, 3, 4, 8 and 1000. The unchanged SCC pass
+already pruned correctly sized zero/one/multiple-result bindings. The migration
+retains that behavior and preserves the old formula for exact comparison.
+
+The adapter strips all behavior fields from its projection. Removing effect,
+allocation, raising, termination, folding, predicate, rewrite, lowering and note
+fields leaves the counts unchanged. Unsupported signatures, missing rest
+arguments, uncertain results, mismatched rest names, keywords, last/fixed/typed
+arguments and additional requirements yield unknown. Mixed or repeated
+signatures are also outside this first adoption. Unknown remains `#f` even at
+argument count zero, and it never falls back to the old numeric answer.
+
+The compiler verifies primitive ownership before using the adapter. Renamed core
+imports are accepted; lexical, unrelated, provider-owned and FFI names are
+excluded. Only the existing SCC count consumer is changed. Its deletion,
+operand-value and initialization-readiness checks remain in place, followed by
+the check that result and binder counts match. `values` is still not classified
+as universally single-valued, and no allocation or identity optimization is
+introduced.
+
+Host regressions compare actual lowered IR across all three adapter modes for
+18 contexts, three lowering strategies, simplification off/on and both debug
+settings. The full runtime matrix adds 34 semantic contexts per configuration
+plus six module checks. These include matching and mismatched zero/one/multiple
+counts, zero/multiple-valued operands, effects before errors, initialization
+order, output, identity/order, renamed imports and foreign functions whose
+result count differs from their argument count. Native Racket supplies the
+independent execution control.
+
+The source-free fixture exercises pruned initializers, preserved operand effects,
+argument/result-count errors and a shadowed variadic function. The cache suite
+edits an isolated copy of the new adapter, verifies ordinary misses/hits and
+separate rebuilds/no-ops, and removes its copied installation and private caches.
 
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
-constant-fold policies and the `not`/`fixnum?` unused-call permissions are
-adopted consumers; their comparison and fallback tests do not grant permission
+constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
+call-specific result count for `values` are adopted consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,
