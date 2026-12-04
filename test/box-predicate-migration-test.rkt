@@ -95,7 +95,7 @@
 
 (test-case "projection adopts exactly the existing box result fact"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 4)
+  (check-equal? (hash-count projection) 6)
   (check-equal? (hash-ref projection '((core box) (core box?))) '(constant #t))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
@@ -105,7 +105,11 @@
     (define refined
       (struct-copy primitive-semantics entry
         [signatures (list (struct-copy primitive-signature (car (primitive-semantics-signatures entry)) [results result]))]))
-    (check-equal? (make-primitive-result-predicate-table (hash-set primitive-semantics-table '(core box) refined)) projection))
+    (define refined-projection (make-primitive-result-predicate-table (hash-set primitive-semantics-table '(core box) refined)))
+    (check-equal? (hash-ref refined-projection '((core box) (core box?))) '(constant #t))
+    (for ([predicate '(mutable-box? immutable-box?)] [answer '((constant #t) (constant #f))])
+      (check-equal? (hash-ref refined-projection (list '(core box) (list 'core predicate)))
+                    (and (equal? result '(values mutable-box)) answer))))
   (define changed
     (struct-copy primitive-semantics entry [predicate 'unknown] [rewrites '()] [notes '()]
       [signatures
@@ -120,7 +124,7 @@
   (check-equal? (make-primitive-result-predicate-table
                 (hash-set primitive-semantics-table '(core future-box)
                           (struct-copy primitive-semantics entry [name 'future-box] [binding '(core future-box)]))) projection)
-  (for ([predicate '(immutable? mutable-box? immutable-box? vector?)])
+  (for ([predicate '(immutable? vector? future?)])
     (check-false (hash-has-key? projection (list '(core box) (list 'core predicate))))))
 
 (test-case "unsupported box declarations decline without the stronger legacy answer"
@@ -171,7 +175,7 @@
                               (lambda () (original-answer 'box 'box?)) #:answers (hash key proposed))))))
   (for* ([mode '(legacy compare metadata)] [constructor '(box box-immutable vector future)]
          [predicate '(box? immutable? mutable-box? immutable-box?)])
-    (unless (and (eq? constructor 'box) (eq? predicate 'box?))
+    (unless (and (eq? constructor 'box) (memq predicate '(box? mutable-box? immutable-box?)))
       (parameterize ([current-primitive-result-predicate-mode mode])
         (define fallback-count 0)
         (check-false (primitive-result-predicate-ref (list 'core constructor) (list 'core predicate)

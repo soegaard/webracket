@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;; See docs/primitive-semantics.md. Only three predicates of core make-vector's
-;; normal result and box? of core box are adopted. This supplies result facts;
-;; each consumer retains its separately reviewed constructor-evaluation policy.
+;; normal result and three predicates of core box are adopted. These are result
+;; facts; each consumer retains its reviewed constructor-evaluation policy.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-predicate-table primitive-result-predicate-ref
@@ -15,10 +15,13 @@
         '((core make-vector) (core mutable-vector?)) '(constant #t)
         '((core make-vector) (core immutable-vector?)) '(constant #f)))
 (define reviewed-answers
-  (hash-set reviewed-refinements '((core box) (core box?)) '(constant #t)))
+  (for/fold ([answers reviewed-refinements])
+            ([predicate '(box? mutable-box? immutable-box?)]
+             [answer '((constant #t) (constant #t) (constant #f))])
+    (hash-set answers (list '(core box) (list 'core predicate)) answer)))
 
 ;; make-primitive-result-predicate-table : hash? -> immutable-hash?
-;;   Project the reviewed constructor result types into four predicate answers.
+;;   Project the reviewed constructor result types into six predicate answers.
 (define (make-primitive-result-predicate-table table)
   ;; supported-result? : symbol? (listof list?) (listof symbol?) -> boolean?
   ;;   Require the exact reviewed fixed signatures, ownership and lowering.
@@ -44,11 +47,17 @@
           (supported-result? 'make-vector '((exact-nonnegative-integer) (exact-nonnegative-integer any)) '(mutable-vector))
           '(core box)
           (supported-result? 'box '((any)) '(box mutable-box))))
+  (define mutable-box-supported? (supported-result? 'box '((any)) '(mutable-box)))
   ;; Allocation annotations cannot establish a result type or authorize call
-  ;; deletion. Both generic and mutable boxes satisfy box?; only the separate
-  ;; mutability adapter consumes the stronger mutable-box result fact.
+  ;; deletion. Generic box proves only box?; the two mutability predicates need
+  ;; the stronger mutable-box result, independently of allocation metadata.
   (for/hash ([(pair answer) (in-hash reviewed-answers)])
-    (values pair (and (hash-ref supported (car pair)) answer))))
+    (define supported?
+      (cond [(and (equal? (car pair) '(core box))
+                  (member (cadr pair) '((core mutable-box?) (core immutable-box?))))
+             mutable-box-supported?]
+            [else (hash-ref supported (car pair))]))
+    (values pair (and supported? answer))))
 
 (define pilot-answers (make-primitive-result-predicate-table primitive-semantics-table))
 
@@ -86,6 +95,6 @@
 (define (primitive-result-predicate-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector? box box?)])
+       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector? box box? mutable-box? immutable-box?)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))

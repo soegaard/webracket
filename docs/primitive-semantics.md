@@ -6,7 +6,8 @@ two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
-result, and the existing `box?`/`box` and `immutable?`/`box` result facts**, through restricted
+result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
+facts around core `box`**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -192,6 +193,7 @@ python3 tools/verify-separate.py tests \
   test/fixnum-repeatability-test.rkt \
   test/primitive-result-mutability-test.rkt \
   test/box-mutability-migration-test.rkt \
+  test/box-kind-predicate-migration-test.rkt \
   test/make-vector-predicate-test.rkt \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
@@ -734,8 +736,8 @@ errors and recursive uninitialized reads retain their failures. As in the
 existing `box?`/`box` fold, the consumer elides the temporary box allocation;
 this policy is unchanged and is not inferred from the metadata. It grants no
 new resource-failure or instrumentation guarantees. The make-vector rule keeps
-its complete call. Rules for `box-immutable`, `mutable-box?` and `immutable-box?`
-are unchanged.
+its complete call. Rules for `box-immutable` are unchanged. The two box-specific
+mutability predicates use the result-predicate adapter described below.
 
 Comparison requires exact agreement with the independent old rule. Host checks
 compare 23 contexts after one/two passes and with both debug settings. The
@@ -809,9 +811,10 @@ The same result-predicate adapter also supplies the existing fact that core
 `box` returns a box. It accepts exactly one positional `any` argument, one
 `(values box)` or `(values mutable-box)` result, and the reviewed core binding
 and lowering. This explicit recognition of the refined type preserves the
-earlier fold; it is not a general subtype engine. The adapter does not adopt
-`box-immutable`, mutability facts or additional predicates. The separate
-mutability adapter above consumes the stronger mutable-box result.
+earlier fold; it is not a general subtype engine. The adapter also uses the
+stronger mutable-box result for the two predicates below. The separate
+mutability adapter above supplies the `immutable?` decision. `box-immutable`
+is not adopted by either adapter.
 
 The simplifier already performs this rewrite:
 
@@ -843,6 +846,51 @@ The source-free fixture exercises the migrated fold after removing its
 dependency's source. Existing isolated edits to the shared adapter continue to
 check ordinary and separate-module cache invalidation and no-op reuse. This is
 a behavior-preserving metadata migration; no speedup is claimed.
+
+### Existing mutable-box? and immutable-box? folds
+
+Two further reviewed pairs use the same unary core `box` declaration:
+
+| Predicate around `(box x)` | Answer from `(values mutable-box)` |
+| --- | --- |
+| `mutable-box?` | `(constant #t)` |
+| `immutable-box?` | `(constant #f)` |
+
+These are migrations of existing rules. Both keep the old operand-only rewrite:
+
+```racket
+(mutable-box? (box x))
+;; Becomes:
+(let ([ignored x]) #t)
+
+(immutable-box? (box x))
+;; Becomes:
+(let ([ignored x]) #f)
+```
+
+The two pairs require the exact mutable-box result and the reviewed core
+binding, lowering and unary `any` signature. A generic `(values box)` still
+supports `box?`, but supplies no answer for either mutability predicate.
+Unknown, immutable-box or non-box results also decline. Bare `#f` denotes a
+missing proof and remains distinct from the known false answer `(constant #f)`.
+Fresh mutable allocation alone cannot supply either proof, and unsupported
+adopted declarations cannot fall back to the old constants.
+
+The constructor and predicate both require verified binding ownership. The
+existing arity guards, single-value operand binding, evaluation order, errors
+and initialization checks remain. These rules already elide the temporary
+box allocation; the metadata supplies no new deletion permission or resource
+guarantee. Quoted-value handling and rules for `box-immutable` are unchanged.
+
+Comparison requires exact equality for both pairs, without the make-vector
+refinement exceptions. Host checks compare 52 contexts after one/two passes
+with both debug settings. The native control and full runtime matrix check
+66 common cases and 18 module cases, including mutable/immutable contents,
+unknown producers, output, value counts, failures, recursive reads, mutable
+identity, renames and unrelated imports. The source-free and cache fixture
+executes both folds, their effects and errors after removing dependency source,
+and checks invalidation plus no-op reuse after isolated metadata/adapter edits.
+This changes the source of the decisions, with no claimed speedup.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

@@ -1356,10 +1356,14 @@
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
 
 ;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> (or/c list? #f)
-;;   Preserve box?/box's original answer and the absent make-vector predicate rules.
+;;   Preserve the three box predicate answers and absent make-vector predicate rules.
 ;; Existing rules for other constructors remain in their original branches.
 (define (primitive-result-predicate/legacy constructor predicate)
-  (and (eq? constructor 'box) (eq? predicate 'box?) '(constant #t)))
+  (and (eq? constructor 'box)
+       (case predicate
+         [(box? mutable-box?) '(constant #t)]
+         [(immutable-box?) '(constant #f)]
+         [else #f])))
 
 ;; primitive-result-predicate : any/c any/c -> (or/c list? #f)
 ;;   Read a tagged normal-result answer after verifying both primitive bindings.
@@ -6919,7 +6923,9 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'box)
                [(list a)
-                (constructor-constant-result s (list a) #f)]
+                (match (primitive-result-predicate 'box 'immutable-box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)
@@ -6936,7 +6942,9 @@
                 #f])
              (match (primitive-application-arguments e0 'box)
                [(list a)
-                (constructor-constant-result s (list a) #t)]
+                (match (primitive-result-predicate 'box 'mutable-box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)

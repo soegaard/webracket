@@ -15,6 +15,7 @@
          "support/make-vector-predicate-cases.rkt"
          "support/box-predicate-cases.rkt"
          "support/box-mutability-cases.rkt"
+         "support/box-kind-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -60,7 +61,8 @@
              (prefix-in mutability-provider: "mutability-provider.rkt")
              (prefix-in predicate-provider: "predicate-provider.rkt")
              (prefix-in box-provider: "box-provider.rkt")
-             (prefix-in box-mutability-provider: "box-mutability-provider.rkt"))))
+             (prefix-in box-mutability-provider: "box-mutability-provider.rkt")
+             (prefix-in box-kind-provider: "box-kind-provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -105,12 +107,16 @@
       (define box-mutability-results-expression
         `(list ,@(for/list ([row (in-list (append box-mutability-cases (if module? module-box-mutability-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define box-kind-results-expression
+        `(list ,@(for/list ([row (in-list (append box-kind-predicate-cases (if module? module-box-kind-predicate-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
-                                mutable-vector? immutable-vector?
+                                mutable-vector? immutable-vector? mutable-box? immutable-box?
+                                [mutable-box? renamed-mutable-box?] [immutable-box? renamed-immutable-box?]
                                 [mutable-vector? renamed-mutable-vector?] [immutable-vector? renamed-immutable-vector?])))
              '())
          (if module? '((require (only-in racket/bool boolean=? symbol=?))) '())
@@ -127,14 +133,14 @@
                        ,discard-results-expression ,count-results-expression ,identity-results-expression
                        ,repeatability-results-expression ,fixnum-repeatability-results-expression
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
-                       ,box-mutability-results-expression)))))
+                       ,box-mutability-results-expression ,box-kind-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results predicate-results box-predicate-results box-mutability-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results predicate-results box-predicate-results box-mutability-results box-kind-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -186,6 +192,10 @@
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append box-mutability-cases (if module? module-box-mutability-cases '()))) label)
   (printf "~a box mutability contexts: ~s\n" label box-mutability-results)
+  (check-equal? box-kind-results
+                (map (lambda (row) (list (car row) (caddr row)))
+                     (append box-kind-predicate-cases (if module? module-box-kind-predicate-cases '()))) label)
+  (printf "~a box kind predicate contexts: ~s\n" label box-kind-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -218,6 +228,7 @@
                                 'resultPredicateChecks (length predicate-results)
                                 'boxPredicateChecks (length box-predicate-results)
                                 'boxMutabilityChecks (length box-mutability-results)
+                                'boxKindPredicateChecks (length box-kind-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -296,6 +307,9 @@
 (display-to-file
  "#lang racket/base\n(provide box immutable? calls)\n(define calls 0)\n(define (box value) (set! calls (add1 calls)) (box-immutable value))\n(define (immutable? value) (set! calls (add1 calls)) 'foreign-predicate)\n"
  (build-path work "box-mutability-provider.rkt"))
+(display-to-file
+ "#lang racket/base\n(provide box mutable-box? immutable-box? calls)\n(define calls 0)\n(define (box value) (set! calls (add1 calls)) (box-immutable value))\n(define (mutable-box? value) (set! calls (add1 calls)) 'foreign-predicate)\n(define (immutable-box? value) (set! calls (add1 calls)) 'foreign-predicate)\n"
+ (build-path work "box-kind-provider.rkt"))
 (display-to-file
  "#lang racket/base\n(provide make-vector calls)\n(define calls 0)\n(define (make-vector n) (set! calls (add1 calls)) (vector-immutable n))\n"
  (build-path work "mutability-provider.rkt"))
