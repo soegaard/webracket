@@ -52,8 +52,7 @@
         #'(lambda (x) (boolean=? (let ([y x]) (not x)) (let ([y x]) (not x))))))
 
 (define retained-comparisons
-  (list #'(lambda (x) (boolean=? (fixnum? x) (fixnum? x)))
-        #'(lambda (x) (boolean=? (not x) (not x) (not x)))
+  (list #'(lambda (x) (boolean=? (not x) (not x) (not x)))
         #'(lambda (v) (boolean=? (not (vector-ref v 0)) (not (vector-ref v 0))))
         #'(lambda (b) (boolean=? (not (unbox b)) (not (unbox b))))
         #'(lambda (f) (boolean=? (not (f)) (not (f))))
@@ -64,14 +63,15 @@
         #'(lambda (x) (boolean=? (not x x) (not x x)))
         #'(lambda (not x) (boolean=? (not x) (not x)))))
 
-(test-case "metadata agrees with the existing whitelist and simplified IR before integration"
+(test-case "independent whitelist agrees except for the reviewed fixnum extension"
   (for ([name (append original-whitelist '(fixnum? vector-ref box values call-with-values current-output-port #f))])
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-repeatability-mode mode])
+        (define expected (or (and (eq? name 'fixnum?) (eq? mode 'metadata)) (original-repeatable? name)))
         (check-equal? (primitive-repeatability-ref (list 'core name) (lambda () (original-repeatable? name)))
-                      (original-repeatable? name))
+                      expected)
         (check-equal? (compiler:repeatable-comparison-primitive?/legacy name) (original-repeatable? name))
-        (check-equal? (compiler:repeatable-comparison-primitive? name) (original-repeatable? name)))))
+        (check-equal? (compiler:repeatable-comparison-primitive? name) expected))))
   (for ([source (in-list removed-comparisons)])
     (define ir (simplified source 'legacy))
     (check-false (member 'boolean=? (flatten ir)) (~s (syntax->datum source))))
@@ -82,9 +82,9 @@
   (printf "not repeatability baseline: ~a removal contexts and ~a retention contexts\n"
           (length removed-comparisons) (length retained-comparisons)))
 
-(test-case "projection adopts only core not and ignores unrelated annotations"
+(test-case "not projection ignores unrelated annotations while retaining the fixnum proof"
   (define projection (make-primitive-repeatability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core not) #t))
+  (check-equal? projection (hash '(core not) #t '(core fixnum?) #t))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-repeatability-table (hash-remove primitive-semantics-table '(core not)))))
@@ -146,7 +146,7 @@
     (check-exn #rx"repeatability disagreement" (lambda () (primitive-repeatability-ref '(core not) (lambda () #f))))
     (check-exn #rx"repeatability disagreement"
                (lambda () (primitive-repeatability-ref '(core not) (lambda () #t) #:proofs (hash '(core not) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(boolean? string-ref fixnum? vector-ref box current-output-port)])
+  (for* ([mode '(legacy compare metadata)] [name '(boolean? string-ref vector-ref box current-output-port)])
     (parameterize ([current-primitive-repeatability-mode mode])
       (define calls 0)
       (check-equal? (primitive-repeatability-ref (list 'core name)
@@ -160,7 +160,7 @@
 (test-case "binding identity recognizes renamed core not, excluding unrelated spellings"
   (check-equal? (primitive-repeatability-binding-key #'renamed-not compiler:simplify-primitive-identifier) '(core not))
   (define lexical (let ([not (lambda (x) #t)]) (quote-syntax not #:local)))
-  (for ([id (list lexical not-id (datum->syntax #f 'not) #'fixnum?)])
+  (for ([id (list lexical not-id (datum->syntax #f 'not) #'vector-ref)])
     (check-false (primitive-repeatability-binding-key id compiler:simplify-primitive-identifier))))
 
 (test-case "compiler ownership guards precede the projection and survive FFI reset"

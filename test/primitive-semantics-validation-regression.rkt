@@ -10,6 +10,7 @@
          "support/primitive-result-count-cases.rkt"
          "support/primitive-values-identity-cases.rkt"
          "support/primitive-repeatability-cases.rkt"
+         "support/fixnum-repeatability-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -80,6 +81,9 @@
       (define repeatability-results-expression
         `(list ,@(for/list ([row (in-list (append repeatability-cases (if module? module-repeatability-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define fixnum-repeatability-results-expression
+        `(list ,@(for/list ([row (in-list (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -95,14 +99,14 @@
                        ,(if module? module-binding-expression ''module-free) ,arity-expression
                        ,single-results-expression ,boolean-results-expression ,fold-results-expression
                        ,discard-results-expression ,count-results-expression ,identity-results-expression
-                       ,repeatability-results-expression)))))
+                       ,repeatability-results-expression ,fixnum-repeatability-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -134,6 +138,10 @@
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append repeatability-cases (if module? module-repeatability-cases '()))) label)
   (printf "~a not-repeatability contexts: ~s\n" label repeatability-results)
+  (check-equal? fixnum-repeatability-results
+                (map (lambda (row) (list (car row) (caddr row)))
+                     (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '()))) label)
+  (printf "~a fixnum-repeatability contexts: ~s\n" label fixnum-repeatability-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -161,6 +169,7 @@
                                 'resultCountChecks (length count-results)
                                 'valuesIdentityChecks (length identity-results)
                                 'repeatabilityChecks (length repeatability-results)
+                                'fixnumRepeatabilityChecks (length fixnum-repeatability-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -227,7 +236,7 @@
  (build-path work "count-provider.rkt"))
 (define native (build-path work "native.rkt"))
 (display-to-file
- "#lang racket/base\n(provide not calls)\n(define calls 0)\n(define (not value) (set! calls (add1 calls)) (= (modulo calls 2) 0))\n"
+ "#lang racket/base\n(provide not calls fixnum? fixnum-calls)\n(define calls 0)\n(define fixnum-calls 0)\n(define (not value) (set! calls (add1 calls)) (= (modulo calls 2) 0))\n(define (fixnum? value) (set! fixnum-calls (add1 fixnum-calls)) (= (modulo fixnum-calls 2) 0))\n"
  (build-path work "repeat-provider.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
 (define module-source (build-path work "module.rkt"))

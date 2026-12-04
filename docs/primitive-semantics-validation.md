@@ -5,7 +5,7 @@ This review covers the descriptive pilot in
 The compiler uses eight argument arities, six single-result proofs, two
 boolean-result proofs, two constant-fold policies, two unused-call permissions,
 the call-specific result count and unary identity rules for `values`, and
-comparison repeatability for `not` through restricted adapters.
+comparison repeatability for `not` and `fixnum?` through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -79,7 +79,7 @@ instead of flattening them into an equivalence assertion.
 | Entry | Classification of differences |
 | --- | --- |
 | `not` | Arity, one result, constant folding, unused-call permission and comparison repeatability agree. The deletion and repeatability adapters use separately reviewed facts and implementation boundaries instead of a generic `pure` label. |
-| `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard whitelist omits this predicate. The reviewed metadata consumer now permits deletion of its unary core calls when operand checks also succeed. |
+| `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard and comparison-repeatability whitelists omit this predicate. Reviewed metadata consumers now permit deletion of its unary core calls and repeated-result comparison folds when their independent operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
 | `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
@@ -194,9 +194,9 @@ requires identical expressions and an independent repeatability proof, then
 preserves operand evaluation through ordered single-value bindings.
 
 The new application proof requires verified core ownership, accepted call arity
-and single-valued operands. It does not expand the repeatability or discard
-whitelists. In particular, repeated `fixnum?` calls and mutable vector reads
-remain in the output. Host regressions assert those boundaries, compare legacy,
+and single-valued operands. It does not itself grant repeatability or deletion.
+The separately reviewed repeatability adapter now covers `fixnum?`; mutable
+vector reads remain excluded. Host regressions assert those boundaries, compare legacy,
 comparison and metadata modes, and check errors and recursive reads remain.
 The source-free/cache fixture checks the repro, a false `fixnum?` result, two
 observable operand effects and a nonboolean lexical shadow. Its cache checks
@@ -376,28 +376,34 @@ builds and artifact-only consumers must still produce the exact expected text.
 
 ## Review of the comparison-repeatability consumer
 
-The old comparison whitelist recognizes core `not`. The metadata projection
-agreed before integration, and baseline IR confirmed six removal contexts and
-eleven retention contexts. The first repeated-not rewrite preserves both
+The old comparison whitelist recognizes core `not` but omits `fixnum?`. The
+`not` projection agreed before integration. Before the `fixnum?` extension, an
+explicit default-path repro retained `(boolean=? (fixnum? x) (fixnum? x))`.
+The first repeated-predicate rewrite preserves both
 operand evaluations through single-variable bindings and returns true. Invalid
 outer or inner arities, zero/multiple-valued operands, mutable reads, unknown
 callbacks and lexical shadows retain their existing checks. A comparison with
 three operands is outside `boolean=?`'s binary arity and is not folded.
 
-The new projection is restricted to `(core not)`, its reviewed lowering, and a
+The projection is restricted to `(core not)` and `(core fixnum?)`, their reviewed lowerings, and a
 single unrestricted unary signature returning one boolean. It checks effects,
 allocation, raising and termination but does not infer repeatability from these
 fields alone. The target `$not` implementation contains a reference comparison
 with the false immediate and branches returning immediate booleans. It contains
-no reads of mutable state, writes, calls, loops or allocations. Other entries
+no reads of mutable state, writes, calls, loops or allocations. `$fixnum?` tests
+whether its argument has the i31 representation and then tests the fixnum tag;
+its result cannot change while the argument remains the same value. It returns
+the same immediate boolean without examining mutable contents or calling host
+`fixnum?`. Other entries
 with identical metadata do not opt in. Fold policies, predicates, rewrite
 suggestions and notes are irrelevant to this projection.
 
 Negative controls remove or change each required signature/result/behavior fact,
 introduce heap or parameter reads, writes or callbacks, or change the lowering
 identifier or binding. Mixed, missing and duplicate signatures decline. A
-present unsupported entry never falls back to the old true decision. Comparison
-rejects both true-to-false and false-to-true changes. Missing approved entries
+present unsupported entry never falls back to a stronger old decision. Comparison
+permits only the reviewed core `fixnum?` false-to-true refinement and returns the
+old decision. Reverse changes and unrelated disagreements are rejected. Missing approved entries
 raise an error. Binding checks cover renamed core imports, unrelated providers,
 lexical shadows, unbound names, provider-owned aliases and FFI declarations.
 
@@ -406,21 +412,30 @@ per-pass memo table. The comparison rules independently require identical
 expressions, valid primitive arities, appropriate result types and single-valued
 operands. They retain evaluation scaffolding; recursive-read checks and later
 deletion permissions are unchanged. The primitive-wide query, like the old
-whitelist, is not permission to call `not` at arbitrary arities or to move calls
-across effects. Other comparison primitives use the old whitelist, including
-its conservative exclusion of `fixnum?` and mutable vector reads.
+whitelist, is not permission to call either predicate at arbitrary arities or to
+move calls across effects. Other comparison primitives use the old whitelist;
+mutable vector reads, parameter reads and unknown callbacks remain excluded.
 
-Host regressions compare actual IR in all three modes for 25 contexts, one/two
-simplifier passes and both debug settings. The runtime matrix adds 32 contexts
-per configuration plus six module cases, checked against independent expected
+Host regressions compare actual IR in all three modes for 24 existing contexts,
+six newly removable `fixnum?` contexts and twelve unchanged retention contexts,
+with one/two simplifier passes and both debug settings. The binding query accepts
+renamed core imports, while the isolated host simplifier retains their spelling;
+runtime module checks exercise the full compilation path.
+The runtime matrix includes 32 `not` and 28 `fixnum?` contexts
+per configuration plus six module cases for each, checked against independent expected
 results and native Racket. An unrelated imported `not` alternates its boolean
 result and increments a counter: the comparison must return false after two
 calls. Invalid comparison arity still evaluates all three argument expressions
 before raising. Other assertions cover mutation, captured output, callback
 errors, error order, argument value counts, recursion and renamed bindings.
 
-The source-free library exercises the existing repeated-not fold, stateful
-callbacks, zero/multiple-valued producers and a shadowed predicate after its
+The fixnum input pool includes both target boundaries, adjacent bignums, signed
+inexact zeros, NaN and nonnumeric values. The test compares repeated predicate
+results; it does not substitute the host's wider fixnum classification for the
+target predicate. Existing independent target-range checks remain enabled.
+
+The source-free library exercises both repeated-predicate folds, stateful
+callbacks, zero/multiple-valued producers and shadowed predicates after its
 source is removed. Editing an isolated copy of the adapter must invalidate
 ordinary and separate caches; subsequent builds must do no work and preserve
 the exact output. No runtime or startup speedup is claimed.
@@ -430,7 +445,7 @@ the exact output. No runtime or startup speedup is claimed.
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
-comparison repeatability for `not`, are adopted
+comparison repeatability for `not` and `fixnum?`, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

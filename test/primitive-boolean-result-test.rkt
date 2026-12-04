@@ -137,8 +137,8 @@
       (check-true (boolean-valued-primitive? name)))))
 
 (test-case "boolean types do not prove repeatability, initialization or operand counts"
-  (for ([source (list #'(lambda (x) (boolean=? (fixnum? x) (fixnum? x)))
-                     #'(lambda (v) (boolean=? (not (vector-ref v 0)) (not (vector-ref v 0))))
+  ;; Repeated core fixnum? is covered by the separate repeatability proof.
+  (for ([source (list #'(lambda (v) (boolean=? (not (vector-ref v 0)) (not (vector-ref v 0))))
                      #'(lambda (f) (boolean=? (not (f)) (not (f))))
                      #'(lambda () (boolean=? (not (values)) (not (values))))
                      #'(lambda () (boolean=? (not (values 1 2)) (not (values 1 2))))

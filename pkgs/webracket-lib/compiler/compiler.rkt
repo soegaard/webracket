@@ -5485,8 +5485,8 @@
         [else #f]))
     ;; repeatable-comparison-expression? : LFE Expr -> boolean?
     ;;   Prove repeated evaluation cannot change the value being compared.
-    ;; Keep both evaluations to preserve errors. Only core not's reviewed metadata
-    ;; replaces its old whitelist entry; generic purity proves no repeatability.
+    ;; Keep both evaluations to preserve errors. Only core not and fixnum? use
+    ;; reviewed metadata; generic purity proves no repeatability.
     ;; Memoization bounds recursive proof work within this pass.
     (define repeatable-comparison-cache (make-hasheq))
     (define (repeatable-comparison-expression? e)
