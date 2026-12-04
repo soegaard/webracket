@@ -37,7 +37,7 @@
   (check-true (not #f))
   (check-equal? (primitive-semantics-name not:semantics) 'not)
   (check-equal? (primitive-semantics-binding not:semantics) '(core not))
-  (check-equal? (hash-count primitive-semantics-table) 9)
+  (check-equal? (hash-count primitive-semantics-table) 10)
   (check-true (immutable? primitive-semantics-table)))
 
 (test-case "the compiler loads restricted adapters without exposing general semantic facts"
@@ -146,6 +146,18 @@
   (check-equal? (primitive-signature-results sig) '(values immutable-box))
   (check-equal? (primitive-semantics-arity (entry 'box-immutable)) 1)
   (check-equal? (primitive-signature-result-arity sig 1) 1)
+  (check-equal? (primitive-signature-behavior sig)
+                (primitive-behavior 'none 'may 'unknown 'unknown 'never)))
+
+(test-case "vector has the exact variadic shape and conservative result behavior"
+  (define sig (signature 'vector))
+  (check-equal? (primitive-signature-arguments sig) '())
+  (check-equal? (primitive-signature-rest sig) (primitive-argument 'elements 'any))
+  (check-false (primitive-signature-last sig))
+  (check-equal? (primitive-signature-keywords sig) '())
+  (check-equal? (primitive-signature-results sig) '(values mutable-vector))
+  (check-equal? (primitive-semantics-arity (entry 'vector)) (arity-at-least 0))
+  (for ([n '(0 1 2 3 6)]) (check-equal? (primitive-signature-result-arity sig n) 1))
   (check-equal? (primitive-signature-behavior sig)
                 (primitive-behavior 'none 'may 'unknown 'unknown 'never)))
 

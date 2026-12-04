@@ -1337,7 +1337,7 @@
 ;;   Retain independent facts from the reviewed immutable? constructor rules.
 (define (primitive-result-mutability/legacy sym)
   (case sym
-    [(make-vector box) 'mutable]
+    [(make-vector box vector) 'mutable]
     [(box-immutable) 'immutable]
     [else #f]))
 
@@ -1359,7 +1359,7 @@
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
 
 ;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> (or/c list? #f)
-;;   Preserve the existing box predicate answers and absent make-vector predicate rules.
+;;   Preserve the existing vector/box answers and absent make-vector predicate rules.
 ;; Existing rules for other constructors remain in their original branches.
 (define (primitive-result-predicate/legacy constructor predicate)
   (case constructor
@@ -1372,6 +1372,11 @@
      (case predicate
        [(box? immutable-box?) '(constant #t)]
        [(mutable-box?) '(constant #f)]
+       [else #f])]
+    [(vector)
+     (case predicate
+       [(vector? mutable-vector?) '(constant #t)]
+       [(immutable-vector?) '(constant #f)]
        [else #f])]
     [else #f]))
 
@@ -6780,7 +6785,8 @@
                [_ #f])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (and (eq? (primitive-result-mutability 'vector) 'mutable)
+                        (constructor-constant-result s es #f))])
              (match (primitive-application-arguments e0 'vector-immutable)
                [#f #f]
                [es (constructor-constant-result s es #t)])
@@ -6976,7 +6982,9 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
+               [es (match (primitive-result-predicate 'vector 'vector?)
+                     [(list 'constant value) (constructor-constant-result s es value)]
+                     [#f #f])])
              (make-vector-predicate-result s e0 'vector?))]
         [(list 'immutable-vector? (list e0))
          ; (immutable-vector? '#(...)) => #t/#f
@@ -6987,7 +6995,9 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #f)])
+               [es (match (primitive-result-predicate 'vector 'immutable-vector?)
+                     [(list 'constant value) (constructor-constant-result s es value)]
+                     [#f #f])])
              (make-vector-predicate-result s e0 'immutable-vector?))]
         [(list 'mutable-vector? (list e0))
          ; (mutable-vector? 'v) => #f
@@ -7000,7 +7010,9 @@
                 #f])
              (match (primitive-application-arguments e0 'vector)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
+               [es (match (primitive-result-predicate 'vector 'mutable-vector?)
+                     [(list 'constant value) (constructor-constant-result s es value)]
+                     [#f #f])])
              (make-vector-predicate-result s e0 'mutable-vector?))]
         [(list 'immutable-string? (list e0))
          ; (immutable-string? 'v) => #t/#f

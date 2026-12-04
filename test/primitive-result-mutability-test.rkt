@@ -24,7 +24,7 @@
 ;; original-mutability : (or/c symbol? #f) -> (or/c 'mutable #f)
 ;;   Preserve the old constructor branches' facts independently of metadata.
 (define (original-mutability name)
-  (and (memq name '(make-vector box)) 'mutable))
+  (and (memq name '(make-vector box vector)) 'mutable))
 
 ;; simplified : syntax? symbol? [boolean?] -> datum?
 ;;   Observe one or two real simplifier passes with stable generated names.
@@ -67,9 +67,9 @@
           (syntax->datum (second constructor-contexts)) (simplified (second constructor-contexts) 'legacy))
   (printf "make-vector mutability baseline: ~a constructor contexts retain exactly one call\n" (length constructor-contexts)))
 
-(test-case "projection adopts only the three reviewed constructor results"
+(test-case "projection adopts only the four reviewed constructor results"
   (define projection (make-primitive-result-mutability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable '(core box-immutable) 'immutable))
+  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable '(core box-immutable) 'immutable '(core vector) 'mutable))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-mutability-table (hash-remove primitive-semantics-table '(core make-vector)))))
@@ -130,7 +130,7 @@
     (check-exn #rx"mutability disagreement"
                (lambda () (primitive-result-mutability-ref '(core make-vector) (lambda () 'mutable)
                                                            #:proofs (hash '(core make-vector) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(vector make-string not values)])
+  (for* ([mode '(legacy compare metadata)] [name '(make-string not values)])
     (parameterize ([current-primitive-result-mutability-mode mode])
       (define calls 0)
       (check-false (primitive-result-mutability-ref (list 'core name) (lambda () (set! calls (add1 calls)) #f)))
@@ -143,7 +143,7 @@
   (check-equal? (primitive-result-mutability-binding-key #'renamed-make-vector compiler:simplify-primitive-identifier)
                 '(core make-vector))
   (define lexical (let ([make-vector (lambda (n) #f)]) (quote-syntax make-vector #:local)))
-  (for ([id (list lexical make-vector-id (datum->syntax #f 'make-vector) #'vector)])
+  (for ([id (list lexical make-vector-id (datum->syntax #f 'make-vector) #'vector-immutable)])
     (check-false (primitive-result-mutability-binding-key id compiler:simplify-primitive-identifier))))
 
 (test-case "compiler ownership guards precede the projection and survive FFI reset"

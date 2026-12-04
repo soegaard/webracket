@@ -7,18 +7,19 @@ permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
-facts around core `box` and `box-immutable`**, through restricted
+facts around core `box` and `box-immutable`, plus the existing `vector?`,
+`mutable-vector?`, `immutable-vector?` and `immutable?` facts around core `vector`**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
-`call-with-values`, `current-output-port`, and `box-immutable`. Its validation checks declarations
+`call-with-values`, `current-output-port`, `box-immutable`, and `vector`. Its validation checks declarations
 against observed behavior, audits runtime helpers, and compares the existing
 compiler tables. Module and module-free programs run in both runtimes, with
 simplification enabled and disabled. This is evidence for the declarations,
 not a proof of every claimed property. See the
-[validation review](primitive-semantics-validation.md) for the nine entries,
+[validation review](primitive-semantics-validation.md) for the ten entries,
 classified differences, negative controls, and remaining adoption limits.
 
 ## Declaration syntax
@@ -195,6 +196,7 @@ python3 tools/verify-separate.py tests \
   test/box-mutability-migration-test.rkt \
   test/box-kind-predicate-migration-test.rkt \
   test/box-immutable-migration-test.rkt \
+  test/vector-predicate-migration-test.rkt \
   test/make-vector-predicate-test.rkt \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
@@ -208,7 +210,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all nine entries, captures observations independently
+suite generates calls for all ten entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -932,6 +934,56 @@ The runtime matrix includes 124 common cases plus 32 module cases with renamed
 and unrelated imports. The source-free/cache fixture reuses all 124 common
 cases after dependency-source removal and isolated metadata/adapter edits.
 This is a migration of existing behavior, with no claimed execution speedup.
+
+### Existing predicates of vector results
+
+The tenth entry describes the variadic core constructor:
+
+```racket
+(define-primitive-semantics vector
+  [binding (core vector)]
+  [signatures [(#:rest [elements any]) -> (values mutable-vector)]]
+  [effects none]
+  [allocation may]
+  [lowering vector])
+```
+
+It accepts zero or more values and normally returns one mutable vector, including
+for zero arguments. The declaration leaves raising and termination unknown,
+keeps constant folding at `never`, and makes no freshness claim. Its addition
+does not expand the eight-entry arity adapter or the single-result consumer.
+
+| Expression | Predicate result on a normal return | Adapter |
+| --- | --- | --- |
+| `(vector? (vector ...))` | `#t` | Result predicate |
+| `(immutable? (vector ...))` | `#f` | Result mutability |
+| `(mutable-vector? (vector ...))` | `#t` | Result predicate |
+| `(immutable-vector? (vector ...))` | `#f` | Result predicate |
+
+Both adapters require the reviewed core binding and lowering, exactly one
+signature with no fixed arguments, an `any` rest argument, and no trailing or
+keyword arguments. Generic `(values vector)` proves only `vector?`; the other
+three facts require `(values mutable-vector)`. Unsupported declarations yield
+no proof without falling back to stronger old answers. Tagged false answers
+remain distinct from absent proofs. Allocation metadata provides neither a
+result-type proof nor permission to remove calls.
+
+The consumers retain the existing operand-only policy. They evaluate each
+operand once, left to right, in a single-value context before returning the
+predicate answer. An operand error or wrong result count stops evaluation before
+later operands. The temporary vector allocation remains elided as before.
+`vector-immutable`, `vector-ref`, `vector-length` and quoted-vector rules are
+outside this batch.
+
+One runtime baseline validates the entry before adoption. The host regression
+then compares legacy, comparison and metadata paths in 152 contexts, with both
+debug settings and one/two simplifier passes. All four decisions require exact
+agreement. The shared final matrix covers 156 common cases and 40 module cases,
+including renamed core imports and unrelated providers. The source-free/cache
+fixture repeats all 156 common cases after dependency-source removal and isolated
+metadata/adapter edits. Constructor-result and trivial-let regressions remain
+part of the verification. This changes where the compiler obtains existing
+facts; no execution speedup is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

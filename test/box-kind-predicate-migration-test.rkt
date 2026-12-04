@@ -105,7 +105,7 @@
           (check-equal? (simplified source mode again?) previous (format "~s" expression))))))
   (printf "box kind comparison: ~a contexts, both debug settings and one/two passes\n" (* 2 contexts-per-predicate)))
 
-(test-case "projection adopts exactly nine pairs without inferring deletion permissions"
+(test-case "projection adopts exactly twelve pairs without inferring deletion permissions"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
   (check-equal? projection
                 (hash '((core make-vector) (core vector?)) '(constant #t)
@@ -116,7 +116,10 @@
                       '((core box) (core immutable-box?)) '(constant #f)
                       '((core box-immutable) (core box?)) '(constant #t)
                       '((core box-immutable) (core mutable-box?)) '(constant #f)
-                      '((core box-immutable) (core immutable-box?)) '(constant #t)))
+                      '((core box-immutable) (core immutable-box?)) '(constant #t)
+                      '((core vector) (core vector?)) '(constant #t)
+                      '((core vector) (core mutable-vector?)) '(constant #t)
+                      '((core vector) (core immutable-vector?)) '(constant #f)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-predicate-table (hash-remove primitive-semantics-table '(core box)))))

@@ -4,6 +4,7 @@
 ;; Never rewrite the working checkout while another build may be using it.
 (require json rackunit racket/runtime-path
          "support/box-immutable-predicate-cases.rkt"
+         "support/vector-predicate-cases.rkt"
          (only-in "support/primitive-semantics-validation.rkt" observation-definitions))
 
 (define-runtime-path repo/relative "..")
@@ -20,10 +21,11 @@
 (define expected
   (format "~s\n#<void>\n"
           (append (read (open-input-string base-expected))
-                  (list (map (lambda (row) (list (car row) (caddr row))) box-immutable-predicate-cases)))))
-;; immutable-box-library-text : string?
+                  (list (map (lambda (row) (list (car row) (caddr row))) box-immutable-predicate-cases)
+                        (map (lambda (row) (list (car row) (caddr row))) vector-predicate-cases)))))
+;; constructor-predicate-library-text : string?
 ;;   Reuse every bootstrap case in source-free and cache-invalidated libraries.
-(define immutable-box-library-text
+(define constructor-predicate-library-text
   (with-output-to-string
     (lambda ()
       (for ([form (in-list
@@ -32,6 +34,9 @@
                                 observation-definitions)
                          `(define (immutable-box-results)
                             (list ,@(for/list ([row (in-list box-immutable-predicate-cases)])
+                                       `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+                         `(define (vector-results)
+                            (list ,@(for/list ([row (in-list vector-predicate-cases)])
                                        `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))))])
         (write form) (newline)))))
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
@@ -113,8 +118,8 @@
    "(define (boxed-kind-immutable-results) (list (boxed-kind-immutable 7) (boxed-kind-immutable-effects) (counted-error (lambda () (immutable-box? (box (values))))) (counted-error (lambda () (immutable-box? (box (values 1 2))))) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (immutable-box? (box (car #f)))) (boxed-kind-immutable-shadow) (boxed-kind-immutable-outer-shadow)))\n"
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
-   immutable-box-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results)))\n"))
+   constructor-predicate-library-text
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.

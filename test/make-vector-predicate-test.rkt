@@ -94,7 +94,10 @@
                       '((core box) (core immutable-box?)) '(constant #f)
                       '((core box-immutable) (core box?)) '(constant #t)
                       '((core box-immutable) (core mutable-box?)) '(constant #f)
-                      '((core box-immutable) (core immutable-box?)) '(constant #t)))
+                      '((core box-immutable) (core immutable-box?)) '(constant #t)
+                      '((core vector) (core vector?)) '(constant #t)
+                      '((core vector) (core mutable-vector?)) '(constant #t)
+                      '((core vector) (core immutable-vector?)) '(constant #f)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-predicate-table (hash-remove primitive-semantics-table '(core make-vector)))))
@@ -163,7 +166,7 @@
     (check-exn #rx"predicate disagreement"
                (lambda () (primitive-result-predicate-ref '(core future) '(core vector?) (lambda () #f)
                             #:answers (hash '((core future) (core vector?)) '(constant #t))))))
-  (for* ([mode '(legacy compare metadata)] [constructor '(box vector future)] [predicate '(vector? immutable? future?)])
+  (for* ([mode '(legacy compare metadata)] [constructor '(box future)] [predicate '(vector? immutable? future?)])
     (parameterize ([current-primitive-result-predicate-mode mode])
       (define calls 0)
       (check-false (primitive-result-predicate-ref (list 'core constructor) (list 'core predicate)

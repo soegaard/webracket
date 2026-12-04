@@ -1,22 +1,23 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only core make-vector's, box's and
-;; box-immutable's normal-result mutability is adopted. The consumers keep their
-;; reviewed policies: make-vector retains the complete call; both boxes retain
-;; the operand's single-value context. These facts do not grant allocation or
-;; argument-check elimination.
+;; See docs/primitive-semantics.md. Only core make-vector's, box's,
+;; box-immutable's and vector's normal-result mutability is adopted. The consumers
+;; keep their reviewed policies: make-vector retains the complete call; the
+;; other constructors retain each operand's single-value context in order.
+;; These facts do not grant allocation or argument-check elimination.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-mutability-table primitive-result-mutability-ref
          primitive-result-mutability-binding-key current-primitive-result-mutability-mode)
 
 ;; make-primitive-result-mutability-table : hash? -> immutable-hash?
-;;   Project three reviewed result types, declining unsupported declarations.
+;;   Project four reviewed result types, declining unsupported declarations.
 (define (make-primitive-result-mutability-table table)
-  (for/hash ([name '(make-vector box box-immutable)]
-             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)) ((any)))]
-             [result-type '(mutable-vector mutable-box immutable-box)]
-             [mutability '(mutable mutable immutable)])
+  (for/hash ([name '(make-vector box box-immutable vector)]
+             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)) ((any)) (()))]
+             [rest-type '(#f #f #f any)]
+             [result-type '(mutable-vector mutable-box immutable-box mutable-vector)]
+             [mutability '(mutable mutable immutable mutable)])
     (define key   (list 'core name))
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-result-mutability "missing approved declaration: ~s" key))
@@ -29,7 +30,10 @@
                  (= (length signatures) (length expected-layouts))
                  (for/and ([layout (in-list expected-layouts)]) (member layout layouts))
                  (for/and ([signature (in-list signatures)])
-                   (and (not (primitive-signature-rest signature))
+                   (define rest (primitive-signature-rest signature))
+                   (and (if rest-type
+                            (and rest (eq? (primitive-argument-type rest) rest-type))
+                            (not rest))
                         (not (primitive-signature-last signature))
                         (null? (primitive-signature-keywords signature))
                         (equal? (primitive-signature-results signature) (list 'values result-type))))
@@ -68,6 +72,6 @@
 (define (primitive-result-mutability-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector box box-immutable)])
+       (for/or ([name '(make-vector box box-immutable vector)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))
