@@ -9,6 +9,7 @@
          (only-in racket/string string-join))
 
 (provide
+ format-pass-timing-report
  (contract-out
   [now-ms (-> real?)]
   [ms->s (-> real? real?)]
@@ -22,8 +23,9 @@
    (-> (listof (list/c string? real? (or/c #f exact-nonnegative-integer?)))
        string?)]))
 
-;; Return the current time in milliseconds as an inexact real.
-(define (now-ms) (current-inexact-milliseconds))
+;; now-ms : -> real?
+;;   Return monotonic milliseconds for elapsed-time measurements.
+(define (now-ms) (current-inexact-monotonic-milliseconds))
 ;; Convert milliseconds to seconds.
 (define (ms->s ms) (/ ms 1000.0))
 ;; Compute percentage of part relative to total.
@@ -45,7 +47,7 @@
   (define (row->string label ms total-ms)
     (define secs (ms->s ms))
     (define pct-val (pct ms total-ms))
-    (define secs-str (~r secs #:min-width 6 #:precision '(= 1)))
+    (define secs-str (~r secs #:min-width 8 #:precision '(= 3)))
     (define pct-str (~r pct-val #:min-width 5 #:precision '(= 1)))
     (define label-str (~a label #:min-width label-width))
     (format "  ~a :  ~a  ~a%" label-str secs-str pct-str))
@@ -56,7 +58,7 @@
           (for/sum ([row rows]) (second row)))))
   (define header
     (let* ([title "Timing breakdown"]
-           [secs-right (+ 2 label-width 4 6)] ; "  " + label + " :  " + secs(6)
+           [secs-right (+ 2 label-width 4 8)] ; "  " + label + " :  " + secs(8)
            [pct-right (+ secs-right 2 5)]     ; "  " + pct(5)
            [pad1 (max 1 (- secs-right (string-length title) 3))]
            [title+secs (string-append title (make-string pad1 #\space) "(s)")]
@@ -100,12 +102,12 @@
       (define nodes (third row))
       (define s (if nodes (~a nodes) "-"))
       (max w (string-length s))))
-  (define secs-width 6)
+  (define secs-width 8)
   (define pct-width 5)
   (define (row->string label ms nodes total-ms)
     (define secs (ms->s ms))
     (define pct-val (pct ms total-ms))
-    (define secs-str (~r secs #:min-width secs-width #:precision '(= 1)))
+    (define secs-str (~r secs #:min-width secs-width #:precision '(= 3)))
     (define pct-str (~r pct-val #:min-width pct-width #:precision '(= 1)))
     (define label-str (~a label #:min-width label-width))
     (define nodes-str (~a (if nodes nodes "-") #:min-width nodes-width #:align 'right))
@@ -131,3 +133,15 @@
          (for/list ([row rows])
            (row->string (first row) (second row) (third row) total-ms)))
    "\n"))
+
+;; format-pass-timing-report : (listof hash?) -> string?
+;;   Show pass elapsed times and report node-count/dump overhead separately.
+(define (format-pass-timing-report rows)
+  (define diagnostics-ms
+    (for/sum ([row (in-list rows)]) (hash-ref row 'diagnostic-milliseconds)))
+  (string-append
+   (format-timing-table/size
+    (for/list ([row (in-list rows)])
+      (list (hash-ref row 'label) (hash-ref row 'milliseconds) (hash-ref row 'nodes))))
+   "\nDiagnostic overhead (node counts and pass dumps, excluded above): "
+   (~r diagnostics-ms #:precision '(= 3)) " ms"))

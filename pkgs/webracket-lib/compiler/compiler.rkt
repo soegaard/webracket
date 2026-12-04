@@ -108,8 +108,9 @@
          (only-in "private/timings.rkt"
                   with-timing
                   format-timing-table
-                  format-timing-table/size
+                  format-pass-timing-report
                   format-metric-table)
+         "private/dependency-graph.rkt"
          "private/wat-identifiers.rkt"
          ; "private/wasm-data.rkt"
          nanopass/base
@@ -5320,9 +5321,27 @@
               (andmap pure-expression? e1))]
         [else
          #f]))
+    ;; memoize-expression-proof : (LFE Expr -> any/c) -> (LFE Expr -> any/c)
+    ;;   Cache a context-independent proof by IR identity for this pass only.
+    ;;   Result types/counts are not proofs that evaluation is safe to discard;
+    ;;   recursive-binding and effect checks deliberately remain separate.
+    (define (memoize-expression-proof prove)
+      (define cache (make-hasheq))
+      (λ (e)
+        (when simplify-profile-enabled?
+          (simplify-profile-inc! 'expression-proof-requests))
+        (hash-ref! cache e
+                   (λ ()
+                     (when simplify-profile-enabled?
+                       (simplify-profile-inc! 'expression-proof-computations))
+                     (prove e)))))
     ;; obviously-single-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one value.
-    (define (obviously-single-valued-expression? e)
+    (define obviously-single-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-single-valued-expression?/raw e))))
+    ;; obviously-single-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-single-valued-expression?/raw e)
       (nanopass-case (LFE Expr) e
         [,x
          #t]
@@ -5359,7 +5378,11 @@
               (last es)))
     ;; obviously-number-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one numeric value.
-    (define (obviously-number-valued-expression? e)
+    (define obviously-number-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-number-valued-expression?/raw e))))
+    ;; obviously-number-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-number-valued-expression?/raw e)
       (define (numeric-primitive? e0)
         (memq (primitive-reference-symbol e0)
               '(+ - * / add1 sub1 abs)))
@@ -5390,7 +5413,11 @@
          #f]))
     ;; obviously-exact-integer-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one exact integer value.
-    (define (obviously-exact-integer-valued-expression? e)
+    (define obviously-exact-integer-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-exact-integer-valued-expression?/raw e))))
+    ;; obviously-exact-integer-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-exact-integer-valued-expression?/raw e)
       (define (exact-integer-primitive? e0)
         (memq (primitive-reference-symbol e0)
               '(bitwise-and bitwise-ior bitwise-xor add1 sub1)))
@@ -5966,7 +5993,11 @@
         `(if ,s ,e ,(Quote s #f) ,(Quote s #t))))
     ;; obviously-boolean-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one boolean value.
-    (define (obviously-boolean-valued-expression? e)
+    (define obviously-boolean-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-boolean-valued-expression?/raw e))))
+    ;; obviously-boolean-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-boolean-valued-expression?/raw e)
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (boolean? (datum-value d))]
@@ -5991,7 +6022,11 @@
          #f]))
     ;; obviously-char-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one character value.
-    (define (obviously-char-valued-expression? e)
+    (define obviously-char-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-char-valued-expression?/raw e))))
+    ;; obviously-char-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-char-valued-expression?/raw e)
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (char? (datum-value d))]
@@ -6021,7 +6056,11 @@
          #f]))
     ;; obviously-string-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one string value.
-    (define (obviously-string-valued-expression? e)
+    (define obviously-string-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-string-valued-expression?/raw e))))
+    ;; obviously-string-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-string-valued-expression?/raw e)
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (string? (datum-value d))]
@@ -6051,7 +6090,11 @@
          #f]))
     ;; obviously-symbol-valued-expression? : LFE Expr -> boolean?
     ;;   Recognize expressions that obviously produce exactly one symbol value.
-    (define (obviously-symbol-valued-expression? e)
+    (define obviously-symbol-valued-expression?
+      (memoize-expression-proof (λ (e) (obviously-symbol-valued-expression?/raw e))))
+    ;; obviously-symbol-valued-expression?/raw : LFE Expr -> boolean?
+    ;;   Compute the proof, reusing cached facts for child expressions.
+    (define (obviously-symbol-valued-expression?/raw e)
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (symbol? (datum-value d))]
@@ -6274,16 +6317,16 @@
     ;;                          -> (or/c LFE Expr #f)
     ;;   Combine exact integer constants inside an n-ary primitive application.
     (define (fold-exact-integer-subset s x e* op ident valued?)
-      (define-values (acc prefix suffix seen-const? changed?)
-        (for/fold ([acc ident] [prefix '()] [suffix '()] [seen-const? #f] [changed? #f])
+      (define-values (acc prefix-rev suffix-rev seen-const? changed?)
+        (for/fold ([acc ident] [prefix-rev '()] [suffix-rev '()] [seen-const? #f] [changed? #f])
                   ([e (in-list e*)])
           (match (quoted-exact-integer e)
             [#f
              (if seen-const?
-                 (values acc prefix (append suffix (list e)) seen-const? changed?)
-                 (values acc (append prefix (list e)) suffix seen-const? changed?))]
+                 (values acc prefix-rev (cons e suffix-rev) seen-const? changed?)
+                 (values acc (cons e prefix-rev) suffix-rev seen-const? changed?))]
             [n
-             (values (op acc n) prefix suffix #t #t)])))
+             (values (op acc n) prefix-rev suffix-rev #t #t)])))
       (cond
         [(not changed?)
          #f]
@@ -6292,7 +6335,7 @@
            (if (equal? acc ident)
                '()
                (list (Quote s acc))))
-         (define e*^ (append prefix middle suffix))
+         (define e*^ (append (reverse prefix-rev) middle (reverse suffix-rev)))
          (cond
            [(null? e*^)
             (Quote s ident)]
@@ -6309,12 +6352,16 @@
     ;;                                      -> (or/c LFE Expr #f)
     ;;   Fold exact-integer runs for left-associative primitives like `-` and `/`.
     (define (fold-left-associative-exact-integer-runs s x e* head-op tail-op tail-ident valued?)
+      ;; run-prefix : (listof LFE Expr) -> (values (listof LFE Expr) (listof LFE Expr))
+      ;;   Split the leading constant run without repeatedly copying its prefix.
       (define (run-prefix es)
-        (for/fold ([prefix '()] [rest es] #:result (values prefix rest))
+        (for/fold ([prefix-rev '()] [rest es] #:result (values (reverse prefix-rev) rest))
                   ([e (in-list es)]
                    #:break (not (quoted-exact-integer e)))
-          (values (append prefix (list e))
+          (values (cons e prefix-rev)
                   (cdr rest))))
+      ;; run->constant : (listof LFE Expr) boolean? -> number?
+      ;;   Fold a nonempty run using the head or subsequent-operand operation.
       (define (run->constant run start?)
         (cond
           [start?
@@ -6325,17 +6372,17 @@
            (for/fold ([acc tail-ident])
                      ([e (in-list run)])
              (tail-op acc (quoted-exact-integer e)))]))
-      (let loop ([remaining e*] [start? #t] [acc '()] [changed? #f])
+      (let loop ([remaining e*] [start? #t] [acc-rev '()] [changed? #f])
         (cond
           [(null? remaining)
            (cond
              [(not changed?)
               #f]
-             [(null? (cdr acc))
-              (and (valued? (car acc))
-                   (car acc))]
+             [(null? (cdr acc-rev))
+              (and (valued? (car acc-rev))
+                   (car acc-rev))]
              [else
-              (primitive-application s x acc)])]
+              (primitive-application s x (reverse acc-rev))])]
           [else
            (define e0 (car remaining))
            (define q0 (quoted-exact-integer e0))
@@ -6350,14 +6397,14 @@
               (define acc*
                 (cond
                   [(and (not start?) (equal? n tail-ident))
-                   acc]
+                   acc-rev]
                   [(> (length run) 1)
-                   (append acc (list (Quote s n)))]
+                   (cons (Quote s n) acc-rev)]
                   [else
-                   (append acc (list (car run)))]))
+                   (cons (car run) acc-rev)]))
               (loop rest #f acc* changed?*)]
              [else
-              (loop (cdr remaining) #f (append acc (list e0)) changed?)])])))
+              (loop (cdr remaining) #f (cons e0 acc-rev) changed?)])])))
     ;; partial-fold-primitive-application : syntax? variable? (listof LFE Expr) -> (or/c LFE Expr #f)
     ;;   Apply cheap local algebraic simplifications for selected primitives.
     (define (partial-fold-primitive-application s x e*)
@@ -10134,27 +10181,10 @@
 ;;   pure-before-clauses : (listof list?)
 
 (struct letrec-scc-node
-  (binding                  ; letrec-scc-binding payload
-   edges                    ; successor nodes in the SCC dependency graph
-   index                    ; Tarjan discovery index, or #f
-   lowlink                  ; Tarjan lowlink value
-   on-stack?                ; whether the node is on Tarjan's stack
-   done?)                   ; whether SCC extraction has finalized this node
+  (binding                  ; letrec-scc-binding? payload
+   edges)                   ; (listof letrec-scc-node?) dependency successors
   #:mutable
   #:transparent)
-
-;; Terms:
-;;   Tarjan:        the SCC algorithm used to partition the dependency graph
-;;   index/lowlink: Tarjan's per-node numbers for SCC discovery
-;;   edge:          dependency from one binding to another
-
-;; Field types:
-;;   binding   : letrec-scc-binding?
-;;   edges     : (listof letrec-scc-node?)
-;;   index     : (or/c #f exact-nonnegative-integer?)
-;;   lowlink   : exact-nonnegative-integer?
-;;   on-stack? : boolean?
-;;   done?     : boolean?
 
 ;; lfe2+-referenced-vars : LFE2+ Expr -> id-set?
 ;;   Compute referenced variables for an LFE2+ expression.
@@ -10263,7 +10293,7 @@
 (define (letrec-scc-bindings->nodes bindings)
   (define nodes
     (for/list ([binding (in-list bindings)])
-      (letrec-scc-node binding '() #f #f #f #f)))
+      (letrec-scc-node binding '())))
   (define var->node (make-hasheq))
   (for ([node (in-list nodes)])
     (for ([x (in-list (letrec-scc-binding-xs (letrec-scc-node-binding node)))])
@@ -10296,44 +10326,7 @@
 ;; letrec-tarjan-sccs : (listof letrec-scc-node?) -> (listof (listof letrec-scc-node?))
 ;;   Compute SCCs in dependency order using Tarjan's algorithm.
 (define (letrec-tarjan-sccs nodes)
-  (define sccs '())
-  (define index 0)
-  (define stack '())
-  (define (visit node)
-    (set-letrec-scc-node-index! node index)
-    (set-letrec-scc-node-lowlink! node index)
-    (set-letrec-scc-node-on-stack?! node #t)
-    (set! stack (cons node stack))
-    (set! index (add1 index))
-    (for ([dep (in-list (letrec-scc-node-edges node))])
-      (cond
-        [(letrec-scc-node-done? dep) (void)]
-        [(not (letrec-scc-node-index dep))
-         (visit dep)
-         (set-letrec-scc-node-lowlink! node
-                                       (min (letrec-scc-node-lowlink node)
-                                            (letrec-scc-node-lowlink dep)))]
-        [(letrec-scc-node-on-stack? dep)
-         (set-letrec-scc-node-lowlink! node
-                                       (min (letrec-scc-node-lowlink node)
-                                            (letrec-scc-node-index dep)))]))
-    (when (= (letrec-scc-node-lowlink node)
-             (letrec-scc-node-index node))
-      (define component
-        (let pop ()
-          (define top (car stack))
-          (set! stack (cdr stack))
-          (set-letrec-scc-node-on-stack?! top #f)
-          (set-letrec-scc-node-done?! top #t)
-          (cons top
-                (if (eq? top node)
-                    '()
-                    (pop)))))
-      (set! sccs (cons component sccs))))
-  (for ([node (in-list nodes)])
-    (unless (letrec-scc-node-index node)
-      (visit node)))
-  (reverse sccs))
+  (dependency-sccs nodes letrec-scc-node-edges))
 
 ;; letrec-classified-clauses->sccs : (listof (list symbol? (listof variable?) LFE2+ Expr)) -> (listof (listof letrec-scc-binding?))
 ;;   Convenience wrapper from classified clauses to binding SCCs.
@@ -15463,49 +15456,28 @@
     [else
      'complex]))
 
-;; direct-letrec-neighbors : symbol? (listof (list/c symbol? symbol?)) -> (listof symbol?)
-;;   Return the direct successors of binder in the dependency edge set.
-(define (direct-letrec-neighbors binder edges)
-  (for/list ([edge (in-list edges)]
-             #:when (equal? (first edge) binder))
-    (second edge)))
-
-;; direct-letrec-reachable : symbol? (listof (list/c symbol? symbol?)) -> (listof symbol?)
-;;   Return the binders reachable from start in the dependency graph.
-(define (direct-letrec-reachable start edges)
-  (define seen '())
-  (define (visit x)
-    (unless (member x seen)
-      (set! seen (cons x seen))
-      (for ([y (in-list (direct-letrec-neighbors x edges))])
-        (visit y))))
-  (visit start)
-  (reverse seen))
-
 ;; direct-letrec-sccs : (listof symbol?) (listof (list/c symbol? symbol?)) -> (listof (listof symbol?))
-;;   Compute strongly connected components of the direct-letrec dependency graph.
+;;   Compute SCCs in O(V + E), retaining source order both within and among components.
 (define (direct-letrec-sccs binders edges)
-  (define reverse-edges
-    (for/list ([edge (in-list edges)])
-      (list (second edge) (first edge))))
-  (define components '())
-  (define remaining binders)
-  (let loop ()
-    (unless (null? remaining)
-      (define start   (car remaining))
-      (define forward (direct-letrec-reachable start edges))
-      (define back    (direct-letrec-reachable start reverse-edges))
-      (define scc
-        (for/list ([x (in-list binders)]
-                   #:when (and (member x forward)
-                               (member x back)))
-          x))
-      (set! components (cons scc components))
-      (set! remaining
-            (filter (λ (x) (not (member x scc)))
-                    remaining))
-      (loop)))
-  (reverse components))
+  (define successors (make-hasheq))
+  (for ([binder (in-list binders)]) (hash-set! successors binder '()))
+  (for ([edge (in-list edges)])
+    (hash-update! successors (first edge) (λ (deps) (cons (second edge) deps))))
+  (define sccs (dependency-sccs binders (λ (binder) (hash-ref successors binder))))
+  (define component-of (make-hasheq))
+  (for ([scc (in-list sccs)] [i (in-naturals)])
+    (for ([binder (in-list scc)]) (hash-set! component-of binder i)))
+  ;; Reconstruct source order in one scan, independent of DFS or hash order.
+  (define members (make-vector (length sccs) '()))
+  (for ([binder (in-list (reverse binders))])
+    (define i (hash-ref component-of binder))
+    (vector-set! members i (cons binder (vector-ref members i))))
+  (define seen (make-vector (length sccs) #f))
+  (for/list ([binder (in-list binders)]
+             #:do [(define i (hash-ref component-of binder))]
+             #:unless (vector-ref seen i))
+    (vector-set! seen i #t)
+    (vector-ref members i)))
 
 ;; direct-letrec-scc-kind : (listof (listof symbol?)) -> symbol?
 ;;   Classify the SCC structure of one direct-letrec dependency graph.
@@ -15529,8 +15501,8 @@
     (for/hasheq ([binder (in-list binders)]
                  [i (in-naturals)])
       (values binder i)))
-  (define (source-stable-order bs)
-    (sort bs < #:key (λ (binder) (hash-ref binder-rank-ht binder))))
+  ;; permutations : (listof symbol?) -> (listof (listof symbol?))
+  ;;   Enumerate candidate orders only for components of at most six binders.
   (define (permutations xs)
     (cond
       [(null? xs) '(())]
@@ -15539,6 +15511,8 @@
         (for/list ([x (in-list xs)])
           (for/list ([rest (in-list (permutations (remove x xs)))])
             (cons x rest))))]))
+  ;; scc-order-cost : (listof symbol?) (listof (list/c symbol? symbol?)) -> exact-nonnegative-integer?
+  ;;   Count the links that still need patching in a candidate component order.
   (define (scc-order-cost order scc-edges)
     (define index-ht
       (for/hasheq ([binder (in-list order)]
@@ -15549,21 +15523,17 @@
               (hash-ref index-ht (second edge)))
           1
           0)))
-  (define (optimize-scc-order scc)
-    (define source-order
-      (source-stable-order scc))
+  ;; optimize-scc-order : (listof symbol?) (listof (list/c symbol? symbol?)) -> (listof symbol?)
+  ;;   Retain the bounded search and its existing source-rank tie-break.
+  (define (optimize-scc-order source-order scc-edges)
     (cond
       [(<= (length source-order) 1)
        source-order]
       [(> (length source-order) 6)
        source-order]
       [else
-       (define scc-set source-order)
-       (define scc-edges
-         (for/list ([edge (in-list edges)]
-                    #:when (and (member (first edge) scc-set)
-                                (member (second edge) scc-set)))
-           edge))
+       ;; order-key : (listof symbol?) -> list?
+       ;;   Pair the patch count with the original source ranks for tie-breaking.
        (define (order-key order)
          (list (scc-order-cost order scc-edges)
                (for/list ([binder (in-list order)])
@@ -15589,59 +15559,22 @@
     (for*/hasheq ([(scc i) (in-indexed (in-list sccs))]
                   [binder (in-list scc)])
       (values binder i)))
-  (define scc-rank
-    (for/vector #:length (length sccs) ([scc (in-list sccs)])
-      (apply min
-             (for/list ([binder (in-list scc)])
-               (hash-ref binder-rank-ht binder)))))
-  (define precedence-edges
-    (remove-duplicates
-     (for/list ([edge (in-list edges)]
-                #:do [(define from-i (hash-ref scc-index-ht (first edge)))
-                      (define to-i   (hash-ref scc-index-ht (second edge)))]
-                #:when (not (= from-i to-i)))
-       (list to-i from-i))))
-  (define indegree
-    (make-vector (length sccs) 0))
-  (for ([edge (in-list precedence-edges)])
-    (vector-set! indegree
-                 (second edge)
-                 (add1 (vector-ref indegree (second edge)))))
-  (define ordered-sccs '())
-  (define ready
-    (sort
-     (for/list ([i (in-range (length sccs))]
-                #:when (zero? (vector-ref indegree i)))
-       i)
-     <
-     #:key (λ (i) (vector-ref scc-rank i))))
-  (let loop ([ready ready]
-             [seen  0]
-             [ordered-sccs '()])
+  (define components (list->vector sccs))
+  (define internal-edges (make-vector (vector-length components) '()))
+  (define users          (make-vector (vector-length components) '()))
+  (for ([edge (in-list edges)])
+    (define from (hash-ref scc-index-ht (first edge)))
+    (define to   (hash-ref scc-index-ht (second edge)))
     (cond
-      [(null? ready)
-       (unless (= seen (length sccs))
-         (error 'direct-letrec-allocation-order
-                "internal error: cyclic SCC condensation graph"))
-       (append*
-        (for/list ([scc-i (in-list (reverse ordered-sccs))])
-          (optimize-scc-order (list-ref sccs scc-i))))]
+      [(= from to)
+       (vector-set! internal-edges from (cons edge (vector-ref internal-edges from)))]
       [else
-       (define i (car ready))
-       (define ready-rest (cdr ready))
-       (define newly-ready
-         (for/list ([edge (in-list precedence-edges)]
-                    #:when (= (first edge) i)
-                    #:do [(define j (second edge))
-                          (define new-degree (sub1 (vector-ref indegree j)))
-                          (vector-set! indegree j new-degree)]
-                    #:when (zero? (vector-ref indegree (second edge))))
-           (second edge)))
-       (loop (sort (remove-duplicates (append ready-rest newly-ready))
-                   <
-                   #:key (λ (idx) (vector-ref scc-rank idx)))
-             (add1 seen)
-             (cons i ordered-sccs))])))
+       (vector-set! users to (cons from (vector-ref users to)))]))
+  ;; Component indices already follow their earliest source binder. The ready
+  ;; queue preserves the old source-rank tie-break without sorting each round.
+  (append*
+   (for/list ([i (in-list (stable-topological-order users))])
+     (optimize-scc-order (vector-ref components i) (vector-ref internal-edges i)))))
 
 ;; direct-letrec-recursive-edges : (listof symbol?) (listof (list/c symbol? symbol?))
 ;;                              -> (listof (list/c symbol? symbol?))
@@ -22806,6 +22739,10 @@
 ;; Get command line options
 (define current-pass-timings?     (make-parameter #f))
 (define current-pass-timing-table (make-parameter #f))
+;; current-pass-timing-rows : (parameter/c (or/c #f (listof hash?)))
+;;   Expose unrounded per-pass milliseconds, diagnostic overhead, and node counts
+;;   from the last successful timed compilation; #f means no report is available.
+(define current-pass-timing-rows (make-parameter #f))
 (define current-gen-timing-table  (make-parameter #f))
 (define current-alpha-rename-profile? (make-parameter #f))
 (define current-alpha-rename-profile-report (make-parameter #f))
@@ -23180,6 +23117,8 @@
       (format "let-unused-pure-fallback-scans\t~a" (ref 'let-unused-pure-fallback-scans))
       (format "free-var-summary-cache-hits\t~a" (ref 'free-var-summary-cache-hits))
       (format "free-var-summary-cache-misses\t~a" (ref 'free-var-summary-cache-misses))
+      (format "expression-proof-requests\t~a" (ref 'expression-proof-requests))
+      (format "expression-proof-computations\t~a" (ref 'expression-proof-computations))
       (format "free-var-summary-root-ms\t~a" (ref 'free-var-summary-root-ms 0.0))
       (format "free-var-summary-total-inclusive-ms\t~a" (ref 'free-var-summary-total-inclusive-ms 0.0))
       (format "free-var-summary-max-expression-nodes\t~a" (ref 'free-var-summary-max-expression-nodes))
@@ -23252,6 +23191,7 @@
   (reset-counter!)
   (reset-label-map!)
   (current-pass-timing-table #f)
+  (current-pass-timing-rows #f)
   (current-gen-timing-table #f)
   (current-alpha-rename-profile-report #f)
   (current-simplify-profile-report #f)
@@ -23304,15 +23244,28 @@
                label
                detail)))
 
-  ; The time-pass function also handles dumping if ncessary
+  ;; time-pass : string? (-> any/c) [procedure?] [procedure?] -> any/c
+  ;;   Time a pass, recording optional node counting and dumping separately.
+  ;;   The optional size and dump functions both default to #f.
   (define (time-pass label thunk [size-fn #f] [dump-fn #f])
+    ;; finish-pass : any/c (or/c real? #f) -> any/c
+    ;;   Finish diagnostics without charging their traversals to the pass itself.
     (define (finish-pass v ms)
-      (when (current-pass-timings?)
-        (define size (and size-fn (size-fn v)))
-        (set! pass-times (cons (list label ms size) pass-times)))
+      ;; diagnostics : -> (or/c #f exact-nonnegative-integer?)
+      ;;   Count nodes when timing is enabled and write any requested pass dump.
+      (define (diagnostics)
+        (define size (and (current-pass-timings?) size-fn (size-fn v)))
+        (when dump-fn (dump-pass! label dump-fn v))
+        size)
+      (cond
+        [(current-pass-timings?)
+         (define-values (size diagnostics-ms) (with-timing diagnostics))
+         (set! pass-times
+               (cons (hasheq 'label label 'milliseconds ms 'nodes size
+                             'diagnostic-milliseconds diagnostics-ms)
+                     pass-times))]
+        [else (diagnostics)])
       (report-compiler-progress! 'pass-done label (list (cons 'ms ms)))
-      (when dump-fn
-        (dump-pass! label dump-fn v))
       v)
     (report-compiler-progress! 'pass-start label '())
     (if (current-pass-timings?)
@@ -23444,8 +23397,8 @@
     (displayln "--- compiled ---")
     (displayln (pretty-print result) (current-error-port)))
   (when (current-pass-timings?)
-    (current-pass-timing-table
-     (format-timing-table/size (reverse pass-times))))
+    (current-pass-timing-rows (reverse pass-times))
+    (current-pass-timing-table (format-pass-timing-report (current-pass-timing-rows))))
   result)
 
 

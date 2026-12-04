@@ -762,6 +762,11 @@ Print timing information:
 webracket --node --timings program.rkt
 }
 
+Timing tables show elapsed seconds to three decimal places. Compiler pass
+times exclude the cost of counting intermediate nodes and writing pass dumps;
+that diagnostic overhead is reported separately below the pass table. Use
+builds without pass dumps when comparing compilation performance.
+
 Write pretty-formatted WAT (default is a single line):
 
 @shellblock{
