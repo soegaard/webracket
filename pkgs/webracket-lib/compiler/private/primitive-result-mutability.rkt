@@ -1,44 +1,23 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only core make-vector's, box's,
-;; box-immutable's and vector's normal-result mutability is adopted. The consumers
-;; keep their reviewed policies: make-vector retains the complete call; the
-;; other constructors retain each operand's single-value context in order.
-;; These facts do not grant allocation or argument-check elimination.
-(require "primitive-semantics.rkt")
+;; See docs/primitive-semantics.md. Project only the normal-result mutability
+;; of the reviewed core constructors. The consumers retain their own evaluation
+;; policies, including complete calls where checks must be preserved.
+(require "primitive-constructor-result.rkt"
+         "primitive-semantics.rkt")
 
 (provide make-primitive-result-mutability-table primitive-result-mutability-ref
          primitive-result-mutability-binding-key current-primitive-result-mutability-mode)
 
 ;; make-primitive-result-mutability-table : hash? -> immutable-hash?
-;;   Project four reviewed result types, declining unsupported declarations.
+;;   Project the reviewed result types, declining unsupported declarations.
 (define (make-primitive-result-mutability-table table)
-  (for/hash ([name '(make-vector box box-immutable vector)]
-             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)) ((any)) (()))]
-             [rest-type '(#f #f #f any)]
-             [result-type '(mutable-vector mutable-box immutable-box mutable-vector)]
-             [mutability '(mutable mutable immutable mutable)])
-    (define key   (list 'core name))
-    (define entry (primitive-semantics-ref table key))
-    (unless entry (error 'primitive-result-mutability "missing approved declaration: ~s" key))
-    (define signatures (primitive-semantics-signatures entry))
-    (define layouts
-      (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
-    (values key
-            (and (equal? (primitive-semantics-binding entry) key)
-                 (eq? (primitive-semantics-lowering entry) name)
-                 (= (length signatures) (length expected-layouts))
-                 (for/and ([layout (in-list expected-layouts)]) (member layout layouts))
-                 (for/and ([signature (in-list signatures)])
-                   (define rest (primitive-signature-rest signature))
-                   (and (if rest-type
-                            (and rest (eq? (primitive-argument-type rest) rest-type))
-                            (not rest))
-                        (not (primitive-signature-last signature))
-                        (null? (primitive-signature-keywords signature))
-                        (equal? (primitive-signature-results signature) (list 'values result-type))))
-                 ;; Allocation metadata is not a result-type proof.
-                 mutability))))
+  (for/hash ([name (in-list reviewed-constructors)])
+    (values (list 'core name)
+            (case (reviewed-constructor-result-type table name 'primitive-result-mutability)
+              [(mutable-vector mutable-box mutable-string mutable-bytes) 'mutable]
+              [(immutable-vector immutable-box immutable-string immutable-bytes) 'immutable]
+              [else #f]))))
 
 (define pilot-mutabilities (make-primitive-result-mutability-table primitive-semantics-table))
 
@@ -72,6 +51,6 @@
 (define (primitive-result-mutability-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector box box-immutable vector)])
+       (for/or ([name (in-list reviewed-constructors)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))

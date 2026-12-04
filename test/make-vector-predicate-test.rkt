@@ -85,7 +85,9 @@
 
 (test-case "result projection is explicit and independent of allocation annotations"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
-  (check-equal? projection
+  (check-equal? (for/hash ([(pair answer) (in-hash projection)]
+                           #:when (member (car pair) '((core make-vector) (core box) (core box-immutable) (core vector))))
+                  (values pair answer))
                 (hash '((core make-vector) (core vector?)) '(constant #t)
                       '((core make-vector) (core mutable-vector?)) '(constant #t)
                       '((core make-vector) (core immutable-vector?)) '(constant #f)

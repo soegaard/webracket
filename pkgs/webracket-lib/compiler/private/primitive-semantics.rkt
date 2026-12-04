@@ -54,9 +54,12 @@
 
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
-   '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum
-         pair list vector mutable-vector box mutable-box immutable-box procedure void output-port string symbol char bytes)
-   (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1)
+   '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum byte
+         pair list vector mutable-vector immutable-vector box mutable-box immutable-box
+         procedure void output-port string mutable-string immutable-string symbol keyword char
+         bytes mutable-bytes immutable-bytes)
+   (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
+           'target-string-length-valid 1 'target-bytes-length-valid 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target)
    '()
@@ -64,6 +67,11 @@
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
+                                 (vector-immutable . ,(arity-at-least 0)) (vector->immutable-vector . 1)
+                                 (string . ,(arity-at-least 0)) (make-string . (1 2)) (string-copy . 1)
+                                 (string->immutable-string . 1) (string-append-immutable . ,(arity-at-least 0))
+                                 (symbol->immutable-string . 1) (keyword->immutable-string . 1)
+                                 (bytes . ,(arity-at-least 0)) (make-bytes . (1 2)) (bytes->immutable-bytes . 1)
                                  (values . ,(arity-at-least 0))
                                  (call-with-values . 2) (current-output-port . (0 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
@@ -438,6 +446,8 @@
 ;; The same four folds around box-immutable use its immutable-box result.
 ;; The vector?, mutable-vector?, immutable-vector? and immutable? folds around
 ;; variadic vector use its mutable-vector result, with operand order unchanged.
+;; Twelve entries describe the normal results of the remaining string, bytes and
+;; immutable-vector constructor and conversion rules.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not
@@ -510,6 +520,102 @@
   [allocation may]
   [lowering vector])
 
+(define-primitive-semantics vector-immutable
+  [binding (core vector-immutable)]
+  [signatures [(#:rest [elements any]) -> (values immutable-vector)]]
+  [effects none]
+  [allocation may]
+  [lowering vector-immutable])
+
+(define-primitive-semantics vector->immutable-vector
+  [binding (core vector->immutable-vector)]
+  [signatures [([v vector]) -> (values immutable-vector)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering vector->immutable-vector])
+
+(define-primitive-semantics string
+  [binding (core string)]
+  [signatures [(#:rest [characters char]) -> (values mutable-string)]]
+  [effects none]
+  [allocation may]
+  [lowering string])
+
+(define-primitive-semantics make-string
+  [binding (core make-string)]
+  [signatures
+    [([n exact-nonnegative-integer]) -> (values mutable-string)
+     [requires (target-string-length-valid n)]]
+    [([n exact-nonnegative-integer] [fill char]) -> (values mutable-string)
+     [requires (target-string-length-valid n)]]]
+  [effects none]
+  [allocation may]
+  [raises may]
+  [lowering make-string]
+  [notes "The optional fill defaults to the character with code point 0; the length limit is target-specific."])
+
+(define-primitive-semantics string-copy
+  [binding (core string-copy)]
+  [signatures [([s string]) -> (values mutable-string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string-copy])
+
+(define-primitive-semantics string->immutable-string
+  [binding (core string->immutable-string)]
+  [signatures [([s string]) -> (values immutable-string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string->immutable-string])
+
+(define-primitive-semantics string-append-immutable
+  [binding (core string-append-immutable)]
+  [signatures [(#:rest [strings string]) -> (values immutable-string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string-append-immutable])
+
+(define-primitive-semantics symbol->immutable-string
+  [binding (core symbol->immutable-string)]
+  [signatures [([s symbol]) -> (values immutable-string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering symbol->immutable-string])
+
+(define-primitive-semantics keyword->immutable-string
+  [binding (core keyword->immutable-string)]
+  [signatures [([k keyword]) -> (values immutable-string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering keyword->immutable-string])
+
+(define-primitive-semantics bytes
+  [binding (core bytes)]
+  [signatures [(#:rest [octets byte]) -> (values mutable-bytes)]]
+  [effects none]
+  [allocation may]
+  [lowering bytes])
+
+(define-primitive-semantics make-bytes
+  [binding (core make-bytes)]
+  [signatures
+    [([n exact-nonnegative-integer]) -> (values mutable-bytes)
+     [requires (target-bytes-length-valid n)]]
+    [([n exact-nonnegative-integer] [fill byte]) -> (values mutable-bytes)
+     [requires (target-bytes-length-valid n)]]]
+  [effects none]
+  [allocation may]
+  [raises may]
+  [lowering make-bytes]
+  [notes "The optional fill defaults to 0; the length limit is target-specific."])
+
+(define-primitive-semantics bytes->immutable-bytes
+  [binding (core bytes->immutable-bytes)]
+  [signatures [([bs bytes]) -> (values immutable-bytes)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering bytes->immutable-bytes])
+
 (define-primitive-semantics values
   [binding (core values)]
   [signatures [(#:rest [xs any]) -> (same-values xs)]]
@@ -545,5 +651,9 @@
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
-        box-immutable:semantics vector:semantics))
+        box-immutable:semantics vector:semantics
+        vector-immutable:semantics vector->immutable-vector:semantics
+        string:semantics make-string:semantics string-copy:semantics string->immutable-string:semantics
+        string-append-immutable:semantics symbol->immutable-string:semantics keyword->immutable-string:semantics
+        bytes:semantics make-bytes:semantics bytes->immutable-bytes:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

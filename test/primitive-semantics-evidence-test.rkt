@@ -29,7 +29,12 @@
 (define roots '((not . $not) (fixnum? . $fixnum?) (vector-ref . $vector-ref)
                 (make-vector . $make-vector) (box . $box) (values . $values)
                 (call-with-values . $call-with-values) (current-output-port . $current-output-port)
-                (box-immutable . $box-immutable) (vector . $vector)))
+                (box-immutable . $box-immutable) (vector . $vector)
+                (vector-immutable . $vector-immutable) (vector->immutable-vector . $vector->immutable-vector)
+                (string . $string) (make-string . $make-string) (string-copy . $string-copy)
+                (string->immutable-string . $string->immutable-string) (string-append-immutable . $string-append-immutable)
+                (symbol->immutable-string . $symbol->immutable-string) (keyword->immutable-string . $keyword->immutable-string)
+                (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes)))
 (define forms (make-hasheq))
 
 ;; helper-form : symbol? -> datum?
@@ -81,7 +86,14 @@
 ;;   Reject 'none' when a reviewed successful path contains an actual allocation.
 ;; These witnesses are source-reviewed paths, not whole error-handler closures.
 (define (allocation-contradictions entries)
-  (define witnesses '((box . $box) (box-immutable . $box-immutable) (vector . $vector) (values . $values) (make-vector . $make-vector/checked)))
+  (define witnesses
+    '((box . $box) (box-immutable . $box-immutable) (vector . $vector) (values . $values)
+      (make-vector . $make-vector/checked)
+      (vector-immutable . $vector-immutable) (vector->immutable-vector . $vector->immutable-vector)
+      (string . $string) (make-string . $make-string/checked) (string-copy . $string-copy)
+      (string->immutable-string . $string->immutable-string) (string-append-immutable . $string-append-immutable)
+      (symbol->immutable-string . $symbol->immutable-string) (keyword->immutable-string . $keyword->immutable-string/checked)
+      (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes)))
   (for*/list ([entry (in-list entries)]
               [witness (in-value (assq (primitive-semantics-name entry) witnesses))]
               #:when witness
@@ -115,7 +127,9 @@
 
 (test-case "positive runtime allocation evidence rejects false no-allocation claims"
   (check-equal? (allocation-contradictions primitive-semantics-entries) '())
-  (for ([name '(box box-immutable vector values make-vector)])
+  (for ([name '(box box-immutable vector values make-vector vector-immutable vector->immutable-vector
+                string make-string string-copy string->immutable-string string-append-immutable
+                symbol->immutable-string keyword->immutable-string bytes make-bytes bytes->immutable-bytes)])
     (define original (primitive-semantics-ref primitive-semantics-table `(core ,name)))
     ;; Reparse a minimal false declaration: schema validation must succeed.
     (define mutant
@@ -132,6 +146,18 @@
           'box '(freshness-and-mutability-refinement conservative-resource-facts)
           'box-immutable '(immutable-result conservative-resource-facts)
           'vector '(variadic-mutable-result conservative-resource-facts)
+          'vector-immutable '(variadic-immutable-result conservative-resource-facts)
+          'vector->immutable-vector '(immutable-result may-return-input heap-read)
+          'string '(variadic-mutable-result char-validation)
+          'make-string '(mutable-result target-length-requirement conservative-resource-facts)
+          'string-copy '(mutable-result heap-read)
+          'string->immutable-string '(immutable-result may-return-input heap-read legacy-pure-versus-copy-allocation)
+          'string-append-immutable '(variadic-immutable-result heap-read conservative-resource-facts)
+          'symbol->immutable-string '(immutable-result may-reuse-name heap-read)
+          'keyword->immutable-string '(immutable-result may-reuse-name heap-read)
+          'bytes '(variadic-mutable-result byte-validation)
+          'make-bytes '(mutable-result target-length-requirement conservative-resource-facts)
+          'bytes->immutable-bytes '(immutable-result may-return-input heap-read)
           'values '(legacy-pure-versus-temporary-allocation conditional-result-count algebraic-rewrites-not-migrated)
           'call-with-values '(unknown-callback-behavior)
           'current-output-port '(case-specific-effects conservative-resource-facts)))
@@ -191,10 +217,14 @@
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
-(test-case "all ten roots and reviewed support helpers are in the runtime inventory"
+(test-case "all twenty-two roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
                (make-vector $vector-length/i32/who $make-vector/checked)
+               (make-string $string-length/i32/who $make-string/checked)
+               (make-bytes $bytes-length/i32/who $byte-value/i32/who)
+               (string-append-immutable $string-append/who $string-copy)
+               (keyword->immutable-string $keyword->immutable-string/checked)
                (current-output-port $parameter-value-or-global $parameterization-ref $extend-current-parameterization!))])
     (for ([helper (in-list (cdr item))])
       (check-not-false (member (~a helper) (hash-ref (hash-ref inventories (car item)) 'helpers))))))

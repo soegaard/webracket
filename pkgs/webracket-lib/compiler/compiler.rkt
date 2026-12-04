@@ -1337,8 +1337,10 @@
 ;;   Retain independent facts from the reviewed immutable? constructor rules.
 (define (primitive-result-mutability/legacy sym)
   (case sym
-    [(make-vector box vector) 'mutable]
-    [(box-immutable) 'immutable]
+    [(make-vector box vector string make-string string-copy bytes make-bytes) 'mutable]
+    [(box-immutable vector-immutable vector->immutable-vector bytes->immutable-bytes
+      string->immutable-string string-append-immutable symbol->immutable-string keyword->immutable-string)
+     'immutable]
     [else #f]))
 
 ;; primitive-result-mutability : (or/c syntax? variable? symbol? #f) -> (or/c 'mutable 'immutable #f)
@@ -1359,7 +1361,7 @@
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
 
 ;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> (or/c list? #f)
-;;   Preserve the existing vector/box answers and absent make-vector predicate rules.
+;;   Preserve the independent answers from the original constructor rules.
 ;; Existing rules for other constructors remain in their original branches.
 (define (primitive-result-predicate/legacy constructor predicate)
   (case constructor
@@ -1377,6 +1379,21 @@
      (case predicate
        [(vector? mutable-vector?) '(constant #t)]
        [(immutable-vector?) '(constant #f)]
+       [else #f])]
+    [(string make-string string-copy)
+     (case predicate
+       [(mutable-string?) '(constant #t)]
+       [(immutable-string?) '(constant #f)]
+       [else #f])]
+    [(string->immutable-string)
+     (case predicate
+       [(immutable-string?) '(constant #t)]
+       [(mutable-string?) '(constant #f)]
+       [else #f])]
+    [(bytes)
+     (case predicate
+       [(mutable-bytes?) '(constant #t)]
+       [(immutable-bytes?) '(constant #f)]
        [else #f])]
     [else #f]))
 
@@ -6097,6 +6114,23 @@
       (let-values*-bind s e*
         (λ (x*)
           (Quote s v))))
+    ;; retained-constructor-predicate-result : syntax? LFE Expr symbol? symbol? [#:unary? boolean?] -> (or/c LFE Expr #f)
+    ;;   Replace a reviewed predicate and evaluate the complete constructor once.
+    ;; Optional unary? defaults to #f. A unary rule only matches one operand.
+    (define (retained-constructor-predicate-result s e constructor predicate #:unary? [unary? #f])
+      (define operands (primitive-application-arguments e constructor))
+      (and operands
+           (or (not unary?) (and (pair? operands) (null? (cdr operands))))
+           (let ([answer (case predicate
+                           [(immutable?)
+                            (case (primitive-result-mutability constructor)
+                              [(mutable) '(constant #f)]
+                              [(immutable) '(constant #t)]
+                              [else #f])]
+                           [else (primitive-result-predicate constructor predicate)])])
+             (match answer
+               [(list 'constant value) (constructor-constant-result s (list e) value)]
+               [#f #f]))))
     ;; make-vector-predicate-result : syntax? LFE Expr symbol? -> (or/c LFE Expr #f)
     ;;   Replace the reviewed predicate while evaluating the entire constructor once.
     (define (make-vector-predicate-result s e predicate)
@@ -6789,50 +6823,23 @@
                         (constructor-constant-result s es #f))])
              (match (primitive-application-arguments e0 'vector-immutable)
                [#f #f]
-               [es (constructor-constant-result s es #t)])
-             (match (primitive-application-arguments e0 'vector->immutable-vector)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f])
+               [es (and (eq? (primitive-result-mutability 'vector-immutable) 'immutable)
+                        (constructor-constant-result s es #t))])
+             (retained-constructor-predicate-result s e0 'vector->immutable-vector 'immutable? #:unary? #t)
              (match (primitive-application-arguments e0 'make-vector)
                [#f #f]
                [es (and (eq? (primitive-result-mutability 'make-vector) 'mutable)
                         (constructor-constant-result s (list e0) #f))])
-             (match (primitive-application-arguments e0 'bytes)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'make-bytes)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'bytes->immutable-bytes)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'make-string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'string-copy)
-               [(list e1)
-                (constructor-constant-result s (list e0) #f)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'string->immutable-string)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'string-append-immutable)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #t)])
-             (match (primitive-application-arguments e0 'symbol->immutable-string)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'keyword->immutable-string)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f]))]
+             (retained-constructor-predicate-result s e0 'bytes 'immutable?)
+             (retained-constructor-predicate-result s e0 'make-bytes 'immutable?)
+             (retained-constructor-predicate-result s e0 'bytes->immutable-bytes 'immutable? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'string 'immutable?)
+             (retained-constructor-predicate-result s e0 'make-string 'immutable?)
+             (retained-constructor-predicate-result s e0 'string-copy 'immutable? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'string->immutable-string 'immutable? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'string-append-immutable 'immutable?)
+             (retained-constructor-predicate-result s e0 'symbol->immutable-string 'immutable? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'keyword->immutable-string 'immutable? #:unary? #t))]
         [(list 'pair? (list e0))
          ; (pair? '(a . d)) => #t/#f
          ; (pair? (cons x y)) => #t
@@ -7023,20 +7030,10 @@
          (or (match (quoted-string? e0)
                [#:no-partial-fold #f]
                [b (Quote s b)])
-             (match (primitive-application-arguments e0 'string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'make-string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
-             (match (primitive-application-arguments e0 'string-copy)
-               [(list e1)
-                (constructor-constant-result s (list e0) #f)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'string->immutable-string)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f]))]
+             (retained-constructor-predicate-result s e0 'string 'immutable-string?)
+             (retained-constructor-predicate-result s e0 'make-string 'immutable-string?)
+             (retained-constructor-predicate-result s e0 'string-copy 'immutable-string? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'string->immutable-string 'immutable-string? #:unary? #t))]
         [(list 'mutable-string? (list e0))
          ; (mutable-string? 'v) => #f
          ; (mutable-string? (string ...)) => #t
@@ -7048,20 +7045,10 @@
                 (Quote s #f)]
                [else
                 #f])
-             (match (primitive-application-arguments e0 'string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #t)])
-             (match (primitive-application-arguments e0 'make-string)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #t)])
-             (match (primitive-application-arguments e0 'string-copy)
-               [(list e1)
-                (constructor-constant-result s (list e0) #t)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'string->immutable-string)
-               [(list e1)
-                (constructor-constant-result s (list e0) #f)]
-               [_ #f]))]
+             (retained-constructor-predicate-result s e0 'string 'mutable-string?)
+             (retained-constructor-predicate-result s e0 'make-string 'mutable-string?)
+             (retained-constructor-predicate-result s e0 'string-copy 'mutable-string? #:unary? #t)
+             (retained-constructor-predicate-result s e0 'string->immutable-string 'mutable-string? #:unary? #t))]
         [(list 'unbox (list e0))
          ; (unbox (box x)) => x
          ; (unbox (box-immutable x)) => x
@@ -7338,9 +7325,7 @@
          (or (match (quoted-bytes? e0)
                [#:no-partial-fold #f]
                [b (Quote s b)])
-             (match (primitive-application-arguments e0 'bytes)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #f)]))]
+             (retained-constructor-predicate-result s e0 'bytes 'immutable-bytes?))]
         [(list 'mutable-bytes? (list e0))
          ; (mutable-bytes? 'v) => #f
          ; (mutable-bytes? (bytes ...)) => #t
@@ -7349,9 +7334,7 @@
                 (Quote s #f)]
                [else
                 #f])
-             (match (primitive-application-arguments e0 'bytes)
-               [#f #f]
-               [es (constructor-constant-result s (list e0) #t)]))]
+             (retained-constructor-predicate-result s e0 'bytes 'mutable-bytes?))]
         [(list 'bytes-length (list e0))
          ; (bytes-length #"...") => 'n
          (quote-when-found s (quoted-bytes-length e0))]

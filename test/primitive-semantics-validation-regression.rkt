@@ -18,6 +18,7 @@
          "support/box-kind-predicate-cases.rkt"
          "support/box-immutable-predicate-cases.rkt"
          "support/vector-predicate-cases.rkt"
+         "support/constructor-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -121,9 +122,14 @@
       (define vector-results-expression
         `(list ,@(for/list ([row (in-list (append vector-predicate-cases (if module? module-vector-predicate-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define constructor-results-expression
+        `(list ,@(for/list ([row (in-list (append constructor-predicate-cases
+                                                  (if module? module-constructor-predicate-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
+         (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
                                 mutable-vector? immutable-vector? mutable-box? immutable-box?
@@ -144,14 +150,15 @@
                        ,discard-results-expression ,count-results-expression ,identity-results-expression
                        ,repeatability-results-expression ,fixnum-repeatability-results-expression
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
-                       ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression ,vector-results-expression)))))
+                       ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
+                       ,vector-results-expression ,constructor-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results vector-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results vector-results constructor-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -215,6 +222,12 @@
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append vector-predicate-cases (if module? module-vector-predicate-cases '()))) label)
   (printf "~a vector predicate contexts: ~s\n" label vector-results)
+  (define constructor-cases
+    (append constructor-predicate-cases (if module? module-constructor-predicate-cases '())))
+  (check-equal? (map car constructor-results) (map car constructor-cases) label)
+  (for ([actual (in-list constructor-results)] [row (in-list constructor-cases)])
+    (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
+  (printf "~a remaining constructor predicate contexts: ~a\n" label (length constructor-results))
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -227,7 +240,11 @@
      (check-equal? arities native-arities label)])
   (check-equal? arities '((#f #t #f #f #f) (#f #t #f #f #f) (#f #f #t #f #f)
                          (#f #t #t #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
-                         (#f #f #t #f #f) (#t #t #f #f #f) (#f #t #f #f #f) (#t #t #t #t #t)))
+                         (#f #f #t #f #f) (#t #t #f #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
+                         (#t #t #t #t #t) (#f #t #f #f #f)
+                         (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f) (#f #t #f #f #f)
+                         (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
+                         (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f)))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -250,6 +267,7 @@
                                 'boxKindPredicateChecks (length box-kind-results)
                                 'boxImmutablePredicateChecks (length immutable-box-results)
                                 'vectorPredicateChecks (length vector-results)
+                                'constructorPredicateChecks (length constructor-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -341,6 +359,7 @@
 (display-to-file
  "#lang racket/base\n(provide vector vector? immutable? mutable-vector? immutable-vector? calls)\n(define calls 0)\n(define (vector . elements) (set! calls (add1 calls)) (apply vector-immutable elements))\n(define (foreign-predicate value) (set! calls (add1 calls)) 'foreign-predicate)\n(define vector? foreign-predicate)\n(define immutable? foreign-predicate)\n(define mutable-vector? foreign-predicate)\n(define immutable-vector? foreign-predicate)\n"
  (build-path work "vector-provider.rkt"))
+(display-to-file constructor-provider-source (build-path work "constructor-provider.rkt"))
 (write-source! native #t #t)
 (write-source! bootstrap #f #f)
 (write-source! module-source #f #t)
@@ -365,6 +384,14 @@
   (check-false-claim 'vector 'result-type
     (lambda (entry) (change-signatures entry
                      (lambda (signature) (struct-copy primitive-signature signature [results '(values mutable-box)])))))
+  (for ([row '((vector-immutable mutable-vector) (vector->immutable-vector mutable-vector)
+               (string immutable-string) (make-string immutable-string) (string-copy immutable-string)
+               (string->immutable-string mutable-string) (string-append-immutable mutable-string)
+               (symbol->immutable-string mutable-string) (keyword->immutable-string mutable-string)
+               (bytes immutable-bytes) (make-bytes immutable-bytes) (bytes->immutable-bytes mutable-bytes))])
+    (check-false-claim (car row) 'result-type
+      (lambda (entry) (change-signatures entry
+                       (lambda (signature) (struct-copy primitive-signature signature [results (cons 'values (cdr row))]))))))
   (check-false-claim 'fixnum? 'fold
     (lambda (entry) (change-behavior entry
                      (lambda (behavior) (struct-copy primitive-behavior behavior [fold '(portable host-not)])))))

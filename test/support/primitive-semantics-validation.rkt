@@ -36,6 +36,28 @@
     [(make-vector)
      (append* (for/list ([n '(-1 0 1 3 #f 1.0 18446744073709551616)])
                 (list (list n) (list n '(box 7)) (list n #f))))]
+    [(vector-immutable)
+     '(() (#f) ((box 7) (quote ())) (1 2 3 4 5 6))]
+    [(vector->immutable-vector)
+     '(((vector)) ((vector 1 2)) ((quote #(7 8))) (#f))]
+    [(string)
+     '(() (#\nul) (#\a #\λ) (#\a #\b #\c #\d #\e #\f) (#\a #f))]
+    [(make-string)
+     '((0) (2) (2 #\λ) (0 #f) (-1) (#f) (1.0) (18446744073709551616))]
+    [(string-copy string->immutable-string)
+     '(("") ("abc") ((string #\λ)) (#f))]
+    [(string-append-immutable)
+     '(() ("λ") ((string)) ((string #\a) "β" "") ("a" "b" "c" "d" "e" "f") ("ok" #f))]
+    [(symbol->immutable-string)
+     '(((quote λ)) ((string->uninterned-symbol "probe")) (#f))]
+    [(keyword->immutable-string)
+     '(((quote #:κ)) ((quote #:plain)) (#f))]
+    [(bytes)
+     '(() (0) (0 255) (1 2 3 4 5 6) (0 256) (-1) (1.0))]
+    [(make-bytes)
+     '((0) (2) (2 255) (0 256) (-1) (#f) (1.0) (18446744073709551616))]
+    [(bytes->immutable-bytes)
+     '((#"") (#"abc") ((bytes 0 255)) (#f))]
     [(call-with-values)
      '(((lambda () (values)) list)
        ((lambda () 7) list)
@@ -88,12 +110,14 @@
                 (if (real? value) '(real) '())
                 (if (exact-integer? value) '(exact-integer) '())
                 (if (and (exact-integer? value) (>= value 0)) '(exact-nonnegative-integer) '())
+                (if (and (exact-integer? value) (<= 0 value 255)) '(byte) '())
                 (if (target-fixnum-under-test value) '(fixnum) '())
                 (if (flonum? value) '(flonum) '())
                 (if (pair? value) '(pair) '())
                 (if (list? value) '(list) '())
                 (if (vector? value) '(vector) '())
                 (if (and (vector? value) (not (immutable? value))) '(mutable-vector) '())
+                (if (and (vector? value) (immutable? value)) '(immutable-vector) '())
                 (if (box? value) '(box) '())
                 (if (and (box? value) (not (immutable? value))) '(mutable-box) '())
                 (if (and (box? value) (immutable? value)) '(immutable-box) '())
@@ -102,9 +126,14 @@
                 (if (output-port? value) '(output-port) '())
                 (if (input-port? value) '(input-port) '())
                 (if (string? value) '(string) '())
+                (if (and (string? value) (not (immutable? value))) '(mutable-string) '())
+                (if (and (string? value) (immutable? value)) '(immutable-string) '())
                 (if (symbol? value) '(symbol) '())
+                (if (keyword? value) '(keyword) '())
                 (if (char? value) '(char) '())
-                (if (bytes? value) '(bytes) '())))
+                (if (bytes? value) '(bytes) '())
+                (if (and (bytes? value) (not (immutable? value))) '(mutable-bytes) '())
+                (if (and (bytes? value) (immutable? value)) '(immutable-bytes) '())))
       (define payload
         (cond [(boolean? value) value]
               [(and (flonum? value) (not (= value value))) '(flonum nan)]
@@ -223,7 +252,11 @@
 (define arity-expression
   '(map (lambda (proc)
           (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
-        (list not fixnum? vector-ref make-vector box values call-with-values current-output-port box-immutable vector)))
+        (list not fixnum? vector-ref make-vector box values call-with-values current-output-port box-immutable vector
+              vector-immutable vector->immutable-vector
+              string make-string string-copy string->immutable-string string-append-immutable
+              symbol->immutable-string keyword->immutable-string
+              bytes make-bytes bytes->immutable-bytes)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -301,7 +334,7 @@
     [else (error 'descriptor-value "unhandled probe value: ~s" descriptor)]))
 
 ;; requirements-hold? : primitive-signature? list? -> boolean?
-;;   Check the two pilot requirements using independent mathematical definitions.
+;;   Check the pilot requirements using independent mathematical definitions.
 (define (requirements-hold? signature args)
   (define environment
     (for/hasheq ([arg (in-list (primitive-signature-arguments signature))] [value (in-list args)])
@@ -313,7 +346,7 @@
        (define index (descriptor-value (hash-ref environment i)))
        (and (descriptor-has-type? 'vector vector) (exact-nonnegative-integer? index)
             (< index (length (caddr (cadr vector)))))]
-      [`(target-vector-length-valid ,n)
+      [(list (or 'target-vector-length-valid 'target-string-length-valid 'target-bytes-length-valid) n)
        (define length (descriptor-value (hash-ref environment n)))
        (and (exact-integer? length) (<= 0 length (- (expt 2 29) 1)))]
       [_ (error 'requirements-hold? "unreviewed requirement: ~s" requirement)])))

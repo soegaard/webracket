@@ -95,7 +95,7 @@
 
 (test-case "projection adopts exactly the existing box result fact"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 12)
+  (check-equal? (count (lambda (pair) (equal? (car pair) '(core box))) (hash-keys projection)) 3)
   (check-equal? (hash-ref projection '((core box) (core box?))) '(constant #t))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
