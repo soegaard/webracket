@@ -1,10 +1,11 @@
 #lang racket
 
-;; Validate all pilot claims and the restricted arity/result consumers.
+;; Validate all pilot claims and the restricted arity/result/folding consumers.
 ;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
          "support/primitive-semantics-validation.rkt"
          "support/primitive-boolean-result-cases.rkt"
+         "support/primitive-fold-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -57,6 +58,9 @@
       (define boolean-results-expression
         `(list ,@(for/list ([row (in-list boolean-result-cases)])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define fold-results-expression
+        `(list ,@(for/list ([row (in-list (make-fold-cases native?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -70,14 +74,14 @@
                  (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
                        ,witness-expression ,bootstrap-binding-expression
                        ,(if module? module-binding-expression ''module-free) ,arity-expression
-                       ,single-results-expression ,boolean-results-expression)))))
+                       ,single-results-expression ,boolean-results-expression ,fold-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -91,6 +95,8 @@
   (printf "~a single-result contexts: ~s\n" label single-results)
   (check-equal? boolean-results (map (lambda (row) (list (car row) (caddr row))) boolean-result-cases) label)
   (printf "~a boolean-result contexts: ~s\n" label boolean-results)
+  (check-equal? fold-results (map (lambda (row) (list (car row) (caddr row))) (make-fold-cases native?)) label)
+  (printf "~a constant-fold contexts: ~s\n" label fold-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -113,6 +119,7 @@
                                 'firstClassArityChecks (* 5 (length arities))
                                 'singleResultChecks (length single-results)
                                 'booleanResultChecks (length boolean-results)
+                                'constantFoldChecks (length fold-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

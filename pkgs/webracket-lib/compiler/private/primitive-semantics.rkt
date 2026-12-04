@@ -4,12 +4,13 @@
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
 ;; Experimental metadata. Restricted adapters expose eight argument arities,
-;; six single-result proofs and two boolean-result proofs to the compiler;
+;; six single-result proofs, two boolean-result proofs and two constant-fold
+;; policies to the compiler;
 ;; all other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
-;; Rule/evaluator/lowering names below are interface declarations, not executable
-;; handlers or optimization permissions.
+;; Rule/evaluator/lowering names below are interface declarations. Only explicit,
+;; reviewed adapters can connect them to executable handlers or optimizations.
 
 (require racket/list racket/match
          (for-syntax racket/base racket/syntax))

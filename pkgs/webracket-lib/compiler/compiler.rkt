@@ -59,6 +59,9 @@
                   primitive-single-result-ref primitive-single-result-binding-key current-primitive-single-result-mode)
          (only-in "private/primitive-boolean-result.rkt"
                   primitive-boolean-result-ref primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
+         (only-in "private/primitive-fold.rkt"
+                  primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
+                  primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1168,9 +1171,9 @@
   (and info
        (memq prop (primitive-info-properties info))))
 
-;; foldable? : (or/c syntax? variable? symbol?) -> boolean?
-;;   Check whether `v` names a primitive that may be constant-folded.
-(define (foldable? v)
+;; foldable?/legacy : (or/c syntax? variable? symbol?) -> any/c
+;;   Retain the independent pre-migration permission for comparison and fallback.
+(define (foldable?/legacy v)
   (cond
     [(syntax? v)
      (and (primitive? v)
@@ -1181,6 +1184,25 @@
     [else
      (and (primitive? v)
           (primitive-has-property? v 'foldable))]))
+
+;; foldable? : (or/c syntax? variable? symbol?) -> boolean?
+;;   Consult reviewed folding permissions after establishing core ownership.
+;; Internal symbol callers have already resolved source binding identity.
+(define (foldable? v)
+  (cond
+    [(variable? v) (foldable? (variable-id v))]
+    [(syntax? v)
+     (and (identifier? v)
+          (pair? (identifier-binding v))
+          (let* ([key (primitive-fold-binding-key v simplify-primitive-identifier)]
+                 [sym (if key (cadr key) (syntax-e v))]
+                 [canonical (simplify-primitive-identifier sym)])
+            (and canonical (free-identifier=? v canonical) (foldable? sym))))]
+    [else
+     (define sym (primitive-symbol v))
+     (and (compiler-primitive? v)
+          (not (ffi-primitive? sym))
+          (primitive-fold-permitted? (list 'core sym) (lambda () (and (foldable?/legacy sym) #t))))]))
 
 ;; partial-foldable? : (or/c syntax? variable? symbol?) -> boolean?
 ;;   Check whether `v` names a primitive with local algebraic folds.
@@ -1275,6 +1297,31 @@
 (define (primitive-value/ref sym)
   (hash-ref! primitive-value-cache sym
              (λ () (dynamic-require primitives-module-path sym))))
+
+;; Metadata names select only these explicit, reviewed evaluators. In particular,
+;; host fixnum? must never implement WebRacket's signed 30-bit predicate.
+(define primitive-fold-evaluators (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+
+;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
+;;   Preserve the old evaluator, arity guard and failure behavior independently.
+(define (evaluate-primitive-fold/legacy sym vals)
+  (cond
+    [(primitive-arity-accepts? sym (length vals))
+     (with-handlers ([exn:fail? (lambda (_) (primitive-fold-declined))])
+       (call-with-values
+        (lambda () (apply (if (eq? sym 'fixnum?) wr-signed-fixnum? (primitive-value/ref sym)) vals))
+        (case-lambda
+          [(value) (primitive-fold-success value)]
+          [results (primitive-fold-declined)])))]
+    [else (primitive-fold-declined)]))
+
+;; evaluate-primitive-fold : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
+;;   Evaluate already-admitted constants with a protocol that distinguishes #f.
+;; The simplifier establishes ownership, permission and constant inputs first.
+(define (evaluate-primitive-fold sym vals)
+  (primitive-fold-evaluate (list 'core sym) vals
+                          (lambda () (evaluate-primitive-fold/legacy sym vals))
+                          #:evaluators primitive-fold-evaluators))
 
 (define (ffi-primitive-arity sym)
   (and (ffi-primitive? sym)
@@ -6334,19 +6381,11 @@
     ;;   Fold a single-valued primitive application on constant arguments.
     (define (fold-primitive-application s x vals)
       (define sym (syntax-e (variable-id x)))
-      (and (primitive-arity-accepts? sym (length vals))
+      ;; Keep comparison failures outside the normal refusal handler.
+      (define outcome (evaluate-primitive-fold sym vals))
+      (and (primitive-fold-success? outcome)
            (with-handlers ([exn:fail? (λ (e) #f)])
-             (define result
-               (call-with-values
-                (λ ()
-                  ;; Host fixnums are wider than WebRacket's signed 30 bits.
-                  (apply (if (eq? sym 'fixnum?) wr-signed-fixnum? (primitive-value/ref sym)) vals))
-                (case-lambda
-                  [(v) v]
-                  [vs (raise-arguments-error 'simplify-LFE
-                                             "expected single-valued foldable primitive result"
-                                             "primitive" sym
-                                             "values" vs)])))
+             (define result (primitive-fold-success-value outcome))
              (with-output-language (LFE Expr)
                `(quote ,s ,(datum s (normalize-folded-constant-value result)))))))
     ;; drop-identity-arguments : syntax? variable? (listof LFE Expr) (LFE Expr -> boolean?) any/c (LFE Expr -> boolean?)

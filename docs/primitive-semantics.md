@@ -1,11 +1,11 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes eight argument arities, six single-result proofs
-and two boolean-result proofs**, through restricted adapters. Other result types,
-effects, folding and lowering descriptions remain descriptive; their existing
-compiler implementations are unchanged. Adding an entry does not automatically
-adopt it.
+table. **The compiler consumes eight argument arities, six single-result proofs,
+two boolean-result proofs and two constant-fold policies**, through restricted
+adapters. Other result types, effects, folding and lowering descriptions remain
+descriptive; their existing compiler implementations are unchanged. Adding an
+entry does not automatically adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
 `call-with-values`, and `current-output-port`. Its validation checks declarations
@@ -156,7 +156,7 @@ sets. Declarations must agree with those interfaces. The pilot's interface ariti
 are cross-checked against the current compiler. Emitted Wasm and argument padding
 remain in their existing implementation.
 
-Before enabling a folding consumer, executable handlers need a reviewed protocol
+Before enabling another folding consumer, executable handlers need a reviewed protocol
 for input eligibility, target agreement, cost limits, exceptions, result counts,
 constant representation, and identity. An evaluator must be able to decline a fold.
 Named rewrites likewise need their own checks for evaluation order and failures.
@@ -177,6 +177,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-single-result-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
+  test/primitive-fold-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -231,14 +232,15 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and all three adapters, then
+The cache regression edits an isolated copy of the metadata and all four adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All four files are included in the existing compiler-source fingerprints.
+All five files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
 reads across mutation and a caught bounds error. It also checks the repeated
-`not` comparison, `fixnum?` results, effects and a same-named nonboolean function.
+`not` comparison, `fixnum?` results, effects and a same-named nonboolean function,
+plus direct constant folds including a false result and the target fixnum boundary.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
@@ -347,5 +349,53 @@ results, target fixnum boundaries, zero/multiple-valued operands, effects,
 mutations, exceptions and shadowed names. Module fixtures explicitly import
 `boolean=?` from `racket/bool`; module-free fixtures use the bootstrap primitive.
 
-Adopting more result types, call-specific result counts, effects, folding, or a
+## Fourth compiler consumer: constant folding
+
+`private/primitive-fold.rkt` adopts only the existing constant folds for `not`
+and `fixnum?`. The compiler supplies two reviewed functions: `host-not` maps to
+host `not`, and `wr-signed-fixnum?` maps to the existing target predicate. Host
+`fixnum?` is never used for this fold. The metadata parser still executes nothing,
+and a newly registered evaluator is not automatically callable by the compiler.
+
+The adapter accepts only the exact reviewed descriptors, `(portable host-not)`
+for `not` and `(target wr-signed-fixnum?)` for `fixnum?`. Every signature must
+describe one `any` argument and one boolean result, without rest/last arguments,
+keywords or dependent requirements. Disabled or unrecognized descriptions decline
+folding. Effects, allocation, termination, predicate annotations and lowering
+facts do not grant permission through this adapter.
+
+The evaluation protocol distinguishes `(primitive-fold-success #f)` from
+`(primitive-fold-declined)`. Wrong argument counts, missing handlers, evaluator
+exceptions and zero, multiple or nonboolean results decline the fold. A declined
+fold retains the original application for normal compilation and runtime checks.
+Successful results pass through the existing constant normalizer; these two
+evaluators return only booleans, so they introduce no fresh-object identity or
+large-output concerns.
+
+The simplifier still requires a verified core reference and constant operands.
+Source queries verify binding identity, including renamed imports, and exclude
+provider aliases and FFI overrides. Nonconstant operands, operand effects,
+zero/multiple operand values and lexical shadows retain their existing handling.
+Other primitives keep the independent legacy folding implementation. Partial
+folds, discardability and repeatability checks are unchanged.
+
+The internal `current-primitive-fold-mode` parameter provides `legacy`, `compare`
+and `metadata` (the default). Comparison requires identical permissions and
+evaluation outcomes, including refusals, and returns the legacy answer. It does
+not allow a precision increase. Comparison errors escape the fold-refusal handler
+so a mismatch cannot silently disappear. The regression also compares simplified
+IR, preserving `foldable?/legacy` and `evaluate-primitive-fold/legacy` as
+independent paths. The original compiler was compared before integration, and
+the integrated comparison mode ran before enabling the metadata default.
+
+Host checks cover 26 constants per predicate, both wrong arities, negative
+descriptor/evaluator controls, binding ownership, FFI/provider exclusions and
+non-pilot fallback. The full runtime matrix includes 20 focused fold contexts,
+in addition to the earlier primitive, single-result and boolean-result probes.
+The source-free/cache fixture checks folded constants after publishing a
+dependency and removing its source; isolated edits to the folding adapter must
+invalidate both ordinary and separate-module output caches. This migration
+consolidates existing behavior; no new optimization or speedup is claimed.
+
+Adopting more result types, call-specific result counts, effects, additional folds, or a
 new lowering rule requires a separate review and regressions.

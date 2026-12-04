@@ -2,9 +2,9 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses eight argument arities, six single-result proofs and two
-boolean-result proofs through restricted adapters. Other facts remain descriptive;
-their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
+The compiler uses eight argument arities, six single-result proofs, two
+boolean-result proofs and two constant-fold policies through restricted adapters.
+Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
 ## Evidence and scope
@@ -38,7 +38,7 @@ handling; it is not an automatic proof of a primitive's effects.
 
 | Entry | Reviewed implementation and support | Evidence for declared facts | Remaining limits |
 | --- | --- | --- | --- |
-| `not` | `booleans.rkt`: `$not` | One comparison with the false immediate, two boolean result branches, no calls or allocation. Accepts any single value; normal execution terminates. The test-only `host-not` evaluator agrees across the input pool. | Arity/argument evaluation belongs to the calling convention. A compiler folding protocol is still required. |
+| `not` | `booleans.rkt`: `$not` | One comparison with the false immediate, two boolean result branches, no calls or allocation. Accepts any single value; normal execution terminates. The explicit `host-not` evaluator agrees across the input pool. | Arity/argument evaluation belongs to the calling convention. The reviewed folding protocol below applies only to admitted constants. |
 | `fixnum?` | `fixnums.rkt`: `$fixnum?`; `compiler.rkt`: `wr-signed-fixnum?` | Checks the i31 representation and tag, returns a boolean without calls or allocation. Tests independently define the target interval as `[-2^29, 2^29-1]`, including adjacent bignums, inexact values and nonnumbers. | Host `fixnum?` has a different range and cannot replace the target evaluator. |
 | `vector-ref` | `vectors.rkt`: `$vector-ref`, `$vector-ref/who`, `$vector-index/i32`; `bignums.rkt`: `$exact-nonnegative-integer->i32/saturating` | Checks vector type, exact nonnegative index and bounds before the array read. Valid paths return one existing element, allocate nothing and have no callbacks or loops. Changing an element between reads establishes the heap dependency. Integer representation reads are immutable. | Invalid inputs reach allocation/printing/exception helpers. Those effects cannot be removed merely from the valid-path allocation claim. |
 | `make-vector` | `vectors.rkt`: `$vector-length/i32/who`, `$make-vector`, `$make-vector/checked`; integer converter above | Checks the target maximum `536870911`, supplies default fill `0`, then allocates an array and a mutable vector. Probes check zero/nonzero lengths, explicit fills, types and oversized requests. | `allocation may`, `raises may`, termination unknown. The finite tests do not allocate a near-limit vector or prove that every permitted length is feasible. |
@@ -63,7 +63,7 @@ removes only this setter read, and must fail.
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
 edits change only experimental behavior metadata, not emitted code or runtime
-behavior. They are outside all three adapters' projections.
+behavior. They are outside all four adapters' projections.
 
 ## Comparison with existing compiler tables
 
@@ -135,10 +135,10 @@ omitted consumer invocation and a no-post-check-error claim for callbacks.
 Reviewed allocation instructions separately refute no-allocation claims for
 `box`, `values` and `make-vector`.
 
-The native range oracle does not call either host `fixnum?` or the proposed fold
+The native range oracle does not call either host `fixnum?` or the production fold
 evaluator. Test-only evaluator adapters call the actual `wr-signed-fixnum?` and
-host `not`, then compare with observed results. They are not a production folding
-API. Character and numeric payloads remain checked even when their `eq?`
+host `not`, then compare with observed results. The production folding API has
+the separately reviewed restrictions below. Character and numeric payloads remain checked even when their `eq?`
 observations are excluded from cross-runtime identity comparisons.
 
 ## Review of the vector-ref precision increase
@@ -170,7 +170,7 @@ operands, mutation before and after reads, left-to-right argument effects, and
 reads returning values of the wrong type for the enclosing operation. The cache
 fixture also reads across mutation and catches a bounds error after publishing
 its dependency and removing that dependency's source. Existing ordinary and
-separate-compilation cache checks cover edits to the metadata and all three adapters,
+separate-compilation cache checks cover edits to the metadata and all four adapters,
 followed by unchanged no-op builds. These checks do not claim a measured speedup.
 
 ## Review of the boolean-result consumer
@@ -198,13 +198,44 @@ The source-free/cache fixture checks the repro, a false `fixnum?` result, two
 observable operand effects and a nonboolean lexical shadow. Its cache checks
 include isolated edits to the new boolean-result adapter.
 
+## Review of the constant-fold consumer
+
+The migration preserves existing behavior for `not` and `fixnum?`: there is no
+new fold and no allowed comparison mismatch. Before integration, the adapter's
+permissions and evaluation outcomes agreed with the original compiler's folds
+for 26 inputs per predicate and two invalid arities. After integration, the
+regression compares the independent legacy implementation, comparison mode and
+metadata mode, including their simplified IR. Inputs include false and truthy
+values, target boundaries and adjacent integers, much larger positive/negative
+integers, inexact numbers, NaN, infinity, rational/complex values and containers.
+
+Only the two approved descriptors and unary `any`-to-boolean signatures cross
+the adapter boundary. Wrong call/result shapes and dependent requirements decline
+the fold; unrelated behavior facts cannot enable it. Injected handler failures,
+missing handlers, zero/multiple results and nonboolean results produce refusal.
+Folded `#f` remains a success. Negative comparisons must raise rather than being
+swallowed by the normal refusal handling. Non-pilot primitives retain their old
+permissions and evaluator path; host checks compare representative arithmetic,
+string and failing selector expressions.
+
+The integrated comparison path ran the full eight-configuration matrix before
+the metadata default was enabled. The matrix adds 20 focused folding contexts
+per configuration, checking false results, direct target-boundary folds, shadowed
+bindings, effects, failures, recursive reads, zero/multiple-valued operands and
+first-class invalid arities against independent expected results. Existing module
+probes include renamed core and same-named foreign bindings. The source-free
+fixture also returns direct folded constants from a published dependency whose
+source is removed. Isolated edits to each of the five metadata/adapter files
+must invalidate ordinary and separate-module output, followed by verified no-ops.
+
 ## Before further adoption
 
-Argument arity, six single-result proofs and two boolean-result proofs are
+Argument arity, six single-result proofs, two boolean-result proofs and the two
+constant-fold policies are
 adopted consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,
-validation of argument evaluation and exceptional paths, and an evaluator
-protocol that can decline a fold. Resource/trap behavior, instrumentation and
+validation of argument evaluation and exceptional paths, and a reviewed evaluator
+that respects the refusal protocol. Resource/trap behavior, instrumentation and
 call-site packaging must be accounted for before making stronger guarantees.

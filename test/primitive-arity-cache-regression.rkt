@@ -1,6 +1,6 @@
 #lang racket
 
-;; Exercise arity and result consumers with isolated compiler edits. Never
+;; Exercise arity, result and folding consumers with isolated compiler edits. Never
 ;; rewrite the working checkout while another build may be using it.
 (require json rackunit racket/runtime-path)
 
@@ -14,7 +14,7 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract)\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f))\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
@@ -29,7 +29,8 @@
    "(define (boolean-results x) (list (boolean=? (not x) (not x)) (boolean=? (fixnum? x) (fixnum? x)) (fixnum? x)))\n"
    "(define (boolean-effects) (define count 0) (define result (boolean=? (not (begin (set! count (add1 count)) (= count 1))) (not (begin (set! count (add1 count)) (= count 1))))) (list result count))\n"
    "(define (boolean-shadow) (define (not x) 'truthy) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (boolean=? (not #f) (not #f))))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow)))\n"))
+   "(define (folded-results) (list (not #f) (not 0) (fixnum? 536870911) (fixnum? 536870912)))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -146,8 +147,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter")])
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt")]
+             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter")])
         (change-implementation! file)
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)

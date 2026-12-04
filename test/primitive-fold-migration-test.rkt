@@ -1,0 +1,181 @@
+#lang racket
+
+(require rackunit
+         "../pkgs/webracket-lib/compiler/private/primitive-fold.rkt"
+         "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
+                                      foldable? foldable?/legacy wr-signed-fixnum? simplify-primitive-identifier reset-ffi-primitives
+                                      parse unexpand simplify-LFE unparse-all unparse-LFE))
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-ffi-foreigns current-provider-owned-primitive-aliases)
+         (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign variable)
+         (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
+
+(define evaluators (hasheq 'host-not not 'wr-signed-fixnum? compiler:wr-signed-fixnum?))
+(define inputs (list #f #t 0 1 -1 -536870913 -536870912 536870911 536870912
+                     (expt 2 80) (- (expt 2 80)) 0.0 -0.0 +nan.0 +inf.0 1/2 1+2i
+                     'truthy '() '(1 2) "" "x" #"x" #\a '#(1 2) '#&1))
+
+(module foreign-provider racket/base
+  (provide not-id fixnum-id)
+  (define (not x) 'truthy)
+  (define (fixnum? x) (values x x))
+  (define not-id #'not)
+  (define fixnum-id #'fixnum?))
+(require (submod "." foreign-provider)
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]))
+
+;; simplified : syntax? [symbol?] -> datum?
+;;   Observe compiler output with the original source binding identity.
+(define (simplified source [mode 'legacy])
+  ;; Optional mode defaults to the independent pre-migration folding path.
+  (parameterize ([current-primitive-fold-mode mode])
+    (compiler:unparse-all (compiler:unparse-LFE (compiler:simplify-LFE (compiler:parse (compiler:unexpand (topexpand source))))))))
+
+;; constant-source : symbol? list? -> syntax?
+;;   Construct a core call with quoted operands and stable lexical context.
+(define (constant-source name arguments)
+  (datum->syntax #'not `(,name ,@(map (lambda (v) `(quote ,v)) arguments))))
+
+;; compiler-outcome : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
+;;   Read the existing compiler's actual fold or retained call, not the metadata.
+(define (compiler-outcome name arguments)
+  (define ir (simplified (constant-source name arguments)))
+  (match ir
+    [`(quote ,value) (primitive-fold-success value)]
+    [_ (primitive-fold-declined)]))
+
+(test-case "metadata permission and results agree with the existing compiler before adoption"
+  (for ([name '(not fixnum?)])
+    (define key (list 'core name))
+    (define legacy-permission (and (compiler:foldable?/legacy name) #t))
+    (parameterize ([current-primitive-fold-mode 'compare])
+      (check-true (primitive-fold-permitted? key (lambda () legacy-permission))))
+    (for ([arguments (append (map list inputs) '(() (#f #t)))])
+      (define previous (compiler-outcome name arguments))
+      (define previous-ir (simplified (constant-source name arguments)))
+      (for ([mode '(legacy compare metadata)])
+        (parameterize ([current-primitive-fold-mode mode])
+          (check-equal? (compiler:foldable? name) legacy-permission)
+          (check-equal? (simplified (constant-source name arguments) mode) previous-ir)
+          (check-equal? (primitive-fold-evaluate key arguments (lambda () previous) #:evaluators evaluators)
+                        previous (~s (list name arguments mode)))))
+      (when (= (length arguments) 1)
+        (define argument (car arguments))
+        (define expected (if (eq? name 'not) (eq? argument #f)
+                             (and (exact-integer? argument) (<= -536870912 argument 536870911))))
+        (check-equal? previous (primitive-fold-success expected))))
+    (printf "fold agreement ~s: ~a constants and both wrong arities\n" name (length inputs))))
+
+(test-case "false is a successful fold while exceptions and invalid result counts decline"
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    ;; unexpected : -> nothing
+    ;;   Fail if a reviewed fold unexpectedly consults the legacy evaluator.
+    (define (unexpected) (error 'legacy "unexpected fallback"))
+    (check-equal? (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators evaluators)
+                  (primitive-fold-success #f))
+    (for ([evaluator (list (lambda (x) (error 'probe "refuse")) (lambda (x) (values))
+                          (lambda (x) (values #t #f)) (lambda (x) 'truthy))])
+      (check-true (primitive-fold-declined?
+                   (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq 'host-not evaluator)))))
+    (check-true (primitive-fold-declined?
+                 (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
+
+(test-case "only two reviewed fold descriptors are projected"
+  (define projection (make-primitive-fold-table primitive-semantics-table))
+  (check-equal? projection (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)))
+  (check-true (immutable? projection))
+  (for ([fold '(never (portable host-not))])
+    (define entry (parse-primitive-semantics 'fixnum?
+                    `([binding (core fixnum?)] [signatures [([x any]) -> (values boolean)]] [fold ,fold])))
+    (define changed (make-primitive-fold-table (hash-set primitive-semantics-table '(core fixnum?) entry)))
+    (check-false (hash-ref changed '(core fixnum?)))
+    (parameterize ([current-primitive-fold-mode 'compare])
+      (check-exn #rx"permission disagreement"
+                 (lambda () (primitive-fold-permitted? '(core fixnum?) (lambda () #t) #:folds changed)))))
+  (check-exn #rx"missing approved declaration"
+             (lambda () (make-primitive-fold-table (hash-remove primitive-semantics-table '(core not))))))
+
+(test-case "comparison reports wrong results and wrong refusal decisions"
+  (parameterize ([current-primitive-fold-mode 'compare])
+    (check-exn #rx"evaluation disagreement"
+               (lambda () (primitive-fold-evaluate '(core not) '(#f) (lambda () (primitive-fold-success #f))
+                                                    #:evaluators evaluators)))
+    (check-exn #rx"evaluation disagreement"
+               (lambda () (primitive-fold-evaluate '(core not) '(#f) (lambda () (primitive-fold-declined))
+                                                    #:evaluators evaluators))))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (define called? #f)
+      (check-equal? (primitive-fold-evaluate '(core +) '(1 2) (lambda () (set! called? #t) (primitive-fold-success 3))
+                                            #:evaluators evaluators) (primitive-fold-success 3))
+      (check-true called?)))
+  (check-exn exn:fail:contract? (lambda () (current-primitive-fold-mode 'typo))))
+
+(test-case "fold permission requires the reviewed call shape, not independent effect facts"
+  (define entry (primitive-semantics-ref primitive-semantics-table '(core not)))
+  (define signature (car (primitive-semantics-signatures entry)))
+  ;; projected : primitive-signature? -> any/c
+  ;;   Observe the fold plan with one independently mutated signature.
+  (define (projected signature)
+    (hash-ref (make-primitive-fold-table
+               (hash-set primitive-semantics-table '(core not)
+                         (struct-copy primitive-semantics entry [signatures (list signature)]))) '(core not)))
+  (for ([changed
+         (list (struct-copy primitive-signature signature [arguments '()])
+               (struct-copy primitive-signature signature [arguments (list (primitive-argument 'x 'boolean))])
+               (struct-copy primitive-signature signature [rest (primitive-argument 'xs 'any)])
+               (struct-copy primitive-signature signature [last (primitive-argument 'tail 'any)])
+               (struct-copy primitive-signature signature [keywords (list (primitive-keyword '#:x (primitive-argument 'key 'any) #f))])
+               (struct-copy primitive-signature signature [requirements '((future-check x))])
+               (struct-copy primitive-signature signature [results '(values any)])
+               (struct-copy primitive-signature signature [results '(values boolean boolean)]))])
+    (check-false (projected changed)))
+  (check-equal? (projected (struct-copy primitive-signature signature
+                            [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown '(portable host-not))]))
+                '(portable host-not))
+  (define disabled (hash '(core not) #f))
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    (check-false (primitive-fold-permitted? '(core not) (lambda () (error 'legacy "disabled entry")) #:folds disabled))
+    (check-true (primitive-fold-declined?
+                 (primitive-fold-evaluate '(core not) '(#f) (lambda () (error 'legacy "disabled entry"))
+                                          #:evaluators evaluators #:folds disabled)))))
+
+(test-case "core binding identity, provider and FFI exclusions precede folding"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (for ([id (list #'renamed-not #'renamed-fixnum?)] [name '(not fixnum?)])
+        (check-equal? (primitive-fold-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
+        (check-true (compiler:foldable? id))
+        (check-true (compiler:foldable? (variable id)))
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:foldable? name))
+          (check-false (compiler:foldable? id)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (parameterize ([current-ffi-foreigns (list (foreign name "probe" "foreignPredicate" '(value) '(value)))])
+              (compiler:reset-ffi-primitives)
+              (check-false (compiler:foldable? name))
+              (check-false (compiler:foldable? id))))
+          compiler:reset-ffi-primitives)
+        (check-true (compiler:foldable? name)))
+      (define lexical (let ([not (lambda (x) 'truthy)]) (quote-syntax not #:local)))
+      (for ([id (list lexical not-id fixnum-id (datum->syntax #f 'not) (datum->syntax #f 'fixnum?))])
+        (check-false (primitive-fold-binding-key id compiler:simplify-primitive-identifier))
+        (check-false (compiler:foldable? id))
+        (check-false (compiler:foldable? (variable id)))))))
+
+(test-case "simplified IR agrees for shadows, effects, argument failures and non-pilot folds"
+  (for ([source (list #'(lambda (not) (not #f))
+                     #'(lambda (fixnum?) (fixnum? 7))
+                     #'(lambda (f) (not (f)))
+                     #'(lambda (f) (fixnum? (f)))
+                     #'(not (values)) #'(fixnum? (values 1 2))
+                     #'(let ([count 0]) (list (not (begin (set! count 1) #f)) count))
+                     #'(let ([count 0]) (list (fixnum? (begin (set! count 1) 7)) count))
+                     #'(not (not #f)) #'(+ 2 3) #'(string-length "abc") #'(car '())
+                     #'(renamed-not #f) #'(renamed-fixnum? 7))])
+    (define previous (simplified source 'legacy))
+    (for ([mode '(compare metadata)])
+      (check-equal? (simplified source mode) previous (~s (syntax->datum source))))))
