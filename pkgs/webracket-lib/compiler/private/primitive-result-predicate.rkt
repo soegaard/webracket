@@ -1,7 +1,8 @@
 #lang racket/base
 
 ;; See docs/primitive-semantics.md. Only three predicates of core make-vector's
-;; normal result are adopted. Consumers must retain the complete constructor.
+;; normal result and box? of core box are adopted. This supplies result facts;
+;; each consumer retains its separately reviewed constructor-evaluation policy.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-predicate-table primitive-result-predicate-ref
@@ -9,35 +10,43 @@
 
 ;; A tagged answer distinguishes a known false result from absence of a proof.
 ;; These are reviewed predicate meanings, not a generic subtype inference rule.
-(define reviewed-answers
+(define reviewed-refinements
   (hash '((core make-vector) (core vector?)) '(constant #t)
         '((core make-vector) (core mutable-vector?)) '(constant #t)
         '((core make-vector) (core immutable-vector?)) '(constant #f)))
+(define reviewed-answers
+  (hash-set reviewed-refinements '((core box) (core box?)) '(constant #t)))
 
 ;; make-primitive-result-predicate-table : hash? -> immutable-hash?
-;;   Project the reviewed mutable-vector result type into three predicate answers.
+;;   Project the two reviewed result types into four predicate answers.
 (define (make-primitive-result-predicate-table table)
-  (define key   '(core make-vector))
-  (define entry (primitive-semantics-ref table key))
-  (unless entry (error 'primitive-result-predicate "missing approved declaration: ~s" key))
-  (define signatures (primitive-semantics-signatures entry))
-  (define layouts
-    (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
-  (define supported?
+  ;; supported-result? : symbol? (listof list?) symbol? -> boolean?
+  ;;   Require the exact reviewed fixed signatures, ownership and lowering.
+  (define (supported-result? name expected-layouts result-type)
+    (define key   (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-result-predicate "missing approved declaration: ~s" key))
+    (define signatures (primitive-semantics-signatures entry))
+    (define layouts
+      (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
     (and (equal? (primitive-semantics-binding entry) key)
-         (eq? (primitive-semantics-lowering entry) 'make-vector)
-         (= (length signatures) 2)
-         (member '(exact-nonnegative-integer) layouts)
-         (member '(exact-nonnegative-integer any) layouts)
+         (eq? (primitive-semantics-lowering entry) name)
+         (= (length signatures) (length expected-layouts))
+         (for/and ([layout (in-list expected-layouts)]) (member layout layouts))
          (for/and ([signature (in-list signatures)])
            (and (not (primitive-signature-rest signature))
                 (not (primitive-signature-last signature))
                 (null? (primitive-signature-keywords signature))
-                (equal? (primitive-signature-results signature) '(values mutable-vector))))))
-  ;; Mutability or fresh allocation alone cannot establish that the result is
-  ;; a vector. Other behavior fields remain the retained call's responsibility.
+                (equal? (primitive-signature-results signature) (list 'values result-type))))))
+  (define supported
+    (hash '(core make-vector)
+          (supported-result? 'make-vector '((exact-nonnegative-integer) (exact-nonnegative-integer any)) 'mutable-vector)
+          '(core box)
+          (supported-result? 'box '((any)) 'box)))
+  ;; Allocation annotations cannot establish a result type or authorize call
+  ;; deletion. In particular, box's result type alone says nothing about mutability.
   (for/hash ([(pair answer) (in-hash reviewed-answers)])
-    (values pair (and supported? answer))))
+    (values pair (and (hash-ref supported (car pair)) answer))))
 
 (define pilot-answers (make-primitive-result-predicate-table primitive-semantics-table))
 
@@ -51,7 +60,8 @@
       mode)))
 
 ;; primitive-result-predicate-ref : any/c any/c (-> (or/c list? #f)) [#:answers hash?] -> (or/c list? #f)
-;;   Allow only the three reviewed refinements, falling back only for other pairs.
+;;   Require equality for box and permit only the three make-vector refinements.
+;; Unadopted pairs retain the legacy fallback; unsupported adopted facts do not.
 ;; Optional answers defaults to the live projection and supports negative controls.
 (define (primitive-result-predicate-ref constructor predicate legacy #:answers [answers pilot-answers])
   (define key      (list constructor predicate))
@@ -62,7 +72,7 @@
     [(compare)
      (define previous (legacy))
      (define reviewed-refinement?
-       (and (eq? previous #f) proposed (equal? proposed (hash-ref reviewed-answers key #f))))
+       (and (eq? previous #f) proposed (equal? proposed (hash-ref reviewed-refinements key #f))))
      (when (and adopted? (not (equal? previous proposed)) (not reviewed-refinement?))
        (error 'primitive-result-predicate "predicate disagreement for ~s: legacy ~s, metadata ~s"
               key previous proposed))
@@ -74,6 +84,6 @@
 (define (primitive-result-predicate-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector?)])
+       (for/or ([name '(make-vector vector? mutable-vector? immutable-vector? box box?)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))

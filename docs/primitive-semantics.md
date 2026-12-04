@@ -5,8 +5,8 @@ table. **The compiler consumes eight argument arities, six single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
-the mutable normal result of `make-vector`, and three vector predicates of that
-result**, through restricted
+the mutable normal result of `make-vector`, three vector predicates of that
+result, and the existing `box?`/`box` result fact**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -189,6 +189,7 @@ python3 tools/verify-separate.py tests \
   test/fixnum-repeatability-test.rkt \
   test/primitive-result-mutability-test.rkt \
   test/make-vector-predicate-test.rkt \
+  test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
@@ -708,7 +709,7 @@ errors and effects. Cache checks edit an isolated copy of the metadata and each
 adapter, require rebuilds followed by no-ops, and inspect exact output.
 This is a behavior-preserving migration; no speedup is claimed.
 
-## Tenth compiler consumer: predicates of make-vector results
+## Tenth compiler consumer: predicates of constructor results
 
 `private/primitive-result-predicate.rkt` uses the declared `(values mutable-vector)`
 result of core `make-vector` for three reviewed predicates:
@@ -764,6 +765,44 @@ expected results and native Racket. The source-free and cache fixture checks all
 three predicates, both constructor arities, effects, errors and shadows, and
 includes isolated edits to this adapter. This enables three focused predicate
 folds; no runtime or startup speedup has been measured.
+
+### Existing box predicate fold
+
+The same result-predicate adapter also supplies the existing fact that core
+`box` returns a box. It accepts exactly one positional `any` argument, exactly
+one `(values box)` result, and the reviewed core binding and lowering. It does
+not adopt `box-immutable`, box mutability facts or additional predicates.
+
+The simplifier already performs this rewrite:
+
+```racket
+(lambda (x) (box? (box x)))
+;; Existing behavior, preserved by the migration:
+(lambda (x) (let ([ignored x]) #t))
+```
+
+The metadata now supplies `(constant #t)` instead of a hard-coded answer.
+The existing consumer still checks both primitive identities and arities, and
+evaluates the operand once in a single-value context. Unlike the make-vector
+rules above, this pre-existing rule elides the temporary box allocation. That
+policy remains in the consumer; result-type metadata does not authorize deletion
+of other constructor calls or promise resource-failure or instrumentation
+equivalence. The make-vector rules still retain their complete constructors.
+
+The independent legacy box answer and metadata answer must agree exactly in
+comparison mode. The unknown-to-constant exceptions for the three make-vector
+folds do not apply to box. Unsupported box declarations produce no proof and do
+not fall back to the stronger legacy answer. Fresh mutable allocation alone
+cannot supply the box result proof.
+
+Host regressions compare 23 contexts after one/two simplifier passes and with
+both debug settings, requiring identical IR. The runtime matrix adds 31 cases
+per configuration plus nine module cases, covering effects, errors, value
+counts, recursive reads, mutable identity, renames and unrelated imports.
+The source-free fixture exercises the migrated fold after removing its
+dependency's source. Existing isolated edits to the shared adapter continue to
+check ordinary and separate-module cache invalidation and no-op reuse. This is
+a behavior-preserving metadata migration; no speedup is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

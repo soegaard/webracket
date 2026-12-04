@@ -14,7 +14,7 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate))\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate) (#t (#t 1) arity arity contract #f foreign-predicate #t))\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
@@ -71,7 +71,12 @@
    "(define (vector-predicate-shadow) (define (make-vector n) (vector-immutable n)) (list (vector? (make-vector 0)) (mutable-vector? (make-vector 0)) (immutable-vector? (make-vector 0))))\n"
    "(define (vector-predicate-outer-shadow) (define (vector? value) 'foreign-predicate) (vector? (make-vector 0)))\n"
    "(define (vector-predicate-results) (list (vector-predicate-defaults 0) (vector-predicate-fills 2 'seven) (vector-predicate-errors) (vector-predicate-effects) (vector-predicate-shadow) (vector-predicate-outer-shadow)))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results)))\n"))
+   "(define (boxed-predicate x) (box? (box x)))\n"
+   "(define (boxed-predicate-effects) (define calls 0) (define result (box? (box (begin (set! calls (add1 calls)) 7)))) (list result calls))\n"
+   "(define (boxed-predicate-shadow) (define (box x) x) (box? (box 7)))\n"
+   "(define (boxed-predicate-outer-shadow) (define (box? x) 'foreign-predicate) (box? (box 7)))\n"
+   "(define (boxed-predicate-results) (list (boxed-predicate 7) (boxed-predicate-effects) (counted-error (lambda () (box? (box (values))))) (counted-error (lambda () (box? (box (values 1 2))))) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (box? (box (car #f)))) (boxed-predicate-shadow) (boxed-predicate-outer-shadow) (let ([x (box 7)]) (and (box? x) (not (immutable? x))))))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.

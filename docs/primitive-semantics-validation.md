@@ -6,7 +6,8 @@ The compiler uses eight argument arities, six single-result proofs, two
 boolean-result proofs, two constant-fold policies, two unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
 comparison repeatability for `not` and `fixnum?`, and the mutable normal result
-of `make-vector`, including three predicates of that result, through restricted adapters.
+of `make-vector`, including three predicates of that result, and the existing
+`box?`/`box` result fact through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -83,7 +84,7 @@ instead of flattening them into an equivalence assertion.
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard and comparison-repeatability whitelists omit this predicate. Reviewed metadata consumers now permit deletion of its unary core calls and repeated-result comparison folds when their independent operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity, allocation and the existing mutable-result decision agree. The result-mutability adapter supplies the `immutable?` fold while retaining the complete constructor. A separate result-type adapter enables the previously absent `vector?`, `mutable-vector?` and `immutable-vector?` folds with the same retention requirement. The description records the target size requirement and conservative resource behavior separately. |
-| `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
+| `box` | The result-predicate adapter supplies the existing `box?`/`box` answer without changing the consumer's operand-only evaluation policy. The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
@@ -534,13 +535,49 @@ and trivial-let suites guard preservation of failure and value-count behavior.
 These are additional predicate folds, not allocation-elimination permissions;
 no speedup is claimed.
 
+## Review of the box predicate migration
+
+The unchanged compiler folds `(box? (box x))` into an operand binding followed
+by `#t`. An unknown operand producer remains in a single-value binding. The
+baseline native control and all eight Wasm configurations pass 31 common cases
+and nine additional module cases before the metadata query is connected.
+
+The shared result-predicate adapter now projects the exact unary `any` to
+`(values box)` signature for the reviewed core `box` binding and lowering.
+`$box` constructs a `$Box`; `$box?` uses `ref.test` on that representation and
+returns an immediate boolean. The result fact does not inspect the contents or
+require a mutability conclusion. Allocation annotations cannot substitute for
+the result-type proof. Other behavior fields do not grant deletion permission;
+the existing consumer's allocation-elimination policy is unchanged.
+
+Comparison requires exact equality with the old box answer. Negative controls
+reject both an unknown old answer and an opposite constant; the reviewed
+make-vector refinements remain limited to their original three pairs. Missing
+box declarations fail; unsupported ownership, lowering, signatures or result
+types decline without the legacy fallback. Both constructor and predicate
+binding checks cover renames, lexical names, foreign providers and FFI names.
+
+Host checks require identical legacy/comparison/metadata IR in 23 contexts,
+after one and two passes, with debug allocation and procedure instrumentation
+both enabled and disabled. They include invalid inner/outer arities, effects,
+operand exceptions and value counts, recursive references, shadows and
+unadopted constructor rules. Runtime cases additionally check actual output,
+exactly-once effects, mutable identity and provider calls. No new resource or
+instrumentation guarantees are inferred from the unchanged allocation policy.
+
+The artifact-only consumer runs the box cases after its dependency source is
+deleted. The cache suite edits the metadata and every adapter in an isolated
+installation, checks actual rebuilds followed by no-op reuse, and requires
+identical program output. Constructor-result and trivial-let regressions remain
+part of the verification. This migration adds no new fold or performance claim.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
 comparison repeatability for `not` and `fixnum?` and result mutability for
-`make-vector` and three vector predicates of its result, are adopted
+`make-vector`, three vector predicates of its result, and the `box?`/`box` fact, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

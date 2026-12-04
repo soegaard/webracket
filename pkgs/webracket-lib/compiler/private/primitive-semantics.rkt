@@ -8,7 +8,8 @@
 ;; policies, two unused-call permissions, values' call-specific result count
 ;; and unary identity rule, comparison repeatability for not and fixnum?,
 ;; and the mutable normal result of make-vector, including three predicates
-;; of that result through a separately reviewed result-type adapter.
+;; of that result through a separately reviewed result-type adapter. The same
+;; adapter also supplies the existing box?/box result fact.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -424,6 +425,7 @@
 ;; Comparison repeatability for core not and fixnum? is also adopted.
 ;; The immutable? fold reads make-vector's mutable result and retains its call.
 ;; Three vector predicates also read its result type while retaining the call.
+;; The box?/box fold reads its result type with unchanged operand-only evaluation.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not

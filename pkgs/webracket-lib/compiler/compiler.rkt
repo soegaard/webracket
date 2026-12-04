@@ -1355,11 +1355,11 @@
           (primitive-result-mutability-ref (list 'core sym)
                                            (lambda () (primitive-result-mutability/legacy sym))))]))
 
-;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> #f
-;;   Preserve the old vector predicates' absence of a make-vector result rule.
+;; primitive-result-predicate/legacy : (or/c symbol? #f) (or/c symbol? #f) -> (or/c list? #f)
+;;   Preserve box?/box's original answer and the absent make-vector predicate rules.
 ;; Existing rules for other constructors remain in their original branches.
 (define (primitive-result-predicate/legacy constructor predicate)
-  #f)
+  (and (eq? constructor 'box) (eq? predicate 'box?) '(constant #t)))
 
 ;; primitive-result-predicate : any/c any/c -> (or/c list? #f)
 ;;   Read a tagged normal-result answer after verifying both primitive bindings.
@@ -6899,7 +6899,11 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'box)
                [(list a)
-                (constructor-constant-result s (list a) #t)]
+                ;; Keep the existing operand-only evaluation policy. Metadata
+                ;; supplies the result fact, not permission to elide allocation.
+                (match (primitive-result-predicate 'box 'box?)
+                  [(list 'constant value) (constructor-constant-result s (list a) value)]
+                  [#f #f])]
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)

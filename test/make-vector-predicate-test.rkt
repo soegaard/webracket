@@ -86,8 +86,9 @@
 (test-case "result projection is explicit and independent of allocation annotations"
   (define projection (make-primitive-result-predicate-table primitive-semantics-table))
   (check-equal? projection
-                (for/hash ([predicate (in-list predicates)] [answer (in-list answers)])
-                  (values (list '(core make-vector) (list 'core predicate)) answer)))
+                (hash-set (for/hash ([predicate (in-list predicates)] [answer (in-list answers)])
+                            (values (list '(core make-vector) (list 'core predicate)) answer))
+                          '((core box) (core box?)) '(constant #t)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-predicate-table (hash-remove primitive-semantics-table '(core make-vector)))))
