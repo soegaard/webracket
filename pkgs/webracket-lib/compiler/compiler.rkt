@@ -57,6 +57,8 @@
                   primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
          (only-in "private/primitive-single-result.rkt"
                   primitive-single-result-ref primitive-single-result-binding-key current-primitive-single-result-mode)
+         (only-in "private/primitive-boolean-result.rkt"
+                  primitive-boolean-result-ref primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1118,6 +1120,7 @@
 ;; from bypassing the comparison or the metadata path.
 (define primitive-arity-cache (make-hash))
 (define primitive-single-value-cache (make-hash))
+(define primitive-boolean-value-cache (make-hash))
 (define primitive-info-cache #f)
 (define primitive-value-cache (make-hasheq))
 (define-runtime-path primitives-module-path "../../webracket/primitives.rkt")
@@ -1247,6 +1250,25 @@
             (lambda ()
               (primitive-single-result-ref (list 'core sym)
                                            (lambda () (single-valued-primitive?/legacy sym))))))]))
+
+;; boolean-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
+;;   Prove one boolean normal result for approved core bindings only.
+;; Callers still check argument arity and operand values. Source references need
+;; binding identity; internal symbols denote compiler-owned primitive IDs.
+(define (boolean-valued-primitive? v)
+  (cond
+    [(variable? v) (boolean-valued-primitive? (variable-id v))]
+    [(syntax? v)
+     (define key (primitive-boolean-result-binding-key v simplify-primitive-identifier))
+     (and key (boolean-valued-primitive? (cadr key)))]
+    [else
+     (define sym (primitive-symbol v))
+     (and (compiler-primitive? v)
+          (not (ffi-primitive? sym))
+          (hash-ref! primitive-boolean-value-cache (list (current-primitive-boolean-result-mode) sym)
+            (lambda ()
+              ;; The legacy boolean-expression proof had no application case.
+              (primitive-boolean-result-ref (list 'core sym) (lambda () #f)))))]))
 
 ;; primitive-value/ref : symbol? -> any/c
 ;;   Look up the host Racket binding for primitive `sym`.
@@ -3552,6 +3574,7 @@
   ; called by `parse` before parsing begins
   (hash-clear! primitive-arity-cache)
   (hash-clear! primitive-single-value-cache)
+  (hash-clear! primitive-boolean-value-cache)
   (set-clear! ffi-primitives-set)
   (define-ffi-primitives (foreigns->primitive-names (current-ffi-foreigns))))
 
@@ -6071,6 +6094,12 @@
               (let-values ([(prefix tail) (begin-prefix+tail e0 e1)])
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-boolean-valued-expression? tail))))]
+        [(app ,s ,e0 ,e1 ...)
+         (and (variable? e0)
+              (boolean-valued-primitive? e0)
+              (let ([arity (primitive-arity (variable-id e0))])
+                (and arity (arity-accepts? arity (length e1))))
+              (andmap obviously-single-valued-expression? e1))]
         [else
          #f]))
     ;; obviously-char-valued-expression? : LFE Expr -> boolean?

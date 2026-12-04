@@ -1,6 +1,6 @@
 #lang racket
 
-;; Exercise arity and single-result consumers with isolated compiler edits. Never
+;; Exercise arity and result consumers with isolated compiler edits. Never
 ;; rewrite the working checkout while another build may be using it.
 (require json rackunit racket/runtime-path)
 
@@ -14,11 +14,11 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract)\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract)\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
-   "#lang webracket/base\n(provide answer)\n"
+   "#lang webracket/base\n(require (only-in racket/bool boolean=?))\n(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
    "(define (allocate-vector n) (let ([result (make-vector n 'seven)]) result))\n"
@@ -26,7 +26,10 @@
    "(define (port) (let ([result (current-output-port)]) result))\n"
    "(define (read-element v i) (let ([result (vector-ref v i)]) result))\n"
    "(define (read-across-mutation) (define v (vector 1)) (define before (read-element v 0)) (vector-set! v 0 2) (list before (read-element v 0)))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0))))\n"))
+   "(define (boolean-results x) (list (boolean=? (not x) (not x)) (boolean=? (fixnum? x) (fixnum? x)) (fixnum? x)))\n"
+   "(define (boolean-effects) (define count 0) (define result (boolean=? (not (begin (set! count (add1 count)) (= count 1))) (not (begin (set! count (add1 count)) (= count 1))))) (list result count))\n"
+   "(define (boolean-shadow) (define (not x) 'truthy) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (boolean=? (not #f) (not #f))))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -132,7 +135,7 @@
   (call-with-output-file path (lambda (out) (displayln ";; Isolated arity cache invalidation probe." out)) #:exists 'append)
   (file-or-directory-modify-seconds path (max (add1 old-time) (current-seconds))))
 
-(test-case "metadata and both adapter edits invalidate caches; unchanged and source-free builds reuse them"
+(test-case "metadata and adapter edits invalidate caches; unchanged and source-free builds reuse them"
   (dynamic-wind
     void
     (lambda ()
@@ -143,8 +146,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter")])
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt")]
+             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter")])
         (change-implementation! file)
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)

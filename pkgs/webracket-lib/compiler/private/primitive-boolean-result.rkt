@@ -1,0 +1,66 @@
+#lang racket/base
+
+;; See docs/primitive-semantics.md. Only a fixed boolean normal-result fact
+;; crosses this boundary. Argument checks, effects and repeatability are separate.
+(require (only-in "primitive-semantics.rkt"
+                  primitive-semantics-table primitive-semantics-ref
+                  primitive-semantics-signatures primitive-signature-results))
+
+(provide primitive-boolean-result-pilot-names
+         make-primitive-boolean-result-table primitive-boolean-result-ref
+         primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
+
+;; Explicit adoption: a new declaration cannot enable a result-type consumer.
+(define primitive-boolean-result-pilot-names '(not fixnum?))
+
+;; make-primitive-boolean-result-table : hash? -> immutable-hash?
+;;   Project whether every signature returns exactly one boolean normally.
+(define (make-primitive-boolean-result-table table)
+  (for/hash ([name (in-list primitive-boolean-result-pilot-names)])
+    (define key   (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-boolean-result "missing approved declaration: ~s" key))
+    (define signatures (primitive-semantics-signatures entry))
+    (values key
+            (and (pair? signatures)
+                 (for/and ([signature (in-list signatures)])
+                   (equal? (primitive-signature-results signature) '(values boolean)))))))
+
+(define pilot-results (make-primitive-boolean-result-table primitive-semantics-table))
+
+;; current-primitive-boolean-result-mode : (parameter/c (or/c 'legacy 'compare 'metadata))
+;;   Select the verification path without adding a CLI option.
+(define current-primitive-boolean-result-mode
+  (make-parameter 'metadata
+    (lambda (mode)
+      (unless (memq mode '(legacy compare metadata))
+        (raise-argument-error 'current-primitive-boolean-result-mode "(or/c 'legacy 'compare 'metadata)" mode))
+      mode)))
+
+;; primitive-boolean-result-ref : any/c (-> boolean?) [#:results hash?] -> boolean?
+;;   Read approved result facts, allowing only reviewed unknown-to-boolean changes.
+;; The optional projection defaults to the live pilot and supports negative tests.
+(define (primitive-boolean-result-ref key legacy #:results [results pilot-results])
+  (define adopted? (hash-has-key? results key))
+  (define boolean-result? (hash-ref results key #f))
+  (case (current-primitive-boolean-result-mode)
+    [(legacy) (legacy)]
+    [(compare)
+     (define previous (legacy))
+     (define reviewed-refinement?
+       (and (member key '((core not) (core fixnum?)))
+            (eq? previous #f) (eq? boolean-result? #t)))
+     (when (and adopted? (not (equal? boolean-result? previous)) (not reviewed-refinement?))
+       (error 'primitive-boolean-result "result disagreement for ~s: legacy ~s, metadata ~s"
+              key previous boolean-result?))
+     previous]
+    [(metadata) (if adopted? boolean-result? (legacy))]))
+
+;; primitive-boolean-result-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
+;;   Resolve the two approved core bindings by identity, including renamed imports.
+(define (primitive-boolean-result-binding-key id canonical-identifier)
+  (and (identifier? id)
+       (pair? (identifier-binding id))
+       (for/or ([name (in-list primitive-boolean-result-pilot-names)])
+         (define canonical (canonical-identifier name))
+         (and canonical (free-identifier=? id canonical) (list 'core name)))))

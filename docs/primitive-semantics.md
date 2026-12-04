@@ -1,9 +1,9 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes argument arities for eight pilot entries and
-single-result proofs for six of them**, through restricted adapters. Effects,
-result types, folding and lowering descriptions remain descriptive; their existing
+table. **The compiler consumes eight argument arities, six single-result proofs
+and two boolean-result proofs**, through restricted adapters. Other result types,
+effects, folding and lowering descriptions remain descriptive; their existing
 compiler implementations are unchanged. Adding an entry does not automatically
 adopt it.
 
@@ -176,6 +176,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
+  test/primitive-boolean-result-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -230,13 +231,14 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and both adapters, then
+The cache regression edits an isolated copy of the metadata and all three adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All three files are included in the existing compiler-source fingerprints.
+All four files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
-reads across mutation and a caught bounds error.
+reads across mutation and a caught bounds error. It also checks the repeated
+`not` comparison, `fixnum?` results, effects and a same-named nonboolean function.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
@@ -295,5 +297,55 @@ Host regressions compare simplified expressions across all three modes, assert
 the intended `vector-ref` IR change, and reject unrelated comparison mismatches.
 No compile-time or startup speed benefit has been measured for this refinement.
 
-Adopting result types, call-specific result counts, effects, folding, or a new
-lowering rule requires a separate review and regressions.
+## Third compiler consumer: boolean-result proofs
+
+`private/primitive-boolean-result.rkt` adopts only `not` and `fixnum?`. It projects
+whether every signature has exactly `(values boolean)` as its result descriptor.
+The `[predicate fixnum]` annotation does not participate: a boolean result from
+`fixnum?` is not a claim that its argument or its result is a fixnum. Unknown,
+multiple, conditional and mixed-signature results supply no proof. A present
+entry with no proof does not fall back to a stronger answer.
+
+The compiler's `boolean-valued-primitive?` query verifies binding ownership,
+including renamed imports, and excludes providers and FFI overrides before
+consulting its cache. Only the primitive-application case of
+`obviously-boolean-valued-expression?` consumes the new fact. It also requires
+accepted argument arity and single-valued operands. Result-count proofs,
+discardability, repeatability and other result-type analyses keep their own
+conditions.
+
+The internal `current-primitive-boolean-result-mode` parameter provides `legacy`,
+`compare` and `metadata` (the default). The old boolean analysis had no primitive
+application case, so its answer is unknown. Comparison returns that old answer
+while permitting only the two reviewed unknown-to-boolean refinements. Other
+disagreements, including a reverse refinement, are errors. Comparison was run
+before enabling the metadata default. Memoization distinguishes modes and the
+per-parse FFI reset clears the cache.
+
+The minimal repro now removes the redundant boolean comparison:
+
+```racket
+(lambda (x) (boolean=? (not x) (not x)))
+;; The simplified form preserves both operand evaluations:
+(lambda (x)
+  (let* ([ignored-a (not x)]
+         [ignored-b (not x)])
+    #t))
+```
+
+The independent repeatability whitelist still excludes `fixnum?` and mutable
+vector reads. Thus a repeated `fixnum?` comparison retains its calls even though
+the primitive's boolean result is known. Effects, errors and reads before
+initialization remain governed by their existing checks. No execution-time or
+startup speedup is claimed from the smaller expression alone.
+
+The host regression covers the repro, comparison policy, projection boundaries,
+binding identity, FFI/provider exclusions, argument checks and compound boolean
+proofs. The full runtime matrix adds 35 boolean-result contexts per configuration
+and checks renamed/foreign bindings in module mode. These cover true/false
+results, target fixnum boundaries, zero/multiple-valued operands, effects,
+mutations, exceptions and shadowed names. Module fixtures explicitly import
+`boolean=?` from `racket/bool`; module-free fixtures use the bootstrap primitive.
+
+Adopting more result types, call-specific result counts, effects, folding, or a
+new lowering rule requires a separate review and regressions.

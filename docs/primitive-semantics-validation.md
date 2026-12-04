@@ -2,9 +2,9 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses eight argument arities and six single-result proofs through
-restricted adapters. Other facts remain descriptive; their consumers and lowering
-implementations are unchanged. The [schema guide](primitive-semantics.md)
+The compiler uses eight argument arities, six single-result proofs and two
+boolean-result proofs through restricted adapters. Other facts remain descriptive;
+their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
 ## Evidence and scope
@@ -63,7 +63,7 @@ removes only this setter read, and must fail.
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
 edits change only experimental behavior metadata, not emitted code or runtime
-behavior. They are outside both adapters' projections.
+behavior. They are outside all three adapters' projections.
 
 ## Comparison with existing compiler tables
 
@@ -109,6 +109,13 @@ multiple values, ensuring the enclosing lets still check their result counts.
 The original five adopted decisions and simplified IR agree with the legacy
 path. `vector-ref` has the reviewed refinement below; `values` and
 `call-with-values` retain their existing decisions.
+
+There are also 35 boolean-result contexts per configuration. They include the
+repeated-`not` repro, true/false results, target fixnum boundaries, lexical
+shadows, failing reads, argument errors, mutations and evaluation order. Module
+configurations add boolean comparisons using renamed core and same-named foreign
+bindings. Expected outcomes are independent of metadata and must agree in the
+native control and all eight Wasm configurations.
 
 Both the metadata validator and the independent native comparison must pass.
 Transcripts must have exactly the expected suffix; extra diagnostics are failures.
@@ -163,13 +170,39 @@ operands, mutation before and after reads, left-to-right argument effects, and
 reads returning values of the wrong type for the enclosing operation. The cache
 fixture also reads across mutation and catches a bounds error after publishing
 its dependency and removing that dependency's source. Existing ordinary and
-separate-compilation cache checks cover edits to the metadata and both adapters,
+separate-compilation cache checks cover edits to the metadata and all three adapters,
 followed by unchanged no-op builds. These checks do not claim a measured speedup.
+
+## Review of the boolean-result consumer
+
+The adapter exposes only the fixed `(values boolean)` result descriptor for
+`not` and `fixnum?`. Removing effects, allocation, raising, termination,
+predicate annotations and lowering information leaves the projection unchanged.
+Unknown, zero/multiple, variadic, conditional and mixed-signature result
+declarations cannot prove a fixed boolean result. A negative control retains a
+forged predicate annotation with a nonboolean result descriptor and gets no proof.
+
+Before adoption, `(lambda (x) (boolean=? (not x) (not x)))` retained `boolean=?`.
+After adoption, the simplified IR binds both `not` evaluations and returns `#t`.
+The only consumer of `obviously-boolean-valued-expression?` outside its recursive
+analysis is the existing repeated-operand `boolean=?` fold. That fold still
+requires identical expressions and an independent repeatability proof, then
+preserves operand evaluation through ordered single-value bindings.
+
+The new application proof requires verified core ownership, accepted call arity
+and single-valued operands. It does not expand the repeatability or discard
+whitelists. In particular, repeated `fixnum?` calls and mutable vector reads
+remain in the output. Host regressions assert those boundaries, compare legacy,
+comparison and metadata modes, and check errors and recursive reads remain.
+The source-free/cache fixture checks the repro, a false `fixnum?` result, two
+observable operand effects and a nonboolean lexical shadow. Its cache checks
+include isolated edits to the new boolean-result adapter.
 
 ## Before further adoption
 
-Argument arity and the six single-result proofs are adopted consumers; their
-comparison and fallback tests do not grant permission to use other fields.
+Argument arity, six single-result proofs and two boolean-result proofs are
+adopted consumers; their comparison and fallback tests do not grant permission
+to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,
 validation of argument evaluation and exceptional paths, and an evaluator

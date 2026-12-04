@@ -211,7 +211,11 @@
          (foreign:not #f 'second) (foreign:fixnum? 0) (foreign:values 7)
          (observe-single-result (lambda () (let ([x (foreign:box 7)]) x)))
          (observe-single-result (lambda () (let ([x (renamed-vector-ref (vector 17) 0)]) x)))
-         (observe-single-result (lambda () (let ([x (foreign:vector-ref #f 0)]) x)))))
+         (observe-single-result (lambda () (let ([x (foreign:vector-ref #f 0)]) x)))
+         (observe-single-result (lambda () (boolean=? (renamed-not #f) (renamed-not #f))))
+         (observe-single-result (lambda () (boolean=? (renamed-fixnum? 7) (renamed-fixnum? 7))))
+         (observe-single-result (lambda () (boolean=? (foreign:not #f 'second) (foreign:not #f 'second))))
+         (observe-single-result (lambda () (boolean=? (foreign:fixnum? 7) (foreign:fixnum? 7))))))
 
 ;; Observe first-class procedure arities, including optional and variadic cases.
 (define arity-expression
