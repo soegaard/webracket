@@ -95,6 +95,7 @@
                 (if (vector? value) '(vector) '())
                 (if (and (vector? value) (not (immutable? value))) '(mutable-vector) '())
                 (if (box? value) '(box) '())
+                (if (and (box? value) (not (immutable? value))) '(mutable-box) '())
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
                 (if (output-port? value) '(output-port) '())

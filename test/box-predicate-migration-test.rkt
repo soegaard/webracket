@@ -101,6 +101,11 @@
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-predicate-table (hash-remove primitive-semantics-table '(core box)))))
   (define entry (primitive-semantics-ref primitive-semantics-table '(core box)))
+  (for ([result '((values box) (values mutable-box))])
+    (define refined
+      (struct-copy primitive-semantics entry
+        [signatures (list (struct-copy primitive-signature (car (primitive-semantics-signatures entry)) [results result]))]))
+    (check-equal? (make-primitive-result-predicate-table (hash-set primitive-semantics-table '(core box) refined)) projection))
   (define changed
     (struct-copy primitive-semantics entry [predicate 'unknown] [rewrites '()] [notes '()]
       [signatures

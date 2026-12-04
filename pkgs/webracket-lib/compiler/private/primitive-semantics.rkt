@@ -9,7 +9,9 @@
 ;; and unary identity rule, comparison repeatability for not and fixnum?,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
-;; adapter also supplies the existing box?/box result fact.
+;; adapter also supplies the existing box?/box result fact. Box's mutable-box
+;; result supplies the existing immutable?/box decision through the mutability
+;; adapter, with the consumer's original operand-evaluation policy.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -48,7 +50,7 @@
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
    '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum
-         pair list vector mutable-vector box procedure void output-port string symbol char bytes)
+         pair list vector mutable-vector box mutable-box procedure void output-port string symbol char bytes)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target)
@@ -475,7 +477,7 @@
 
 (define-primitive-semantics box
   [binding (core box)]
-  [signatures [([value any]) -> (values box)]]
+  [signatures [([value any]) -> (values mutable-box)]]
   [effects none]
   [allocation (fresh mutable)]
   [lowering box])

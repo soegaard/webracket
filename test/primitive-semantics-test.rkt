@@ -127,6 +127,20 @@
                 '((invoke producer) (invoke consumer)))
   (check-false (primitive-signature-result-arity (signature 'call-with-values) 2)))
 
+(test-case "mutable-box refines the result without inferring other behavior"
+  (check-equal? (primitive-signature-results (signature 'box)) '(values mutable-box))
+  (check-equal? (primitive-semantics-arity (entry 'box)) 1)
+  (check-equal? (primitive-signature-result-arity (signature 'box) 1) 1)
+  (check-equal? (primitive-behavior-raises (primitive-signature-behavior (signature 'box))) 'unknown)
+  (check-equal? (primitive-behavior-termination (primitive-signature-behavior (signature 'box))) 'unknown)
+  (check-equal? (primitive-behavior-fold (primitive-signature-behavior (signature 'box))) 'never)
+  (for ([type '(box mutable-box)])
+    (define description (parse `([binding (core probe)] [signatures [([x any]) -> (values ,type)]])))
+    (define sig (car (primitive-semantics-signatures description)))
+    (check-equal? (primitive-signature-results sig) (list 'values type))
+    (check-equal? (primitive-signature-behavior sig)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never))))
+
 (test-case "zero results, void, arbitrary results, nonreturn, and rest aliases differ"
   (for ([count '(0 1 2 17 1000000)])
     (check-equal? (primitive-signature-result-arity (signature 'values) count) count))

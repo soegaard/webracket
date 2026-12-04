@@ -7,7 +7,7 @@ boolean-result proofs, two constant-fold policies, two unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
 comparison repeatability for `not` and `fixnum?`, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
-`box?`/`box` result fact through restricted adapters.
+`box?`/`box` and `immutable?`/`box` result facts through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -84,7 +84,7 @@ instead of flattening them into an equivalence assertion.
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard and comparison-repeatability whitelists omit this predicate. Reviewed metadata consumers now permit deletion of its unary core calls and repeated-result comparison folds when their independent operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity, allocation and the existing mutable-result decision agree. The result-mutability adapter supplies the `immutable?` fold while retaining the complete constructor. A separate result-type adapter enables the previously absent `vector?`, `mutable-vector?` and `immutable-vector?` folds with the same retention requirement. The description records the target size requirement and conservative resource behavior separately. |
-| `box` | The result-predicate adapter supplies the existing `box?`/`box` answer without changing the consumer's operand-only evaluation policy. The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
+| `box` | The result-predicate and result-mutability adapters supply the existing `box?`/`box` and `immutable?`/`box` answers without changing their operand-only evaluation policies. The normal result is explicitly `mutable-box`; a generic box result proves only `box?`. The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity, without resource guarantees. |
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
@@ -542,8 +542,9 @@ by `#t`. An unknown operand producer remains in a single-value binding. The
 baseline native control and all eight Wasm configurations pass 31 common cases
 and nine additional module cases before the metadata query is connected.
 
-The shared result-predicate adapter now projects the exact unary `any` to
-`(values box)` signature for the reviewed core `box` binding and lowering.
+The shared result-predicate adapter projects the exact unary `any` to
+`(values box)` or `(values mutable-box)` signature for the reviewed core `box`
+binding and lowering. Recognizing the refined type preserves the existing fold.
 `$box` constructs a `$Box`; `$box?` uses `ref.test` on that representation and
 returns an immediate boolean. The result fact does not inspect the contents or
 require a mutability conclusion. Allocation annotations cannot substitute for
@@ -571,13 +572,52 @@ installation, checks actual rebuilds followed by no-op reuse, and requires
 identical program output. Constructor-result and trivial-let regressions remain
 part of the verification. This migration adds no new fold or performance claim.
 
+## Review of the immutable?/box migration
+
+The baseline already replaces `(immutable? (box x))` with a single-value binding
+of `x` followed by `#f`. With an unknown producer, that binding preserves its
+value-count check and evaluates it exactly once. Before connecting the new
+metadata query, native Racket and all eight Wasm configurations pass the 33
+common cases and nine additional module cases retained in the regression.
+
+The `box` signature now returns `(values mutable-box)`. In `boxes.rkt`, `$box`
+creates a `$Box` with its immutable field set to zero; `$immutable?` reads that
+field. The new observer tag checks both `box?` and the absence of `immutable?`
+independently of the metadata. Calibration probes reject immutable boxes,
+vectors and numbers, and accept a mutable box. Existing mutation/freshness
+witnesses and new content/identity cases check that the contained value does
+not determine the container's mutability. A structurally valid false mutable-box
+result declaration for `not` is rejected by observed evidence.
+
+The result-mutability adapter requires verified core ownership, reviewed
+lowering, unary `any` arguments and exactly one mutable-box result. Generic box
+results, unknown facts and unsupported shapes decline with no legacy fallback.
+Fresh mutable allocation alone cannot supply this result proof. The separate
+box predicate adapter accepts both generic and mutable boxes; negative controls
+check that weakening the declaration keeps the `box?` fact but loses mutability.
+Raising and termination remain unknown; no fold permission is added.
+
+Legacy, comparison and metadata paths must produce identical IR in 23 contexts,
+with one/two simplifier passes and both debug settings. Actual runtime checks
+cover result values, effects, output, operand failures, zero/multiple values,
+recursive reads, renames, lexical shadows and unrelated providers. The existing
+operand-only policy still elides the box allocation and makes no new resource
+or instrumentation guarantees. Wrong arities retain their existing handling.
+
+The artifact-only consumer exercises these cases after removing its dependency
+source. Isolated edits to the metadata and every adapter require rebuilds,
+subsequent no-op reuse and identical output. Constructor-result and trivial-let
+checks remain part of the regression run. This is a behavior-preserving
+migration, with no claimed speedup.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
 comparison repeatability for `not` and `fixnum?` and result mutability for
-`make-vector`, three vector predicates of its result, and the `box?`/`box` fact, are adopted
+`make-vector`, three vector predicates of its result, and the `box?`/`box` and
+`immutable?`/`box` facts, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

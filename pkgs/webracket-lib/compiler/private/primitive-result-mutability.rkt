@@ -1,36 +1,38 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only core make-vector's normal-result
-;; mutability is adopted. The consumer must retain the complete constructor
-;; call: this fact does not prove valid arguments, safe allocation or termination.
+;; See docs/primitive-semantics.md. Only core make-vector's and box's normal-result
+;; mutability is adopted. The consumers keep their reviewed evaluation policies:
+;; make-vector retains the complete call; box retains its operand's single-value
+;; context. This fact does not grant allocation or argument-check elimination.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-result-mutability-table primitive-result-mutability-ref
          primitive-result-mutability-binding-key current-primitive-result-mutability-mode)
 
 ;; make-primitive-result-mutability-table : hash? -> immutable-hash?
-;;   Project the reviewed mutable result, keeping unknown distinct from false.
+;;   Project the two reviewed mutable results, declining unsupported declarations.
 (define (make-primitive-result-mutability-table table)
-  (define key   '(core make-vector))
-  (define entry (primitive-semantics-ref table key))
-  (unless entry (error 'primitive-result-mutability "missing approved declaration: ~s" key))
-  (define signatures (primitive-semantics-signatures entry))
-  (define layouts
-    (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
-  (hash key
-        (and (equal? (primitive-semantics-binding entry) key)
-             (eq? (primitive-semantics-lowering entry) 'make-vector)
-             (= (length signatures) 2)
-             (member '(exact-nonnegative-integer) layouts)
-             (member '(exact-nonnegative-integer any) layouts)
-             (for/and ([signature (in-list signatures)])
-               (and (not (primitive-signature-rest signature))
-                    (not (primitive-signature-last signature))
-                    (null? (primitive-signature-keywords signature))
-                    (equal? (primitive-signature-results signature) '(values mutable-vector))))
-             ;; Argument requirements and effects remain the retained call's
-             ;; responsibility. Allocation metadata is not a result-type proof.
-             'mutable)))
+  (for/hash ([name '(make-vector box)]
+             [expected-layouts '(((exact-nonnegative-integer) (exact-nonnegative-integer any)) ((any)))]
+             [result-type '(mutable-vector mutable-box)])
+    (define key   (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-result-mutability "missing approved declaration: ~s" key))
+    (define signatures (primitive-semantics-signatures entry))
+    (define layouts
+      (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature))) signatures))
+    (values key
+            (and (equal? (primitive-semantics-binding entry) key)
+                 (eq? (primitive-semantics-lowering entry) name)
+                 (= (length signatures) (length expected-layouts))
+                 (for/and ([layout (in-list expected-layouts)]) (member layout layouts))
+                 (for/and ([signature (in-list signatures)])
+                   (and (not (primitive-signature-rest signature))
+                        (not (primitive-signature-last signature))
+                        (null? (primitive-signature-keywords signature))
+                        (equal? (primitive-signature-results signature) (list 'values result-type))))
+                 ;; Allocation metadata is not a result-type proof.
+                 'mutable))))
 
 (define pilot-mutabilities (make-primitive-result-mutability-table primitive-semantics-table))
 
@@ -60,9 +62,10 @@
     [(metadata) (if adopted? proposed (legacy))]))
 
 ;; primitive-result-mutability-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
-;;   Recognize core make-vector by binding identity, including renamed imports.
+;;   Recognize the reviewed core constructors by binding identity, including renames.
 (define (primitive-result-mutability-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (let ([canonical (canonical-identifier 'make-vector)])
-         (and canonical (free-identifier=? id canonical) '(core make-vector)))))
+       (for/or ([name '(make-vector box)])
+         (define canonical (canonical-identifier name))
+         (and canonical (free-identifier=? id canonical) (list 'core name)))))

@@ -6,7 +6,7 @@ two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
-result, and the existing `box?`/`box` result fact**, through restricted
+result, and the existing `box?`/`box` and `immutable?`/`box` result facts**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -65,6 +65,9 @@ their argument types differ; declaration order never selects a clause.
 Registered target types, nonempty `(or type ...)` unions, and scalar
 `(literal datum)` singleton types are supported. These are data descriptions,
 not contracts that the parser invokes. `fixnum` describes the target range.
+`box` includes both mutable and immutable boxes; `mutable-box` describes a
+box whose contents can be changed, regardless of the contained value's type or
+mutability. Allocation annotations are separate from this result-type fact.
 
 Each signature can contain:
 
@@ -188,6 +191,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-repeatability-migration-test.rkt \
   test/fixnum-repeatability-test.rkt \
   test/primitive-result-mutability-test.rkt \
+  test/box-mutability-migration-test.rkt \
   test/make-vector-predicate-test.rkt \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
@@ -659,10 +663,11 @@ Source-free execution and cache invalidation cover the new adapter and the
 existing comparison behavior. The `fixnum?` extension removes an additional
 redundant comparison; no runtime or startup speedup has been measured.
 
-## Ninth compiler consumer: make-vector result mutability
+## Ninth compiler consumer: constructor result mutability
 
-`private/primitive-result-mutability.rkt` supplies only the existing fact that a
-normally returning core `make-vector` produces a mutable vector. The consumer is
+`private/primitive-result-mutability.rkt` supplies the existing facts that a
+normally returning core `make-vector` produces a mutable vector and core `box`
+produces a mutable box. For `make-vector`, the consumer is
 the `immutable?` constructor fold. It retains the complete constructor:
 
 ```racket
@@ -672,7 +677,7 @@ the `immutable?` constructor fold. It retains the complete constructor:
   (let ([result (make-vector n fill)]) #f))
 ```
 
-The projection accepts only `(core make-vector)`, its reviewed lowering, and
+The make-vector projection accepts only `(core make-vector)`, its reviewed lowering, and
 the two positional signatures for an exact nonnegative length and optional
 unrestricted fill. Both must return exactly `(values mutable-vector)`. The
 projected fact is `'mutable`; `#f` means unknown, not an immutable result. An
@@ -708,6 +713,38 @@ fresh identity and lexical shadows. Source-free execution preserves the fold,
 errors and effects. Cache checks edit an isolated copy of the metadata and each
 adapter, require rebuilds followed by no-ops, and inspect exact output.
 This is a behavior-preserving migration; no speedup is claimed.
+
+### Existing immutable?/box fold
+
+Core `box` now declares `(values mutable-box)` instead of the less precise
+`(values box)`. The mutability adapter accepts only the reviewed core binding
+and lowering, one positional `any` argument and exactly that mutable-box
+result. Generic `box`, unknown results, rest/keyword signatures and unrelated
+bindings cannot establish this fact. Unsupported adopted declarations decline
+without falling back to the old hard-coded answer.
+
+```racket
+(lambda (x) (immutable? (box x)))
+;; Existing behavior, preserved by the migration:
+(lambda (x) (let ([ignored x]) #f))
+```
+
+The operand runs once in a single-value context. Zero/multiple results, operand
+errors and recursive uninitialized reads retain their failures. As in the
+existing `box?`/`box` fold, the consumer elides the temporary box allocation;
+this policy is unchanged and is not inferred from the metadata. It grants no
+new resource-failure or instrumentation guarantees. The make-vector rule keeps
+its complete call. Rules for `box-immutable`, `mutable-box?` and `immutable-box?`
+are unchanged.
+
+Comparison requires exact agreement with the independent old rule. Host checks
+compare 23 contexts after one/two passes and with both debug settings. The
+native control and full Wasm matrix check 33 common cases plus nine module
+cases, including effects, errors, value counts, renames, shadows and unrelated
+providers. Independent classification accepts mutable boxes and rejects
+immutable boxes and non-box values. Source-free execution and isolated cache
+edits cover both shared adapters. This adds precision to the declaration and
+migrates an existing decision; it enables no new rewrite or measured speedup.
 
 ## Tenth compiler consumer: predicates of constructor results
 
@@ -769,9 +806,12 @@ folds; no runtime or startup speedup has been measured.
 ### Existing box predicate fold
 
 The same result-predicate adapter also supplies the existing fact that core
-`box` returns a box. It accepts exactly one positional `any` argument, exactly
-one `(values box)` result, and the reviewed core binding and lowering. It does
-not adopt `box-immutable`, box mutability facts or additional predicates.
+`box` returns a box. It accepts exactly one positional `any` argument, one
+`(values box)` or `(values mutable-box)` result, and the reviewed core binding
+and lowering. This explicit recognition of the refined type preserves the
+earlier fold; it is not a general subtype engine. The adapter does not adopt
+`box-immutable`, mutability facts or additional predicates. The separate
+mutability adapter above consumes the stronger mutable-box result.
 
 The simplifier already performs this rewrite:
 

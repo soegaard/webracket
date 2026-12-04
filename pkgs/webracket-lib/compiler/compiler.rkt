@@ -1334,14 +1334,14 @@
                                       (lambda () (repeatable-comparison-primitive?/legacy sym))))]))
 
 ;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable #f)
-;;   Retain the independent fact from the immutable?/make-vector simplifier rule.
+;;   Retain independent facts from the immutable?/make-vector and immutable?/box rules.
 (define (primitive-result-mutability/legacy sym)
-  (and (eq? sym 'make-vector) 'mutable))
+  (and (memq sym '(make-vector box)) 'mutable))
 
 ;; primitive-result-mutability : (or/c syntax? variable? symbol? #f) -> (or/c 'mutable #f)
 ;;   Read the reviewed normal-result fact after establishing primitive ownership.
-;; The consumer must retain the complete constructor call, including its checks
-;; and allocation. Internal symbols have already resolved source binding identity.
+;; Each consumer keeps its reviewed evaluation policy; this query supplies no
+;; deletion permission. Internal symbols have already resolved binding identity.
 (define (primitive-result-mutability reference)
   (cond
     [(variable? reference) (primitive-result-mutability (variable-id reference))]
@@ -6756,7 +6756,8 @@
                [b (Quote s b)])
              (match (primitive-application-arguments e0 'box)
                [(list a)
-                (constructor-constant-result s (list a) #f)]
+                (and (eq? (primitive-result-mutability 'box) 'mutable)
+                     (constructor-constant-result s (list a) #f))]
                [_ #f])
              (match (primitive-application-arguments e0 'box-immutable)
                [(list a)

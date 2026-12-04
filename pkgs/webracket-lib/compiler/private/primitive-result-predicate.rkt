@@ -18,11 +18,11 @@
   (hash-set reviewed-refinements '((core box) (core box?)) '(constant #t)))
 
 ;; make-primitive-result-predicate-table : hash? -> immutable-hash?
-;;   Project the two reviewed result types into four predicate answers.
+;;   Project the reviewed constructor result types into four predicate answers.
 (define (make-primitive-result-predicate-table table)
-  ;; supported-result? : symbol? (listof list?) symbol? -> boolean?
+  ;; supported-result? : symbol? (listof list?) (listof symbol?) -> boolean?
   ;;   Require the exact reviewed fixed signatures, ownership and lowering.
-  (define (supported-result? name expected-layouts result-type)
+  (define (supported-result? name expected-layouts result-types)
     (define key   (list 'core name))
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-result-predicate "missing approved declaration: ~s" key))
@@ -37,14 +37,16 @@
            (and (not (primitive-signature-rest signature))
                 (not (primitive-signature-last signature))
                 (null? (primitive-signature-keywords signature))
-                (equal? (primitive-signature-results signature) (list 'values result-type))))))
+                (for/or ([result-type (in-list result-types)])
+                  (equal? (primitive-signature-results signature) (list 'values result-type)))))))
   (define supported
     (hash '(core make-vector)
-          (supported-result? 'make-vector '((exact-nonnegative-integer) (exact-nonnegative-integer any)) 'mutable-vector)
+          (supported-result? 'make-vector '((exact-nonnegative-integer) (exact-nonnegative-integer any)) '(mutable-vector))
           '(core box)
-          (supported-result? 'box '((any)) 'box)))
+          (supported-result? 'box '((any)) '(box mutable-box))))
   ;; Allocation annotations cannot establish a result type or authorize call
-  ;; deletion. In particular, box's result type alone says nothing about mutability.
+  ;; deletion. Both generic and mutable boxes satisfy box?; only the separate
+  ;; mutability adapter consumes the stronger mutable-box result fact.
   (for/hash ([(pair answer) (in-hash reviewed-answers)])
     (values pair (and (hash-ref supported (car pair)) answer))))
 

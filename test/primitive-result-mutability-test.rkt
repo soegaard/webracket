@@ -22,9 +22,9 @@
 (require (submod "." foreign-provider) (only-in racket/base [make-vector renamed-make-vector]))
 
 ;; original-mutability : (or/c symbol? #f) -> (or/c 'mutable #f)
-;;   Preserve the old make-vector branch's fact independently of metadata.
+;;   Preserve the old constructor branches' facts independently of metadata.
 (define (original-mutability name)
-  (and (eq? name 'make-vector) 'mutable))
+  (and (memq name '(make-vector box)) 'mutable))
 
 ;; simplified : syntax? symbol? [boolean?] -> datum?
 ;;   Observe one or two real simplifier passes with stable generated names.
@@ -67,9 +67,9 @@
           (syntax->datum (second constructor-contexts)) (simplified (second constructor-contexts) 'legacy))
   (printf "make-vector mutability baseline: ~a constructor contexts retain exactly one call\n" (length constructor-contexts)))
 
-(test-case "projection adopts only the reviewed make-vector result"
+(test-case "projection adopts only the two reviewed constructor results"
   (define projection (make-primitive-result-mutability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core make-vector) 'mutable))
+  (check-equal? projection (hash '(core make-vector) 'mutable '(core box) 'mutable))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-mutability-table (hash-remove primitive-semantics-table '(core make-vector)))))
@@ -130,7 +130,7 @@
     (check-exn #rx"mutability disagreement"
                (lambda () (primitive-result-mutability-ref '(core make-vector) (lambda () 'mutable)
                                                            #:proofs (hash '(core make-vector) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(box vector make-string not values)])
+  (for* ([mode '(legacy compare metadata)] [name '(box-immutable vector make-string not values)])
     (parameterize ([current-primitive-result-mutability-mode mode])
       (define calls 0)
       (check-false (primitive-result-mutability-ref (list 'core name) (lambda () (set! calls (add1 calls)) #f)))
