@@ -11,7 +11,7 @@
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-debug-allocations? current-debug-procedures?)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                                 primitive-arity primitive-inline-spec-ref
+                                 primitive-arity/legacy primitive-inline-spec-ref
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
                                  single-valued-primitive? foldable? partial-foldable?
@@ -143,7 +143,7 @@
   (hasheq
    'name (~a name) 'classification (map ~a (hash-ref classifications name))
    'oldDatabaseArity (~s (primitive-info-arity info))
-   'oldEffectiveArity (~s (old:primitive-arity name))
+   'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
    'oldProperties (map ~a (primitive-info-properties info))
    'oldSingleValued (and (old:single-valued-primitive? name) #t)

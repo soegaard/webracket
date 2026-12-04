@@ -1,0 +1,118 @@
+#lang racket
+
+(require rackunit
+         "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
+         "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-ffi-foreigns current-provider-owned-primitive-aliases)
+         (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
+         (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
+                                      primitive-arity primitive-arity/legacy reset-ffi-primitives
+                                      simplify-primitive-identifier primitive-direct-call-args)))
+
+(module foreign-provider racket/base
+  (provide not-id)
+  (define (not x y) (list x y))
+  (define not-id #'not))
+(require (submod "." foreign-provider)
+         (only-in racket/base [not renamed-not] [values renamed-values]))
+
+(define arities (make-primitive-arity-table primitive-semantics-table))
+
+;; without-facts : primitive-semantics? -> primitive-semantics?
+;;   Remove every non-arity claim, leaving the positional call shapes untouched.
+(define (without-facts entry)
+  (struct-copy primitive-semantics entry
+    [predicate 'unknown] [rewrites '()] [lowering 'unknown] [notes '()]
+    [signatures
+     (for/list ([signature (in-list (primitive-semantics-signatures entry))])
+       (struct-copy primitive-signature signature
+         [results 'unknown] [requirements '()]
+         [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))]))
+
+(test-case "only the approved argument arities cross the adapter boundary"
+  (check-equal? (hash-count arities) 8)
+  (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
+                (sort (map (lambda (name) (list 'core name)) primitive-arity-pilot-names) symbol<? #:key cadr))
+  (check-true (immutable? arities))
+  (check-equal? (make-primitive-arity-table
+                (build-primitive-semantics-table (map without-facts primitive-semantics-entries))) arities)
+  (define extra (parse-primitive-semantics 'future
+                  '([binding (core future)] [signatures [() -> unknown]])))
+  (check-equal? (make-primitive-arity-table
+                (build-primitive-semantics-table (cons extra primitive-semantics-entries))) arities)
+  (check-exn #rx"missing approved declaration"
+             (lambda () (make-primitive-arity-table (hash-remove primitive-semantics-table '(core not))))))
+
+(test-case "compare all eight independent answers before selecting metadata"
+  (for ([name (in-list primitive-arity-pilot-names)])
+    (define legacy (compiler:primitive-arity/legacy name))
+    (define key (list 'core name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-arity-mode mode])
+        (check-equal? (primitive-arity-ref key (lambda () legacy)) legacy)
+        (check-equal? (compiler:primitive-arity name) legacy)))
+    (printf "arity agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref arities key))))
+
+(test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
+  (define wrong (parse-primitive-semantics 'not
+                  '([binding (core not)] [signatures [([x any] [y any]) -> unknown]])))
+  (define changed (make-primitive-arity-table (hash-set primitive-semantics-table '(core not) wrong)))
+  (parameterize ([current-primitive-arity-mode 'compare])
+    (check-exn #rx"arity disagreement.*core not.*legacy 1, metadata 2"
+               (lambda () (primitive-arity-ref '(core not) (lambda () 1) #:arities changed))))
+  (parameterize ([current-primitive-arity-mode 'metadata])
+    (check-equal? (primitive-arity-ref '(core not) (lambda () (error 'legacy "unexpected lookup"))) 1)
+    (check-equal? (primitive-arity-ref '(core not) (lambda () (error 'legacy "unexpected lookup")) #:arities changed) 2))
+  (parameterize ([current-primitive-arity-mode 'legacy])
+    (check-equal? (primitive-arity-ref '(core not) (lambda () 1) #:arities changed) 1))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (for ([key '(not (provider elsewhere not) (core future) (lexical not))])
+        (check-eq? (primitive-arity-ref key (lambda () 'fallback)) 'fallback))))
+  (check-exn exn:fail:contract? (lambda () (current-primitive-arity-mode 'typo))))
+
+(test-case "renaming preserves ownership, while lexical and foreign bindings do not acquire core arities"
+  ;; key : identifier? -> (or/c list? #f)
+  ;;   Resolve a source reference against the compiler's canonical bindings.
+  (define (key id) (primitive-arity-binding-key id compiler:simplify-primitive-identifier))
+  (check-equal? (key #'renamed-not) '(core not))
+  (check-equal? (key #'renamed-values) '(core values))
+  (check-equal? (compiler:primitive-arity #'renamed-not) 1)
+  (check-equal? (compiler:primitive-arity #'renamed-values) (arity-at-least 0))
+  (check-false (key not-id))
+  (check-false (compiler:primitive-arity not-id))
+  (define lexical (let ([not (lambda () 'local)]) (quote-syntax not #:local)))
+  (for ([id (list lexical (datum->syntax #f 'not))])
+    (check-false (key id))
+    (check-false (compiler:primitive-arity id)))
+  (check-false (key 'not))
+  (parameterize ([current-provider-owned-primitive-aliases (seteq 'not)])
+    (check-false (compiler:primitive-arity #'renamed-not)))
+  (check-equal? (compiler:primitive-arity #'renamed-not) 1))
+
+(test-case "FFI overrides and parse resets cannot reuse cached core arities"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity 'not) 1)
+      (dynamic-wind
+        void
+        (lambda ()
+          (for ([n '(2 3)])
+            (parameterize ([current-ffi-foreigns
+                            (list (foreign 'not "probe" "foreignNot" (make-list n 'value) '(value)))])
+              (compiler:reset-ffi-primitives)
+              (check-equal? (compiler:primitive-arity 'not) n)
+              (check-false (compiler:primitive-arity #'renamed-not)))))
+        compiler:reset-ffi-primitives)
+      (check-equal? (compiler:primitive-arity 'not) 1)))
+  (for ([name '(+ string-ref void)])
+    (check-equal? (compiler:primitive-arity name) (compiler:primitive-arity/legacy name))))
+
+(test-case "optional direct-call padding remains unchanged in every mode"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-direct-call-args 'make-vector '(n)) '(n (global.get $missing)))
+      (check-equal? (compiler:primitive-direct-call-args 'make-vector '(n fill)) '(n fill))
+      (check-equal? (compiler:primitive-direct-call-args 'current-output-port '()) '((global.get $missing)))
+      (check-equal? (compiler:primitive-direct-call-args 'current-output-port '(port)) '(port)))))

@@ -2,9 +2,10 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler still uses its existing tables. The pilot has no optimization or
-code-generation consumers. The [schema guide](primitive-semantics.md) describes
-the notation and the command for reproducing this review's checks.
+The compiler now uses the eight argument arities through a restricted adapter.
+Other facts remain descriptive, with existing optimization and lowering decisions
+unchanged. The [schema guide](primitive-semantics.md) describes the notation,
+arity migration and command for reproducing this review's checks.
 
 ## Evidence and scope
 
@@ -61,7 +62,8 @@ removes only this setter read, and must fail.
 `values` and the port setter no longer claim `raises checks-only`: their
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
-edits change only experimental metadata, not emitted code or runtime behavior.
+edits change only experimental behavior metadata, not emitted code or runtime
+behavior. They are outside the arity adapter's projection.
 
 ## Comparison with existing compiler tables
 
@@ -89,8 +91,8 @@ arity mismatch can be rejected before runtime.
 ## Regression coverage and negative controls
 
 The additional runtime matrix has 378 calls per configuration, with 248 normal
-returns and 130 caught exceptions, plus four state/identity witnesses. It runs a
-native control and eight Wasm configurations:
+returns and 130 caught exceptions, plus four state/identity witnesses and 40
+first-class arity queries. It runs a native control and eight Wasm configurations:
 
 - Module and module-free compilation.
 - Split and monolithic runtimes.
@@ -99,9 +101,12 @@ native control and eight Wasm configurations:
 Both the metadata validator and the independent native comparison must pass.
 Transcripts must have exactly the expected suffix; extra diagnostics are failures.
 Actual lexical shadows, renamed core imports and same-spelled foreign exports
-exercise binding identity. A host test resolves syntax identifiers by
-`free-identifier=?` before looking up the table; this is test code, not a new
-compiler binding resolver.
+exercise binding identity. The evidence suite's lookup is test-local. The
+production arity adapter has its own binding check; both use
+`free-identifier=?` to verify source identifiers before selecting core entries.
+The arity migration also checks shadows with different argument counts, FFI
+overrides and cache resets, optional-argument padding, and rejection of an
+intentionally incorrect arity in comparison mode.
 
 The schema parser accepts each test-local negative control before semantic
 validation rejects it. Runtime counterexamples cover wrong single-result claims
@@ -117,10 +122,11 @@ host `not`, then compare with observed results. They are not a production foldin
 API. Character and numeric payloads remain checked even when their `eq?`
 observations are excluded from cross-runtime identity comparisons.
 
-## Before adoption
+## Before further adoption
 
-No consumer is enabled by these checks. Adoption still requires a separately
-reviewed consumer, binding ownership, explicit handling of unknown facts,
+Argument arity is the first adopted consumer; its comparison and fallback tests
+do not grant permission to use other fields. Further adoption requires a
+separately reviewed consumer, binding ownership, explicit handling of unknown facts,
 validation of argument evaluation and exceptional paths, and an evaluator
 protocol that can decline a fold. Resource/trap behavior, instrumentation and
 call-site packaging must be accounted for before making stronger guarantees.

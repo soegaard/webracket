@@ -1,7 +1,7 @@
 #lang racket
 
-;; Metadata is interpreted only by this host-side validator, never by the
-;; compiler. Run with tools/verify-separate.py tests and an explicit --racket.
+;; Validate all pilot claims; the compiler consumes argument arities only.
+;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
          "support/primitive-semantics-validation.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -14,6 +14,7 @@
 (define validations '())
 (define native-observations #f)
 (define native-witnesses #f)
+(define native-arities #f)
 (define evaluators (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
 
 ;; invoke! : string? path? list? -> string?
@@ -59,14 +60,14 @@
          (list `(displayln
                  (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
                        ,witness-expression ,bootstrap-binding-expression
-                       ,(if module? module-binding-expression ''module-free))))))
+                       ,(if module? module-binding-expression ''module-free) ,arity-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports) (read in))
+  (match-define (list observations witnesses lexical imports arities) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -76,23 +77,28 @@
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
   (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7)) 'module-free))
   (cond
-    [native? (set! native-observations observations) (set! native-witnesses witnesses)]
+    [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
      (check-not-false native-observations)
      ;; Report individual counterexamples instead of obscuring one mismatch in
      ;; hundreds of otherwise equal records.
      (for ([actual (in-list observations)] [expected (in-list native-observations)])
        (check-equal? actual expected (format "~a ~a" label (cadr actual))))
-     (check-equal? witnesses native-witnesses label)])
+     (check-equal? witnesses native-witnesses label)
+     (check-equal? arities native-arities label)])
+  (check-equal? arities '((#f #t #f #f #f) (#f #t #f #f #f) (#f #f #t #f #f)
+                         (#f #t #t #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
+                         (#f #f #t #f #f) (#t #t #f #f #f)))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
   (define raised (- (length observations) returned))
   (set! validations (cons (hasheq 'case label 'observations (length observations)
                                 'returned returned 'raised raised 'witnesses (length witnesses)
+                                'firstClassArityChecks (* 5 (length arities))
                                 'metadataFailures (length failures)) validations))
-  (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses; metadata failures ~a\n"
-          label (length observations) returned raised (length witnesses) (length failures)))
+  (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
+          label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
 
 ;; reparse : primitive-semantics? -> primitive-semantics?
 ;;   Pass every negative control through the real schema parser before validation.
@@ -146,7 +152,7 @@
                                     [behavior (transform (primitive-signature-behavior signature))]))))
 
 (display-to-file
- "#lang racket/base\n(provide not fixnum? values)\n(define (not x) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n"
+ "#lang racket/base\n(provide not fixnum? values)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n"
  (build-path work "provider.rkt"))
 (define native (build-path work "native.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))

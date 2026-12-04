@@ -3,7 +3,8 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental, descriptive metadata. No compiler pass requires this module.
+;; Experimental metadata. private/primitive-arity.rkt exposes only the eight
+;; approved argument arities to the compiler; all other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
 ;; Rule/evaluator/lowering names below are interface declarations, not executable
@@ -410,8 +411,8 @@
 (define (primitive-semantics-ref table binding)
   (and (binding-key? binding) (hash-ref table binding #f)))
 
-;; Pilot declarations. These are candidates for validation, not trusted facts in
-;; any optimization pass. The omission of a property always remains visible.
+;; Pilot declarations. Only their argument arities are adopted by the compiler.
+;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not
   [binding (core not)]

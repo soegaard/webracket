@@ -1,9 +1,10 @@
 # Primitive semantics metadata
 
-`pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental,
-descriptive table. **No compiler pass imports it.** Adding or changing an entry
-does not enable folding, remove checks, change arity handling, or alter lowering.
-The current compiler tables remain authoritative during this validation stage.
+`pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
+table. **The compiler consumes only the argument arities of the eight pilot
+entries**, through `private/primitive-arity.rkt`. Effects, results, folding and
+lowering descriptions remain descriptive; their existing compiler implementations
+are unchanged. Adding an entry does not automatically adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
 `call-with-values`, and `current-output-port`. Its validation checks declarations
@@ -154,7 +155,7 @@ sets. Declarations must agree with those interfaces. The pilot's interface ariti
 are cross-checked against the current compiler. Emitted Wasm and argument padding
 remain in their existing implementation.
 
-Before enabling any consumer, executable folding handlers need a reviewed protocol
+Before enabling a folding consumer, executable handlers need a reviewed protocol
 for input eligibility, target agreement, cost limits, exceptions, result counts,
 constant representation, and identity. An evaluator must be able to decline a fold.
 Named rewrites likewise need their own checks for evaluation order and failures.
@@ -170,12 +171,14 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-test.rkt \
   test/primitive-semantics-regression.rkt \
   test/primitive-semantics-evidence-test.rkt \
-  test/primitive-semantics-validation-regression.rkt
+  test/primitive-semantics-validation-regression.rkt \
+  test/primitive-arity-migration-test.rkt \
+  test/primitive-arity-cache-regression.rkt
 ```
 
 The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
-interfaces, and that loading the compiler does not load this module. The original
+interfaces, and the compiler's restricted arity-adapter boundary. The original
 runtime suite retains its 18 named regression groups. The additional validation
 suite generates calls for all eight entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
@@ -197,7 +200,39 @@ timings and observation counts in `results.json`. Both use unique directories
 under `local/`. Generated Wasm and JavaScript are removed even on test failures;
 sources and receipts remain. These Node checks do not claim browser qualification.
 
-Next steps require a separate decision: resolve observed discrepancies, review
-the semantics of a particular consumer, and migrate that consumer with focused
-regressions. Importing the table into optimization or code generation is outside
-this initial implementation.
+## First compiler consumer: argument arity
+
+`private/primitive-arity.rkt` projects only argument counts for the explicit eight
+core entries. The projection drops every other fact. Source identifiers require
+verified binding identity, including renamed imports; bare spelling does not
+establish ownership. Existing compiler-owned primitive IDs use explicit `(core
+name)` keys. FFI declarations and provider-owned aliases retain their existing
+handling, and primitives outside the adoption list use the legacy lookup.
+
+The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
+`compare`, and `metadata` (the default). Comparison returns the legacy answer and
+raises on disagreement with a pilot declaration. Metadata mode uses the declared
+arity without consulting host reflection for adopted entries. This is a
+verification interface, not a CLI option. Arity memoization distinguishes modes
+and ownership exclusions, and the existing per-parse FFI reset clears the cache.
+Comparison checks apply when queries execute; verification must not bypass those
+queries by reusing already compiled output. The migration was exercised in
+comparison mode before enabling the metadata default.
+
+The migration suite checks ownership, fallback, FFI resets, optional-argument
+padding, and an intentionally incorrect arity. The runtime matrix additionally
+checks 40 first-class arity queries per configuration. Removing all non-arity
+facts leaves the adapter's answers unchanged. The evidence report still reads
+the independent `primitive-arity/legacy` path, avoiding a circular comparison.
+
+The cache regression edits an isolated copy of the metadata and adapter, then
+checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
+Both files are already included in the existing compiler-source fingerprints.
+It also publishes a dependency, removes its source, and verifies that a new
+consumer compiles and runs using the published artifacts, followed by a no-op.
+The cached frontend syntax is produced before arity-dependent lowering; this
+migration does not add metadata to that earlier cache key. The test removes its
+copied installation, outputs and private caches, while retaining receipts.
+
+Adopting result analysis, effects, folding, or a new lowering rule requires a
+separate review and regressions. None of those consumers is enabled here.

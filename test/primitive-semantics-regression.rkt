@@ -1,7 +1,7 @@
 #lang racket
 
 ;; Run via tools/verify-separate.py tests with an explicit --racket. The test
-;; exercises existing primitives; the compiler never imports the metadata.
+;; exercises existing primitives; only metadata argument arities are adopted.
 (require json rackunit racket/runtime-path)
 
 (define-runtime-path repo "..")

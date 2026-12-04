@@ -1,0 +1,167 @@
+#lang racket
+
+;; Exercise real caches with edits to an isolated compiler installation. Never
+;; rewrite the working checkout while another build may be using it.
+(require json rackunit racket/runtime-path)
+
+(define-runtime-path repo/relative "..")
+(define repo (simplify-path repo/relative))
+(define work (simplify-path (make-temporary-file "primitive-arity-cache-~a" 'directory (build-path repo "local"))))
+(define scratch (build-path work "scratch"))
+(define installation (build-path scratch "installation"))
+(define source (build-path scratch "source"))
+(define ordinary (build-path scratch "ordinary"))
+(define separate (build-path scratch "separate"))
+(define artifact-cache (build-path scratch "artifacts"))
+(define operations '())
+(define expected "(#t #t seven 9 (3 4) #t)\n#<void>\n")
+(define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
+(define library-text
+  "#lang webracket/base\n(provide answer)\n(define (answer) (list (not #f) (fixnum? 7) (vector-ref (make-vector 1 'seven) 0) (unbox (box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (current-output-port))))\n")
+
+;; put! : path? string? -> void?
+;;   Write owned fixture files below local/.
+(define (put! path text)
+  (make-directory* (path-only path))
+  (display-to-file text path #:exists 'replace))
+
+;; copy-installation! : -> void?
+;;   Copy compiler/provider sources and assets without build outputs or bytecode.
+(define (copy-installation!)
+  (for ([relative '("pkgs/webracket-lib" "pkgs/webracket" "racket-src")])
+    (define root (build-path repo relative))
+    (for ([path (in-directory root (lambda (path) (not (equal? (file-name-from-path path) (string->path "compiled")))))]
+          #:when (and (file-exists? path) (member (path-get-extension path) '(#".rkt" #".rktl" #".js" #".ffi"))))
+      (define target (build-path installation (find-relative-path repo path)))
+      (make-directory* (path-only target))
+      (copy-file path target)))
+  (copy-file (build-path repo "webracket.rkt") (build-path installation "webracket.rkt")))
+
+;; invoke! : string? path? list? -> (values string? string?)
+;;   Retain complete command receipts and elapsed time, requiring successful exit.
+(define (invoke! label executable args)
+  (define out (open-output-string))
+  (define err (open-output-string))
+  (define start (current-inexact-monotonic-milliseconds))
+  (define status
+    (parameterize ([current-directory installation] [current-output-port out] [current-error-port err]
+                   [current-environment-variables (environment-variables-copy (current-environment-variables))])
+      (putenv "WEBRACKET_COMPILE_SERVER" "0")
+      (putenv "PLTCOLLECTS"
+              (string-append (path->string (build-path installation "pkgs")) ":"
+                             (or (getenv "PLTCOLLECTS") "")))
+      ;; New bytecode for the copied compiler belongs to scratch. Reuse valid
+      ;; existing host dependencies through the runner's inherited roots.
+      (putenv "PLTCOMPILEDROOTS"
+              (string-append (path->string (build-path scratch "host-bytecode")) ":"
+                             (or (getenv "PLTCOMPILEDROOTS") "")))
+      (apply system*/exit-code executable (map ~a args))))
+  (define stdout (get-output-string out))
+  (define stderr (get-output-string err))
+  (put! (build-path work (string-append label ".stdout.log")) stdout)
+  (put! (build-path work (string-append label ".stderr.log")) stderr)
+  (define elapsed (- (current-inexact-monotonic-milliseconds) start))
+  (set! operations (cons (hasheq 'case label 'status status 'milliseconds elapsed 'arguments (map ~a args)) operations))
+  (unless (zero? status) (error 'primitive-arity-cache "~a: ~a~a" label stdout stderr))
+  (printf "~a: ~a ms\n" label elapsed)
+  (flush-output)
+  (values stdout stderr))
+
+;; compile! : string? list? -> (values string? string?)
+;;   Use the normal CLI, selecting the copied installation's collections first.
+(define (compile! label args)
+  (invoke! label (find-system-path 'exec-file)
+           (append (list "-y" (build-path installation "webracket.rkt")) args)))
+
+;; check-run! : string? path? -> void?
+;;   Assert every output character and empty stderr from the generated program.
+(define (check-run! label host)
+  (define-values (out err) (invoke! (string-append label "-run") (find-executable-path "node") (list host)))
+  (check-equal? err "" label)
+  (check-equal? out expected label))
+
+;; ordinary! : string? boolean? -> void?
+;;   Require an actual output-cache hit or miss, then check the resulting program.
+(define (ordinary! label hit?)
+  (define-values (out err)
+    (compile! label (list "--node" "--no-stdlib" "--no-io-format-provider" "--verbose"
+                          "--provider-cache-dir" (build-path scratch "ordinary-cache")
+                          "--runtime-provider-cache-dir" (build-path scratch "runtime-cache")
+                          "--dest" ordinary (build-path source "main.rkt"))))
+  (check-equal? (regexp-match? #rx"compiled output cache hit:" err) hit? label)
+  (unless hit? (check-true (regexp-match? #rx"compiled output cache write:" err) label))
+  (check-run! label (build-path ordinary "main.js")))
+
+;; separate! : string? boolean? [path?] [path?] [list?] -> hash?
+;;   Assert measured work on real separate builds and preserve their manifests.
+(define (separate! label no-op? [root (build-path source "main.rkt")] [dest separate] [extra '()])
+  ;; Defaults: original source/destination, no extra artifact-only arguments.
+  (define-values (out err)
+    (compile! label (append (list "--node" "--separate-modules" "--jobs" "1" "--prefix" "arity"
+                                 "--project-root" (path-only root) "--artifact-cache" artifact-cache "--dest" dest)
+                           extra (list root))))
+  (check-equal? out "" label)
+  (check-equal? err "" label)
+  (define result (call-with-input-file (build-path dest "build.json") read-json))
+  (put! (build-path work (string-append label ".build.json")) (jsexpr->string result))
+  (cond
+    [no-op? (for ([field '(expansions compilerInvocations compilations assemblies links)])
+              (check-equal? (hash-ref result field) 0 (format "~a ~a" label field)))]
+    [else (check-true (positive? (hash-ref result 'compilations)) label)
+          (check-true (positive? (hash-ref result 'assemblies)) label)])
+  (printf "~a actual work: expansions ~a, compilations ~a, assemblies ~a, links ~a\n"
+          label (hash-ref result 'expansions) (hash-ref result 'compilations)
+          (hash-ref result 'assemblies) (hash-ref result 'links))
+  (check-run! label (string->path (hash-ref result 'host)))
+  result)
+
+;; change-implementation! : string? -> void?
+;;   Change only one copied compiler input, making size and mtime changes explicit.
+(define (change-implementation! name)
+  (define path (build-path installation "pkgs/webracket-lib/compiler/private" name))
+  (define old-time (file-or-directory-modify-seconds path))
+  (call-with-output-file path (lambda (out) (displayln ";; Isolated arity cache invalidation probe." out)) #:exists 'append)
+  (file-or-directory-modify-seconds path (max (add1 old-time) (current-seconds))))
+
+(test-case "metadata and adapter edits invalidate ordinary and separate caches; unchanged builds reuse them"
+  (dynamic-wind
+    void
+    (lambda ()
+      (copy-installation!)
+      (put! (build-path source "main.rkt") main-text)
+      (put! (build-path source "library.rkt") library-text)
+      (ordinary! "ordinary-cold" #f)
+      (ordinary! "ordinary-warm" #t)
+      (define first (separate! "separate-cold" #f))
+      (separate! "separate-warm" #t)
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt")]
+             [label '("metadata" "adapter")])
+        (change-implementation! file)
+        (ordinary! (string-append "ordinary-" label "-edit") #f)
+        (ordinary! (string-append "ordinary-" label "-warm") #t)
+        (define rebuilt (separate! (string-append "separate-" label "-edit") #f))
+        (check-equal? (hash-ref rebuilt 'compilations) (hash-ref first 'compilations))
+        (separate! (string-append "separate-" label "-warm") #t))
+      ;; Publish the dependency, then remove its source. A new consumer may use
+      ;; the interface/expansion artifacts, but cannot read library.rkt.
+      (define package (build-path scratch "published"))
+      (make-directory* package)
+      (copy-directory/files (build-path separate "artifacts") (build-path package "artifacts"))
+      (define index (call-with-input-file (build-path separate "artifact-index.rktd") read))
+      (define index-path (build-path package "artifact-index.rktd"))
+      (put! index-path (format "~s" (hash-set index 'modules (hash-remove (hash-ref index 'modules) 'arity/main))))
+      (delete-file (build-path source "library.rkt"))
+      (check-false (file-exists? (build-path source "library.rkt")))
+      (define consumer (build-path scratch "consumer/main.rkt"))
+      (put! consumer main-text)
+      (define extra (list "--artifact-only" "--artifact-index" index-path))
+      (define dest (build-path scratch "source-free"))
+      (define recovered (separate! "source-free" #f consumer dest extra))
+      (check-equal? (hash-ref recovered 'compilations) 1)
+      (separate! "source-free-warm" #t consumer dest extra)
+      (void))
+    (lambda () (when (directory-exists? scratch) (delete-directory/files scratch)))))
+
+(call-with-output-file (build-path work "results.json")
+  (lambda (out) (write-json (hasheq 'operations (reverse operations) 'scratchRemoved (not (directory-exists? scratch)) 'browsers '()) out)))
+(printf "RESULTS ~a\n" (build-path work "results.json"))

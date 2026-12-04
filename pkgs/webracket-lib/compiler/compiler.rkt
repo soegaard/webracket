@@ -53,6 +53,8 @@
 (require "expander.rkt"       ; provides topexpand
          "assembler.rkt"
          "private/priminfo.rkt" ; information on Racket primitives
+         (only-in "private/primitive-arity.rkt"
+                  primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1110,7 +1112,9 @@
 (define primitives '())  ; includes the ffi-primitives
 (define primitives-set (mutable-seteq))
 
-(define primitive-arity-cache (make-hasheq))
+;; Verification can switch modes in one process. Keep cached legacy answers
+;; from bypassing the comparison or the metadata path.
+(define primitive-arity-cache (make-hash))
 (define primitive-single-value-cache (make-hasheq))
 (define primitive-info-cache #f)
 (define primitive-value-cache (make-hasheq))
@@ -1238,16 +1242,41 @@
   (define arity (ffi-primitive-arity sym))
   (and arity (> arity 6) #t))
 
-(define (primitive-arity sym)
-  (hash-ref! primitive-arity-cache sym
-             (λ ()
-               (or (and (eq? sym internal-treelist-debug-shape-symbol) 1)
-                   (and (eq? sym internal-immutable-hash-debug-shape-symbol) 1)
-                   (and (eq? sym internal-immutable-hamt-packed-bits-symbol) 2)
-                   (and (eq? sym internal-immutable-hash-root-metadata-symbol) 1)
-                   (ffi-primitive-arity sym)
-                   (let ([desc (primitive->description sym)])
-                     (and desc (primitive-description-arity desc)))))))
+;; primitive-arity/legacy : symbol? -> (or/c procedure-arity? #f)
+;;   Retain the independent pre-migration lookup for comparison and fallback.
+(define (primitive-arity/legacy sym)
+  (or (and (eq? sym internal-treelist-debug-shape-symbol) 1)
+      (and (eq? sym internal-immutable-hash-debug-shape-symbol) 1)
+      (and (eq? sym internal-immutable-hamt-packed-bits-symbol) 2)
+      (and (eq? sym internal-immutable-hash-root-metadata-symbol) 1)
+      (ffi-primitive-arity sym)
+      (let ([desc (primitive->description sym)])
+        (and desc (primitive-description-arity desc)))))
+
+;; primitive-arity : (or/c symbol? identifier?) -> (or/c procedure-arity? #f)
+;;   Query internal primitive IDs, or verify a source binding before pilot lookup.
+;; Symbol callers are existing compiler-owned primitive/inline-spec paths, not
+;; arbitrary source identifiers. FFI declarations and provider aliases retain
+;; the legacy path; reset-ffi-primitives clears this cache between parses.
+(define (primitive-arity reference)
+  (cond
+    [(identifier? reference)
+     (define key (primitive-arity-binding-key reference simplify-primitive-identifier))
+     (and key
+          (not (provider-owned-primitive-alias? (cadr key)))
+          (not (ffi-primitive? (cadr key)))
+          (primitive-arity (cadr key)))]
+    [else
+     (define excluded? (or (ffi-primitive? reference) (provider-owned-primitive-alias? reference)))
+     (define key (list (current-primitive-arity-mode) excluded? reference))
+     (hash-ref! primitive-arity-cache key
+       (lambda ()
+         ;; legacy : -> (or/c procedure-arity? #f)
+         ;;   Defer the unchanged lookup until fallback or comparison needs it.
+         (define (legacy) (primitive-arity/legacy reference))
+         (if excluded?
+             (legacy)
+             (primitive-arity-ref (list 'core reference) legacy))))]))
 
 (define (arity-accepts? arity n)
   (cond

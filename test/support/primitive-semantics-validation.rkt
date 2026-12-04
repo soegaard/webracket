@@ -7,7 +7,7 @@
 
 (provide (struct-out semantic-probe) (struct-out semantic-failure)
          make-semantic-probes observation-definitions probe-expression
-         witness-expression bootstrap-binding-expression module-binding-expression
+         witness-expression bootstrap-binding-expression module-binding-expression arity-expression
          validate-semantic-observations descriptor-has-type? descriptor-value)
 
 (struct semantic-probe (id name style arguments) #:transparent)
@@ -185,8 +185,8 @@
 
 (define bootstrap-binding-expression
   '(list
-    (let ([not (lambda (x) 'local-not)]) (not #f))
-    (let ([fixnum? (lambda (x) 'local-fixnum)]) (fixnum? 0))
+    (let ([not (lambda () 'local-not)]) (not))
+    (let ([fixnum? (lambda (x y) 'local-fixnum)]) (fixnum? 0 1))
     (let ([values (lambda (x) (list x x))]) (values 7))
     (let ([saved-not not]) (let ([not (lambda (x) 'shadow)]) (list (saved-not #f) (not #f))))))
 
@@ -195,7 +195,13 @@
 (define module-binding-expression
   '(list (renamed-not #f) (renamed-fixnum? 0)
          (call-with-values (lambda () (renamed-values 1 2)) list)
-         (foreign:not #f) (foreign:fixnum? 0) (foreign:values 7)))
+         (foreign:not #f 'second) (foreign:fixnum? 0) (foreign:values 7)))
+
+;; Observe first-class procedure arities, including optional and variadic cases.
+(define arity-expression
+  '(map (lambda (proc)
+          (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
+        (list not fixnum? vector-ref make-vector box values call-with-values current-output-port)))
 
 ;; descriptor-has-type? : datum? datum? -> boolean?
 ;;   Interpret metadata types against independent runtime type observations.

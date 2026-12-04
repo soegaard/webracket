@@ -1,10 +1,11 @@
 #lang racket/base
 
-(require rackunit racket/list racket/runtime-path
+(require rackunit racket/list racket/runtime-path syntax/modresolve
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
 
 (define-runtime-path compiler "../pkgs/webracket-lib/compiler/compiler.rkt")
 (define-runtime-path semantics "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
+(define-runtime-path arity-adapter "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt")
 
 ;; parse : list? -> primitive-semantics?
 ;;   Build a test entry without adding it to any registry or compiler table.
@@ -38,21 +39,37 @@
   (check-equal? (hash-count primitive-semantics-table) 8)
   (check-true (immutable? primitive-semantics-table)))
 
-(test-case "the compiler does not load the descriptive module"
+(test-case "the compiler loads the arity adapter without exposing semantic facts"
   (parameterize ([current-namespace (make-base-namespace)])
     (dynamic-require compiler #f)
-    (check-false (module-declared? semantics #f))
+    (check-true (module-declared? semantics #f))
+    ;; Cached declarations may leave relative imports unresolved. Supply the
+    ;; declaring file explicitly instead of resolving against the test runner.
+    (define direct-imports
+      (for*/list ([phase (in-list (module->imports compiler))]
+                   [index (in-list (cdr phase))]
+                   [name (in-value (resolve-module-path-index index compiler))]
+                   #:when (path? name))
+        (simplify-path name)))
+    (check-not-false (member (simplify-path arity-adapter) direct-imports) (format "~s" direct-imports))
+    (check-false (member (simplify-path semantics) direct-imports))
     ;; Compare against the live, unchanged compiler tables, not copies in the test.
     (define current-arity (dynamic-require compiler 'primitive-arity))
+    (define legacy-arity (dynamic-require compiler 'primitive-arity/legacy))
     (define inline-ref (dynamic-require compiler 'primitive-inline-spec-ref))
     (define inline-covers? (dynamic-require compiler 'primitive-inline-spec-covers-arity?))
     (for ([description (in-list primitive-semantics-entries)])
       (define name (primitive-semantics-name description))
       (check-equal? (primitive-semantics-arity description) (current-arity name) (symbol->string name))
+      (check-equal? (current-arity name) (legacy-arity name) (symbol->string name))
       (define inline (inline-ref name))
       (when inline
         (check-true (inline-covers? inline (primitive-semantics-arity description)) (symbol->string name))))
-    (check-false (module-declared? semantics #f))))
+    ;; No metadata records, behavior accessors, or result queries are exported
+    ;; from compiler.rkt; its only metadata require is the arity adapter.
+    (for ([name '(primitive-semantics-ref primitive-semantics-table primitive-signature-result-arity
+                  primitive-signature-behavior primitive-behavior-fold)])
+      (check-exn exn:fail? (lambda () (dynamic-require compiler name))))))
 
 (test-case "unrecorded behavior and fold permissions stay conservative"
   (define description (parse '([binding (core probe)] [signatures [([x any]) -> unknown]])))
