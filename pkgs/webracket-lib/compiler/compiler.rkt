@@ -68,6 +68,8 @@
                   primitive-result-count-ref primitive-result-count-binding-key)
          (only-in "private/primitive-values-identity.rkt"
                   primitive-values-identity-ref primitive-values-identity-binding-key)
+         (only-in "private/primitive-repeatability.rkt"
+                  primitive-repeatability-ref primitive-repeatability-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1298,6 +1300,34 @@
           (not (ffi-primitive? sym))
           (primitive-values-identity-ref (list 'core sym) argc
                                          (lambda () (unary-values-identity?/legacy sym argc))))]))
+
+;; repeatable-comparison-primitive?/legacy : (or/c symbol? #f) -> boolean?
+;;   Retain the independent comparison whitelist for migration and fallback.
+(define (repeatable-comparison-primitive?/legacy sym)
+  (and (memq sym
+             '(not boolean? char? string? symbol?
+               char-upcase char-downcase char-foldcase char-titlecase
+               integer->char char->integer string-ref
+               string string-copy string-append string-append-immutable
+               string->immutable-string string->symbol))
+       #t))
+
+;; repeatable-comparison-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
+;;   Read the reviewed normal-result fact after establishing primitive ownership.
+;; Operand repeatability, arity, value counts and evaluation remain caller checks.
+;; Internal symbol callers have already resolved source binding identity.
+(define (repeatable-comparison-primitive? reference)
+  (cond
+    [(variable? reference) (repeatable-comparison-primitive? (variable-id reference))]
+    [(syntax? reference)
+     (define key (primitive-repeatability-binding-key reference simplify-primitive-identifier))
+     (and key (repeatable-comparison-primitive? (cadr key)))]
+    [else
+     (define sym (primitive-symbol reference))
+     (and (compiler-primitive? reference)
+          (not (ffi-primitive? sym))
+          (primitive-repeatability-ref (list 'core sym)
+                                      (lambda () (repeatable-comparison-primitive?/legacy sym))))]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -5455,9 +5485,9 @@
         [else #f]))
     ;; repeatable-comparison-expression? : LFE Expr -> boolean?
     ;;   Prove repeated evaluation cannot change the value being compared.
-    ;; Keep both evaluations to preserve errors. This deliberately does not use
-    ;; primitive purity metadata: user callbacks and mutable reads can invalidate
-    ;; repeatability. Memoization bounds recursive proof work within this pass.
+    ;; Keep both evaluations to preserve errors. Only core not's reviewed metadata
+    ;; replaces its old whitelist entry; generic purity proves no repeatability.
+    ;; Memoization bounds recursive proof work within this pass.
     (define repeatable-comparison-cache (make-hasheq))
     (define (repeatable-comparison-expression? e)
       (hash-ref!
@@ -5476,12 +5506,7 @@
             (and (andmap repeatable-comparison-expression? e*)
                  (andmap repeatable-comparison-expression? (cons e0 e1)))]
            [(app ,s ,e0 ,e1 ...)
-            (and (memq (primitive-reference-symbol e0)
-                       '(not boolean? char? string? symbol?
-                         char-upcase char-downcase char-foldcase char-titlecase
-                         integer->char char->integer string-ref
-                         string string-copy string-append string-append-immutable
-                         string->immutable-string string->symbol))
+            (and (repeatable-comparison-primitive? (primitive-reference-symbol e0))
                  (andmap repeatable-comparison-expression? e1))]
            [else #f]))))
     ;; pure-expression? : LFE Expr -> boolean?

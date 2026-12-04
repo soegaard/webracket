@@ -4,8 +4,8 @@ This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
 boolean-result proofs, two constant-fold policies, two unused-call permissions,
-and the call-specific result count and unary identity rules for `values` through
-restricted adapters.
+the call-specific result count and unary identity rules for `values`, and
+comparison repeatability for `not` through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -78,7 +78,7 @@ instead of flattening them into an equivalence assertion.
 
 | Entry | Classification of differences |
 | --- | --- |
-| `not` | Arity, one result, constant folding and unused-call permission agree. The deletion adapter uses the separately reviewed effects, allocation, raising and termination facts instead of a generic `pure` label. |
+| `not` | Arity, one result, constant folding, unused-call permission and comparison repeatability agree. The deletion and repeatability adapters use separately reviewed facts and implementation boundaries instead of a generic `pure` label. |
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard whitelist omits this predicate. The reviewed metadata consumer now permits deletion of its unary core calls when operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
@@ -229,7 +229,7 @@ bindings, effects, failures, recursive reads, zero/multiple-valued operands and
 first-class invalid arities against independent expected results. Existing module
 probes include renamed core and same-named foreign bindings. The source-free
 fixture also returns direct folded constants from a published dependency whose
-source is removed. Isolated edits to each of the eight metadata/adapter files
+source is removed. Isolated edits to each of the nine metadata/adapter files
 must invalidate ordinary and separate-module output, followed by verified no-ops.
 
 ## Review of the unused-call consumer
@@ -374,11 +374,63 @@ errors and effects after its library source is removed. An isolated edit to the
 new adapter must invalidate ordinary and separate caches; subsequent no-op
 builds and artifact-only consumers must still produce the exact expected text.
 
+## Review of the comparison-repeatability consumer
+
+The old comparison whitelist recognizes core `not`. The metadata projection
+agreed before integration, and baseline IR confirmed six removal contexts and
+eleven retention contexts. The first repeated-not rewrite preserves both
+operand evaluations through single-variable bindings and returns true. Invalid
+outer or inner arities, zero/multiple-valued operands, mutable reads, unknown
+callbacks and lexical shadows retain their existing checks. A comparison with
+three operands is outside `boolean=?`'s binary arity and is not folded.
+
+The new projection is restricted to `(core not)`, its reviewed lowering, and a
+single unrestricted unary signature returning one boolean. It checks effects,
+allocation, raising and termination but does not infer repeatability from these
+fields alone. The target `$not` implementation contains a reference comparison
+with the false immediate and branches returning immediate booleans. It contains
+no reads of mutable state, writes, calls, loops or allocations. Other entries
+with identical metadata do not opt in. Fold policies, predicates, rewrite
+suggestions and notes are irrelevant to this projection.
+
+Negative controls remove or change each required signature/result/behavior fact,
+introduce heap or parameter reads, writes or callbacks, or change the lowering
+identifier or binding. Mixed, missing and duplicate signatures decline. A
+present unsupported entry never falls back to the old true decision. Comparison
+rejects both true-to-false and false-to-true changes. Missing approved entries
+raise an error. Binding checks cover renamed core imports, unrelated providers,
+lexical shadows, unbound names, provider-owned aliases and FFI declarations.
+
+The existing expression proof still checks operand repeatability and uses its
+per-pass memo table. The comparison rules independently require identical
+expressions, valid primitive arities, appropriate result types and single-valued
+operands. They retain evaluation scaffolding; recursive-read checks and later
+deletion permissions are unchanged. The primitive-wide query, like the old
+whitelist, is not permission to call `not` at arbitrary arities or to move calls
+across effects. Other comparison primitives use the old whitelist, including
+its conservative exclusion of `fixnum?` and mutable vector reads.
+
+Host regressions compare actual IR in all three modes for 25 contexts, one/two
+simplifier passes and both debug settings. The runtime matrix adds 32 contexts
+per configuration plus six module cases, checked against independent expected
+results and native Racket. An unrelated imported `not` alternates its boolean
+result and increments a counter: the comparison must return false after two
+calls. Invalid comparison arity still evaluates all three argument expressions
+before raising. Other assertions cover mutation, captured output, callback
+errors, error order, argument value counts, recursion and renamed bindings.
+
+The source-free library exercises the existing repeated-not fold, stateful
+callbacks, zero/multiple-valued producers and a shadowed predicate after its
+source is removed. Editing an isolated copy of the adapter must invalidate
+ordinary and separate caches; subsequent builds must do no work and preserve
+the exact output. No runtime or startup speedup is claimed.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
-call-specific result count and unary identity rules for `values` are adopted
+call-specific result count and unary identity rules for `values`, plus
+comparison repeatability for `not`, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

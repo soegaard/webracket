@@ -3,8 +3,8 @@
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes eight argument arities, six single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
-permissions, the call-specific result count for `values`, and its unary
-identity simplification**, through restricted
+permissions, the call-specific result count for `values`, its unary
+identity simplification, and comparison repeatability for `not`**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -183,6 +183,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-discard-migration-test.rkt \
   test/primitive-result-count-migration-test.rkt \
   test/primitive-values-identity-migration-test.rkt \
+  test/primitive-repeatability-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -239,7 +240,7 @@ the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All eight files are included in the existing compiler-source fingerprints.
+All nine files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
@@ -346,8 +347,10 @@ The minimal repro now removes the redundant boolean comparison:
     #t))
 ```
 
-The independent repeatability whitelist still excludes `fixnum?` and mutable
-vector reads. Thus a repeated `fixnum?` comparison retains its calls even though
+The separate repeatability proof still excludes `fixnum?` and mutable
+vector reads. Its `not` entry now uses the restricted metadata adapter described
+below; other entries retain the independent whitelist. A repeated `fixnum?`
+comparison retains its calls even though
 the primitive's boolean result is known. Effects, errors and reads before
 initialization remain governed by their existing checks. No execution-time or
 startup speedup is claimed from the smaller expression alone.
@@ -580,6 +583,58 @@ operand values and unknown producers against independent expected results.
 Source-free execution covers both forwarding paths. Cache checks edit an
 isolated copy of the metadata and every adapter, requiring rebuilds followed by
 no-ops. This preserves existing optimization behavior; no speedup is claimed.
+
+## Eighth compiler consumer: comparison repeatability
+
+`private/primitive-repeatability.rkt` migrates the existing repeatability decision
+for core `not`. This fact means that, when its operand repeats the same value,
+normally returning calls repeat the same boolean. It does not prove that the
+operand is repeatable or that either evaluation can be omitted. For example,
+the existing rule can simplify this comparison:
+
+```racket
+(lambda (x) (boolean=? (not x) (not x)))
+;; The comparison disappears, while the initial rewrite preserves evaluation:
+(lambda (x)
+  (let* ([first (not x)] [second (not x)]) #t))
+```
+
+The projection admits only the reviewed `not` lowering with one unrestricted
+argument, one boolean result, no additional requirements, no effects or
+allocation, checked argument errors, and guaranteed normal termination. The
+implementation audit establishes the missing connection: `$not` compares its
+argument with the false immediate and returns an immediate boolean. There is
+no generic inference from `effects none` to repeatability, and adding a new
+entry cannot enable this consumer.
+
+The query remains primitive-wide, matching the old whitelist. Actual call
+arity, result type, operand value counts, source expression identity and operand
+repeatability are separate checks in the comparison rules. Existing evaluation
+scaffolding retains effects, exceptions and recursive reads. Later deletion
+requires its own independent proof. The expression proof keeps its existing
+per-pass memoization; the adapter adds no recursive analysis or decision cache.
+
+Only `(core not)` is projected. Unsupported or incomplete declarations yield
+`#f` without a stronger legacy fallback, and a missing adopted declaration is
+an error. Unknown callbacks, mutable reads, parameter reads and `fixnum?` do not
+gain repeatability. Source queries require binding identity and exclude
+provider-owned aliases and FFI names. Unadopted comparison primitives retain
+`repeatable-comparison-primitive?/legacy`, the original independent whitelist.
+
+`current-primitive-repeatability-mode` provides `legacy`, `compare` and
+`metadata` (the default). Comparison requires exact agreement and returns the
+old decision. Before integration, host checks confirmed six simplification
+contexts and eleven retention contexts. Integrated checks compare actual IR
+for 25 contexts, with repeated simplification and both debug settings. They
+also cover invalid call arities and other comparison primitives.
+
+The full runtime matrix includes 32 repeatability contexts per configuration
+and six additional module cases. Assertions check ordinary results, changing
+state, output, exactly-once operand effects, errors and their order, unknown
+producers, recursive initialization and unrelated imported predicates.
+Source-free execution and cache invalidation cover the new adapter and the
+existing comparison behavior. This is a behavior-preserving migration; no
+performance improvement is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review
