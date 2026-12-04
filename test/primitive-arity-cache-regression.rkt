@@ -1,6 +1,6 @@
 #lang racket
 
-;; Exercise arity, result and folding consumers with isolated compiler edits. Never
+;; Exercise arity, result, folding and deletion consumers with isolated compiler edits. Never
 ;; rewrite the working checkout while another build may be using it.
 (require json rackunit racket/runtime-path)
 
@@ -14,7 +14,7 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f))\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity))\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
@@ -30,7 +30,13 @@
    "(define (boolean-effects) (define count 0) (define result (boolean=? (not (begin (set! count (add1 count)) (= count 1))) (not (begin (set! count (add1 count)) (= count 1))))) (list result count))\n"
    "(define (boolean-shadow) (define (not x) 'truthy) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (boolean=? (not #f) (not #f))))\n"
    "(define (folded-results) (list (not #f) (not 0) (fixnum? 536870911) (fixnum? 536870912)))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results)))\n"))
+   "(define (discarded-result x) (let ([unused (not x)]) 42))\n"
+   "(define (discarded-recursive-result x) (letrec ([unused (not x)]) 42))\n"
+   "(define (discarded-effects) (define count 0) (not (begin (set! count (add1 count)) #f)) count)\n"
+   "(define (discarded-error) (with-handlers ([exn:fail:contract:arity? (lambda (e) 'arity)]) (letrec ([unused (not (values))]) 42)))\n"
+   "(define (discarded-shadow) (define (not x) (values x x)) (with-handlers ([exn:fail:contract:arity? (lambda (e) 'arity)]) (let ([unused (not #f)]) 42)))\n"
+   "(define (discarded-results) (list (discarded-result #f) (discarded-recursive-result #t) (discarded-effects) (discarded-error) (discarded-shadow)))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -147,8 +153,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter")])
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt")]
+             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter")])
         (change-implementation! file)
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)

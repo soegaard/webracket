@@ -2,10 +2,10 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes eight argument arities, six single-result proofs,
-two boolean-result proofs and two constant-fold policies**, through restricted
-adapters. Other result types, effects, folding and lowering descriptions remain
-descriptive; their existing compiler implementations are unchanged. Adding an
-entry does not automatically adopt it.
+two boolean-result proofs, two constant-fold policies and one unused-call
+permission**, through restricted adapters. Metadata outside these projections
+remains descriptive; its existing compiler implementations are unchanged.
+Adding an entry does not automatically adopt it.
 
 The pilot contains `not`, `fixnum?`, `vector-ref`, `make-vector`, `box`, `values`,
 `call-with-values`, and `current-output-port`. Its validation checks declarations
@@ -178,6 +178,7 @@ python3 tools/verify-separate.py tests \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
   test/primitive-fold-migration-test.rkt \
+  test/primitive-discard-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -232,15 +233,17 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and all four adapters, then
+The cache regression edits an isolated copy of the metadata and all five adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All five files are included in the existing compiler-source fingerprints.
+All six files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
 reads across mutation and a caught bounds error. It also checks the repeated
 `not` comparison, `fixnum?` results, effects and a same-named nonboolean function,
 plus direct constant folds including a false result and the target fixnum boundary.
+Unused `not` calls exercise ordinary and recursive bindings, observable operand
+effects, an argument value-count error and a shadowed function's result-count error.
 The cached frontend syntax is produced before arity-dependent lowering; this
 migration does not add metadata to that earlier cache key. The test removes its
 copied installation, outputs and private caches, while retaining receipts.
@@ -397,5 +400,63 @@ dependency and removing its source; isolated edits to the folding adapter must
 invalidate both ordinary and separate-module output caches. This migration
 consolidates existing behavior; no new optimization or speedup is claimed.
 
-Adopting more result types, call-specific result counts, effects, additional folds, or a
-new lowering rule requires a separate review and regressions.
+## Fifth compiler consumer: unused-call elimination
+
+`private/primitive-discard.rkt` adopts the existing deletion permission for core
+`not`. Its projection requires exactly one `any` argument, no rest/last or keyword
+arguments, no dependent requirements, and one known normal result. It also
+requires all four behavior facts: `effects none`, `allocation none`,
+`raises checks-only` and `termination guaranteed`. With that call shape, supplying
+one value discharges the primitive's checks. Missing or weaker facts deny deletion;
+they do not fall back to a stronger legacy answer. Result types beyond the count,
+folding, predicate annotations, rewrite names and lowering descriptions grant no
+permission through this adapter.
+
+This is a proof about the primitive operation, not about evaluating its operand.
+The two consumers retain their independent obligations:
+
+| Consumer | Checks that remain |
+| --- | --- |
+| Simplifier's `discardable-expression?` | Verified core ownership and call arity; every operand must be safe to discard and produce one value. Effects, exceptions and recursive reads remain observable. Unused bindings separately require the initializer's result count. |
+| SCC lowering's `discardable-result-count` | Verified primitive ownership after alpha-renaming; operand effects, initialization readiness and single-value checks; the complete initializer's result count must match the binding count before pruning. |
+
+The compiler query accepts verified source identifiers, including renamed `not`,
+and existing compiler-owned primitive IDs. Providers and FFI overrides are
+excluded before consulting metadata. Only core `not` is projected; `fixnum?`
+and every other primitive retain their existing whitelist decisions. The new
+adapter does not grant repetition or code-motion permission.
+
+The internal `current-primitive-discard-mode` parameter provides `legacy`,
+`compare` and `metadata` (the default). Comparison returns the independent old
+whitelist decision and raises on either direction of disagreement. The adapter
+was compared against the original compiler before integration. Comparison mode
+then ran through the real simplifier, all three recursive-lowering strategies,
+and the full runtime matrix before enabling metadata by default. Per-call lookup
+is constant-time; there is no new recursive analysis or decision cache.
+
+For example, the existing unused-binding optimization remains:
+
+```racket
+(lambda (x) (let ([unused (not x)]) 42))
+;; Simplifies to:
+(lambda (x) 42)
+```
+
+An implicit multi-expression lambda body is retained at this simplifier stage;
+this migration does not add body-cleanup rules. Host regressions assert matching
+IR for removal and retention cases, including both debug settings. They also
+compare recursive lowering with simplification off/on and check that zero or
+multiple binders cannot accept `not`'s one result.
+
+The runtime matrix adds 32 unused-call contexts per configuration, plus four
+module-only checks for renamed core imports and a same-named foreign function
+with effects and multiple results. It checks actual values, output characters,
+effect order, exceptions, zero/multiple-valued operands and recursive reads.
+The source-free/cache fixture checks these behaviors after publishing a dependency
+and removing its source; edits to the deletion adapter invalidate ordinary and
+separate-compilation caches. This is a behavior-preserving consolidation, with
+no new deletion or measured speedup.
+
+Adopting more result types, call-specific result counts, effects, additional
+folds, deletion permissions, or a new lowering rule requires a separate review
+and regressions.

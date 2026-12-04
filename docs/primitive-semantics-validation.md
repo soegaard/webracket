@@ -3,7 +3,8 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
-boolean-result proofs and two constant-fold policies through restricted adapters.
+boolean-result proofs, two constant-fold policies and one unused-call permission
+through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -63,7 +64,7 @@ removes only this setter read, and must fail.
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
 edits change only experimental behavior metadata, not emitted code or runtime
-behavior. They are outside all four adapters' projections.
+behavior. They are outside all five adapters' projections.
 
 ## Comparison with existing compiler tables
 
@@ -74,7 +75,7 @@ instead of flattening them into an equivalence assertion.
 
 | Entry | Classification of differences |
 | --- | --- |
-| `not` | Arity, one result and constant folding agree. The new record separates effects and allocation rather than using `pure`. |
+| `not` | Arity, one result, constant folding and unused-call permission agree. The deletion adapter uses the separately reviewed effects, allocation, raising and termination facts instead of a generic `pure` label. |
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The current discard whitelist is more conservative and omits this predicate; no change is made to it. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
@@ -170,7 +171,7 @@ operands, mutation before and after reads, left-to-right argument effects, and
 reads returning values of the wrong type for the enclosing operation. The cache
 fixture also reads across mutation and catches a bounds error after publishing
 its dependency and removing that dependency's source. Existing ordinary and
-separate-compilation cache checks cover edits to the metadata and all four adapters,
+separate-compilation cache checks cover edits to the metadata and all five adapters,
 followed by unchanged no-op builds. These checks do not claim a measured speedup.
 
 ## Review of the boolean-result consumer
@@ -225,13 +226,56 @@ bindings, effects, failures, recursive reads, zero/multiple-valued operands and
 first-class invalid arities against independent expected results. Existing module
 probes include renamed core and same-named foreign bindings. The source-free
 fixture also returns direct folded constants from a published dependency whose
-source is removed. Isolated edits to each of the five metadata/adapter files
+source is removed. Isolated edits to each of the six metadata/adapter files
 must invalidate ordinary and separate-module output, followed by verified no-ops.
+
+## Review of the unused-call consumer
+
+Before integration, the `not` projection agreed with the independent whitelist
+at argument counts 0, 1, 2, 3, 4, 8 and 1000. Only count 1 permits deletion. The
+production query retains the old whitelist as `discardable-primitive-call?/legacy`,
+and the evidence report continues to read that path. Comparison mode allows no
+precision change. `fixnum?` remains outside the deletion whitelist, even though
+its declaration has similar behavior facts.
+
+The reviewed `$not` implementation compares its argument with false and returns
+one boolean. It has no calls, loops, allocation or writes. The adapter requires
+the corresponding four behavior facts plus an unrestricted unary call shape and
+one normal result. Negative controls independently remove each fact or introduce
+heap/parameter effects, callbacks, allocation, possible exceptions, divergence,
+typed arguments, dependent checks, keyword/rest/last arguments or uncertain
+result counts. Each denies deletion. Mixing an unsupported signature with the
+approved signature also denies permission. Folding and other unrelated facts
+cannot supply the missing proof.
+
+The simplifier and SCC pruning retain separate checks for operand effects,
+single-value contexts and initialization readiness. SCC pruning also compares
+the initializer's result count with its binding count. Host comparisons cover
+four removal contexts and twelve retention contexts under both debug settings,
+plus nine recursive-binding contexts in basic, Waddell and SCC lowering with
+simplification off/on. They compare the actual simplified/lowered IR in all
+three adapter modes, including the existing implicit-lambda-body retention.
+
+The full runtime matrix adds 32 contexts per configuration and four additional
+module checks. An imported, unary function also named `not` increments a counter
+and returns two values: its call must execute in a discarded prefix, and ordinary
+and recursive single-variable bindings must still raise an arity error. Other
+cases cover core renaming, lexical shadows, output, mutation, exceptions,
+zero/multiple operand values, recursive reads and incorrect binder counts.
+Expected outputs and exception categories are checked in native Racket and all
+eight Wasm configurations. Captured text is represented as character codes so
+the `displayln` transcript does not confuse unquoted strings with symbols.
+
+The source-free fixture exercises deleted calls, preserved effects and both
+argument/result-count errors. The isolated cache check now edits the metadata
+and all five adapters, verifies rebuilds followed by no-ops, removes the library
+source and executes a newly compiled artifact-only consumer. No runtime or
+startup performance improvement is claimed for this migration.
 
 ## Before further adoption
 
-Argument arity, six single-result proofs, two boolean-result proofs and the two
-constant-fold policies are
+Argument arity, six single-result proofs, two boolean-result proofs, two
+constant-fold policies and the `not` unused-call permission are
 adopted consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,

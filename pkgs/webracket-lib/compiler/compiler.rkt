@@ -62,6 +62,8 @@
          (only-in "private/primitive-fold.rkt"
                   primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
+         (only-in "private/primitive-discard.rkt"
+                  primitive-discard-ref primitive-discard-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1218,9 +1220,9 @@
      (and (primitive? v)
           (primitive-has-property? v 'partial-foldable))]))
 
-;; discardable-primitive-call? : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
-;;   Recognize calls that cannot fail or invoke user code once arguments are valid.
-(define (discardable-primitive-call? sym argc)
+;; discardable-primitive-call?/legacy : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
+;;   Retain the independent pre-migration whitelist for comparison and fallback.
+(define (discardable-primitive-call?/legacy sym argc)
   ;; This is deliberately an audited set, not a test for the `pure` property.
   ;; Selectors, arithmetic, and equal? can fail or invoke user-defined code.
   (case sym
@@ -1231,6 +1233,23 @@
      (= argc 1)]
     [(values void) #t]
     [else #f]))
+
+;; discardable-primitive-call? : (or/c syntax? variable? symbol? #f) exact-nonnegative-integer? -> boolean?
+;;   Prove the primitive operation safe to omit after resolving core ownership.
+;; Both consumers separately check operand evaluation, value counts and readiness.
+;; Internal symbol callers have already established source binding identity.
+(define (discardable-primitive-call? reference argc)
+  (cond
+    [(variable? reference) (discardable-primitive-call? (variable-id reference) argc)]
+    [(syntax? reference)
+     (define key (primitive-discard-binding-key reference simplify-primitive-identifier))
+     (and key (discardable-primitive-call? (cadr key) argc))]
+    [else
+     (define sym (primitive-symbol reference))
+     (and (compiler-primitive? reference)
+          (not (ffi-primitive? sym))
+          (primitive-discard-ref (list 'core sym) argc
+                                 (lambda () (discardable-primitive-call?/legacy sym argc))))]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.

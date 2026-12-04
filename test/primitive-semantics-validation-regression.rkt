@@ -1,11 +1,12 @@
 #lang racket
 
-;; Validate all pilot claims and the restricted arity/result/folding consumers.
+;; Validate all pilot claims and the restricted arity/result/folding/deletion consumers.
 ;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
          "support/primitive-semantics-validation.rkt"
          "support/primitive-boolean-result-cases.rkt"
          "support/primitive-fold-cases.rkt"
+         "support/primitive-discard-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -43,7 +44,8 @@
 (define module-imports
   '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values]
                      [vector-ref renamed-vector-ref])
-             (prefix-in foreign: "provider.rkt"))))
+             (prefix-in foreign: "provider.rkt")
+             (prefix-in discard-provider: "discard-provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -61,6 +63,9 @@
       (define fold-results-expression
         `(list ,@(for/list ([row (in-list (make-fold-cases native?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define discard-results-expression
+        `(list ,@(for/list ([row (in-list (append discard-cases (if module? module-discard-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -74,14 +79,15 @@
                  (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
                        ,witness-expression ,bootstrap-binding-expression
                        ,(if module? module-binding-expression ''module-free) ,arity-expression
-                       ,single-results-expression ,boolean-results-expression ,fold-results-expression)))))
+                       ,single-results-expression ,boolean-results-expression ,fold-results-expression
+                       ,discard-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -97,6 +103,10 @@
   (printf "~a boolean-result contexts: ~s\n" label boolean-results)
   (check-equal? fold-results (map (lambda (row) (list (car row) (caddr row))) (make-fold-cases native?)) label)
   (printf "~a constant-fold contexts: ~s\n" label fold-results)
+  (check-equal? discard-results
+                (map (lambda (row) (list (car row) (caddr row)))
+                     (append discard-cases (if module? module-discard-cases '()))) label)
+  (printf "~a unused-not contexts: ~s\n" label discard-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -120,6 +130,7 @@
                                 'singleResultChecks (length single-results)
                                 'booleanResultChecks (length boolean-results)
                                 'constantFoldChecks (length fold-results)
+                                'discardChecks (length discard-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -178,6 +189,9 @@
 (display-to-file
  "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box vector-ref)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n(define (vector-ref v i) (core-values 7 8))\n"
  (build-path work "provider.rkt"))
+(display-to-file
+ "#lang racket/base\n(provide not calls)\n(define calls 0)\n(define (not value) (set! calls (add1 calls)) (values value value))\n"
+ (build-path work "discard-provider.rkt"))
 (define native (build-path work "native.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
 (define module-source (build-path work "module.rkt"))

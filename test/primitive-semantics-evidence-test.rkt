@@ -15,7 +15,7 @@
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
                                  single-valued-primitive?/legacy foldable?/legacy partial-foldable?
-                                 discardable-primitive-call? simplify-primitive-identifier)))
+                                 discardable-primitive-call?/legacy simplify-primitive-identifier)))
 
 (module foreign-provider racket/base
   (provide not-id)
@@ -150,7 +150,7 @@
    'hostResultArity (~s (primitive-description-result-arity reflected))
    'oldFoldable (and (old:foldable?/legacy name) #t)
    'oldPartialFoldable (and (old:partial-foldable? name) #t)
-   'oldDiscardableAtCounts0To3 (for/list ([n (in-range 4)]) (and (old:discardable-primitive-call? name n) #t))
+   'oldDiscardableAtCounts0To3 (for/list ([n (in-range 4)]) (and (old:discardable-primitive-call?/legacy name n) #t))
    'inlineShape (if inline (list (~a (old:primitive-inline-spec-kind inline))
                                 (old:primitive-inline-spec-min inline) (old:primitive-inline-spec-max inline)) #f)
    'declaredLowering (~a (primitive-semantics-lowering entry))
