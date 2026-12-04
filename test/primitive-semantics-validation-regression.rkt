@@ -8,6 +8,7 @@
          "support/primitive-fold-cases.rkt"
          "support/primitive-discard-cases.rkt"
          "support/primitive-result-count-cases.rkt"
+         "support/primitive-values-identity-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -71,6 +72,9 @@
       (define count-results-expression
         `(list ,@(for/list ([row (in-list (append result-count-cases (if module? module-result-count-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define identity-results-expression
+        `(list ,@(for/list ([row (in-list (append values-identity-cases (if module? module-values-identity-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -85,14 +89,14 @@
                        ,witness-expression ,bootstrap-binding-expression
                        ,(if module? module-binding-expression ''module-free) ,arity-expression
                        ,single-results-expression ,boolean-results-expression ,fold-results-expression
-                       ,discard-results-expression ,count-results-expression)))))
+                       ,discard-results-expression ,count-results-expression ,identity-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -116,6 +120,10 @@
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append result-count-cases (if module? module-result-count-cases '()))) label)
   (printf "~a values-result-count contexts: ~s\n" label count-results)
+  (check-equal? identity-results
+                (map (lambda (row) (list (car row) (caddr row)))
+                     (append values-identity-cases (if module? module-values-identity-cases '()))) label)
+  (printf "~a unary-values-identity contexts: ~s\n" label identity-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -141,6 +149,7 @@
                                 'constantFoldChecks (length fold-results)
                                 'discardChecks (length discard-results)
                                 'resultCountChecks (length count-results)
+                                'valuesIdentityChecks (length identity-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

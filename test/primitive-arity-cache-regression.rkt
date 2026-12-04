@@ -1,6 +1,6 @@
 #lang racket
 
-;; Exercise arity, result, folding and deletion consumers with isolated compiler edits. Never
+;; Exercise arity, result, folding, deletion and forwarding consumers with isolated compiler edits. Never
 ;; rewrite the working checkout while another build may be using it.
 (require json rackunit racket/runtime-path)
 
@@ -14,7 +14,7 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
-(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)))\n#<void>\n")
+(define expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)))\n#<void>\n")
 (define main-text "#lang webracket/base\n(require \"library.rkt\")\n(displayln (answer))\n")
 (define library-text
   (string-append
@@ -46,7 +46,10 @@
    "(define (counted-shadow) (let ([core-values values] [calls 0]) (define (values . args) (set! calls (add1 calls)) (core-values 8 9)) (define result (counted-error (lambda () (letrec ([unused (values 1)]) 42)))) (list result calls)))\n"
    "(define (counted-effects) (define events '()) (letrec-values ([(x y) (values (begin (set! events (cons 1 events)) 1) (begin (set! events (cons 2 events)) 2))]) (reverse events)))\n"
    "(define (counted-results) (list (letrec-values ([() (values)]) 42) (letrec ([unused (values 1)]) 42) (letrec-values ([(x y) (values 1 2)]) 42) (counted-error (lambda () (letrec ([unused (values 1 2)]) 42))) (counted-error (lambda () (letrec ([unused (values (values))]) 42))) (counted-effects) (counted-shadow)))\n"
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results)))\n"))
+   "(define (forward-value x) (values x))\n"
+   "(define (forward-bound produce) (let ([x (values (produce))]) (list x x)))\n"
+   "(define (forward-results) (define b (box 7)) (define calls 0) (define (produce) (set! calls (add1 calls)) b) (define result (forward-bound produce)) (list (eq? (forward-value b) b) (eq? (car result) b) (eq? (cadr result) b) calls (counted-error (lambda () (values (values)))) (counted-error (lambda () (forward-bound (lambda () (values 1 2))))) (counted-error (lambda () (values (values 1 2)))) (let ([values (lambda (x) (list x x))]) (values 7))))\n"
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -163,8 +166,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt" "primitive-result-count.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter" "count-adapter")])
+      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt" "primitive-result-count.rkt" "primitive-values-identity.rkt")]
+             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter" "count-adapter" "identity-adapter")])
         (change-implementation! file)
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)

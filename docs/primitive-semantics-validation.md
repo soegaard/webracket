@@ -3,8 +3,9 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
-boolean-result proofs, two constant-fold policies, two unused-call permissions
-and the call-specific result count for `values` through restricted adapters.
+boolean-result proofs, two constant-fold policies, two unused-call permissions,
+and the call-specific result count and unary identity rules for `values` through
+restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -63,8 +64,10 @@ removes only this setter read, and must fail.
 `values` and the port setter no longer claim `raises checks-only`: their
 allocation-related failures have not been characterized. Their raising behavior
 is `unknown`. The getter keeps its separate `checks-only` declaration. These
-edits change only experimental behavior metadata, not emitted code or runtime
-behavior. They are outside all six adapters' projections.
+edits originally changed only experimental behavior metadata, not emitted code
+or runtime behavior. The later unary-identity adapter checks the reviewed
+`values` summaries but relies on a separate audit of its direct unary lowering;
+it does not treat unknown raising behavior as a general deletion permission.
 
 ## Comparison with existing compiler tables
 
@@ -80,7 +83,7 @@ instead of flattening them into an equivalence assertion.
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
 | `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
-| `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. Existing partial folds remain separate. |
+| `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
 
@@ -171,7 +174,7 @@ operands, mutation before and after reads, left-to-right argument effects, and
 reads returning values of the wrong type for the enclosing operation. The cache
 fixture also reads across mutation and catches a bounds error after publishing
 its dependency and removing that dependency's source. Existing ordinary and
-separate-compilation cache checks cover edits to the metadata and all six adapters,
+separate-compilation cache checks cover edits to the metadata and all adopted adapters,
 followed by unchanged no-op builds. These checks do not claim a measured speedup.
 
 ## Review of the boolean-result consumer
@@ -226,7 +229,7 @@ bindings, effects, failures, recursive reads, zero/multiple-valued operands and
 first-class invalid arities against independent expected results. Existing module
 probes include renamed core and same-named foreign bindings. The source-free
 fixture also returns direct folded constants from a published dependency whose
-source is removed. Isolated edits to each of the seven metadata/adapter files
+source is removed. Isolated edits to each of the eight metadata/adapter files
 must invalidate ordinary and separate-module output, followed by verified no-ops.
 
 ## Review of the unused-call consumer
@@ -283,7 +286,7 @@ Six additional `fixnum?` cases span the target range boundaries and inexact valu
 
 The source-free fixture exercises both predicates' deleted calls, preserved
 effects and argument/result-count errors. The isolated cache check edits the metadata
-and all six adapters, verifies rebuilds followed by no-ops, removes the library
+and all adopted adapters, verifies rebuilds followed by no-ops, removes the library
 source and executes a newly compiled artifact-only consumer. No runtime or
 startup performance improvement is claimed for this migration.
 
@@ -325,11 +328,58 @@ argument/result-count errors and a shadowed variadic function. The cache suite
 edits an isolated copy of the new adapter, verifies ordinary misses/hits and
 separate rebuilds/no-ops, and removes its copied installation and private caches.
 
+## Review of the unary values identity consumer
+
+Before integration, the metadata projection agreed with both existing unary
+patterns at argument counts 0, 1, 2, 3, 4, 8 and 1000. Only count 1 permits the
+rewrite. Actual baseline IR confirmed that direct and nested unary calls over
+a known single-valued operand disappear, while an unknown producer keeps either
+the outer call or a single-variable binding that performs the same value-count
+check. The standalone simplifier conservatively retains a renamed spelling in
+its earlier primitive-recognition path; this adoption preserves that behavior.
+
+The `same-values` relation supplies identity, not merely a normal result count.
+Negative controls replace it with an ordinary one-result description, unknown,
+never, a mismatched rest name or an unsupported rule. Other controls remove or
+change the rest argument, add fixed/last/keyword/typed arguments or requirements,
+change the reviewed behavior or lowering identifier, and introduce mixed or
+duplicate signatures. All decline forwarding without a stronger legacy
+fallback. Missing approved entries are errors, and comparison rejects every
+decision mismatch. Unrelated entries continue through the old path.
+
+The operation-safety review is restricted to direct unary core `values`.
+`generate-code` emits its already evaluated argument directly in the unary
+branch. It calls `generated-values-array` only for other argument counts. The
+first-class `$values` helper has its own packaging/initialization and is not
+adopted. The generic `allocation may` and `raises unknown` summaries remain
+unchanged; their exact reviewed values are checked, not interpreted as general
+permission to remove operations.
+
+Both simplifier consumers retain argument evaluation and the single-value
+requirement. A direct replacement requires the existing expression proof; the
+binding replacement relies on its surviving single-variable binding. Subsequent
+binding removal still needs its separate proof. No effects, recursive reads or
+exception checks are newly discarded. Binding-identity tests cover renamed
+core imports, lexical shadows, unbound names, unrelated providers, provider-owned
+aliases and FFI declarations. Host IR comparisons cover 25 contexts in all three
+migration modes, with one/two simplifier passes and both debug settings.
+
+The full runtime matrix includes 36 new contexts and ten additional module
+cases. Native Racket supplies the execution control. Assertions check object
+identity, fresh mutable results, exactly-once operand effects, output, exception
+categories and their order, unknown producers, zero/multiple operand results,
+first-class controls, recursive reads and shadowed/foreign bindings. The
+source-free fixture forwards an object through both paths and preserves operand
+errors and effects after its library source is removed. An isolated edit to the
+new adapter must invalidate ordinary and separate caches; subsequent no-op
+builds and artifact-only consumers must still produce the exact expected text.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
-call-specific result count for `values` are adopted consumers; their comparison and fallback tests do not grant permission
+call-specific result count and unary identity rules for `values` are adopted
+consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,

@@ -66,6 +66,8 @@
                   primitive-discard-ref primitive-discard-binding-key)
          (only-in "private/primitive-result-count.rkt"
                   primitive-result-count-ref primitive-result-count-binding-key)
+         (only-in "private/primitive-values-identity.rkt"
+                  primitive-values-identity-ref primitive-values-identity-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1274,6 +1276,28 @@
           (not (ffi-primitive? sym))
           (primitive-result-count-ref (list 'core sym) argc
                                       (lambda () (pruning-primitive-result-count/legacy sym argc))))]))
+
+;; unary-values-identity?/legacy : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
+;;   Retain the independent unary patterns from the two existing simplifier rules.
+(define (unary-values-identity?/legacy sym argc)
+  (and (eq? sym 'values) (= argc 1)))
+
+;; unary-values-identity? : (or/c syntax? variable? symbol? #f) exact-nonnegative-integer? -> boolean?
+;;   Permit the reviewed direct unary wrapper after verifying core ownership.
+;; Callers retain the operand's single-value context, by proof or by binding.
+;; Internal symbols have already been resolved to compiler-owned primitive IDs.
+(define (unary-values-identity? reference argc)
+  (cond
+    [(variable? reference) (unary-values-identity? (variable-id reference) argc)]
+    [(syntax? reference)
+     (define key (primitive-values-identity-binding-key reference simplify-primitive-identifier))
+     (and key (unary-values-identity? (cadr key) argc))]
+    [else
+     (define sym (primitive-symbol reference))
+     (and (compiler-primitive? reference)
+          (not (ffi-primitive? sym))
+          (primitive-values-identity-ref (list 'core sym) argc
+                                         (lambda () (unary-values-identity?/legacy sym argc))))]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -7221,7 +7245,8 @@
                            (constructor-access-result s es i))]))])]
         [(list 'values (list e0))
          ; (values x) => x
-         (keep-valued obviously-single-valued-expression? e0)]
+         (and (unary-values-identity? 'values 1)
+              (keep-valued obviously-single-valued-expression? e0))]
         [(list 'append (list e0))
          ; (append x) => x
          (keep-valued obviously-single-valued-expression? e0)]
@@ -7563,8 +7588,9 @@
        (define e*
          (nanopass-case (LFE Expr) e
            [(app ,s0 ,e0 ,e1 ...)
-            (if (and (eq? 'values (primitive-reference-symbol e0))
-                     (= 1 (length e1)))
+            ;; The surviving one-variable binding supplies the operand check;
+            ;; subsequent binding deletion still requires its separate proof.
+            (if (unary-values-identity? (primitive-reference-symbol e0) (length e1))
                 (car e1)
                 e)]
            [else

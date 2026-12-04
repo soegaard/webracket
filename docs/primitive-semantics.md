@@ -3,7 +3,8 @@
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes eight argument arities, six single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
-permissions and the call-specific result count for `values`**, through restricted
+permissions, the call-specific result count for `values`, and its unary
+identity simplification**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -181,6 +182,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-fold-migration-test.rkt \
   test/primitive-discard-migration-test.rkt \
   test/primitive-result-count-migration-test.rkt \
+  test/primitive-values-identity-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
@@ -235,9 +237,9 @@ checks 40 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
-The cache regression edits an isolated copy of the metadata and all six adapters, then
+The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All seven files are included in the existing compiler-source fingerprints.
+All eight files are included in the existing compiler-source fingerprints.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises all six adopted single-result proofs, including vector
@@ -268,9 +270,9 @@ core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are
 excluded before consulting the cache. Other primitives retain the independent
 `single-valued-primitive?/legacy` decision, including `values` and
-`call-with-values`. The separate SCC result-count adapter described below does
-not change this query. Using call-specific facts in the simplifier would require
-another reviewed change.
+`call-with-values`. Neither the SCC result-count adapter nor the unary `values`
+identity adapter changes this query. Using call-specific result counts in the
+simplifier's single-value proof would require another reviewed change.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
@@ -524,6 +526,60 @@ six extra module cases for renamed and foreign bindings. The tests inspect
 values, identity/order, output, effects and exception categories. Source-free
 execution and cache invalidation cover the new adapter as well. This is a
 behavior-preserving migration; no speedup is claimed.
+
+## Seventh compiler consumer: unary values identity
+
+`private/primitive-values-identity.rkt` migrates two existing simplifier rules.
+It adopts only core `values` with exactly one positional argument. The result
+relation `(same-values xs)` proves that the argument is returned with its
+identity preserved; an ordinary one-result description would not prove this.
+
+The two consumers preserve their different single-value checks:
+
+```racket
+(values x)                              ; may become x when x is single-valued
+(values (produce))                      ; retain when the producer count is unknown
+(let ([x (values (produce))]) (list x x))
+;; may become (let ([x (produce)]) (list x x)): the binding checks one value
+```
+
+The standalone rule still requires `obviously-single-valued-expression?` for the
+operand. The binding rule still retains its one-variable binding, and any later
+removal of that binding requires the existing independent proof. Operand
+evaluation is neither duplicated nor dropped. Zero and multiple operand values,
+effects, exceptions and uninitialized reads remain observable, including after
+a second simplifier pass.
+
+The projection recognizes the single unrestricted rest signature, its matching
+`same-values` result relation, the `values` lowering identifier, and the reviewed
+effect/termination/allocation/raising summaries. Missing or unsupported facts
+decline the rewrite; a disabled adopted entry cannot fall back to a stronger
+legacy answer. Unrelated predicates, fold policies, rewrite suggestions and
+notes cannot authorize forwarding.
+
+The generic `allocation may` and `raises unknown` summaries are retained. They
+are not deletion proofs. This consumer is explicitly restricted to the audited
+direct unary lowering, which emits the operand without a result array or helper
+call. It does not adopt zero/multiple-result packaging or first-class calls.
+Nor does it make `values` universally single-valued, change SCC pruning, or
+change the separate `append` and `list*` identity rules.
+
+`unary-values-identity?/legacy` retains the two original symbol/argument-count
+patterns. `current-primitive-values-identity-mode` supports `legacy`, `compare`
+and `metadata` (the default). Comparison requires exact agreement and returns
+the old answer. Core binding identity, provider ownership and FFI exclusions
+are checked before querying metadata. Renamed core bindings are recognized by
+the query; this migration preserves existing conservative decisions in the
+standalone simplifier's earlier primitive-recognition path.
+
+Host regressions compare actual IR for 25 contexts, with repeated simplification
+and both debug settings. The runtime matrix adds 36 contexts per configuration
+and ten module cases for renamed and unrelated imports. These check values,
+object identity, fresh allocation, output, mutation, exceptions, zero/multiple
+operand values and unknown producers against independent expected results.
+Source-free execution covers both forwarding paths. Cache checks edit an
+isolated copy of the metadata and every adapter, requiring rebuilds followed by
+no-ops. This preserves existing optimization behavior; no speedup is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review
