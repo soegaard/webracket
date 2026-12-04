@@ -4,7 +4,8 @@
 table. **The compiler consumes eight argument arities, six single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
-identity simplification, and comparison repeatability for `not` and `fixnum?`**, through restricted
+identity simplification, comparison repeatability for `not` and `fixnum?`, and
+the mutable normal result of `make-vector`**, through restricted
 adapters. Metadata outside these projections
 remains descriptive; its existing compiler implementations are unchanged.
 Adding an entry does not automatically adopt it.
@@ -185,7 +186,10 @@ python3 tools/verify-separate.py tests \
   test/primitive-values-identity-migration-test.rkt \
   test/primitive-repeatability-migration-test.rkt \
   test/fixnum-repeatability-test.rkt \
+  test/primitive-result-mutability-test.rkt \
   test/primitive-arity-cache-regression.rkt \
+  test/constructor-result-test.rkt \
+  test/constructor-result-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
 ```
@@ -651,6 +655,56 @@ producers, recursive initialization and unrelated imported predicates.
 Source-free execution and cache invalidation cover the new adapter and the
 existing comparison behavior. The `fixnum?` extension removes an additional
 redundant comparison; no runtime or startup speedup has been measured.
+
+## Ninth compiler consumer: make-vector result mutability
+
+`private/primitive-result-mutability.rkt` supplies only the existing fact that a
+normally returning core `make-vector` produces a mutable vector. The consumer is
+the `immutable?` constructor fold. It retains the complete constructor:
+
+```racket
+(lambda (n fill) (immutable? (make-vector n fill)))
+;; Existing behavior, now justified by the result metadata:
+(lambda (n fill)
+  (let ([result (make-vector n fill)]) #f))
+```
+
+The projection accepts only `(core make-vector)`, its reviewed lowering, and
+the two positional signatures for an exact nonnegative length and optional
+unrestricted fill. Both must return exactly `(values mutable-vector)`. The
+projected fact is `'mutable`; `#f` means unknown, not an immutable result. An
+unsupported declaration declines the fold without a stronger legacy fallback.
+A missing adopted entry is an error. Other declarations cannot opt themselves in.
+
+Argument requirements, effects, allocation, raising and termination do not
+justify removing this call. They remain the retained constructor's
+responsibility. In particular, fresh mutable allocation alone is not a proof of
+the result type. The runtime validates the length, supplies the default fill of
+zero, and constructs a vector with its immutable field set to zero, including
+for an empty vector. The migration changes none of those steps.
+
+The query is primitive-wide, matching the original branch. It does not certify
+call arity: a wrongly aritied constructor remains in the IR and keeps its
+existing compile-time or runtime error. Operand evaluation, single-value
+contexts, errors, allocation and debug instrumentation remain intact. Later
+passes retain their independent deletion checks. Other constructor folds are
+unchanged. Source queries require binding identity and exclude provider-owned
+aliases and FFI names before consulting the projection.
+
+`current-primitive-result-mutability-mode` supports `legacy`, `compare` and
+`metadata` (the default), without a CLI flag. Comparison uses the independent
+old rule, requires exact agreement, and returns the old decision. The adapter
+adds a constant-time lookup and no recursive analysis or decision cache.
+
+Host regressions compare actual IR for 21 contexts with one/two simplifier
+passes and both debug settings. The native control and eight Wasm configurations
+check 31 contexts, plus four module cases for renamed and unrelated imports.
+They cover empty/nonempty vectors, omitted/explicit fills, size/contract/arity
+errors, operand value counts, ordered effects, recursive reads, mutable content,
+fresh identity and lexical shadows. Source-free execution preserves the fold,
+errors and effects. Cache checks edit an isolated copy of the metadata and each
+adapter, require rebuilds followed by no-ops, and inspect exact output.
+This is a behavior-preserving migration; no speedup is claimed.
 
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review

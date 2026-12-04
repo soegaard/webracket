@@ -6,7 +6,8 @@
 ;; Experimental metadata. Restricted adapters expose eight argument arities,
 ;; six single-result proofs, two boolean-result proofs, two constant-fold
 ;; policies, two unused-call permissions, values' call-specific result count
-;; and unary identity rule, and comparison repeatability for not and fixnum?.
+;; and unary identity rule, comparison repeatability for not and fixnum?,
+;; and the mutable normal result of make-vector.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -420,6 +421,7 @@
 ;; adopts values' call-specific normal result count through a separate adapter.
 ;; Another adapter supplies values' existing direct unary identity rules.
 ;; Comparison repeatability for core not and fixnum? is also adopted.
+;; The immutable? fold reads make-vector's mutable result and retains its call.
 ;; Other properties are not optimization permissions; omissions stay visible.
 
 (define-primitive-semantics not

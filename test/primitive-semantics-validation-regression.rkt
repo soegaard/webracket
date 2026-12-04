@@ -11,6 +11,7 @@
          "support/primitive-values-identity-cases.rkt"
          "support/primitive-repeatability-cases.rkt"
          "support/fixnum-repeatability-cases.rkt"
+         "support/primitive-result-mutability-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -47,11 +48,12 @@
 
 (define module-imports
   '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values]
-                     [vector-ref renamed-vector-ref])
+                     [vector-ref renamed-vector-ref] [make-vector renamed-make-vector])
              (prefix-in foreign: "provider.rkt")
              (prefix-in discard-provider: "discard-provider.rkt")
              (prefix-in count-provider: "count-provider.rkt")
-             (prefix-in repeat-provider: "repeat-provider.rkt"))))
+             (prefix-in repeat-provider: "repeat-provider.rkt")
+             (prefix-in mutability-provider: "mutability-provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -84,6 +86,9 @@
       (define fixnum-repeatability-results-expression
         `(list ,@(for/list ([row (in-list (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define mutability-results-expression
+        `(list ,@(for/list ([row (in-list (append result-mutability-cases (if module? module-result-mutability-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -99,14 +104,15 @@
                        ,(if module? module-binding-expression ''module-free) ,arity-expression
                        ,single-results-expression ,boolean-results-expression ,fold-results-expression
                        ,discard-results-expression ,count-results-expression ,identity-results-expression
-                       ,repeatability-results-expression ,fixnum-repeatability-results-expression)))))
+                       ,repeatability-results-expression ,fixnum-repeatability-results-expression
+                       ,mutability-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results) (read in))
+  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results) (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -142,6 +148,10 @@
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '()))) label)
   (printf "~a fixnum-repeatability contexts: ~s\n" label fixnum-repeatability-results)
+  (check-equal? mutability-results
+                (map (lambda (row) (list (car row) (caddr row)))
+                     (append result-mutability-cases (if module? module-result-mutability-cases '()))) label)
+  (printf "~a make-vector result-mutability contexts: ~s\n" label mutability-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -170,6 +180,7 @@
                                 'valuesIdentityChecks (length identity-results)
                                 'repeatabilityChecks (length repeatability-results)
                                 'fixnumRepeatabilityChecks (length fixnum-repeatability-results)
+                                'resultMutabilityChecks (length mutability-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -239,6 +250,9 @@
  "#lang racket/base\n(provide not calls fixnum? fixnum-calls)\n(define calls 0)\n(define fixnum-calls 0)\n(define (not value) (set! calls (add1 calls)) (= (modulo calls 2) 0))\n(define (fixnum? value) (set! fixnum-calls (add1 fixnum-calls)) (= (modulo fixnum-calls 2) 0))\n"
  (build-path work "repeat-provider.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
+(display-to-file
+ "#lang racket/base\n(provide make-vector calls)\n(define calls 0)\n(define (make-vector n) (set! calls (add1 calls)) (vector-immutable n))\n"
+ (build-path work "mutability-provider.rkt"))
 (define module-source (build-path work "module.rkt"))
 (write-source! native #t #t)
 (write-source! bootstrap #f #f)

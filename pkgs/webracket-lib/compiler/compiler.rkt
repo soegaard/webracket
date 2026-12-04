@@ -70,6 +70,8 @@
                   primitive-values-identity-ref primitive-values-identity-binding-key)
          (only-in "private/primitive-repeatability.rkt"
                   primitive-repeatability-ref primitive-repeatability-binding-key)
+         (only-in "private/primitive-result-mutability.rkt"
+                  primitive-result-mutability-ref primitive-result-mutability-binding-key)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1328,6 +1330,28 @@
           (not (ffi-primitive? sym))
           (primitive-repeatability-ref (list 'core sym)
                                       (lambda () (repeatable-comparison-primitive?/legacy sym))))]))
+
+;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable #f)
+;;   Retain the independent fact from the immutable?/make-vector simplifier rule.
+(define (primitive-result-mutability/legacy sym)
+  (and (eq? sym 'make-vector) 'mutable))
+
+;; primitive-result-mutability : (or/c syntax? variable? symbol? #f) -> (or/c 'mutable #f)
+;;   Read the reviewed normal-result fact after establishing primitive ownership.
+;; The consumer must retain the complete constructor call, including its checks
+;; and allocation. Internal symbols have already resolved source binding identity.
+(define (primitive-result-mutability reference)
+  (cond
+    [(variable? reference) (primitive-result-mutability (variable-id reference))]
+    [(syntax? reference)
+     (define key (primitive-result-mutability-binding-key reference simplify-primitive-identifier))
+     (and key (primitive-result-mutability (cadr key)))]
+    [else
+     (define sym (primitive-symbol reference))
+     (and (compiler-primitive? reference)
+          (not (ffi-primitive? sym))
+          (primitive-result-mutability-ref (list 'core sym)
+                                           (lambda () (primitive-result-mutability/legacy sym))))]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -6715,7 +6739,8 @@
                [_ #f])
              (match (primitive-application-arguments e0 'make-vector)
                [#f #f]
-               [es (constructor-constant-result s (list e0) #f)])
+               [es (and (eq? (primitive-result-mutability 'make-vector) 'mutable)
+                        (constructor-constant-result s (list e0) #f))])
              (match (primitive-application-arguments e0 'bytes)
                [#f #f]
                [es (constructor-constant-result s (list e0) #f)])

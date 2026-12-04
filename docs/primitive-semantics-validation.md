@@ -4,8 +4,9 @@ This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses eight argument arities, six single-result proofs, two
 boolean-result proofs, two constant-fold policies, two unused-call permissions,
-the call-specific result count and unary identity rules for `values`, and
-comparison repeatability for `not` and `fixnum?` through restricted adapters.
+the call-specific result count and unary identity rules for `values`,
+comparison repeatability for `not` and `fixnum?`, and the mutable normal result
+of `make-vector` through restricted adapters.
 Other facts remain descriptive; their consumers and lowering implementations are unchanged. The [schema guide](primitive-semantics.md)
 describes the notation, migrations and command for reproducing this review's checks.
 
@@ -81,7 +82,7 @@ instead of flattening them into an equivalence assertion.
 | `not` | Arity, one result, constant folding, unused-call permission and comparison repeatability agree. The deletion and repeatability adapters use separately reviewed facts and implementation boundaries instead of a generic `pure` label. |
 | `fixnum?` | Arity and folding agree, with an explicit target evaluator. The independent old discard and comparison-repeatability whitelists omit this predicate. Reviewed metadata consumers now permit deletion of its unary core calls and repeated-result comparison folds when their independent operand checks also succeed. |
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
-| `make-vector` | Arity and allocation agree. The new description records the target size requirement and conservative resource behavior separately. |
+| `make-vector` | Arity, allocation and the existing mutable-result decision agree. The result-mutability adapter supplies the `immutable?` fold while retaining the complete constructor. The description records the target size requirement and conservative resource behavior separately. |
 | `box` | The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity and mutability, without resource guarantees. |
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
@@ -229,7 +230,7 @@ bindings, effects, failures, recursive reads, zero/multiple-valued operands and
 first-class invalid arities against independent expected results. Existing module
 probes include renamed core and same-named foreign bindings. The source-free
 fixture also returns direct folded constants from a published dependency whose
-source is removed. Isolated edits to each of the nine metadata/adapter files
+source is removed. Isolated edits to each of the ten metadata/adapter files
 must invalidate ordinary and separate-module output, followed by verified no-ops.
 
 ## Review of the unused-call consumer
@@ -440,12 +441,61 @@ source is removed. Editing an isolated copy of the adapter must invalidate
 ordinary and separate caches; subsequent builds must do no work and preserve
 the exact output. No runtime or startup speedup is claimed.
 
+## Review of the make-vector result-mutability consumer
+
+Before integration, the existing `immutable?` fold removed only the predicate
+and retained exactly one complete `make-vector` call in all eleven constructor
+contexts. These include optional fill, empty vectors, invalid sizes/types,
+wrong arities, zero/multiple-valued operands and observable operand effects.
+The independent legacy query and the metadata projection agree exactly.
+
+The projection admits only the reviewed core binding and lowering, the two
+positional argument layouts, and one mutable-vector result from each signature.
+Unknown, immutable, generic-vector, zero/multiple/rest and forwarded results
+decline, as do missing/duplicate/additional signatures, unsupported call shapes
+and wrong ownership or lowering. A present unsupported entry cannot fall back
+to the old stronger answer. The mutable fact is represented by `'mutable`,
+keeping it distinct from unknown `#f` and from the predicate's false result.
+
+The operation audit checks `$make-vector` and `$make-vector/checked` in
+`runtime-wasm/core/vectors.rkt`. The wrapper validates size and handles the
+default fill; the checked helper allocates its backing array and returns a
+`$Vector` with immutable field zero. The constructor, including its allocation
+instrumentation, remains in the simplified IR. Requirements, effects, raising,
+termination and allocation annotations are not used to discard any operation.
+Changing those annotations leaves this normal-return fact unchanged, while
+fresh mutable allocation without a result-type proof cannot enable it.
+
+Host checks compare 21 contexts in legacy/comparison/metadata modes, with
+repeated simplification and both debug settings. They also check renamed core
+bindings, lexical shadows, unbound names, unrelated providers, provider-owned
+aliases and FFI resets. The standalone host simplifier retains renamed spelling;
+the full module checks exercise its canonicalization during compilation.
+
+The runtime matrix checks 31 contexts per configuration and four additional
+module cases against independent expected results and native Racket. The
+oversized allocation exceeds both host and target limits, so the control never
+attempts a large allocation. Size errors, invalid arities, argument value-count
+errors, evaluation order, output, initialization reads, fill identity and
+mutable content all remain observable. The unchanged and comparison paths are
+checked before metadata becomes the default.
+
+The source-free library exercises both constructor arities, negative-size
+failure, ordered operand effects and a same-named function returning an immutable
+vector. Its source is removed before compiling an artifact-only consumer. The
+cache suite separately edits the metadata and all nine adapters in an isolated
+installation, checks actual misses/rebuilds and subsequent hits/no-ops, and
+requires identical program output. The copied installation and private caches
+are removed afterwards. Constructor-result and trivial-let regressions remain
+part of the verification. No performance gain is claimed.
+
 ## Before further adoption
 
 Argument arity, six single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
-comparison repeatability for `not` and `fixnum?`, are adopted
+comparison repeatability for `not` and `fixnum?` and result mutability for
+`make-vector`, are adopted
 consumers; their comparison and fallback tests do not grant permission
 to use other fields.
 Further adoption requires a separately reviewed consumer, binding ownership,
