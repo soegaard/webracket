@@ -1,17 +1,22 @@
 #lang racket
 
-(require rackunit
+(require rackunit file/sha1
+         "support/primitive-fold-cases.rkt"
+         (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-fold.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       foldable? foldable?/legacy wr-signed-fixnum? simplify-primitive-identifier reset-ffi-primitives
+                                      evaluate-primitive-fold evaluate-primitive-fold/legacy primitive-value/ref
+                                      reset-counter!
                                       parse unexpand simplify-LFE unparse-all unparse-LFE))
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-ffi-foreigns current-provider-owned-primitive-aliases)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign variable)
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
-(define evaluators (hasheq 'host-not not 'wr-signed-fixnum? compiler:wr-signed-fixnum?))
+(define evaluators
+  (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? compiler:wr-signed-fixnum?))
 (define inputs (list #f #t 0 1 -1 -536870913 -536870912 536870911 536870912
                      (expt 2 80) (- (expt 2 80)) 0.0 -0.0 +nan.0 +inf.0 1/2 1+2i
                      'truthy '() '(1 2) "" "x" #"x" #\a '#(1 2) '#&1))
@@ -23,13 +28,15 @@
   (define not-id #'not)
   (define fixnum-id #'fixnum?))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]))
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?])
+         (prefix-in unary: racket/base))
 
 ;; simplified : syntax? [symbol?] -> datum?
 ;;   Observe compiler output with the original source binding identity.
 (define (simplified source [mode 'legacy])
   ;; Optional mode defaults to the independent pre-migration folding path.
   (parameterize ([current-primitive-fold-mode mode])
+    (compiler:reset-counter!)
     (compiler:unparse-all (compiler:unparse-LFE (compiler:simplify-LFE (compiler:parse (compiler:unexpand (topexpand source))))))))
 
 ;; constant-source : symbol? list? -> syntax?
@@ -44,6 +51,43 @@
   (match ir
     [`(quote ,value) (primitive-fold-success value)]
     [_ (primitive-fold-declined)]))
+
+(test-case "syntax-quote operands stay on the runtime path and literal false still folds"
+  (for ([mode '(legacy compare metadata)])
+    (for ([row (in-list syntax-quote-fold-cases)])
+      (define expression (cadr row))
+      (check-equal? (simplified (datum->syntax #'not expression) mode) expression (symbol->string (car row))))
+    (check-equal? (simplified #'(boolean? #f) mode) '(quote #t))
+    (check-equal? (simplified #'(not #f) mode) '(quote #t))))
+
+(test-case "all thirteen unary folds agree with the corrected legacy compiler"
+  (check-equal? (length unary-fold-names) 13)
+  (define baseline (open-output-bytes))
+  (define count 0)
+  (for ([name (in-list unary-fold-names)])
+    (define inputs (unary-fold-inputs name))
+    (define evaluator (hash-ref unary-fold-evaluators (unary-fold-evaluator-name name)))
+    (check-eq? (compiler:primitive-value/ref name) evaluator (~a name))
+    (check-true (and (compiler:foldable?/legacy name) #t) (~a name))
+    (set! count (+ count (length inputs)))
+    (for ([args (in-list (append (map list inputs) '(() (#f #t))))])
+      (define expected (match args
+                         [(list input) (primitive-fold-success (evaluator input))]
+                         [_ (primitive-fold-declined)]))
+      (check-equal? (compiler:evaluate-primitive-fold/legacy name args) expected (~s (list name args)))
+      (for ([mode '(legacy compare metadata)])
+        (parameterize ([current-primitive-fold-mode mode])
+          (check-true (compiler:foldable? name))
+          (check-equal? (compiler:evaluate-primitive-fold name args) expected (~s (list name args mode))))))
+    (define source
+      (datum->syntax #'not `(values ,@(for/list ([input (in-list inputs)]) `(,name (quote ,input))))))
+    (define previous (simplified source 'legacy))
+    (check-equal? previous `(values ,@(for/list ([input (in-list inputs)]) `(quote ,(evaluator input)))) (~a name))
+    (writeln previous baseline)
+    (for ([mode '(compare metadata)])
+      (check-equal? (simplified source mode) previous (~s (list name mode)))))
+  (printf "unary folds: ~a literal evaluations and 26 invalid arities, legacy IR SHA-1 ~a\n"
+          count (sha1 (open-input-bytes (get-output-bytes baseline)))))
 
 (test-case "metadata permission and results agree with the existing compiler before adoption"
   (for ([name '(not fixnum?)])
@@ -81,10 +125,23 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "only two reviewed fold descriptors are projected"
+(test-case "only the fifteen reviewed fold descriptors are projected"
   (define projection (make-primitive-fold-table primitive-semantics-table))
-  (check-equal? projection (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)))
+  (check-equal?
+   projection
+   (for/fold ([plans (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?))])
+             ([name (in-list unary-fold-names)])
+     (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
+  (check-equal? (hash-count projection) 15)
   (check-true (immutable? projection))
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    (for ([name (in-list unary-fold-names)])
+      (define result ((hash-ref unary-fold-evaluators (unary-fold-evaluator-name name)) #f))
+      (check-equal? (primitive-fold-evaluate (list 'core name) '(#f) (lambda () (error 'legacy "unexpected fallback"))
+                                            #:evaluators evaluators)
+                    (primitive-fold-success result)))
+    (for ([name '(void? eof-object? keyword? exact-integer?)])
+      (check-false (compiler:foldable? name))))
   (for ([fold '(never (portable host-not))])
     (define entry (parse-primitive-semantics 'fixnum?
                     `([binding (core fixnum?)] [signatures [([x any]) -> (values boolean)]] [fold ,fold])))
@@ -144,7 +201,12 @@
 (test-case "core binding identity, provider and FFI exclusions precede folding"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-fold-mode mode])
-      (for ([id (list #'renamed-not #'renamed-fixnum?)] [name '(not fixnum?)])
+      (for ([name (in-list (append '(not fixnum?) unary-fold-names))])
+        (define id
+          (case name
+            [(not) #'renamed-not]
+            [(fixnum?) #'renamed-fixnum?]
+            [else (datum->syntax #'not (unary-predicate-alias name))]))
         (check-equal? (primitive-fold-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
         (check-true (compiler:foldable? id))
         (check-true (compiler:foldable? (variable id)))

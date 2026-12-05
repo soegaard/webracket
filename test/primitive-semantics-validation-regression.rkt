@@ -32,7 +32,19 @@
 (define native-observations #f)
 (define native-witnesses #f)
 (define native-arities #f)
-(define evaluators (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+(define evaluators
+  (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+
+;; fold-cases-for : boolean? boolean? -> list?
+;;   Add renamed and foreign predicate calls for module programs.
+(define (fold-cases-for native? module?)
+  (append (make-fold-cases native?) (if module? module-unary-fold-cases '())))
+
+;; repeatability-cases-for : boolean? -> list?
+;;   Exercise the comparison consumers on the same core and module calls.
+(define (repeatability-cases-for module?)
+  (append repeatability-cases unary-repeatability-cases
+          (if module? (append module-repeatability-cases module-unary-repeatability-cases) '())))
 
 ;; invoke! : string? path? list? -> string?
 ;;   Retain complete transcripts, not just subprocess status, for each operation.
@@ -92,7 +104,7 @@
         `(list ,@(for/list ([row (in-list boolean-result-cases)])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define fold-results-expression
-        `(list ,@(for/list ([row (in-list (make-fold-cases native?))])
+        `(list ,@(for/list ([row (in-list (fold-cases-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define discard-results-expression
         `(list ,@(for/list ([row (in-list (append discard-cases (if module? module-discard-cases '())))])
@@ -104,7 +116,7 @@
         `(list ,@(for/list ([row (in-list (append values-identity-cases (if module? module-values-identity-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define repeatability-results-expression
-        `(list ,@(for/list ([row (in-list (append repeatability-cases (if module? module-repeatability-cases '())))])
+        `(list ,@(for/list ([row (in-list (repeatability-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define fixnum-repeatability-results-expression
         `(list ,@(for/list ([row (in-list (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '())))])
@@ -195,7 +207,7 @@
   (printf "~a single-result contexts: ~s\n" label single-results)
   (check-equal? boolean-results (map (lambda (row) (list (car row) (caddr row))) boolean-result-cases) label)
   (printf "~a boolean-result contexts: ~s\n" label boolean-results)
-  (check-equal? fold-results (map (lambda (row) (list (car row) (caddr row))) (make-fold-cases native?)) label)
+  (check-equal? fold-results (map (lambda (row) (list (car row) (caddr row))) (fold-cases-for native? module?)) label)
   (printf "~a constant-fold contexts: ~s\n" label fold-results)
   (check-equal? discard-results
                 (map (lambda (row) (list (car row) (caddr row)))
@@ -211,7 +223,7 @@
   (printf "~a unary-values-identity contexts: ~s\n" label identity-results)
   (check-equal? repeatability-results
                 (map (lambda (row) (list (car row) (caddr row)))
-                     (append repeatability-cases (if module? module-repeatability-cases '()))) label)
+                     (repeatability-cases-for module?)) label)
   (printf "~a not-repeatability contexts: ~s\n" label repeatability-results)
   (check-equal? fixnum-repeatability-results
                 (map (lambda (row) (list (car row) (caddr row)))
@@ -373,7 +385,7 @@
  (build-path work "count-provider.rkt"))
 (define native (build-path work "native.rkt"))
 (display-to-file
- "#lang racket/base\n(provide not calls fixnum? fixnum-calls)\n(define calls 0)\n(define fixnum-calls 0)\n(define (not value) (set! calls (add1 calls)) (= (modulo calls 2) 0))\n(define (fixnum? value) (set! fixnum-calls (add1 fixnum-calls)) (= (modulo fixnum-calls 2) 0))\n"
+ "#lang racket/base\n(provide not calls fixnum? fixnum-calls boolean? boolean-calls)\n(define calls 0)\n(define fixnum-calls 0)\n(define boolean-calls 0)\n(define (not value) (set! calls (add1 calls)) (= (modulo calls 2) 0))\n(define (fixnum? value) (set! fixnum-calls (add1 fixnum-calls)) (= (modulo fixnum-calls 2) 0))\n(define (boolean? value) (set! boolean-calls (add1 boolean-calls)) (= (modulo boolean-calls 2) 1))\n"
  (build-path work "repeat-provider.rkt"))
 (define bootstrap (build-path work "bootstrap.rkt"))
 (display-to-file
@@ -437,6 +449,9 @@
   (check-false-claim 'fixnum? 'fold
     (lambda (entry) (change-behavior entry
                      (lambda (behavior) (struct-copy primitive-behavior behavior [fold '(portable host-not)])))))
+  (check-false-claim 'char? 'fold
+    (lambda (entry) (change-behavior entry
+                     (lambda (behavior) (struct-copy primitive-behavior behavior [fold '(portable host-boolean?)])))))
   (check-false-claim 'vector-ref 'effects
     (lambda (entry) (change-behavior entry
                      (lambda (behavior) (struct-copy primitive-behavior behavior [effects 'none])))))

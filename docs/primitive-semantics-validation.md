@@ -3,9 +3,9 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses 39 argument arities, 37 single-result proofs, two
-boolean-result proofs, two constant-fold policies, 19 unused-call permissions,
+boolean-result proofs, 15 constant-fold policies, 19 unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
-comparison repeatability for `not` and `fixnum?`, and the mutable normal result
+six comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
@@ -234,7 +234,7 @@ metadata mode, including their simplified IR. Inputs include false and truthy
 values, target boundaries and adjacent integers, much larger positive/negative
 integers, inexact numbers, NaN, infinity, rational/complex values and containers.
 
-Only the two approved descriptors and unary `any`-to-boolean signatures cross
+The approved descriptors and unary `any`-to-boolean signatures cross
 the adapter boundary. Wrong call/result shapes and dependent requirements decline
 the fold; unrelated behavior facts cannot enable it. Injected handler failures,
 missing handlers, zero/multiple results and nonboolean results produce refusal.
@@ -816,12 +816,39 @@ source-free cache test executes the common cases from the published dependency's
 artifacts after removing its source. Its build manifests establish recompilation
 after isolated adapter edits followed by zero-work reuse.
 
+## Syntax quotes, unary constant folding and repeatability
+
+The original full-fold guard admitted `quote-syntax`. Its argument extractor
+returned `#f` for that form, so both `(boolean? (quote-syntax marker))` and
+`(not (quote-syntax marker))` folded to `#t` in module-free compilation. The
+extractor now returns a list of genuine quoted datum operands or declines the
+call. A list containing `#f` is a valid result. The focused regression checks
+both expressions and the literal-false controls in native Racket and the eight
+Wasm configurations. The two repro calls are direct top-level expressions,
+which isolate the simplifier from syntax-literal lookup inside lifted modules.
+
+The corrected compiler supplies the baseline for thirteen full-fold
+permissions and their evaluator outcomes. The legacy and metadata paths agree
+on 220 literal evaluations, 26 invalid arities, and simplified IR. The matrix
+checks the same literal inputs through first-class Wasm calls and through direct
+calls with simplification off and on. A wrong portable evaluator assignment is
+also tested with a declaration that passes the schema checks.
+
+The four new repeatability projections match the legacy whitelist in 28
+simplifier contexts, with both debug settings and after one and two passes.
+Character comparisons exercise the actual consumer while branching on
+`boolean?`, `char?`, `string?`, or `symbol?`. The runtime cases check call
+counts, value-count errors, uninitialized reads, and foreign predicates.
+The common fold and repeatability observations also run from a published
+dependency after its source is removed. Isolated edits to the adapters verify
+cache rebuilds followed by zero-work repeats.
+
 ## Before further adoption
 
-All 39 argument arities, 37 single-result proofs, two boolean-result proofs, two
+All 39 argument arities, 37 single-result proofs, two boolean-result proofs, 15
 constant-fold policies, 19 unary unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
-comparison repeatability for `not` and `fixnum?` and result mutability for
+six comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core

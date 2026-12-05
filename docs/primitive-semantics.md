@@ -2,9 +2,9 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes 39 argument arities, 37 single-result proofs,
-two boolean-result proofs, two constant-fold policies, 19 unused-call
+two boolean-result proofs, 15 constant-fold policies, 19 unused-call
 permissions, the call-specific result count for `values`, its unary
-identity simplification, comparison repeatability for `not` and `fixnum?`, and
+identity simplification, six comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
@@ -183,6 +183,7 @@ python3 tools/verify-separate.py tests \
   test/constructor-call-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
+  test/quote-syntax-fold-regression.rkt \
   test/primitive-fold-migration-test.rkt \
   test/primitive-discard-migration-test.rkt \
   test/primitive-result-count-migration-test.rkt \
@@ -407,14 +408,14 @@ mutations, exceptions and shadowed names. Module fixtures explicitly import
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` adopts only the existing constant folds for `not`
-and `fixnum?`. The compiler supplies two reviewed functions: `host-not` maps to
-host `not`, and `wr-signed-fixnum?` maps to the existing target predicate. Host
-`fixnum?` is never used for this fold. The metadata parser still executes nothing,
-and a newly registered evaluator is not automatically callable by the compiler.
+`private/primitive-fold.rkt` adopts existing constant folds for `not`, `fixnum?`,
+and thirteen other unary predicates. The compiler supplies explicit host
+predicates and the target evaluator `wr-signed-fixnum?`. The metadata parser
+records symbolic evaluator names. The fold adapter selects the reviewed
+descriptor for each adopted binding.
 
-The adapter accepts only the exact reviewed descriptors, `(portable host-not)`
-for `not` and `(target wr-signed-fixnum?)` for `fixnum?`. Every signature must
+For example, the adapter accepts `(portable host-not)` for `not` and
+`(target wr-signed-fixnum?)` for `fixnum?`. Every signature must
 describe one `any` argument and one boolean result, without rest/last arguments,
 keywords or dependent requirements. Disabled or unrecognized descriptions decline
 folding. Effects, allocation, termination, predicate annotations and lowering
@@ -424,11 +425,13 @@ The evaluation protocol distinguishes `(primitive-fold-success #f)` from
 `(primitive-fold-declined)`. Wrong argument counts, missing handlers, evaluator
 exceptions and zero, multiple or nonboolean results decline the fold. A declined
 fold retains the original application for normal compilation and runtime checks.
-Successful results pass through the existing constant normalizer; these two
-evaluators return only booleans, so they introduce no fresh-object identity or
-large-output concerns.
+Successful results pass through the existing constant normalizer. Each
+adopted evaluator returns one immediate boolean.
 
-The simplifier still requires a verified core reference and constant operands.
+The simplifier requires a verified core reference and operands it can extract as
+quoted datums. The extractor declines syntax quotes and keeps literal `#f` as a
+valid argument. As a result, `(boolean? (quote-syntax marker))` and
+`(not (quote-syntax marker))` reach ordinary evaluation and return `#f`.
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
@@ -446,12 +449,28 @@ the integrated comparison mode ran before enabling the metadata default.
 
 Host checks cover 26 constants per predicate, both wrong arities, negative
 descriptor/evaluator controls, binding ownership, FFI/provider exclusions and
-non-pilot fallback. The full runtime matrix includes 20 focused fold contexts,
+non-pilot fallback for the original `not` and `fixnum?` migrations. The runtime
+matrix includes their 20 focused fold contexts,
 in addition to the earlier primitive, single-result and boolean-result probes.
 The source-free/cache fixture checks folded constants after publishing a
 dependency and removing its source; isolated edits to the folding adapter must
 invalidate both ordinary and separate-module output caches. This migration
 consolidates existing behavior; no new optimization or speedup is claimed.
+
+### Constant folding and repeatability for the reviewed unary predicates
+
+The thirteen additional folds cover `boolean?`, `char?`, `null?`, `pair?`,
+`string?`, `bytes?`, `symbol?`, `vector?`, `box?`, `number?`, `real?`,
+`rational?` and `integer?`. Each uses its reviewed host evaluator on admitted
+quoted inputs. The comparison covers permissions, successful booleans, refusals,
+and simplified IR. The runtime suite pairs direct literal calls with first-class
+Wasm calls on the same inputs. Its numeric cases include signed zero, nonfinite
+flonums, exact rationals, and exact and inexact complex literals.
+
+The same batch migrates the existing repeatability decisions for `boolean?`,
+`char?`, `string?`, and `symbol?`. The comparison suite exercises those facts
+in character comparisons whose operands branch on the predicates. It checks
+renamed bindings, foreign bindings, and calls with observable operand evaluation.
 
 ## Fifth compiler consumer: unused-call elimination
 
@@ -655,8 +674,8 @@ no-ops. This preserves existing optimization behavior; no speedup is claimed.
 
 ## Eighth compiler consumer: comparison repeatability
 
-`private/primitive-repeatability.rkt` migrates the existing repeatability decision
-for core `not` and enables the corresponding proof for core `fixnum?`. This fact
+`private/primitive-repeatability.rkt` reads the existing repeatability decisions
+for five core predicates and supplies the reviewed proof for core `fixnum?`. This fact
 means that, when its operand repeats the same value,
 normally returning calls repeat the same boolean. It does not prove that the
 operand is repeatable or that either evaluation can be omitted. For example,
@@ -669,7 +688,7 @@ the existing rule can simplify this comparison:
   (let* ([first (not x)] [second (not x)]) #t))
 ```
 
-The projection admits only the reviewed `not` and `fixnum?` lowerings with one unrestricted
+The projection admits the six reviewed predicate lowerings with one unrestricted
 argument, one boolean result, no additional requirements, no effects or
 allocation, checked argument errors, and guaranteed normal termination. The
 implementation audit establishes the missing connection: `$not` compares its
@@ -685,7 +704,8 @@ scaffolding retains effects, exceptions and recursive reads. Later deletion
 requires its own independent proof. The expression proof keeps its existing
 per-pass memoization; the adapter adds no recursive analysis or decision cache.
 
-Only `(core not)` and `(core fixnum?)` are projected. Unsupported or incomplete declarations yield
+The projection covers `not`, `fixnum?`, `boolean?`, `char?`, `string?`, and
+`symbol?`. Unsupported or incomplete declarations yield
 `#f` without a stronger legacy fallback, and a missing adopted declaration is
 an error. Unknown callbacks, mutable reads and parameter reads do not
 gain repeatability. Source queries require binding identity and exclude

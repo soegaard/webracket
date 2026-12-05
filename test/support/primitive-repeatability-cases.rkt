@@ -1,6 +1,61 @@
 #lang racket/base
 
-(provide repeatability-cases module-repeatability-cases)
+(require racket/list "unary-predicate-cases.rkt")
+
+(provide repeatability-cases module-repeatability-cases
+         unary-repeatability-names unary-repeat-comparison
+         unary-repeatability-cases module-unary-repeatability-cases)
+
+(define unary-repeatability-names '(boolean? char? string? symbol?))
+
+;; unary-repeat-comparison : symbol? datum? -> datum?
+;;   Exercise predicate repeatability inside the existing typed comparison rule.
+(define (unary-repeat-comparison predicate input)
+  (define operand `(if (,predicate ,input) #\a #\b))
+  `(char=? ,operand ,operand))
+
+(define unary-repeatability-cases
+  (append
+   (append-map
+    (lambda (name)
+      (define positive (cadr (assq name unary-predicate-examples)))
+      (list
+       (list (string->symbol (format "repeat-~a-core" name))
+             `(runtime-apply (lambda (x) ,(unary-repeat-comparison name 'x)) (list ,positive))
+             '(returned #t))
+       (list (string->symbol (format "repeat-~a-effects" name))
+             `(let ([calls 0])
+                 (define (produce)
+                   (set! calls (add1 calls))
+                   (if (= calls 1) ,positive 7))
+                 (define result ,(unary-repeat-comparison name '(produce)))
+                 (list result calls))
+             '(returned (#f 2)))))
+    unary-repeatability-names)
+   '((repeat-boolean-shadow
+      (let ([calls 0])
+        (define (boolean? x) (set! calls (add1 calls)) (= calls 1))
+        (define result (char=? (if (boolean? #f) #\a #\b) (if (boolean? #f) #\a #\b)))
+        (list result calls)) (returned (#f 2)))
+     (repeat-symbol-operand-zero
+      (char=? (if (symbol? (values)) #\a #\b) (if (symbol? (values)) #\a #\b)) arity)
+     (repeat-char-operand-many
+      (char=? (if (char? (values #\a #\b)) #\a #\b) (if (char? (values #\a #\b)) #\a #\b)) arity)
+     (repeat-string-initialization
+      (letrec ([x (char=? (if (string? x) #\a #\b) (if (string? x) #\a #\b))]) x) contract))))
+
+(define module-unary-repeatability-cases
+  (append
+   (for/list ([name (in-list unary-repeatability-names)])
+     (define positive (cadr (assq name unary-predicate-examples)))
+     (list (string->symbol (format "repeat-~a-renamed" name))
+           `(runtime-apply (lambda (x) ,(unary-repeat-comparison (unary-predicate-alias name) 'x)) (list ,positive))
+           '(returned #t)))
+   '((repeat-boolean-foreign
+      (let ([before repeat-provider:boolean-calls])
+        (define result
+          (char=? (if (repeat-provider:boolean? #f) #\a #\b) (if (repeat-provider:boolean? #f) #\a #\b)))
+        (list result (- repeat-provider:boolean-calls before))) (returned (#f 2))))))
 
 ;; Each row supplies a label, expression and independent expected outcome.
 ;; The containing suite provides observe-single-result and runtime-apply.

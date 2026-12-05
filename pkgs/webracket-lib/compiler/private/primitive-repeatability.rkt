@@ -1,17 +1,17 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only core not and fixnum? comparison
-;; repeatability is adopted. This is a normal-result fact for repeatable operands,
+;; See docs/primitive-semantics.md. Only the reviewed core predicates supply
+;; repeatability. This is a normal-result fact for repeatable operands,
 ;; not permission to discard evaluation, move calls, or omit argument checks.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-repeatability-table primitive-repeatability-ref
          primitive-repeatability-binding-key current-primitive-repeatability-mode)
 
-(define primitive-repeatability-pilot-names '(not fixnum?))
+(define primitive-repeatability-pilot-names '(not fixnum? boolean? char? string? symbol?))
 
 ;; make-primitive-repeatability-table : hash? -> immutable-hash?
-;;   Recognize only the two reviewed declarations, declining unsupported facts.
+;;   Recognize only the reviewed declarations, declining unsupported facts.
 (define (make-primitive-repeatability-table table)
   (for/hash ([name (in-list primitive-repeatability-pilot-names)])
     (define key   (list 'core name))
@@ -22,9 +22,8 @@
     (define behavior   (and signature (primitive-signature-behavior signature)))
     (values key
             (and (equal? (primitive-semantics-binding entry) key)
-                 ;; No generic purity-to-repeatability inference. Audited not tests
-                 ;; the false immediate; fixnum? tests the representation tag. Both
-                 ;; return immediate booleans without reading mutable user state.
+                 ;; The reviewed lowerings test immediates or representation tags
+                 ;; without reading mutable user state.
                  (eq? (primitive-semantics-lowering entry) name)
                  signature
                  (equal? (map primitive-argument-type (primitive-signature-arguments signature)) '(any))

@@ -1,6 +1,8 @@
 #lang racket
 
-(require rackunit
+(require rackunit file/sha1
+         "support/primitive-repeatability-cases.rkt"
+         (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -19,7 +21,8 @@
   ;;   Supply an unrelated binding with the spelling of the core primitive.
   (define (not x) #t)
   (define not-id #'not))
-(require (submod "." foreign-provider) (only-in racket/base [not renamed-not]))
+(require (submod "." foreign-provider) (only-in racket/base [not renamed-not])
+         (prefix-in unary: racket/base))
 
 (define original-whitelist
   '(not boolean? char? string? symbol?
@@ -42,6 +45,47 @@
     (define input  (compiler:parse (compiler:unexpand (topexpand source))))
     (define result (compiler:simplify-LFE input))
     (compiler:unparse-all (compiler:unparse-LFE (if again? (compiler:simplify-LFE result) result)))))
+
+(test-case "four unary predicate repeatability decisions preserve existing comparison rewrites"
+  (check-equal? (length unary-repeatability-names) 4)
+  (define baseline (open-output-bytes))
+  (for ([name (in-list unary-repeatability-names)])
+    (check-true (compiler:repeatable-comparison-primitive?/legacy name))
+    (define removable `(lambda (x) ,(unary-repeat-comparison name 'x)))
+    (define expressions
+      (list removable
+            `(lambda (x) ,(unary-repeat-comparison (unary-predicate-alias name) 'x))
+            `(lambda (produce) ,(unary-repeat-comparison name '(produce)))
+            `(lambda (x) ,(unary-repeat-comparison name '(begin (display x) x)))
+            (unary-repeat-comparison name '(values))
+            (unary-repeat-comparison name '(values 1 2))
+            `(lambda (,name x) ,(unary-repeat-comparison name 'x))))
+    (for* ([expression (in-list expressions)] [again? '(#f #t)] [debug? '(#f #t)])
+      (parameterize ([current-debug-allocations? debug?] [current-debug-procedures? debug?])
+        (define source (datum->syntax #'here expression))
+        (define previous (simplified source 'legacy again?))
+        (cond
+          [(eq? expression removable)
+           (check-false (member 'char=? (flatten previous)) (~s expression))]
+          [(not (eq? expression (cadr expressions)))
+           (check-not-false (member 'char=? (flatten previous)) (~s expression))])
+        (writeln previous baseline)
+        (for ([mode '(compare metadata)])
+          (parameterize ([current-primitive-repeatability-mode mode])
+            (check-true (compiler:repeatable-comparison-primitive? name))
+            (check-equal? (simplified source mode again?) previous (~s (list expression mode again? debug?)))))))
+    (define id (datum->syntax #'here (unary-predicate-alias name)))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-repeatability-mode mode])
+        (check-equal? (primitive-repeatability-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
+        (check-true (compiler:repeatable-comparison-primitive? (variable id)))
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:repeatable-comparison-primitive? id)))))
+    (parameterize ([current-primitive-repeatability-mode 'metadata])
+      (check-true (primitive-repeatability-ref (list 'core name) (lambda () (error 'legacy "unexpected fallback"))))))
+  (printf "unary repeatability: ~a contexts, both debug settings and passes, legacy IR SHA-1 ~a\n"
+          (* 7 (length unary-repeatability-names))
+          (sha1 (open-input-bytes (get-output-bytes baseline)))))
 
 (define removed-comparisons
   (list #'(lambda (x) (boolean=? (not x) (not x)))
@@ -84,7 +128,9 @@
 
 (test-case "not projection ignores unrelated annotations while retaining the fixnum proof"
   (define projection (make-primitive-repeatability-table primitive-semantics-table))
-  (check-equal? projection (hash '(core not) #t '(core fixnum?) #t))
+  (check-equal? projection
+                (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names))])
+                  (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-repeatability-table (hash-remove primitive-semantics-table '(core not)))))
@@ -146,7 +192,7 @@
     (check-exn #rx"repeatability disagreement" (lambda () (primitive-repeatability-ref '(core not) (lambda () #f))))
     (check-exn #rx"repeatability disagreement"
                (lambda () (primitive-repeatability-ref '(core not) (lambda () #t) #:proofs (hash '(core not) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(boolean? string-ref vector-ref box current-output-port)])
+  (for* ([mode '(legacy compare metadata)] [name '(number? string-ref vector-ref box current-output-port)])
     (parameterize ([current-primitive-repeatability-mode mode])
       (define calls 0)
       (check-equal? (primitive-repeatability-ref (list 'core name)

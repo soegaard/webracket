@@ -1485,7 +1485,12 @@
 
 ;; Metadata names select only these explicit, reviewed evaluators. In particular,
 ;; host fixnum? must never implement WebRacket's signed 30-bit predicate.
-(define primitive-fold-evaluators (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+(define primitive-fold-evaluators
+  (hasheq 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
+          'host-boolean? boolean? 'host-char? char? 'host-null? null? 'host-pair? pair?
+          'host-string? string? 'host-bytes? bytes? 'host-symbol? symbol?
+          'host-vector? vector? 'host-box? box?
+          'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
 ;;   Preserve the old evaluator, arity guard and failure behavior independently.
@@ -5573,8 +5578,8 @@
         [else #f]))
     ;; repeatable-comparison-expression? : LFE Expr -> boolean?
     ;;   Prove repeated evaluation cannot change the value being compared.
-    ;; Keep both evaluations to preserve errors. Only core not and fixnum? use
-    ;; reviewed metadata; generic purity proves no repeatability.
+    ;; Keep both evaluations to preserve errors. The reviewed predicate proofs
+    ;; come from the adapter. Generic purity proves no repeatability.
     ;; Memoization bounds recursive proof work within this pass.
     (define repeatable-comparison-cache (make-hasheq))
     (define (repeatable-comparison-expression? e)
@@ -5755,10 +5760,14 @@
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d) (datum-value d)]
         [else          #f]))
-    ;; quoted-values : (listof LFE Expr) -> (listof any/c)
-    ;;   Extract values from quoted constant expressions.
+    ;; quoted-values : (listof LFE Expr) -> (or/c #f (listof any/c))
+    ;;   Extract quoted datums, declining syntax quotes and other expressions.
     (define (quoted-values e*)
-      (map quoted-constant-value e*))
+      (let/ec decline
+        (for/list ([e (in-list e*)])
+          (nanopass-case (LFE Expr) e
+            [(quote ,s ,d) (datum-value d)]
+            [else          (decline #f)]))))
     ;; begin-expressions : LFE Expr -> (listof LFE Expr)
     ;;   Return the flattened expression sequence for a begin-like expression.
     (define (begin-expressions e)
@@ -7866,8 +7875,8 @@
          (define folded
            (and primitive-sym
                 (foldable? primitive-sym)
-                (andmap constant-expression? e1)
-                (fold-primitive-application s e0 (quoted-values e1))))
+                (let ([vals (quoted-values e1)])
+                  (and vals (fold-primitive-application s e0 vals)))))
          (define partially-folded
            (and (not folded)
                 primitive-sym

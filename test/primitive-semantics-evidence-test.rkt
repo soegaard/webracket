@@ -3,6 +3,7 @@
 ;; A review aid, not an optimizer or a proof of effect absence. Full transitive
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
+         (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -251,8 +252,9 @@
     (check-equal? (primitive-signature-requirements signature) '() (~a name))
     (check-equal? (primitive-signature-keywords signature) '() (~a name))
     (check-equal? (primitive-signature-results signature) '(values boolean) (~a name))
+    (define fold (if (memq name unary-fold-names) (list 'portable (unary-fold-evaluator-name name)) 'never))
     (check-equal? (primitive-signature-behavior signature)
-                  (primitive-behavior 'none 'none 'checks-only 'guaranteed 'never) (~a name))
+                  (primitive-behavior 'none 'none 'checks-only 'guaranteed fold) (~a name))
     (check-equal? (old:primitive-arity/legacy name) 1 (~a name))
     (check-true (old:single-valued-primitive?/legacy name) (~a name))
     (for ([count '(0 1 2 3 6 8 1000)])

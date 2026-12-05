@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. This adapter executes only two reviewed
+;; See docs/primitive-semantics.md. This adapter executes only reviewed
 ;; unary predicate evaluators on already-admitted constant arguments.
 (require racket/match
          "primitive-semantics.rkt")
@@ -14,9 +14,17 @@
 (struct primitive-fold-success (value) #:transparent)
 (struct primitive-fold-declined () #:transparent)
 
-(define primitive-fold-pilot-names '(not fixnum?))
 (define approved-evaluators
-  (hasheq 'not '(portable host-not) 'fixnum? '(target wr-signed-fixnum?)))
+  (hasheq 'not '(portable host-not) 'fixnum? '(target wr-signed-fixnum?)
+          'boolean? '(portable host-boolean?) 'char? '(portable host-char?)
+          'null? '(portable host-null?) 'pair? '(portable host-pair?)
+          'string? '(portable host-string?) 'bytes? '(portable host-bytes?)
+          'symbol? '(portable host-symbol?) 'vector? '(portable host-vector?)
+          'box? '(portable host-box?) 'number? '(portable host-number?)
+          'real? '(portable host-real?) 'rational? '(portable host-rational?)
+          'integer? '(portable host-integer?)))
+
+(define primitive-fold-pilot-names (sort (hash-keys approved-evaluators) symbol<?))
 
 ;; make-primitive-fold-table : hash? -> immutable-hash?
 ;;   Project only the approved evaluators with their reviewed call/result shape.

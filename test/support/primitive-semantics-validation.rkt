@@ -131,6 +131,7 @@
                 (if (and (box? value) (immutable? value)) '(immutable-box) '())
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
+                (if (eof-object? value) '(eof) '())
                 (if (output-port? value) '(output-port) '())
                 (if (input-port? value) '(input-port) '())
                 (if (string? value) '(string) '())
@@ -146,8 +147,9 @@
         (cond [(boolean? value) value]
               [(and (flonum? value) (not (= value value))) '(flonum nan)]
               [(number? value) value]
-              [(symbol? value) value]
+              [(or (symbol? value) (keyword? value)) value]
               [(void? value) 'void]
+              [(eof-object? value) 'eof]
               [(null? value) 'null]
               [(char? value) (list 'char (char->integer value))]
               [(string? value) (cons 'string (map char->integer (string->list value)))]
@@ -323,10 +325,11 @@
   (define tags (car descriptor))
   (define payload (cadr descriptor))
   (cond
-    [(or (memq 'boolean tags) (memq 'symbol tags)) payload]
+    [(or (memq 'boolean tags) (memq 'symbol tags) (memq 'keyword tags)) payload]
     [(equal? payload '(flonum nan)) +nan.0]
     [(memq 'number tags) payload]
     [(memq 'void tags) (void)]
+    [(memq 'eof tags) eof]
     [(eq? payload 'null) '()]
     [(memq 'char tags) (integer->char (cadr payload))]
     [(memq 'string tags) (list->string (map integer->char (cdr payload)))]

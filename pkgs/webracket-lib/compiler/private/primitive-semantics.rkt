@@ -4,9 +4,9 @@
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
 ;; Experimental metadata. Restricted adapters expose 39 argument arities,
-;; 37 single-result proofs, two boolean-result proofs, two constant-fold
+;; 37 single-result proofs, two boolean-result proofs, fifteen constant-fold
 ;; policies, 19 unused-call permissions, values' call-specific result count
-;; and unary identity rule, comparison repeatability for not and fixnum?,
+;; and unary identity rule, six comparison-repeatability decisions,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
 ;; adapter also supplies the existing box?/box, mutable-box?/box and
@@ -60,7 +60,11 @@
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1)
    '()
-   (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target)
+   (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target
+           'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
+           'host-string? 'portable 'host-bytes? 'portable 'host-symbol? 'portable
+           'host-vector? 'portable 'host-box? 'portable
+           'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
    '()
    '()
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
@@ -437,11 +441,11 @@
   (and (binding-key? binding) (hash-ref table binding #f)))
 
 ;; Pilot declarations. The compiler adopts approved arities, single-result
-;; proofs, two boolean-result proofs, two constant-fold policies and the
+;; proofs, two boolean-result proofs, fifteen constant-fold policies and the
 ;; reviewed unary unused-call permissions. SCC pruning also
 ;; adopts values' call-specific normal result count through a separate adapter.
 ;; Another adapter supplies values' existing direct unary identity rules.
-;; Comparison repeatability for core not and fixnum? is also adopted.
+;; Six reviewed core predicates supply comparison repeatability.
 ;; The immutable? fold reads make-vector's mutable result and retains its call.
 ;; Three vector predicates also read its result type while retaining the call.
 ;; The box?, mutable-box?, immutable-box? and immutable? folds around box read its
@@ -653,7 +657,7 @@
 
 ;; These unary helpers check tags, immediates or immutable numeric data.
 ;; Their only call validation is the ordinary one-argument calling convention.
-(define-syntax-rule (define-unary-predicate-semantics name)
+(define-syntax-rule (define-unary-predicate-semantics name evaluator)
   (define-primitive-semantics name
     [binding (core name)]
     [signatures [([x any]) -> (values boolean)]]
@@ -661,25 +665,26 @@
     [allocation none]
     [raises checks-only]
     [termination guaranteed]
+    [fold evaluator]
     [lowering name]))
 
-(define-unary-predicate-semantics boolean?)
-(define-unary-predicate-semantics char?)
-(define-unary-predicate-semantics null?)
-(define-unary-predicate-semantics void?)
-(define-unary-predicate-semantics eof-object?)
-(define-unary-predicate-semantics pair?)
-(define-unary-predicate-semantics string?)
-(define-unary-predicate-semantics bytes?)
-(define-unary-predicate-semantics symbol?)
-(define-unary-predicate-semantics keyword?)
-(define-unary-predicate-semantics vector?)
-(define-unary-predicate-semantics box?)
-(define-unary-predicate-semantics number?)
-(define-unary-predicate-semantics real?)
-(define-unary-predicate-semantics rational?)
-(define-unary-predicate-semantics integer?)
-(define-unary-predicate-semantics exact-integer?)
+(define-unary-predicate-semantics boolean? (portable host-boolean?))
+(define-unary-predicate-semantics char? (portable host-char?))
+(define-unary-predicate-semantics null? (portable host-null?))
+(define-unary-predicate-semantics void? never)
+(define-unary-predicate-semantics eof-object? never)
+(define-unary-predicate-semantics pair? (portable host-pair?))
+(define-unary-predicate-semantics string? (portable host-string?))
+(define-unary-predicate-semantics bytes? (portable host-bytes?))
+(define-unary-predicate-semantics symbol? (portable host-symbol?))
+(define-unary-predicate-semantics keyword? never)
+(define-unary-predicate-semantics vector? (portable host-vector?))
+(define-unary-predicate-semantics box? (portable host-box?))
+(define-unary-predicate-semantics number? (portable host-number?))
+(define-unary-predicate-semantics real? (portable host-real?))
+(define-unary-predicate-semantics rational? (portable host-rational?))
+(define-unary-predicate-semantics integer? (portable host-integer?))
+(define-unary-predicate-semantics exact-integer? never)
 
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
