@@ -28,6 +28,8 @@
     caaaar caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr
     append member memq memv assoc assq assv remove remq remv
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
+    char<? char<=? char>? char>=? char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?
+    string<? string<=? string>? string>=? bytes<? bytes>?
     unbox set-box! vector-length vector-empty? vector-set! vector-fill! vector-copy vector-copy!
     string-length string-set! string-fill! substring string-copy!
     bytes-length bytes-ref bytes-set! bytes-fill! bytes-copy bytes-copy! subbytes
@@ -79,6 +81,7 @@
                           (core append) (core member) (core assoc) (core assq) (core assv)
                           (core remove) (core remq) (core remv)
                           (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)
+                          (core string<?) (core string<=?) (core string>?) (core string>=?)
                           (core unbox) (core vector-empty?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))

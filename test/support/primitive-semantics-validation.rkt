@@ -8,7 +8,8 @@
          (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "primitive-list-call-cases.rkt" list-call-primitives)
-         (only-in "primitive-comparison-call-cases.rkt" comparison-primitives)
+         (only-in "primitive-comparison-call-cases.rkt"
+                  comparison-primitives ordered-comparison-primitives ordered-comparison-arguments)
          (only-in "primitive-collection-cases.rkt" collection-primitives)
          (only-in "primitive-pair-selector-cases.rkt" pair-selector-primitives pair-selector-arguments)
          "unary-predicate-cases.rkt"
@@ -174,6 +175,7 @@
     [(current-output-port) '(() ((open-output-string)) (#f) (7) ("port") ((open-input-string "")))]
     [else
      (cond
+       [(memq name ordered-comparison-primitives) (ordered-comparison-arguments name)]
        [(memq name pair-selector-primitives) (pair-selector-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))

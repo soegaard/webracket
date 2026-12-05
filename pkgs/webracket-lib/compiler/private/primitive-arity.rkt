@@ -25,6 +25,8 @@
     caaaar caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr
     append member memq memv assoc assq assv remove remq remv
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
+    char<? char<=? char>? char>=? char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?
+    string<? string<=? string>? string>=? bytes<? bytes>?
     unbox set-box! vector-length vector-empty? vector-set! vector-fill! vector-copy vector-copy!
     string-length string-set! string-fill! substring string-copy!
     bytes-length bytes-ref bytes-set! bytes-fill! bytes-copy bytes-copy! subbytes

@@ -16,7 +16,8 @@
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-cases)
          (only-in "support/primitive-accessor-cases.rkt" accessor-cases accessor-ordinals)
          (only-in "support/primitive-list-call-cases.rkt" list-call-cases)
-         (only-in "support/primitive-comparison-call-cases.rkt" comparison-call-cases)
+         (only-in "support/primitive-comparison-call-cases.rkt"
+                  comparison-call-cases module-comparison-call-cases comparison-call-imports)
          (only-in "support/primitive-collection-cases.rkt" collection-call-cases module-collection-call-cases)
          (only-in "support/primitive-pair-selector-cases.rkt"
                   pair-selector-context-cases module-pair-selector-cases pair-selector-imports)
@@ -40,7 +41,7 @@
 (define reused-case-groups
   (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
         unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases
-        (append typed-comparison-cases comparison-call-cases)
+        (append typed-comparison-cases comparison-call-cases module-comparison-call-cases)
         typed-count-cases predicate-result-count-cases (append arithmetic-cases arithmetic-fold-cases)
         pair-list-cases accessor-cases list-call-cases
         (append collection-call-cases module-collection-call-cases)
@@ -81,6 +82,7 @@
    "                  mutable-string? immutable-string? mutable-bytes? immutable-bytes?\n"
    "                  symbol->immutable-string keyword->immutable-string vector-empty? vector-copy))\n"
    (format "~s\n" (car pair-selector-imports))
+   (format "~s\n" (car comparison-call-imports))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"

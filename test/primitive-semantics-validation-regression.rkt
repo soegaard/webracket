@@ -48,6 +48,7 @@
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
              'host-add + 'host-subtract - 'host-multiply * 'host-divide /
              'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
+             'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?
              'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; boolean-cases-for : boolean? -> list?
@@ -152,10 +153,6 @@
 
 (define list-call-imports
   '((require (only-in racket/base [append renamed-append] [member renamed-member]))))
-
-(define comparison-call-imports
-  '((require (only-in racket/base [string=? renamed-string=?] [< renamed-<])
-             (only-in racket/bool [boolean=? renamed-boolean=?]))))
 
 ;; collection-cases-for : boolean? -> list?
 ;;   Add the renamed core calls to module programs.

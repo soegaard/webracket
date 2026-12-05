@@ -2578,6 +2578,7 @@
                (local $restlist (ref eq))
                (local $pair     (ref $Pair))
                (local $next     (ref eq))
+               (local $result   (ref eq))
 
                ;; Type check first argument
                (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2592,9 +2593,10 @@
                (if (ref.eq (local.get $restlist) (global.get $null))
                    (then (return (global.get $true))))
 
+               (local.set $result (global.get $true))
                (loop $loop
                      (if (ref.eq (local.get $restlist) (global.get $null))
-                         (then (return (global.get $true))))
+                         (then (return (local.get $result))))
                      (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                          (then (call $raise-pair-expected (local.get $restlist))
                                (unreachable)))
@@ -2606,8 +2608,11 @@
                                      (local.get $next))
                                (unreachable)))
                      (local.set $curr (ref.cast (ref $String) (local.get $next)))
-                     (if (i32.eqz (call $string</i32/checked (local.get $prev) (local.get $curr)))
-                         (then (return (global.get $false))))
+                     ;; Keep checking arguments after the comparison fails.
+                     (if (ref.eq (local.get $result) (global.get $true))
+                         (then
+                          (if (i32.eqz (call $string</i32/checked (local.get $prev) (local.get $curr)))
+                              (then (local.set $result (global.get $false))))))
                      (local.set $prev (local.get $curr))
                      (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                      (br $loop))
@@ -2633,6 +2638,7 @@
                (local $restlist (ref eq))
                (local $pair     (ref $Pair))
                (local $next     (ref eq))
+               (local $result   (ref eq))
 
                ;; Type check first argument
                (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2647,9 +2653,10 @@
                (if (ref.eq (local.get $restlist) (global.get $null))
                    (then (return (global.get $true))))
 
+               (local.set $result (global.get $true))
                (loop $loop
                      (if (ref.eq (local.get $restlist) (global.get $null))
-                         (then (return (global.get $true))))
+                         (then (return (local.get $result))))
                      (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                          (then (call $raise-pair-expected (local.get $restlist))
                                (unreachable)))
@@ -2662,8 +2669,10 @@
                                (unreachable)))
                      (local.set $curr (ref.cast (ref $String) (local.get $next)))
                      ;; Fail if current < previous
-                     (if (i32.ne (call $string</i32/checked (local.get $curr) (local.get $prev)) (i32.const 0))
-                         (then (return (global.get $false))))
+                     (if (ref.eq (local.get $result) (global.get $true))
+                         (then
+                          (if (call $string</i32/checked (local.get $curr) (local.get $prev))
+                              (then (local.set $result (global.get $false))))))
                      (local.set $prev (local.get $curr))
                      (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                      (br $loop))
@@ -2687,6 +2696,7 @@
                (local $restlist (ref eq))
                (local $pair     (ref $Pair))
                (local $next     (ref eq))
+               (local $result   (ref eq))
 
                ;; Type check first argument
                (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2701,9 +2711,10 @@
                (if (ref.eq (local.get $restlist) (global.get $null))
                    (then (return (global.get $true))))
 
+               (local.set $result (global.get $true))
                (loop $loop
                      (if (ref.eq (local.get $restlist) (global.get $null))
-                         (then (return (global.get $true))))
+                         (then (return (local.get $result))))
                      (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                          (then (call $raise-pair-expected (local.get $restlist))
                                (unreachable)))
@@ -2715,8 +2726,10 @@
                                      (local.get $next))
                                (unreachable)))
                      (local.set $curr (ref.cast (ref $String) (local.get $next)))
-                     (if (i32.eqz (call $string</i32/checked (local.get $curr) (local.get $prev)))
-                         (then (return (global.get $false))))
+                     (if (ref.eq (local.get $result) (global.get $true))
+                         (then
+                          (if (i32.eqz (call $string</i32/checked (local.get $curr) (local.get $prev)))
+                              (then (local.set $result (global.get $false))))))
                      (local.set $prev (local.get $curr))
                      (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                      (br $loop))
@@ -2742,6 +2755,7 @@
                (local $restlist (ref eq))
                (local $pair     (ref $Pair))
                (local $next     (ref eq))
+               (local $result   (ref eq))
 
                ;; Type check first argument
                (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2756,9 +2770,10 @@
                (if (ref.eq (local.get $restlist) (global.get $null))
                    (then (return (global.get $true))))
 
+               (local.set $result (global.get $true))
                (loop $loop
                      (if (ref.eq (local.get $restlist) (global.get $null))
-                         (then (return (global.get $true))))
+                         (then (return (local.get $result))))
                      (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                          (then (call $raise-pair-expected (local.get $restlist))
                                (unreachable)))
@@ -2771,8 +2786,10 @@
                                (unreachable)))
                      (local.set $curr (ref.cast (ref $String) (local.get $next)))
                      ;; Fail if previous < current
-                     (if (i32.ne (call $string</i32/checked (local.get $prev) (local.get $curr)) (i32.const 0))
-                         (then (return (global.get $false))))
+                     (if (ref.eq (local.get $result) (global.get $true))
+                         (then
+                          (if (call $string</i32/checked (local.get $prev) (local.get $curr))
+                              (then (local.set $result (global.get $false))))))
                      (local.set $prev (local.get $curr))
                      (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                      (br $loop))

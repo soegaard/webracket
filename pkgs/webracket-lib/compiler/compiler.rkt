@@ -1621,6 +1621,7 @@
           'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
+          'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?
           'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)

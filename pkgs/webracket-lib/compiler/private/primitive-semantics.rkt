@@ -56,6 +56,7 @@
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
+           'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
            'host-= 'portable 'host-< 'portable 'host-<= 'portable 'host-> 'portable 'host->= 'portable)
    '()
    '(comparison-repeatability exact-integer-preserving list-result-follows-tail
@@ -101,6 +102,14 @@
                                  (boolean=? . 2) (symbol=? . 2) (zero? . 1)
                                  (char=? . ,(arity-at-least 1)) (string=? . ,(arity-at-least 1))
                                  (bytes=? . ,(arity-at-least 1)) (string-ci=? . ,(arity-at-least 1))
+                                 (char<? . ,(arity-at-least 1)) (char<=? . ,(arity-at-least 1))
+                                 (char>? . ,(arity-at-least 1)) (char>=? . ,(arity-at-least 1))
+                                 (char-ci=? . ,(arity-at-least 1)) (char-ci<? . ,(arity-at-least 1))
+                                 (char-ci<=? . ,(arity-at-least 1)) (char-ci>? . ,(arity-at-least 1))
+                                 (char-ci>=? . ,(arity-at-least 1))
+                                 (string<? . ,(arity-at-least 1)) (string<=? . ,(arity-at-least 1))
+                                 (string>? . ,(arity-at-least 1)) (string>=? . ,(arity-at-least 1))
+                                 (bytes<? . ,(arity-at-least 1)) (bytes>? . ,(arity-at-least 1))
                                  (= . ,(arity-at-least 1)) (< . ,(arity-at-least 1)) (<= . ,(arity-at-least 1))
                                  (> . ,(arity-at-least 1)) (>= . ,(arity-at-least 1))
                                  (unbox . 1) (set-box! . 2)
@@ -1006,6 +1015,21 @@
   [fold (portable host-string=?)] [rewrites same-typed-operands])
 (define-variadic-comparison-semantics bytes=? bytes)
 (define-variadic-comparison-semantics string-ci=? string)
+(define-variadic-comparison-semantics char<? char)
+(define-variadic-comparison-semantics char<=? char)
+(define-variadic-comparison-semantics char>? char)
+(define-variadic-comparison-semantics char>=? char)
+(define-variadic-comparison-semantics char-ci=? char)
+(define-variadic-comparison-semantics char-ci<? char)
+(define-variadic-comparison-semantics char-ci<=? char)
+(define-variadic-comparison-semantics char-ci>? char)
+(define-variadic-comparison-semantics char-ci>=? char)
+(define-variadic-comparison-semantics string<? string [fold (portable host-string<?)])
+(define-variadic-comparison-semantics string<=? string [fold (portable host-string<=?)])
+(define-variadic-comparison-semantics string>? string [fold (portable host-string>?)])
+(define-variadic-comparison-semantics string>=? string [fold (portable host-string>=?)])
+(define-variadic-comparison-semantics bytes<? bytes)
+(define-variadic-comparison-semantics bytes>? bytes)
 (define-variadic-comparison-semantics = number [fold (portable host-=)])
 (define-variadic-comparison-semantics < real [fold (portable host-<)])
 (define-variadic-comparison-semantics <= real [fold (portable host-<=)])
@@ -1182,6 +1206,10 @@
         assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics
         boolean=?:semantics char=?:semantics string=?:semantics symbol=?:semantics
         bytes=?:semantics string-ci=?:semantics
+        char<?:semantics char<=?:semantics char>?:semantics char>=?:semantics
+        char-ci=?:semantics char-ci<?:semantics char-ci<=?:semantics char-ci>?:semantics char-ci>=?:semantics
+        string<?:semantics string<=?:semantics string>?:semantics string>=?:semantics
+        bytes<?:semantics bytes>?:semantics
         =:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics
         unbox:semantics set-box!:semantics
         vector-length:semantics vector-empty?:semantics vector-set!:semantics vector-fill!:semantics

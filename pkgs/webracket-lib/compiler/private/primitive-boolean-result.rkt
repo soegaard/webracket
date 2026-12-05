@@ -15,6 +15,8 @@
   '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
     keyword? vector? box? number? real? rational? integer? exact-integer?
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
+    char<? char<=? char>? char>=? char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?
+    string<? string<=? string>? string>=? bytes<? bytes>?
     vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

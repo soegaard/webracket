@@ -32,6 +32,8 @@
           '+ '(portable host-add) '- '(portable host-subtract)
           '* '(portable host-multiply) '/ '(portable host-divide)
           'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
+          'string<? '(portable host-string<?) 'string<=? '(portable host-string<=?)
+          'string>? '(portable host-string>?) 'string>=? '(portable host-string>=?)
           'symbol=? '(portable host-symbol=?) 'zero? '(portable host-zero?)
           '= '(portable host-=) '< '(portable host-<) '<= '(portable host-<=)
           '> '(portable host->) '>= '(portable host->=)))
@@ -44,6 +46,8 @@
 (define comparison-fold-shapes
   (hasheq 'boolean=? '(boolean 2) 'char=? '(char variadic)
           'string=? '(string variadic) 'symbol=? '(symbol 2) 'zero? '(number 1)
+          'string<? '(string variadic) 'string<=? '(string variadic)
+          'string>? '(string variadic) 'string>=? '(string variadic)
           '= '(number variadic) '< '(real variadic) '<= '(real variadic)
           '> '(real variadic) '>= '(real variadic)))
 

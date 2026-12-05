@@ -2,10 +2,10 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 135 argument arities, 133 single-result proofs, 32
+The compiler uses 150 argument arities, 148 single-result proofs, 47
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
@@ -1116,18 +1116,45 @@ deliberately conservative fold refusal. Other controls cover syntax quotes,
 invalid indices, constructor operand order and value counts, lexical shadows,
 and provider or FFI bindings with the same spelling.
 
-Each Wasm configuration checks 2,355 observations and 675 first-class arity
-queries against the native control. The shared pair-selector fixture adds
+The pair-selector batch checked 2,355 observations and 675 first-class arity
+queries against the native control in each Wasm configuration. Its shared fixture added
 32 focused cases to each configuration and three renamed-import cases to each
 module configuration. The same cases run through a published dependency
 whose source has been removed. The cache regression checks edits to the
 compiler, the declarations, and all three adapters used by this batch.
 
+## Ordered character, string and byte-string comparisons
+
+The Wasm baseline returned true for `(char<? #\a #\c #\b)` and
+`(char-ci<? #\A #\c #\B)`. Both loops compared later arguments with the
+first character. The shared character loop now advances to the previous
+argument after each pair. The baseline also returned false on
+`(char-ci=? #\a #\b #f)` and `(string<? "b" "a" #f)`. The case-insensitive
+character loop and four string ordering loops now remember the comparison
+result while walking the remaining arguments for contract checks.
+
+The comparisons adopt 15 arities and 11 legacy-equivalent single-result
+proofs first, then four refined single-result proofs and 15 boolean-result
+proofs. The IR tests compare all four string ordering calls before and after
+the trivial-let simplification and check that all calls survive. The fold
+stage compares the four existing evaluators on successful true and false
+results, invalid types, and wrong arities. The comparison mode checks each
+decision against its independent legacy answer.
+
+The shared tests exercise the repros in direct and first-class calls, along
+with ordered and out-of-order chains, unsigned byte and Unicode scalar
+ordering, renamed bindings, operand evaluation order, and multiple-value
+operand errors. Each Wasm configuration compares 2,580 observations and
+750 first-class arity queries with the native control. The same repros run
+from a published dependency whose source has been removed. The cache
+regression checks edits to the declarations, compiler, adapters, and the
+affected runtime helpers.
+
 ## Before further adoption
 
-All 135 argument arities, 133 single-result proofs, 32 boolean-result proofs,
+All 150 argument arities, 148 single-result proofs, 47 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for

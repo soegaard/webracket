@@ -7,7 +7,8 @@
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
-         (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
+         (only-in "support/primitive-comparison-call-cases.rkt"
+                  comparison-primitives ordered-comparison-primitives)
          (only-in "support/primitive-collection-cases.rkt" collection-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
@@ -252,7 +253,8 @@
     (check-equal? (hash-ref row 'oldFoldable)
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
                                                vector? box? number? real? rational? integer? + - * /
-                                               boolean=? string=? symbol=? = < <= > >= zero?)) #t) (~a name))
+                                               boolean=? string=? symbol=? = < <= > >= zero?
+                                               string<? string<=? string>? string>=?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
@@ -310,6 +312,17 @@
     (define root (cdr (assq name roots)))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form root))
     (check-eq? type '$Prim1 (~a name))))
+
+(test-case "ordered comparison entries use the checked variadic Wasm interface"
+  (for ([name (in-list ordered-comparison-primitives)])
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define (list signature) (primitive-semantics-signatures entry))
+    (check-equal? (primitive-signature-arity signature) (arity-at-least 1) (~a name))
+    (check-equal? (primitive-signature-results signature) '(values boolean) (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (define root (cdr (assq name roots)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form root))
+    (check-eq? type '$Prim>=1 (~a name))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

@@ -1,9 +1,9 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 135 argument arities, 133 single-result proofs,
-32 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+table. **The compiler consumes 150 argument arities, 148 single-result proofs,
+47 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 135 entries. Its validation checks declarations against
+The pilot contains 150 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -237,7 +237,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 135 entries, captures observations independently
+suite generates calls for all 150 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -259,7 +259,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 135 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 150 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -278,7 +278,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 675 first-class arity queries per configuration. Removing all non-arity
+checks 750 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -307,7 +307,7 @@ copied installation, outputs and private caches, while retaining receipts.
 conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
-the twelve comparison calls, the twenty collection calls, and the
+the twenty-seven comparison calls, the twenty collection calls, and the
 twenty-one additional pair selectors below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
@@ -409,7 +409,7 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 ## Third compiler consumer: boolean-result proofs
 
 `private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, the seventeen
-unary predicates listed under unused-call elimination, the twelve comparison
+unary predicates listed under unused-call elimination, the twenty-seven comparison
 calls below, and `vector-empty?`. It checks every signature for exactly
 `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
@@ -1393,7 +1393,7 @@ unknown and continues to return the legacy answer in comparison mode.
 
 ## Comparison call arities, results and folds
 
-The comparison batch adopts 49 decisions. All twelve entries supply arity,
+The first comparison batch adopts 49 decisions. All twelve entries supply arity,
 one normal result, and a boolean result. Nine also supply existing constant
 folds, and four supply an existing same-expression fold.
 
@@ -1487,3 +1487,29 @@ valid index. For example, `(cddr '(a b . z))` folds to `'z` and
 `(caar '(a))` still raises at runtime. Constructor rewrites keep their
 existing checks and operand evaluation. `list-tail` and the 21 additional
 selectors retain their existing handling of literal operands.
+
+## Ordered character, string and byte-string comparisons
+
+The ordered-comparison batch adopts 49 decisions. All fifteen entries supply
+arity, one normal result, and a boolean result. The four string ordering
+entries also supply existing constant-fold permissions.
+
+| Operands | Core primitives |
+| --- | --- |
+| Characters | `char<?`, `char<=?`, `char>?`, `char>=?`, `char-ci=?`, `char-ci<?`, `char-ci<=?`, `char-ci>?`, `char-ci>=?` |
+| Strings | `string<?`, `string<=?`, `string>?`, `string>=?` |
+| Byte strings | `bytes<?`, `bytes>?` |
+
+Each takes one or more operands. The fifteen arities and eleven single-result
+proofs agree with the independent legacy lookups. The four string ordering
+proofs replace unknown result counts, and all fifteen boolean-result proofs
+refine previously unknown answers. For example, the simplifier forwards
+`(let ([result (string<? x y)]) result)` to `(string<? x y)`, keeping the call
+and its argument checks.
+
+The character helpers compare adjacent operands across the chain. The
+case-insensitive character helpers and case-sensitive string ordering helpers
+keep a false result and continue checking the types of remaining operands. A valid unary
+comparison still returns true. The four folded string comparisons use the
+existing portable evaluators. A folded false value is a successful fold, and
+a declined fold retains the original call and its contract checks.
