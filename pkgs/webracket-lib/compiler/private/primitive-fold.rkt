@@ -246,7 +246,17 @@
     (string-length (string) exact-nonnegative-integer #f)
     (string-ref (string exact-nonnegative-integer) char string-index-in-range)
     (bytes-length (bytes) exact-nonnegative-integer #f)
-    (bytes-ref (bytes exact-nonnegative-integer) byte bytes-index-in-range)))
+    (bytes-ref (bytes exact-nonnegative-integer) byte bytes-index-in-range)
+    (car (pair) any #f)
+    (cdr (pair) any #f)
+    (caar (pair) any #f)
+    (cdar (pair) any #f)
+    (cadr (pair) any #f)
+    (caddr (pair) any #f)
+    (cadddr (pair) any #f)
+    (cddr (pair) any #f)
+    (cdddr (pair) any #f)
+    (list-ref (pair exact-nonnegative-integer) any #f)))
 
 (define primitive-literal-accessor-rewrite-names (map car literal-accessor-shapes))
 

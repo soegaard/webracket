@@ -90,6 +90,10 @@
                                  (cons . 2) (list . ,(arity-at-least 0)) (list* . ,(arity-at-least 1))
                                  (car . 1) (cdr . 1) (caar . 1) (cdar . 1) (cadr . 1) (caddr . 1)
                                  (cddr . 1) (cadddr . 1) (cdddr . 1) (list-ref . 2) (list-tail . 2)
+                                 (caaar . 1) (caadr . 1) (cadar . 1) (cdaar . 1) (cdadr . 1) (cddar . 1)
+                                 (caaaar . 1) (caaadr . 1) (caadar . 1) (caaddr . 1) (cadaar . 1)
+                                 (cadadr . 1) (caddar . 1) (cdaaar . 1) (cdaadr . 1) (cdadar . 1)
+                                 (cdaddr . 1) (cddaar . 1) (cddadr . 1) (cdddar . 1) (cddddr . 1)
                                  (append . ,(arity-at-least 0))
                                  (member . (2 3)) (memq . 2) (memv . 2)
                                  (assoc . (2 3)) (assq . 2) (assv . 2)
@@ -918,25 +922,50 @@
 
 ;; The composed selectors can require additional pairs along the access path.
 ;; These declarations only describe the argument's first pair and normal result.
-(define-syntax-rule (define-pair-selector-semantics name)
+(define-syntax-rule (define-pair-selector-semantics name clause ...)
   (define-primitive-semantics name
     [binding (core name)]
     [signatures [([xs pair]) -> (values any)]]
-    [lowering name]))
+    [lowering name]
+    clause ...))
 
-(define-pair-selector-semantics car)
-(define-pair-selector-semantics cdr)
-(define-pair-selector-semantics caar)
-(define-pair-selector-semantics cdar)
-(define-pair-selector-semantics cadr)
-(define-pair-selector-semantics caddr)
-(define-pair-selector-semantics cddr)
-(define-pair-selector-semantics cadddr)
-(define-pair-selector-semantics cdddr)
+(define-pair-selector-semantics car [rewrites literal-accessor])
+(define-pair-selector-semantics cdr [rewrites literal-accessor])
+(define-pair-selector-semantics caar [rewrites literal-accessor])
+(define-pair-selector-semantics cdar [rewrites literal-accessor])
+(define-pair-selector-semantics cadr [rewrites literal-accessor])
+(define-pair-selector-semantics caddr [rewrites literal-accessor])
+(define-pair-selector-semantics cddr [rewrites literal-accessor])
+(define-pair-selector-semantics cadddr [rewrites literal-accessor])
+(define-pair-selector-semantics cdddr [rewrites literal-accessor])
+
+(define-pair-selector-semantics caaar)
+(define-pair-selector-semantics caadr)
+(define-pair-selector-semantics cadar)
+(define-pair-selector-semantics cdaar)
+(define-pair-selector-semantics cdadr)
+(define-pair-selector-semantics cddar)
+
+(define-pair-selector-semantics caaaar)
+(define-pair-selector-semantics caaadr)
+(define-pair-selector-semantics caadar)
+(define-pair-selector-semantics caaddr)
+(define-pair-selector-semantics cadaar)
+(define-pair-selector-semantics cadadr)
+(define-pair-selector-semantics caddar)
+(define-pair-selector-semantics cdaaar)
+(define-pair-selector-semantics cdaadr)
+(define-pair-selector-semantics cdadar)
+(define-pair-selector-semantics cdaddr)
+(define-pair-selector-semantics cddaar)
+(define-pair-selector-semantics cddadr)
+(define-pair-selector-semantics cdddar)
+(define-pair-selector-semantics cddddr)
 
 (define-primitive-semantics list-ref
   [binding (core list-ref)]
   [signatures [([xs pair] [index exact-nonnegative-integer]) -> (values any)]]
+  [rewrites literal-accessor]
   [lowering list-ref])
 
 (define-primitive-semantics list-tail
@@ -1145,6 +1174,10 @@
         cons:semantics list:semantics list*:semantics
         car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
         cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics
+        caaar:semantics caadr:semantics cadar:semantics cdaar:semantics cdadr:semantics cddar:semantics
+        caaaar:semantics caaadr:semantics caadar:semantics caaddr:semantics cadaar:semantics
+        cadadr:semantics caddar:semantics cdaaar:semantics cdaadr:semantics cdadar:semantics
+        cdaddr:semantics cddaar:semantics cddadr:semantics cdddar:semantics cddddr:semantics
         append:semantics member:semantics memq:semantics memv:semantics
         assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics
         boolean=?:semantics char=?:semantics string=?:semantics symbol=?:semantics

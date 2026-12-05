@@ -6373,34 +6373,31 @@
                                     [(car) (first x*)]
                                     [(cdr) (build-list*-tail-body x*)]))))])
              #f)]))
-    ;; nested-pair-access-result : syntax? LFE Expr (listof LFE Expr) symbol? -> (or/c LFE Expr #f)
-    ;;   Access the `car` or `cdr` of the first pair produced by `e`, while still evaluating `trailing-e*`.
-    (define (nested-pair-access-result s e trailing-e* which)
-      (define (quote-tail v)
-        (sequence-then-quote s trailing-e* v obviously-single-valued-expression?))
-      (define (recur e trailing-e*)
-        (nanopass-case (LFE Expr) e
-          [(quote ,s0 ,d0)
-           (define v (datum-value d0))
-           (and (pair? v)
-                (pair-access-result s (Quote s (car v)) trailing-e* which))]
-          [else
-           (or (match (primitive-application-arguments e 'cons)
-                 [(list a d)
-                  (pair-access-result s a (append (list d) trailing-e*) which)]
-                 [_ #f])
-               (match (primitive-application-arguments e 'list)
-                 [#f #f]
-                 [(cons a ds)
-                  (and (pair? ds)
-                       (pair-access-result s a (append ds trailing-e*) which))])
-               (match (primitive-application-arguments e 'list*)
-                 [#f #f]
-                 [(cons a ds)
-                  (and (pair? ds)
-                       (pair-access-result s a (append ds trailing-e*) which))])
-               #f)]))
-      (recur e trailing-e*))
+    ;; nested-pair-access-result : syntax? LFE Expr symbol? symbol? -> (or/c LFE Expr #f)
+    ;;   Fold caar or cdar while preserving evaluation of constructor operands.
+    (define (nested-pair-access-result s e name which)
+      (nanopass-case (LFE Expr) e
+        [(quote ,s0 ,d0)
+         (define v (datum-value d0))
+         (and (literal-accessor-fold-permitted? name)
+              (pair? v)
+              (pair-access-result s (Quote s (car v)) '() which))]
+        [else
+         (and (partial-foldable? name)
+              (or (match (primitive-application-arguments e 'cons)
+                    [(list a d)
+                     (pair-access-result s a (list d) which)]
+                    [_ #f])
+                  (match (primitive-application-arguments e 'list)
+                    [#f #f]
+                    [(cons a ds)
+                     (and (pair? ds)
+                          (pair-access-result s a ds which))])
+                  (match (primitive-application-arguments e 'list*)
+                    [#f #f]
+                    [(cons a ds)
+                     (and (pair? ds)
+                          (pair-access-result s a ds which))])))]))
     ;; quoted-zero? : LFE Expr -> boolean?
     ;;   Recognize the quoted numeric zero constant.
     (define (quoted-zero? e)
@@ -7217,34 +7214,38 @@
          ; (car (cons x y)) => x
          ; (car (list x ...)) => x
          ; (car (list* x y ...)) => x
-         (or (quote-when-found s (quoted-pair-car e0))
-             (constructor-accessor-result s e0 'car))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (quote-when-found s (quoted-pair-car e0)))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 'car)))]
         [(list 'caar (list e0))
          ; (caar '((a . b) . d)) => 'a
          ; (caar (cons (cons a b) d)) => a
          ; (caar (list (cons a b) ...)) => a
          ; (caar (list* (cons a b) ...)) => a
-         (nested-pair-access-result s e0 '() 'car)]
+         (nested-pair-access-result s e0 sym 'car)]
         [(list 'cdr (list e0))
          ; (cdr '(a . d)) => 'd
          ; (cdr (cons x y)) => y
          ; (cdr (list x ...)) => (list ...)
          ; (cdr (list* x y ...)) => (list* y ...)
-         (or (quote-when-found s (quoted-pair-cdr e0))
-             (constructor-accessor-result s e0 'cdr))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (quote-when-found s (quoted-pair-cdr e0)))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 'cdr)))]
         [(list 'cdar (list e0))
          ; (cdar '((a . b) . d)) => 'b
          ; (cdar (cons (cons a b) d)) => b
          ; (cdar (list (cons a b) ...)) => b
          ; (cdar (list* (cons a b) ...)) => b
-         (nested-pair-access-result s e0 '() 'cdr)]
+         (nested-pair-access-result s e0 sym 'cdr)]
         [(list (or 'cadr 'caddr 'cadddr 'first 'second 'third 'fourth 'fifth
                    'sixth 'seventh 'eighth 'ninth 'tenth) (list e0))
-         (or (quote-when-found s (quoted-list-element e0 (fixed-list-element-index sym)))
-             (constructor-accessor-result s e0 sym))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (quote-when-found s (quoted-list-element e0 (fixed-list-element-index sym))))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 sym)))]
         [(list (or 'cddr 'cdddr) (list e0))
-         (or (quote-when-found s (quoted-list-tail e0 (if (eq? sym 'cddr) 2 3)))
-             (constructor-accessor-result s e0 sym))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (quote-when-found s (quoted-list-tail e0 (if (eq? sym 'cddr) 2 3))))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 sym)))]
         [(list 'rest (list e0))
          ; Unlike cdr, rest requires a proper, nonempty list.
          ; (rest '(a b ...)) => '(b ...)
@@ -7333,8 +7334,9 @@
          (match (quoted-exact-nonnegative-integer e1)
            [#f #f]
            [i
-            (or (quote-when-found s (quoted-list-element e0 i))
-                (constructor-accessor-result s e0 'list-ref #:index i))])]
+            (or (and (literal-accessor-fold-permitted? sym)
+                     (quote-when-found s (quoted-list-element e0 i)))
+                (and (partial-foldable? sym) (constructor-accessor-result s e0 'list-ref #:index i)))])]
         [(list 'values (list e0))
          ; (values x) => x
          (and (unary-values-identity? 'values 1)

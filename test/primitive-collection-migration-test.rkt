@@ -3,6 +3,7 @@
 (require rackunit racket/list racket/match racket/set
          (only-in racket/base [unbox renamed-unbox] [vector-copy! renamed-vector-copy!] [bytes-ref renamed-bytes-ref])
          "support/primitive-collection-cases.rkt"
+         (only-in "support/primitive-pair-selector-cases.rkt" pair-literal-accessor-examples)
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
@@ -141,8 +142,9 @@
 
 (test-case "only the reviewed literal accessor signatures and permissions are projected"
   (define projected (make-primitive-literal-accessor-rewrite-table primitive-semantics-table))
-  (check-equal? projected (for/hash ([row (in-list literal-accessor-examples)])
-                            (values (list 'core (car row)) #t)))
+  (check-equal? projected
+                (for/hash ([row (in-list (append literal-accessor-examples pair-literal-accessor-examples))])
+                  (values (list 'core (car row)) #t)))
   (define key '(core bytes-ref))
   (define entry (primitive-semantics-ref primitive-semantics-table key))
   (define signature (car (primitive-semantics-signatures entry)))

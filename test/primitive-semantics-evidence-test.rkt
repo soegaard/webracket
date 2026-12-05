@@ -9,6 +9,7 @@
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          (only-in "support/primitive-collection-cases.rkt" collection-primitives)
+         (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -50,7 +51,7 @@
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
                                     pair-list-primitives list-call-primitives comparison-primitives
-                                    collection-primitives))])
+                                    collection-primitives pair-selector-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -205,6 +206,7 @@
                                  [(memq name list-call-primitives) '(single-normal-result list-call-contracts)]
                                  [(memq name comparison-primitives) '(boolean-result comparison-contracts)]
                                  [(memq name collection-primitives) '(single-normal-result collection-contracts)]
+                                 [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
@@ -294,6 +296,20 @@
     (match-define (list name expected) entry)
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form name))
     (check-eq? type expected)))
+
+(test-case "new selector entries record unary normal results with conservative effects"
+  (for ([name (in-list pair-selector-primitives)])
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define (list signature) (primitive-semantics-signatures entry))
+    (check-equal? (primitive-signature-arity signature) 1 (~a name))
+    (check-equal? (map primitive-argument-type (primitive-signature-arguments signature)) '(pair) (~a name))
+    (check-equal? (primitive-signature-results signature) '(values any) (~a name))
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (define root (cdr (assq name roots)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form root))
+    (check-eq? type '$Prim1 (~a name))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

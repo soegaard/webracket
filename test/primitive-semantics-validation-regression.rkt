@@ -32,6 +32,7 @@
          "support/primitive-list-call-cases.rkt"
          "support/primitive-comparison-call-cases.rkt"
          "support/primitive-collection-cases.rkt"
+         "support/primitive-pair-selector-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -161,6 +162,11 @@
 (define (collection-cases-for module?)
   (append collection-call-cases (if module? module-collection-call-cases '())))
 
+;; pair-selector-cases-for : boolean? -> list?
+;;   Add the renamed selector examples to module programs.
+(define (pair-selector-cases-for module?)
+  (append pair-selector-context-cases (if module? module-pair-selector-cases '())))
+
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
@@ -228,6 +234,9 @@
       (define collection-results-expression
         `(list ,@(for/list ([row (in-list (collection-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define pair-selector-results-expression
+        `(list ,@(for/list ([row (in-list (pair-selector-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -237,6 +246,7 @@
          (if module? pair-list-imports '())
          (if module? list-call-imports '())
          (if module? comparison-call-imports '())
+         (if module? pair-selector-imports '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
                         (only-in racket/base [unbox renamed-unbox] [bytes-ref renamed-bytes-ref]
@@ -265,7 +275,7 @@
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
-                       ,unary-predicate-expression ,collection-results-expression)))))
+                       ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -286,7 +296,7 @@
     (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
-          vector-results constructor-results constructor-calls unary-predicate-results collection-results)
+          vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -374,6 +384,11 @@
   (for ([actual (in-list collection-results)] [row (in-list collection-cases)])
     (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
   (printf "~a collection contexts: ~s\n" label collection-results)
+  (define pair-selector-cases (pair-selector-cases-for module?))
+  (check-equal? (map car pair-selector-results) (map car pair-selector-cases) label)
+  (for ([actual (in-list pair-selector-results)] [row (in-list pair-selector-cases)])
+    (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
+  (printf "~a pair selector contexts: ~s\n" label pair-selector-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -394,7 +409,7 @@
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
-                        list-call-arity-checks comparison-arity-checks collection-arity-checks))
+                        list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -421,6 +436,7 @@
                                 'constructorCallChecks (length constructor-calls)
                                 'unaryPredicateChecks (length unary-predicate-results)
                                 'collectionChecks (length collection-results)
+                                'pairSelectorChecks (length pair-selector-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

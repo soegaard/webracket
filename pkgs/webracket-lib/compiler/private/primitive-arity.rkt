@@ -21,6 +21,8 @@
     string-ref string-append string->symbol
     + - * / add1 sub1 abs bitwise-and bitwise-ior bitwise-xor
     cons list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref list-tail
+    caaar caadr cadar cdaar cdadr cddar
+    caaaar caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr
     append member memq memv assoc assq assv remove remq remv
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
     unbox set-box! vector-length vector-empty? vector-set! vector-fill! vector-copy vector-copy!

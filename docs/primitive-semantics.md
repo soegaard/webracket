@@ -1,10 +1,10 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 114 argument arities, 112 single-result proofs,
+table. **The compiler consumes 135 argument arities, 133 single-result proofs,
 32 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, seven quoted accessor folds, 19 unused-call
+partial folds, 17 quoted accessor folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 114 entries. Its validation checks declarations against
+The pilot contains 135 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -207,6 +207,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-boolean-result-test.rkt \
   test/primitive-comparison-call-migration-test.rkt \
   test/primitive-collection-migration-test.rkt \
+  test/primitive-pair-selector-migration-test.rkt \
   test/primitive-comparison-contract-regression.rkt \
   test/primitive-comparison-migration-test.rkt \
   test/quote-syntax-fold-regression.rkt \
@@ -236,7 +237,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 114 entries, captures observations independently
+suite generates calls for all 135 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -258,7 +259,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 114 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 135 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -277,7 +278,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 570 first-class arity queries per configuration. Removing all non-arity
+checks 675 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -306,7 +307,8 @@ copied installation, outputs and private caches, while retaining receipts.
 conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
-the twelve comparison calls, and the twenty collection calls below.
+the twelve comparison calls, the twenty collection calls, and the
+twenty-one additional pair selectors below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -1460,3 +1462,28 @@ modes.
 For example, `(vector-ref '#(#f) 0)` folds to `#f`, and `(bytes-ref #"a" 1)`
 still reaches the runtime bounds check. Constructor-based accessor rules use
 their existing adapter and operand-evaluation policy.
+
+## Composed pair selectors and quoted pair and list accessors
+
+The pair-selector batch adopts 21 arities, 21 single-result proofs, and 10
+existing literal-fold permissions.
+
+| Decisions | Core primitives |
+| --- | --- |
+| Unary arity and one normal result for the remaining three-step selectors | `caaar`, `caadr`, `cadar`, `cdaar`, `cdadr`, `cddar` |
+| Unary arity and one normal result for the remaining four-step selectors | `caaaar`, `caaadr`, `caadar`, `caaddr`, `cadaar`, `cadadr`, `caddar`, `cdaaar`, `cdaadr`, `cdadar`, `cdaddr`, `cddaar`, `cddadr`, `cdddar`, `cddddr` |
+| Literal fold permission | `car`, `cdr`, `caar`, `cdar`, `cadr`, `caddr`, `cadddr`, `cddr`, `cdddr`, `list-ref` |
+
+Both arity and single-result lookups agree with the independent legacy lookup
+for all 21 selectors. Each declaration describes the first pair and the single
+value returned on success. The runtime still checks each link of the access path.
+Direct and first-class calls keep their existing calling conventions.
+
+The literal permission selects the existing evaluator. It checks each required
+pair, and the indexed element rules also check for a proper quoted list and a
+valid index. For example, `(cddr '(a b . z))` folds to `'z` and
+`(list-ref '(a #f c) 1)` folds to `#f`. The latter evaluator leaves
+`(list-ref '(a b . z) 1)` for the runtime, which returns `'b`. An invalid
+`(caar '(a))` still raises at runtime. Constructor rewrites keep their
+existing checks and operand evaluation. `list-tail` and the 21 additional
+selectors retain their existing handling of literal operands.

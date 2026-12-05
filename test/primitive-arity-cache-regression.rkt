@@ -18,6 +18,8 @@
          (only-in "support/primitive-list-call-cases.rkt" list-call-cases)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-call-cases)
          (only-in "support/primitive-collection-cases.rkt" collection-call-cases module-collection-call-cases)
+         (only-in "support/primitive-pair-selector-cases.rkt"
+                  pair-selector-context-cases module-pair-selector-cases pair-selector-imports)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -41,7 +43,8 @@
         (append typed-comparison-cases comparison-call-cases)
         typed-count-cases predicate-result-count-cases (append arithmetic-cases arithmetic-fold-cases)
         pair-list-cases accessor-cases list-call-cases
-        (append collection-call-cases module-collection-call-cases)))
+        (append collection-call-cases module-collection-call-cases)
+        (append pair-selector-context-cases module-pair-selector-cases)))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
@@ -61,7 +64,7 @@
       (for ([name '(immutable-box-results vector-results constructor-predicate-results constructor-call-results
                     unary-predicate-results unary-fold-results unary-repeatability-results unary-comparison-results
                     typed-comparison-results typed-count-results predicate-count-results arithmetic-results
-                    pair-list-results accessor-results list-call-results collection-results)]
+                    pair-list-results accessor-results list-call-results collection-results pair-selector-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -77,6 +80,7 @@
    "         (only-in webracket/primitives mutable-vector? immutable-vector? mutable-box? immutable-box?\n"
    "                  mutable-string? immutable-string? mutable-bytes? immutable-bytes?\n"
    "                  symbol->immutable-string keyword->immutable-string vector-empty? vector-copy))\n"
+   (format "~s\n" (car pair-selector-imports))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
@@ -154,7 +158,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.

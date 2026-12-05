@@ -2,11 +2,11 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 114 argument arities, 112 single-result proofs, 32
+The compiler uses 135 argument arities, 133 single-result proofs, 32
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, seven quoted accessor folds, 19 unused-call permissions,
+partial folds, 17 quoted accessor folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -1094,17 +1094,41 @@ indices. Constructor folds and same-spelled provider or FFI bindings have
 separate controls. The cache regression checks edits to the declarations,
 adapters, compiler, and the affected vector, string and byte-string runtime files.
 
-Each Wasm configuration checks 2,031 observations and 570 first-class arity
-queries against the native control. The shared collection fixture contributes
+The collection batch checked 2,031 observations and 570 first-class arity
+queries against the native control in each Wasm configuration. Its shared fixture contributes
 85 focused cases to each configuration and three renamed-import cases to each
 module configuration.
 
+## Composed pair selectors and quoted pair and list accessors
+
+The arity and single-result stages each compare 21 composed selectors with the
+legacy compiler. They agree on arity one and one result on normal return. The
+runtime evidence confirms that all 21 entry points declare `$Prim1`. The
+runtime probes use dotted pairs, a false result, a selected pair, and an
+invalid value at each level of access. They exercise direct and first-class
+calls, incorrect arities, and renamed imports.
+
+The literal stage compares all ten migrated folds and their refusals across
+legacy, comparison, and metadata modes. The repros include a dotted tail
+selected by `cddr`, a false element selected by `list-ref`, and an invalid
+`caar`. An improper quoted list with an accessible prefix exercises a
+deliberately conservative fold refusal. Other controls cover syntax quotes,
+invalid indices, constructor operand order and value counts, lexical shadows,
+and provider or FFI bindings with the same spelling.
+
+Each Wasm configuration checks 2,355 observations and 675 first-class arity
+queries against the native control. The shared pair-selector fixture adds
+32 focused cases to each configuration and three renamed-import cases to each
+module configuration. The same cases run through a published dependency
+whose source has been removed. The cache regression checks edits to the
+compiler, the declarations, and all three adapters used by this batch.
+
 ## Before further adoption
 
-All 114 argument arities, 112 single-result proofs, 32 boolean-result proofs,
+All 135 argument arities, 133 single-result proofs, 32 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, seven quoted accessor folds, 19 unary unused-call permissions, 19 fixed result counts and the
+partial folds, 17 quoted accessor folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
