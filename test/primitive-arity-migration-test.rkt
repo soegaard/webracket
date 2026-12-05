@@ -6,6 +6,7 @@
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-alias)
          (only-in "support/typed-count-cases.rkt" typed-count-primitives)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
+         (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -40,8 +41,8 @@
   (define expected
     (append '(not fixnum? vector-ref make-vector box values call-with-values current-output-port)
             (map constructor-example-name constructor-examples)
-            unary-predicate-names typed-count-primitives arithmetic-primitives))
-  (check-equal? (hash-count arities) 58)
+            unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives))
+  (check-equal? (hash-count arities) 72)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -103,8 +104,8 @@
     (check-false (compiler:primitive-arity #'renamed-not)))
   (check-equal? (compiler:primitive-arity #'renamed-not) 1))
 
-(test-case "typed and arithmetic arities apply to their verified renamed bindings"
-  (for ([name (in-list (append typed-count-primitives arithmetic-primitives))])
+(test-case "typed, arithmetic, and pair/list arities apply to verified renamed bindings"
+  (for ([name (in-list (append typed-count-primitives arithmetic-primitives pair-list-primitives))])
     (define alias (datum->syntax #'renamed-not (typed-comparison-alias name)))
     (define old (compiler:primitive-arity/legacy name))
     (check-equal? (primitive-arity-binding-key alias compiler:simplify-primitive-identifier) (list 'core name))

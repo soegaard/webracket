@@ -6,6 +6,7 @@
 (require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "typed-count-cases.rkt" typed-count-primitives)
          (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
+         (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -85,6 +86,17 @@
     [(bitwise-and bitwise-ior bitwise-xor)
      '(() (7) (7 3) (18446744073709551616 -1) (1 2 3 4 5 6)
        (2.0) (#f 7) (7 #f))]
+    [(cons) '((7 '()) (1 2) (#f (list #t)) (0 1))]
+    [(list) '(() (7) (1 2 3) (1 2 3 4 5 6))]
+    [(list*) '((7) ((list 7 9)) (1 7) (1 2 (list 3 4)) (1 2 3 4 5 6))]
+    [(car cdr) '(((quote (1 . 2))) ((quote (1 2))) ((quote ())) (#f))]
+    [(caar cdar) '(((quote ((1 . 2) . 3))) ((quote ((1 2) 3))) ((quote (1 2))) (#f))]
+    [(cadr caddr cddr cadddr cdddr)
+     '(((quote (1 2 3 4 . 5))) ((quote (1 2 3 4 5))) ((quote (1 . 2))) ((quote ())) (#f))]
+    [(list-ref list-tail)
+     '(((quote (1 2 3)) 0) ((quote (1 2 3)) 2) ((quote (1 2 3)) 3)
+       ((quote (1 . 7)) 0) ((quote (1 . 7)) 1) ((quote ()) 0) (#f 0)
+       ((quote (1 2)) -1) ((quote (1 2)) 1.0))]
     [(call-with-values)
      '(((lambda () (values)) list)
        ((lambda () 7) list)
@@ -295,7 +307,8 @@
               bytes make-bytes bytes->immutable-bytes
               ,@unary-predicate-names
               ,@typed-count-primitives
-              ,@arithmetic-primitives)))
+              ,@arithmetic-primitives
+              ,@pair-list-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -344,6 +357,7 @@
   (match type
     [`(or ,types ...) (ormap (lambda (type) (descriptor-has-type? type descriptor)) types)]
     [`(literal ,value) (equal? value (descriptor-value descriptor))]
+    ['nonempty-list (and (memq 'pair (car descriptor)) (memq 'list (car descriptor)) #t)]
     [(? symbol?) (and (memq type (car descriptor)) #t)]
     [_ #f]))
 

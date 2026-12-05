@@ -3,8 +3,8 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose 58 argument arities,
-;; 56 single-result proofs, 19 boolean-result proofs, 12 comparison result
+;; Experimental metadata. Restricted adapters expose 72 argument arities,
+;; 70 single-result proofs, 19 boolean-result proofs, 12 comparison result
 ;; kinds, 12 arithmetic result proofs, fifteen constant-fold
 ;; policies, 19 unused-call permissions, 19 fixed result counts, values' call-specific result count
 ;; and unary identity rule, 32 comparison-repeatability decisions,
@@ -17,6 +17,7 @@
 ;; Box-immutable supplies the same four existing predicate folds through these
 ;; two adapters. Vector supplies four existing predicate folds through the
 ;; same adapters, recognizing only its reviewed rest-any signature.
+;; A call-specific adapter supplies twelve predicates of cons, list and list* results.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -55,7 +56,7 @@
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
    '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum byte
-         pair list vector mutable-vector immutable-vector box mutable-box immutable-box
+         pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void output-port string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
@@ -68,7 +69,7 @@
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
    '()
-   '(comparison-repeatability exact-integer-preserving)
+   '(comparison-repeatability exact-integer-preserving list-result-follows-tail)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -90,7 +91,10 @@
                                  (* . ,(arity-at-least 0)) (/ . ,(arity-at-least 1))
                                  (add1 . 1) (sub1 . 1) (abs . 1)
                                  (bitwise-and . ,(arity-at-least 0)) (bitwise-ior . ,(arity-at-least 0))
-                                 (bitwise-xor . ,(arity-at-least 0))))])
+                                 (bitwise-xor . ,(arity-at-least 0))
+                                 (cons . 2) (list . ,(arity-at-least 0)) (list* . ,(arity-at-least 1))
+                                 (car . 1) (cdr . 1) (caar . 1) (cdar . 1) (cadr . 1) (caddr . 1)
+                                 (cddr . 1) (cadddr . 1) (cdddr . 1) (list-ref . 2) (list-tail . 2)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -829,6 +833,58 @@
   [allocation may]
   [lowering bitwise-xor])
 
+(define-primitive-semantics cons
+  [binding (core cons)]
+  [signatures [([head any] [tail any]) -> (values pair)]]
+  [allocation may]
+  [rewrites list-result-follows-tail]
+  [lowering cons])
+
+(define-primitive-semantics list
+  [binding (core list)]
+  [signatures
+    [() -> (values (literal ()))]
+    [([first any] #:rest [others any]) -> (values nonempty-list)]]
+  [lowering list])
+
+(define-primitive-semantics list*
+  [binding (core list*)]
+  [signatures
+    [([tail any]) -> (values any)]
+    [([first any] [second any] #:rest [others any]) -> (values pair)]]
+  [allocation may]
+  [rewrites list-result-follows-tail]
+  [lowering list*])
+
+;; The composed selectors can require additional pairs along the access path.
+;; These declarations only describe the argument's first pair and normal result.
+(define-syntax-rule (define-pair-selector-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([xs pair]) -> (values any)]]
+    [lowering name]))
+
+(define-pair-selector-semantics car)
+(define-pair-selector-semantics cdr)
+(define-pair-selector-semantics caar)
+(define-pair-selector-semantics cdar)
+(define-pair-selector-semantics cadr)
+(define-pair-selector-semantics caddr)
+(define-pair-selector-semantics cddr)
+(define-pair-selector-semantics cadddr)
+(define-pair-selector-semantics cdddr)
+
+(define-primitive-semantics list-ref
+  [binding (core list-ref)]
+  [signatures [([xs pair] [index exact-nonnegative-integer]) -> (values any)]]
+  [lowering list-ref])
+
+(define-primitive-semantics list-tail
+  [binding (core list-tail)]
+  ;; At index zero the value can be any tail, including an atomic one.
+  [signatures [([xs any] [index exact-nonnegative-integer]) -> (values any)]]
+  [lowering list-tail])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -844,5 +900,8 @@
         vector?:semantics box?:semantics
         number?:semantics real?:semantics rational?:semantics integer?:semantics exact-integer?:semantics
         +:semantics -:semantics *:semantics /:semantics add1:semantics sub1:semantics abs:semantics
-        bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics))
+        bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics
+        cons:semantics list:semantics list*:semantics
+        car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
+        cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

@@ -1,7 +1,7 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 58 argument arities, 56 single-result proofs,
+table. **The compiler consumes 72 argument arities, 70 single-result proofs,
 19 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -11,9 +11,10 @@ result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable
 facts around core `box` and `box-immutable`, and four predicate facts around core
 `vector`**, plus 22 existing folds around string, byte string and immutable vector
 constructors and conversions. All uses go through
-restricted adapters. Other metadata is descriptive.
+restricted adapters. The pair and list constructors also supply twelve
+call-specific predicate proofs. Other metadata is descriptive.
 
-The pilot contains 58 entries. Its validation checks declarations against
+The pilot contains 72 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -67,6 +68,8 @@ not contracts that the parser invokes. `fixnum` describes the target range.
 `box` includes both mutable and immutable boxes; `mutable-box` describes a
 box whose contents can be changed, regardless of the contained value's type or
 mutability. Allocation annotations are separate from this result-type fact.
+`nonempty-list` describes a pair whose cdr is a proper list. The empty list can
+be described by the singleton type `(literal ())`.
 
 Each signature can contain:
 
@@ -155,6 +158,8 @@ execute proof rules, result rules, evaluators, guards, rewrite rules, or lowerin
 code. The result-rule and fold-guard registries are empty. The rewrite registry
 contains `comparison-repeatability` for the reviewed typed comparison operands
 and `exact-integer-preserving` for the two reviewed unary arithmetic operations.
+The `list-result-follows-tail` rule relates the properness of the `cons` or
+`list*` result to its last operand.
 Validation clients can supply a `primitive-semantics-registry` to
 `parse-primitive-semantics` with `#:registry`; macro declarations use the default
 pilot registry.
@@ -184,6 +189,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
   test/primitive-arithmetic-migration-test.rkt \
+  test/primitive-pair-list-migration-test.rkt \
   test/inexact-regrouping-regression.rkt \
   test/simplifier-scaling-test.rkt \
   test/constructor-call-migration-test.rkt \
@@ -217,7 +223,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 58 entries, captures observations independently
+suite generates calls for all 72 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -239,7 +245,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 58 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 72 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -258,7 +264,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 290 first-class arity queries per configuration. Removing all non-arity
+checks 360 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -285,8 +291,8 @@ copied installation, outputs and private caches, while retaining receipts.
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
 `box`, `current-output-port`, `vector-ref`, the fourteen constructors and
 conversions below, the seventeen unary predicates listed under unused-call
-elimination, the nine character and string operations, and the ten arithmetic
-operations described under arithmetic result proofs.
+elimination, the nine character and string operations, the ten arithmetic
+operations, and the fourteen pair and list operations.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -1232,3 +1238,35 @@ Direct zero-argument bitwise calls now produce `-1`, `0`, and `0`. First-class
 calls dispatch to rest-only target entries, matching the existing zero-or-more
 procedure arities. Nonempty calls validate each exact-integer operand. Both
 paths have regression coverage alongside the two simplifier repros.
+
+## Pair and list constructor results
+
+The pair and list batch adopts 40 decisions. The fourteen arity and fourteen
+single-result lookups cover `cons`, `list`, `list*`, `car`, `cdr`, `caar`,
+`cdar`, `cadr`, `caddr`, `cddr`, `cadddr`, `cdddr`, `list-ref`, and
+`list-tail`. Selectors have one normal result. Their argument, structure, and
+index checks still run.
+
+`private/primitive-list-result.rkt` projects twelve call-specific proofs for
+`pair?`, `null?`, `empty?`, and `list?` over the three constructors.
+
+| Constructor | Normal result and proper-list proof |
+| --- | --- |
+| `cons` | A pair. Its properness follows the cdr operand. |
+| `list` | The empty list at arity zero and a nonempty proper list at positive arities. |
+| `list*` | At arity one the call forwards its operand. At two or more it constructs a pair. Properness follows the last operand in both cases. |
+
+The adapter distinguishes a proved false result from an unknown result. An
+unknown tail leaves the `list?` check in the program. The simplifier uses its
+original single-value bindings to evaluate the operands left to right before
+returning a proved constant. The same constructor proof supplies known-proper
+tails to the existing `rest` rewrite, which still checks that there is a first
+pair to remove.
+
+`current-primitive-list-result-mode` selects `legacy`, `compare`, or
+`metadata`. Comparison checks the independent legacy answer and returns it.
+The adoption tests cover empty and dotted lists, one and several arguments to
+`list*`, effect order, operand value-count errors, and lexical and provider
+bindings. Both compilation forms exercise the difference between
+`(cdr (cons x 7))`, which returns `7`, and `(rest (cons x 7))`, which raises a
+contract error.

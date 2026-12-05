@@ -5,6 +5,7 @@
 (require json rackunit racket/runtime-path
          (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
+         (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -44,7 +45,7 @@
                 (char-foldcase . $char-foldcase) (char-titlecase . $char-titlecase)
                 (integer->char . $integer->char) (char->integer . $char->integer)
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
-   (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives))])
+   (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives pair-list-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -195,6 +196,7 @@
    'name (~a name)
    'classification (map ~a (cond [(memq name unary-predicate-names) '(unrestricted-unary-predicate)]
                                  [(memq name arithmetic-primitives) '(arithmetic-result conservative-resource-facts)]
+                                 [(memq name pair-list-primitives) '(single-normal-result pair-list-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
@@ -242,13 +244,17 @@
                                        vector? box? number? real? rational? integer? + - * /)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
-                                               + - * / bitwise-and bitwise-ior bitwise-xor)) #t) (~a name))
+                                               + - * / bitwise-and bitwise-ior bitwise-xor
+                                               list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref)) #t)
+                  (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
 (test-case "all declared roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
+               (list-ref $list-index/i32/who $list-ref/checked)
+               (list-tail $list-index/i32/who $list-tail/checked/who)
                (add1 $integer-add/2 $exact-rational-add/2 $+/2)
                (sub1 $integer-sub/2 $exact-rational-sub/2 $-/2)
                (abs $integer-abs $exact-rational-abs)

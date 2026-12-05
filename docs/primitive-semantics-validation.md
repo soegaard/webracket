@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 58 argument arities, 56 single-result proofs, 19
+The compiler uses 72 argument arities, 70 single-result proofs, 19
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call permissions,
@@ -12,7 +12,8 @@ of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
 facts around core `vector`. It also uses normal result facts for 22 existing
-predicates of string, bytes and immutable vector constructors and conversions.
+predicates of string, bytes and immutable vector constructors and conversions,
+plus twelve call-specific predicate proofs for pair and list constructors.
 All uses go through restricted adapters.
 The [schema guide](primitive-semantics.md) describes the notation, migrations and
 command for reproducing this review's checks.
@@ -69,6 +70,8 @@ handling; it is not an automatic proof of a primitive's effects.
 | `+`, `-`, `*`, `/` | `numbers.rkt` and its integer, rational, flonum and complex helpers | The variadic and binary entries return one number. Probes include exact rationals, bignums, complex numbers, wrong types, and unary and rest arities. Division checks also observe a divide-by-zero exception after operand evaluation. | Allocation is `may`. The existing regrouping rules require separate exact-integer proofs. |
 | `add1`, `sub1`, `abs` | `numbers.rkt` and its integer and rational helpers | `add1` and `sub1` dispatch both fixnums and bignums to exact integer arithmetic. Rational, flonum and complex branches return one number. `abs` checks for a real operand and returns a real. | The exact-integer proof for `add1` and `sub1` requires a proof about the operand. |
 | Three generic bitwise operations | `numbers.rkt` variadic and binary helpers, integer bitwise helpers in `bignums.rkt` | The rest-only entries accept empty bundles, check each nonempty operand, and return a single exact integer. First-class and direct checks cover the zero-argument identities and nonempty calls. | Results can be bignums. Resource behavior and termination still use conservative declarations. |
+| `cons`, `list`, `list*` | `lists.rkt` pair constructor and variadic entries | `cons` stores its two operands in a pair. `list` returns the proper rest bundle. Unary `list*` returns its operand, and larger calls construct a pair prefix with the supplied last operand as tail. | Properness depends on the tail of `cons` and `list*`. The simplifier keeps its existing evaluation policy for their operands. |
+| Nine pair selectors, `list-ref`, and `list-tail` | `lists.rkt` pair accessor helpers, `$list-index/i32/who`, `$list-ref/checked`, and `$list-tail/checked/who` | Each returns a single selected value or tail on success. Indexed probes check type and bounds. Index zero in `list-tail` can return an atomic value, and sufficient cdr steps can return a dotted tail. | The arity and result-count adapters supply lookup facts. The original structural and range checks still apply. |
 
 Error paths reach formatters, handlers, indirect calls and JS imports such as
 `$js-flonum->string` and `$js-lookup-external`. The inventory records these gaps
@@ -945,9 +948,28 @@ metadata. Both repros run in the full matrix and from published artifacts with
 dependency sources removed. Cache checks cover edits to the arithmetic adapter
 and the number runtime, with a warm repeat after each edit.
 
+## Pair and list arity, single-result and constructor proofs
+
+The fourteen arities and fourteen single-result answers match the independent
+legacy lookups. The first predicate stage compares ten decisions based on
+fixed or arity-specific shape. The last stage compares the two `list?` decisions
+that also require a proof about the final operand of `cons` or `list*`.
+The conditional comparison shares one tail analysis between the two lookup
+paths. It keeps the original recursive proper-list proof behavior for nested
+constructor tails.
+
+The host regression records the six minimal repros, compares one and two
+simplifier passes, and checks both debug settings. The added cases distinguish
+proof of false from an unknown tail and verify that unary `list*` forwards any
+value. The runtime matrix compares direct and first-class calls at boundary
+arities, proper and dotted results, bounds and arity errors, identities,
+evaluation order, and renamed and foreign bindings. The separate compilation
+fixture runs the common cases with the dependency source removed and checks
+cache invalidation after edits to the declarations and adapters.
+
 ## Before further adoption
 
-All 58 argument arities, 56 single-result proofs, 19 boolean-result proofs,
+All 72 argument arities, 70 single-result proofs, 19 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs, 15
 constant-fold policies, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
@@ -955,7 +977,8 @@ call-specific result count and unary identity rules for `values`, plus
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core
-`vector` and the 22 string, bytes and immutable vector folds, are adopted
+`vector`, the 22 string, bytes and immutable vector folds, and twelve pair and
+list constructor predicate proofs are adopted
 consumers. Each query establishes only its reviewed fact.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,

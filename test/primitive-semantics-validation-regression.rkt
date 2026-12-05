@@ -25,6 +25,7 @@
          "support/typed-comparison-cases.rkt"
          "support/typed-count-cases.rkt"
          "support/primitive-arithmetic-cases.rkt"
+         "support/primitive-pair-list-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -48,8 +49,10 @@
 ;; single-result-cases-for : boolean? -> list?
 ;;   Exercise typed result counts in trivial lets and with renamed bindings.
 (define (single-result-cases-for module?)
-  (append single-result-cases typed-count-cases arithmetic-cases
-          (if module? (append module-typed-count-cases module-arithmetic-cases) '())))
+  (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases
+          (if module?
+              (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases)
+              '())))
 
 ;; recursive-count-cases-for : boolean? -> list?
 ;;   Exercise rest-derived and fixed result counts in recursive bindings.
@@ -126,6 +129,14 @@
                           (list name (arithmetic-alias name))))
              (prefix-in arithmetic-provider: "arithmetic-provider.rkt"))))
 
+(define pair-list-imports
+  `((require (only-in racket/base
+                      [pair? renamed-pair?]
+                      ,@(for/list ([name (in-list pair-list-primitives)])
+                          (list name (pair-list-alias name))))
+             (only-in racket/list rest empty? [rest provider-rest])
+             (prefix-in pair-list-provider: "pair-list-provider.rkt"))))
+
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
@@ -196,6 +207,7 @@
          (if module? unary-predicate-imports '())
          (if module? typed-comparison-imports '())
          (if module? arithmetic-imports '())
+         (if module? pair-list-imports '())
          (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
@@ -342,7 +354,7 @@
                           (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
-                        typed-count-arity-checks arithmetic-arity-checks))
+                        typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -457,6 +469,9 @@
 (display-to-file
  "#lang racket/base\n(provide add1)\n(define (add1 value) 5.0)\n"
  (build-path work "arithmetic-provider.rkt"))
+(display-to-file
+ "#lang racket/base\n(provide cons pair?)\n(define (cons a d) 'foreign)\n(define (pair? v) 'foreign)\n"
+ (build-path work "pair-list-provider.rkt"))
 (display-to-file
  "#lang racket/base\n(provide box-immutable box? immutable? mutable-box? immutable-box? calls)\n(define calls 0)\n(define (box-immutable value) (set! calls (add1 calls)) (box value))\n(define (foreign-predicate value) (set! calls (add1 calls)) 'foreign-predicate)\n(define box? foreign-predicate)\n(define immutable? foreign-predicate)\n(define mutable-box? foreign-predicate)\n(define immutable-box? foreign-predicate)\n"
  (build-path work "immutable-box-provider.rkt"))

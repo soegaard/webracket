@@ -78,6 +78,8 @@
                   primitive-result-mutability-ref primitive-result-mutability-binding-key)
          (only-in "private/primitive-result-predicate.rkt"
                   primitive-result-predicate-ref primitive-result-predicate-binding-key)
+         (only-in "private/primitive-list-result.rkt"
+                  primitive-list-result-ref)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1457,6 +1459,29 @@
   (and constructor-key predicate-key
        (primitive-result-predicate-ref constructor-key predicate-key
          (lambda () (primitive-result-predicate/legacy (cadr constructor-key) (cadr predicate-key))))))
+
+;; list-constructor-predicate/legacy : symbol? symbol? exact-nonnegative-integer? (or/c list? #f) -> (or/c list? #f)
+;;   Keep the original constructor cases available for comparison.
+(define (list-constructor-predicate/legacy constructor predicate argc tail-answer)
+  (case constructor
+    [(cons)
+     (and (= argc 2)
+          (case predicate
+            [(list?) tail-answer]
+            [(pair? null? empty?) (list 'constant (eq? predicate 'pair?))]
+            [else #f]))]
+    [(list)
+     (case predicate
+       [(pair?) (list 'constant (positive? argc))]
+       [(null? empty?) (list 'constant (zero? argc))]
+       [(list?) '(constant #t)]
+       [else #f])]
+    [(list*)
+     (case predicate
+       [(list?) (and (positive? argc) tail-answer)]
+       [(pair? null? empty?) (and (>= argc 2) (list 'constant (eq? predicate 'pair?)))]
+       [else #f])]
+    [else #f]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Retain the independent reflection-based decision for comparison and fallback.
@@ -6103,20 +6128,36 @@
     (define (known-proper-list-result? e)
       (match (quoted-list? e)
         [#:no-partial-fold
-         (or (match (primitive-application-arguments e 'list)
-               [#f #f]
-               [_ #t])
-             (match (primitive-application-arguments e 'cons)
-               [(list _a d)
-                (known-proper-list-result? d)]
-               [_ #f])
-             (match (primitive-application-arguments e 'list*)
-               [#f #f]
-               [es (and (pair? es)
-                        (known-proper-list-result? (last es)))])
-             no-partial-fold)]
+         ;; The original recursive check propagates positive constructor
+         ;; proofs. A known false literal can still inform its calling fold.
+         (match (list-constructor-predicate-result e 'list?)
+           [(cons '(constant #t) _) #t]
+           [_ no-partial-fold])]
         [b
          b]))
+    ;; list-constructor-predicate-result : LFE Expr symbol? -> (or/c pair? #f)
+    ;;   Pair a verified result proof with the operands to evaluate.
+    (define (list-constructor-predicate-result e predicate)
+      (nanopass-case (LFE Expr) e
+        [(app ,s ,e0 ,e1 ...)
+         (define name (primitive-reference-symbol e0))
+         (define operands e1)
+         (and (memq name '(cons list list*))
+              (not (ffi-primitive? name))
+              (let* ([argc (length operands)]
+                     [tail-answer
+                      (and (eq? predicate 'list?)
+                           (or (and (eq? name 'cons) (= argc 2))
+                               (and (eq? name 'list*) (positive? argc)))
+                           (match (known-proper-list-result? (last operands))
+                             [(? boolean? result) (list 'constant result)]
+                             [_ #f]))]
+                     [answer
+                      (primitive-list-result-ref (list 'core name) predicate argc
+                        (lambda () (list-constructor-predicate/legacy name predicate argc tail-answer))
+                        #:tail-answer tail-answer)])
+                (and answer (cons answer operands))))]
+        [else #f]))
     ;; constructor-access-result : syntax? (listof LFE Expr) exact-nonnegative-integer? -> (or/c LFE Expr #f)
     ;;   Evaluate constructor operands left-to-right and return the selected bound value.
     (define (constructor-access-result s e* i)
@@ -6879,86 +6920,18 @@
              (retained-constructor-predicate-result s e0 'string-append-immutable 'immutable?)
              (retained-constructor-predicate-result s e0 'symbol->immutable-string 'immutable? #:unary? #t)
              (retained-constructor-predicate-result s e0 'keyword->immutable-string 'immutable? #:unary? #t))]
-        [(list 'pair? (list e0))
-         ; (pair? '(a . d)) => #t/#f
-         ; (pair? (cons x y)) => #t
-         ; (pair? (list x ...)) => #t/#f
-         ; (pair? (list* x y ...)) => #t
-         (or (match (quoted-pair? e0)
-               [#:no-partial-fold #f]
-               [b (Quote s b)])
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-constant-result s (list a d) #t)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-constant-result s es (pair? es))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-constant-result s es #t))]))]
-        [(list 'null? (list e0))
-         ; (null? '()) => #t/#f
-         ; (null? (list ...)) => #t/#f
-         ; (null? (cons x y)) => #f
-         ; (null? (list* x y ...)) => #f
-         (or (match (quoted-null? e0)
-               [#:no-partial-fold #f]
-               [b (Quote s b)])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-constant-result s es (null? es))])
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-constant-result s (list a d) #f)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-constant-result s es #f))]))]
-        [(list 'empty? (list e0))
-         ; (empty? '()) => #t/#f
-         ; (empty? (list ...)) => #t/#f
-         ; (empty? (cons x y)) => #f
-         ; (empty? (list* x y ...)) => #f
-         (or (match (quoted-null? e0)
-               [#:no-partial-fold #f]
-               [b (Quote s b)])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-constant-result s es (null? es))])
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-constant-result s (list a d) #f)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-constant-result s es #f))]))]
-        [(list 'list? (list e0))
-         ; (list? '(...)) => #t/#f
-         ; (list? (list ...)) => #t
-         ; (list? (cons x y)) => #t/#f when y is locally recognizable
-         ; (list? (list* ... z)) => #t/#f when z is locally recognizable
-         (or (match (quoted-list? e0)
-               [#:no-partial-fold #f]
-               [b (Quote s b)])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-constant-result s es #t)])
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (match (known-proper-list-result? d)
-                  [#:no-partial-fold #f]
-                  [b (constructor-constant-result s (list a d) b)])]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (pair? es)
-                        (match (known-proper-list-result? (last es))
-                          [#:no-partial-fold #f]
-                          [b (constructor-constant-result s es b)]))]))]
+        [(list (or 'pair? 'null? 'empty? 'list?) (list e0))
+         (define quoted
+           (case sym
+             [(pair?) (quoted-pair? e0)]
+             [(null? empty?) (quoted-null? e0)]
+             [(list?) (quoted-list? e0)]))
+         (or (quote-when-found s quoted)
+             (and (not (ffi-primitive? sym))
+                  (match (list-constructor-predicate-result e0 sym)
+                    [(cons (list 'constant value) operands)
+                     (constructor-constant-result s operands value)]
+                    [#f #f])))]
         [(list 'box? (list e0))
          ; (box? (box x)) => #t
          ; (box? (box-immutable x)) => #t
