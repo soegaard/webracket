@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 72 argument arities, 70 single-result proofs, 19
+The compiler uses 82 argument arities, 80 single-result proofs, 19
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call permissions,
@@ -13,7 +13,8 @@ of `make-vector`, including three predicates of that result, and the existing
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
 facts around core `vector`. It also uses normal result facts for 22 existing
 predicates of string, bytes and immutable vector constructors and conversions,
-plus twelve call-specific predicate proofs for pair and list constructors.
+plus twelve call-specific predicate proofs for pair and list constructors and
+thirteen direct list-call folds.
 All uses go through restricted adapters.
 The [schema guide](primitive-semantics.md) describes the notation, migrations and
 command for reproducing this review's checks.
@@ -984,9 +985,35 @@ that the foreign call survives. The two runtime outputs distinguish a foreign
 first-class calls and quoted pairs. The naming checks cover split, monolithic,
 and explicit FFI sidecar builds.
 
+## List call arities, result proofs and folds
+
+The baseline checks ten arities and records the old one-result answers and
+simplified forms. All ten arities and the two existing single-result answers
+for `memq` and `memv` agree. The thirteen folds preserve the simplified form
+over one and two passes, with debug instrumentation enabled and disabled.
+Unknown operand counts, supplied comparators, lexical bindings, provider
+aliases, and FFI collisions exercise refusal to rewrite.
+
+The other eight calls have one normal result in the reviewed Wasm helpers.
+`$append` returns the empty list, the original tail, or the accumulator after
+prefix copying. The search helpers return a matching tail or association pair,
+or false. `$remove` returns the original list or the rebuilt prefix with its
+tail, and `$remq` and `$remv` delegate to it. Comparator results stay inside the
+runtime helpers. The two trivial-let repros verify that metadata removes the
+binding around `append` and `member` while keeping the applications.
+
+The runtime matrix compares direct and first-class calls to native Racket.
+It covers the repros, operand and callback order, final-tail identity, malformed
+lists, bad comparators on empty lists, shadowed names, and value-count errors.
+The validator distinguishes `append`'s final argument from the preceding rest
+arguments. A deliberately false declaration requiring a list in the final
+position fails on a successful call with a non-list tail.
+The cache fixture embeds the common cases, removes the library source after
+publication, and checks reuse and invalidation for the declarations and adapters.
+
 ## Before further adoption
 
-All 72 argument arities, 70 single-result proofs, 19 boolean-result proofs,
+All 82 argument arities, 80 single-result proofs, 19 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs, 15
 constant-fold policies, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
@@ -995,7 +1022,8 @@ call-specific result count and unary identity rules for `values`, plus
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core
 `vector`, the 22 string, bytes and immutable vector folds, twelve pair and list
-constructor predicate proofs, and 36 direct constructor accessor folds are adopted
+constructor predicate proofs, 36 direct constructor accessor folds, and thirteen
+direct list-call folds are adopted
 consumers. Each query establishes only its reviewed fact.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,

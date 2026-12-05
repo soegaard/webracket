@@ -24,6 +24,7 @@
     string-ref string-append string->symbol
     + - * / add1 sub1 abs bitwise-and bitwise-ior bitwise-xor
     cons list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref list-tail
+    append member memq memv assoc assq assv remove remq remv
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -64,11 +65,13 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     ;; Racket CS can leave these two primitives' result counts unconstrained.
-     ;; Their reviewed target lowerings each return one value normally.
+     ;; Legacy reflection can leave these result counts unknown.
+     ;; The reviewed core lowerings each return one value normally.
      ;; Comparison still returns the independent legacy answer.
      (define reviewed-refinement?
-       (and (member key '((core vector-ref) (core string->symbol)))
+       (and (member key '((core vector-ref) (core string->symbol)
+                          (core append) (core member) (core assoc) (core assq) (core assv)
+                          (core remove) (core remq) (core remv)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

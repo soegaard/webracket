@@ -1,7 +1,7 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 72 argument arities, 70 single-result proofs,
+table. **The compiler consumes 82 argument arities, 80 single-result proofs,
 19 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -13,9 +13,10 @@ facts around core `box` and `box-immutable`, and four predicate facts around cor
 constructors and conversions. All uses go through
 restricted adapters. The pair and list constructors supply twelve call-specific
 predicate proofs. Box, pair, list and vector constructors also supply 36
-accessor proofs. Other metadata is descriptive.
+accessor proofs. Thirteen direct list-call folds cover empty construction,
+unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 72 entries. Its validation checks declarations against
+The pilot contains 82 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -195,6 +196,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arithmetic-migration-test.rkt \
   test/primitive-pair-list-migration-test.rkt \
   test/primitive-accessor-migration-test.rkt \
+  test/primitive-list-call-migration-test.rkt \
   test/primitive-accessor-ffi-regression.rkt \
   test/inexact-regrouping-regression.rkt \
   test/simplifier-scaling-test.rkt \
@@ -229,7 +231,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 72 entries, captures observations independently
+suite generates calls for all 82 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -251,7 +253,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 72 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 82 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -270,7 +272,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 360 first-class arity queries per configuration. Removing all non-arity
+checks 410 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -298,7 +300,7 @@ copied installation, outputs and private caches, while retaining receipts.
 `box`, `current-output-port`, `vector-ref`, the fourteen constructors and
 conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
-operations, and the fourteen pair and list operations.
+operations, the fourteen pair and list operations, and the ten list calls below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -317,8 +319,9 @@ simplifier's single-value proof would require another reviewed change.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
-raises on disagreement, with `vector-ref` and `string->symbol` explicitly
-approved to move from `#f` (unknown) to `#t` (one result). It rejects the reverse disagreement
+raises on disagreement. It allows `#f` (unknown) to `#t` (one result) for
+`vector-ref`, `string->symbol`, and the eight reviewed list-call refinements below.
+It rejects the reverse disagreement
 and discrepancies for other bindings. The original five entries agree with the
 legacy proof; comparison was exercised before selecting the metadata default.
 Memoization distinguishes modes and is cleared by the per-parse FFI reset.
@@ -1308,3 +1311,41 @@ foreign call. Partial folds now require the core implementation of both
 operators. Colliding foreign wrappers and their procedure globals have
 distinct Wasm names. Quotation still constructs core pairs, and indirect
 calls use the selected foreign procedure.
+
+## List call arities, results and folds
+
+Ten new declarations describe `append`, the six membership and association
+primitives, and `remove`, `remq`, and `remv`. The arity adapter adopts all
+ten signatures. `append` takes any number of arguments. Only the arguments
+before the final tail must be lists. `member`, `assoc`, and `remove` accept
+a third argument for a comparator. Their fixed-comparator variants take two.
+
+`private/primitive-list-result.rkt` recognizes these exact call shapes.
+
+| Shape | Result |
+| --- | --- |
+| Zero arguments to `list` or `append` | The declared empty-list literal |
+| One argument to `append` or `list*` | The original argument, through `unary-identity` |
+| Two arguments with a quoted empty list in second position | `#f` for `empty-list-search-result`, or the empty list for `empty-list-removal-result` |
+
+These thirteen existing folds require a verified core call and the reviewed
+signature. The simplifier retains its independent single-value proof and
+evaluates operands in order. A third argument still takes the runtime path,
+which validates the comparator even when the list is empty.
+
+The existing single-result proofs for `memq` and `memv` agree with the
+metadata. The eight other entries have reviewed Wasm paths that return one
+value on success. For `append` and `member`, this lets the compiler remove a
+trivial binding while retaining the entire call.
+
+```racket
+(lambda (xs) (let ([result (append xs '(end))]) result))
+;; Simplifies to (lambda (xs) (append xs '(end))).
+
+(lambda (needle xs) (let ([result (member needle xs)]) result))
+;; Simplifies to (lambda (needle xs) (member needle xs)).
+```
+
+Comparison mode for arity and folds requires exact agreement. For the eight
+result-count refinements it accepts a proof where the legacy lookup reported
+unknown and continues to return the legacy answer in comparison mode.

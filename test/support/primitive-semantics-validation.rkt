@@ -7,6 +7,7 @@
          (only-in "typed-count-cases.rkt" typed-count-primitives)
          (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
+         (only-in "primitive-list-call-cases.rkt" list-call-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -97,6 +98,20 @@
      '(((quote (1 2 3)) 0) ((quote (1 2 3)) 2) ((quote (1 2 3)) 3)
        ((quote (1 . 7)) 0) ((quote (1 . 7)) 1) ((quote ()) 0) (#f 0)
        ((quote (1 2)) -1) ((quote (1 2)) 1.0))]
+    [(append) '(() (7) ((list 7 9)) ((list 7) (list 9))
+                 ((list 7) (box 9)) ((list 7) (list 9) (list 11)) (#f '()))]
+    [(member remove)
+     '((7 '()) (7 '(8 7 9)) (7 '(8 9)) (7 #f)
+       (7 '(8 7 9) (lambda (needle element) (= needle element)))
+       (7 '() #f) (7 '() (lambda (x) #t)))]
+    [(memq memv remq remv)
+     '((7 '()) (7 '(8 7 9)) (7 '(8 9)) (7 #f))]
+    [(assoc)
+     '((7 '()) (7 '((8 . a) (7 . b))) (7 '((8 . a))) (7 '(bad))
+       (7 '((8 . a) (7 . b)) (lambda (needle key) (= needle key)))
+       (7 '() #f) (7 '() (lambda (x) #t)))]
+    [(assq assv)
+     '((7 '()) (7 '((8 . a) (7 . b))) (7 '((8 . a))) (7 '(bad)))]
     [(call-with-values)
      '(((lambda () (values)) list)
        ((lambda () 7) list)
@@ -308,7 +323,8 @@
               ,@unary-predicate-names
               ,@typed-count-primitives
               ,@arithmetic-primitives
-              ,@pair-list-primitives)))
+              ,@pair-list-primitives
+              ,@list-call-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -418,11 +434,14 @@
 (define (valid-inputs? signature args)
   (define fixed (primitive-signature-arguments signature))
   (define rest (primitive-signature-rest signature))
+  (define final (primitive-signature-last signature))
+  (define remaining (drop args (length fixed)))
   (and (for/and ([arg (in-list fixed)] [value (in-list args)])
          (descriptor-has-type? (primitive-argument-type arg) value))
        (or (not rest)
            (andmap (lambda (value) (descriptor-has-type? (primitive-argument-type rest) value))
-                   (drop args (length fixed))))
+                   (if final (drop-right remaining 1) remaining)))
+       (or (not final) (descriptor-has-type? (primitive-argument-type final) (last remaining)))
        (requirements-hold? signature args)))
 
 ;; validate-semantic-observations : list? list? list? hash? -> (listof semantic-failure?)

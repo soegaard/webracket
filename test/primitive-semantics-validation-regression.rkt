@@ -27,6 +27,7 @@
          "support/primitive-arithmetic-cases.rkt"
          "support/primitive-pair-list-cases.rkt"
          "support/primitive-accessor-cases.rkt"
+         "support/primitive-list-call-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -50,9 +51,10 @@
 ;; single-result-cases-for : boolean? -> list?
 ;;   Exercise typed result counts in trivial lets and with renamed bindings.
 (define (single-result-cases-for module?)
-  (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases accessor-cases
+  (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases accessor-cases list-call-cases
           (if module?
-              (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases module-accessor-cases)
+              (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases module-accessor-cases
+                      module-list-call-cases)
               '())))
 
 ;; recursive-count-cases-for : boolean? -> list?
@@ -139,6 +141,9 @@
              (only-in racket/vector vector-empty?)
              (prefix-in pair-list-provider: "pair-list-provider.rkt"))))
 
+(define list-call-imports
+  '((require (only-in racket/base [append renamed-append] [member renamed-member]))))
+
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
@@ -210,6 +215,7 @@
          (if module? typed-comparison-imports '())
          (if module? arithmetic-imports '())
          (if module? pair-list-imports '())
+         (if module? list-call-imports '())
          (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
@@ -356,7 +362,8 @@
                           (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
-                        typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks))
+                        typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
+                        list-call-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -394,11 +401,13 @@
       [signatures
        ,@(for/list ([signature (in-list (primitive-semantics-signatures entry))])
            (define rest (primitive-signature-rest signature))
+           (define final (primitive-signature-last signature))
            (define behavior (primitive-signature-behavior signature))
            (define effects (primitive-behavior-effects behavior))
            `(,(append (for/list ([arg (in-list (primitive-signature-arguments signature))])
                         (list (primitive-argument-name arg) (primitive-argument-type arg)))
-                      (if rest (list '#:rest (list (primitive-argument-name rest) (primitive-argument-type rest))) '()))
+                      (if rest (list '#:rest (list (primitive-argument-name rest) (primitive-argument-type rest))) '())
+                      (if final (list '#:last (list (primitive-argument-name final) (primitive-argument-type final))) '()))
              -> ,(primitive-signature-results signature)
              [requires ,@(primitive-signature-requirements signature)]
              [effects ,@(if (list? effects) effects (list effects))]
@@ -492,6 +501,15 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'append 'inputs
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (define final (primitive-signature-last signature))
+          (if final
+              (struct-copy primitive-signature signature
+                [last (struct-copy primitive-argument final [type 'list])])
+              signature)))))
   (for ([entry (in-list primitive-semantics-entries)]) (check-equal? (reparse entry) entry))
   (check-false-claim 'values 'results
     (lambda (entry) (change-signatures entry

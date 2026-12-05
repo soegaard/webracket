@@ -71,7 +71,8 @@
    '()
    '(comparison-repeatability exact-integer-preserving list-result-follows-tail
      box-content-from-operand pair-fields-from-operands list-elements-from-operands
-     list*-prefix-and-tail-from-operands vector-elements-from-operands)
+     list*-prefix-and-tail-from-operands vector-elements-from-operands
+     unary-identity empty-list-search-result empty-list-removal-result)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -96,7 +97,11 @@
                                  (bitwise-xor . ,(arity-at-least 0))
                                  (cons . 2) (list . ,(arity-at-least 0)) (list* . ,(arity-at-least 1))
                                  (car . 1) (cdr . 1) (caar . 1) (cdar . 1) (cadr . 1) (caddr . 1)
-                                 (cddr . 1) (cadddr . 1) (cdddr . 1) (list-ref . 2) (list-tail . 2)))])
+                                 (cddr . 1) (cadddr . 1) (cdddr . 1) (list-ref . 2) (list-tail . 2)
+                                 (append . ,(arity-at-least 0))
+                                 (member . (2 3)) (memq . 2) (memv . 2)
+                                 (assoc . (2 3)) (assq . 2) (assv . 2)
+                                 (remove . (2 3)) (remq . 2) (remv . 2)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -859,8 +864,41 @@
     [([tail any]) -> (values any)]
     [([first any] [second any] #:rest [others any]) -> (values pair)]]
   [allocation may]
-  [rewrites list-result-follows-tail list*-prefix-and-tail-from-operands]
+  [rewrites list-result-follows-tail list*-prefix-and-tail-from-operands unary-identity]
   [lowering list*])
+
+(define-primitive-semantics append
+  [binding (core append)]
+  [signatures
+    [() -> (values (literal ()))]
+    [([tail any]) -> (values any)]
+    [([first list] #:rest [prefix list] #:last [tail any]) -> (values any)]]
+  [allocation may]
+  [rewrites unary-identity]
+  [lowering append])
+
+;; Only the two-argument shape contains the reviewed empty-list rule.
+;; The third operand, when supplied, must pass the runtime comparator checks.
+(define-syntax-rule (define-list-operation-semantics name result rule extra ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([needle any] [xs list]) -> (values result)] extra ...]
+    [rewrites rule]
+    [lowering name]))
+
+(define-syntax-rule (define-list-comparator-semantics name result rule)
+  (define-list-operation-semantics name result rule
+    [([needle any] [xs list] [same? procedure]) -> (values result)]))
+
+(define-list-comparator-semantics member (or false pair) empty-list-search-result)
+(define-list-operation-semantics memq (or false pair) empty-list-search-result)
+(define-list-operation-semantics memv (or false pair) empty-list-search-result)
+(define-list-comparator-semantics assoc (or false pair) empty-list-search-result)
+(define-list-operation-semantics assq (or false pair) empty-list-search-result)
+(define-list-operation-semantics assv (or false pair) empty-list-search-result)
+(define-list-comparator-semantics remove any empty-list-removal-result)
+(define-list-operation-semantics remq any empty-list-removal-result)
+(define-list-operation-semantics remv any empty-list-removal-result)
 
 ;; The composed selectors can require additional pairs along the access path.
 ;; These declarations only describe the argument's first pair and normal result.
@@ -909,5 +947,7 @@
         bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics
         cons:semantics list:semantics list*:semantics
         car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
-        cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics))
+        cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics
+        append:semantics member:semantics memq:semantics memv:semantics
+        assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

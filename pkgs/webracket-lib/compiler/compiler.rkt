@@ -79,7 +79,7 @@
          (only-in "private/primitive-result-predicate.rkt"
                   primitive-result-predicate-ref primitive-result-predicate-binding-key)
          (only-in "private/primitive-list-result.rkt"
-                  primitive-list-result-ref)
+                  primitive-list-result-ref primitive-list-call-names primitive-list-call-result-ref)
          (only-in "private/primitive-accessor-result.rkt"
                   primitive-accessor-result-ref)
          (only-in "private/primitives-db.rkt"
@@ -6783,18 +6783,19 @@
       (and (andmap prefix-valued? e*)
            (tail-valued? tail)
            (Begin s (append e* (list tail)))))
-    ;; null-search-result : syntax? LFE Expr LFE Expr -> (or/c LFE Expr #f)
-    ;;   Evaluate `x` and `ls`, then return `#f` when `ls` is known empty.
-    (define (null-search-result s x ls)
-      (and (quoted-constant-value ls)
-           (null? (quoted-constant-value ls))
-           (sequence-then-quote s (list x ls) #f obviously-single-valued-expression?)))
-    ;; null-remove-result : syntax? LFE Expr LFE Expr -> (or/c LFE Expr #f)
-    ;;   Evaluate `x` and `ls`, then return `'()` when `ls` is known empty.
-    (define (null-remove-result s x ls)
-      (and (quoted-constant-value ls)
-           (null? (quoted-constant-value ls))
-           (sequence-then-quote s (list x ls) '() obviously-single-valued-expression?)))
+    ;; list-call-result/legacy : symbol? exact-nonnegative-integer? boolean? -> (or/c list? symbol? #f)
+    ;;   Retain the independent result selection for the previous list folds.
+    (define (list-call-result/legacy name argc empty?)
+      (case argc
+        [(0) (and (memq name '(list append)) '(constant ()))]
+        [(1) (and (memq name '(append list*)) 'argument)]
+        [(2)
+         (and empty?
+              (case name
+                [(member assoc assq assv memq memv) '(constant #f)]
+                [(remove remq remv) '(constant ())]
+                [else #f]))]
+        [else #f]))
     ;; annihilate-on-exact-zero : syntax? (listof LFE Expr) (LFE Expr -> boolean?) -> (or/c LFE Expr #f)
     ;;   Rewrite `(* ... 0 ... )` to an ordered sequence ending in exact zero.
     (define (annihilate-on-exact-zero s e* valued?)
@@ -7272,35 +7273,19 @@
          ; (values x) => x
          (and (unary-values-identity? 'values 1)
               (keep-valued obviously-single-valued-expression? e0))]
-        [(list 'append (list e0))
-         ; (append x) => x
-         (keep-valued obviously-single-valued-expression? e0)]
-        [(list 'list* (list e0))
-         ; (list* x) => x
-         (keep-valued obviously-single-valued-expression? e0)]
-        ;; Keep predicate-based list operations as calls, even for empty lists:
-        ;; evaluating their operands does not perform procedure or arity checks.
-        [(list (? (λ (sym) (memq sym '(member assoc assq assv memq memv))))
-               (list e0 e1))
-         ; (member x '()) => #f
-         ; (assoc x '()) => #f
-         ; (assq x '()) => #f
-         ; (assv x '()) => #f
-         ; (memq x '()) => #f
-         ; (memv x '()) => #f
-         (null-search-result s e0 e1)]
-        [(list (? (λ (sym) (memq sym '(remove remq remv))))
-               (list e0 e1))
-         ; (remove x '()) => '()
-         ; (remq x '()) => '()
-         ; (remv x '()) => '()
-         (null-remove-result s e0 e1)]
-        [(list 'list '())
-         ; (list) => '()
-         (Quote s '())]
-        [(list 'append '())
-         ; (append) => '()
-         (Quote s '())]
+        [(list (? (λ (name) (memq name primitive-list-call-names))) _)
+         ;; A supplied comparator still requires the runtime checks, even for '().
+         (define argc (length e*))
+         (define empty? (and (= argc 2) (null? (quoted-constant-value (cadr e*)))))
+         (match (primitive-list-call-result-ref (list 'core sym) argc empty?
+                                                (lambda () (list-call-result/legacy sym argc empty?)))
+           ['argument
+            (keep-valued obviously-single-valued-expression? (car e*))]
+           [(list 'constant result)
+            (if (zero? argc)
+                (Quote s result)
+                (sequence-then-quote s e* result obviously-single-valued-expression?))]
+           [#f #f])]
         [(list '+ (list e0))
          ; (+ x) => x
          (keep-valued obviously-number-valued-expression? e0)]

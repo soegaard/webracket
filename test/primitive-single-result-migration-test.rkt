@@ -7,6 +7,7 @@
          (only-in "support/typed-count-cases.rkt" typed-count-primitives)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
+         (only-in "support/primitive-list-call-cases.rkt" list-call-primitives list-call-result-refinements)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -49,8 +50,8 @@
   (define expected
     (append '(not fixnum? make-vector box current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
-            unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives))
-  (check-equal? (hash-count results) 70)
+            unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives))
+  (check-equal? (hash-count results) 80)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -65,7 +66,8 @@
              (lambda () (make-primitive-single-result-table (hash-remove primitive-semantics-table '(core not))))))
 
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
-  (for ([name (in-list primitive-single-result-pilot-names)] #:unless (memq name '(vector-ref string->symbol)))
+  (for ([name (in-list primitive-single-result-pilot-names)]
+        #:unless (memq name (append '(vector-ref string->symbol) list-call-result-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])

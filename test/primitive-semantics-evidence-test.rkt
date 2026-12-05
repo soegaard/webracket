@@ -6,6 +6,7 @@
          (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
+         (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -45,7 +46,8 @@
                 (char-foldcase . $char-foldcase) (char-titlecase . $char-titlecase)
                 (integer->char . $integer->char) (char->integer . $char->integer)
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
-   (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives pair-list-primitives))])
+   (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
+                                    pair-list-primitives list-call-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -197,6 +199,7 @@
    'classification (map ~a (cond [(memq name unary-predicate-names) '(unrestricted-unary-predicate)]
                                  [(memq name arithmetic-primitives) '(arithmetic-result conservative-resource-facts)]
                                  [(memq name pair-list-primitives) '(single-normal-result pair-list-contracts)]
+                                 [(memq name list-call-primitives) '(single-normal-result list-call-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
@@ -245,7 +248,8 @@
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
-                                               list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref)) #t)
+                                               list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
+                                               append member memq memv assoc assq assv remove remq remv)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
@@ -300,6 +304,16 @@
     (check-equal? (instructions (helper-form root)
                                 '(global.set struct.set array.set i32.store i64.store unreachable loop))
                   '() (~a name))))
+
+(test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
+  (for ([name (in-list list-call-primitives)])
+    (define root (cdr (assq name roots)))
+    (define form (helper-form root))
+    (check-equal? (filter (lambda (item) (and (pair? item) (eq? (car item) 'result))) form)
+                  '((result (ref eq))) (~a name)))
+  (for ([name '(member assoc remove)])
+    (define root (cdr (assq name roots)))
+    (check-not-false (pair? (instructions (helper-form root) '(call_ref))) (~a name))))
 
 (call-with-output-file (build-path work "evidence.json")
   (lambda (out) (write-json (hasheq 'comparison comparison 'runtimeHelperInventories inventories
