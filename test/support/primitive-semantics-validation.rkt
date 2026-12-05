@@ -4,6 +4,7 @@
 ;; module. Observers classify runtime values independently of the metadata, and
 ;; native Racket supplies a second oracle for the finite, resource-bounded probes.
 (require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
 (provide (struct-out semantic-probe) (struct-out semantic-failure)
@@ -69,7 +70,14 @@
        (#f list) ((lambda () 7) #f) ((lambda (x) x) list)
        ((lambda () (values 1 2)) (lambda (x) x)))]
     [(current-output-port) '(() ((open-output-string)) (#f) (7) ("port") ((open-input-string "")))]
-    [else (error 'argument-lists "no independent input pool for ~s" name)]))
+    [else
+     (define example (assq name unary-predicate-examples))
+     (unless example (error 'argument-lists "no independent input pool for ~s" name))
+     (define extra
+       (if (memq name '(number? real? rational? integer? exact-integer?))
+           '(0 536870912 1/2 -0.0 +nan.0 +inf.0 2+3i)
+           '(#f 0 (quote ()))))
+     (map list (append (cdr example) extra))]))
 
 ;; accepts-count? : procedure-arity? exact-nonnegative-integer? -> boolean?
 ;;   Interpret an arity for probe generation, independently of the schema helpers.
@@ -250,13 +258,14 @@
 
 ;; Observe first-class procedure arities, including optional and variadic cases.
 (define arity-expression
-  '(map (lambda (proc)
+  `(map (lambda (proc)
           (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
         (list not fixnum? vector-ref make-vector box values call-with-values current-output-port box-immutable vector
               vector-immutable vector->immutable-vector
               string make-string string-copy string->immutable-string string-append-immutable
               symbol->immutable-string keyword->immutable-string
-              bytes make-bytes bytes->immutable-bytes)))
+              bytes make-bytes bytes->immutable-bytes
+              ,@unary-predicate-names)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

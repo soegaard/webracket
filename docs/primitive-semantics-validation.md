@@ -2,8 +2,8 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 22 argument arities, 20 single-result proofs, two
-boolean-result proofs, two constant-fold policies, two unused-call permissions,
+The compiler uses 39 argument arities, 37 single-result proofs, two
+boolean-result proofs, two constant-fold policies, 19 unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
 comparison repeatability for `not` and `fixnum?`, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -63,6 +63,7 @@ handling; it is not an automatic proof of a primitive's effects.
 | `values` | `control-flow.rkt`: `$values`; `arrays.rkt`: `$make-array`, `$list->array`, `$array-set!`; `lists.rkt`: `$length/i32` | Returns the supplied values in order. The helper allocates temporary arrays even for some zero/one-result paths; multi-result paths copy references into `$Values`. The list path traverses the finite proper argument bundle. No mutation of caller-owned data or callbacks on valid bundles. | Allocation is `may`; resource failure is unknown. Numeric/character `eq?` results are not portable identity evidence. ABI bundles are not arbitrary caller-supplied cyclic lists. |
 | `call-with-values` | `control-flow.rkt`: `$call-with-values`; procedure predicate and indirect invokers | Validates both procedures, invokes the producer with zero arguments, packages its results and invokes the consumer. Probes observe callback order, zero/one/many results and propagated callback/arity errors. | Result count, allocation, raising and termination remain unknown. Callback effects are transitive; no host fold is permitted. |
 | `current-output-port` | `ports.rkt`: `$current-output-port`; `parameters.rkt`: `$parameter-value-or-global`, `$parameterization-ref`, `$parameterization-set!`, `$extend-current-parameterization!` | Getter searches the active finite overlay then the root cell. Setter checks the port, reads the overlay to select a binding, and writes that binding or the root; it returns void. Scoped tests verify restoration and actual output routing. | Allocation stays unknown for the entry. Setter resource failure is unknown: inserting a binding allocates a parameterization and pairs. Getter retains `checks-only`; both valid paths traverse finite internal chains. |
+| Seventeen unary predicates | Corresponding `$name` helpers in the core runtime. See the [predicate inventory](primitive-semantics.md#arity-one-normal-result-and-unused-call-permission-for-seventeen-predicates). | These helpers return immediate booleans after tag checks or inspection of immutable numeric payloads. The inventory records zero calls and allocation instructions for each helper. The runtime matrix covers true and false results, incorrect arities, and effect and exception preservation for unused calls. | The three adapters adopt arity, one normal result, and the existing unary deletion decision. Deletion also requires safe evaluation of the argument. |
 
 Error paths reach formatters, handlers, indirect calls and JS imports such as
 `$js-flonum->string` and `$js-lookup-external`. The inventory records these gaps
@@ -104,16 +105,17 @@ instead of flattening them into an equivalence assertion.
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
+| Seventeen unary predicates | All 51 decisions agree, including discard permission only at one argument. `void?` already appears in the discard whitelist and has an `ordered` classification in the legacy table. The separate queries preserve those respective decisions. |
 
-All 22 effective arities agree, and existing inline shapes cover the declared
+All 39 effective arities agree, and existing inline shapes cover the declared
 call arities. Runtime probes cover both direct calls and calls through a
 procedure argument. Invalid outer arities use the latter, because a known direct
 arity mismatch can be rejected before runtime.
 
 ## Regression coverage and negative controls
 
-The additional runtime matrix has 640 calls per configuration, with 434 normal
-returns and 206 caught exceptions, plus four general state/identity witnesses and 110
+The additional runtime matrix has 896 calls per configuration, with 622 normal
+returns and 274 caught exceptions, plus four general state/identity witnesses and 195
 first-class arity queries. It runs a native control and eight Wasm configurations:
 
 - Module and module-free compilation.
@@ -788,10 +790,36 @@ after edits to each adapter. It also removes the dependency source and runs
 an artifact-only consumer. The manifests verify rebuilds and subsequent
 zero-work reuse.
 
+## Arity, one normal result and deletion for seventeen unary predicates
+
+The evidence suite verifies each declaration against its core Wasm helper and
+the independent legacy queries. The helpers accept any one value and return
+one boolean. The reviewed implementation of each helper consists of tag or
+type tests, comparisons, and returns. Where the numeric helpers read flonum
+payloads, those fields are immutable. They meet the existing deletion adapter's
+requirements of one unrestricted argument, no allocation or effects, no
+additional checks, and guaranteed completion.
+
+The three adapters agree with the 51 legacy decisions. The comparison checks
+one-argument permission and rejection at other arities, real renamed bindings,
+lexical and foreign bindings with the same spelling, and provider and FFI
+overrides. Changing one of the facts required for deletion must make comparison
+fail for the affected call. The recursive IR comparison normalizes the generated
+name of the initialization sentinel by its identity.
+
+The native control and every Wasm run check 79 common call contexts. Native and
+module configurations also check 19 cases with renamed imports, a re-export,
+and an effectful foreign predicate returning two values. The shared cases cover
+both boolean results, retained effects, zero and multiple operand values,
+incorrect binder counts, and reads of uninitialized recursive bindings. The
+source-free cache test executes the common cases from the published dependency's
+artifacts after removing its source. Its build manifests establish recompilation
+after isolated adapter edits followed by zero-work reuse.
+
 ## Before further adoption
 
-All 22 argument arities, 20 single-result proofs, two boolean-result proofs, two
-constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
+All 39 argument arities, 37 single-result proofs, two boolean-result proofs, two
+constant-fold policies, 19 unary unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
 comparison repeatability for `not` and `fixnum?` and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

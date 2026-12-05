@@ -1,15 +1,22 @@
 #lang racket
 
-(require rackunit
+(require rackunit file/sha1
+         "support/unary-predicate-cases.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
+                  current-primitive-arity-mode)
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
+                  current-primitive-single-result-mode)
          "../pkgs/webracket-lib/compiler/private/primitive-discard.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       discardable-primitive-call? discardable-primitive-call?/legacy
+                                      primitive-arity primitive-arity/legacy primitive-arity-accepts?
+                                      single-valued-primitive? single-valued-primitive?/legacy
                                       simplify-primitive-identifier reset-ffi-primitives reset-counter!
                                       parse unexpand simplify-LFE unparse-all unparse-LFE unparse-LFE2+
                                       flatten-topbegin infer-names convert-quotations explicit-begin explicit-case-lambda
                                       α-rename/prepare α-rename/finish uncover-assigned! lower-letrec-values
-                                      current-assigned-analysis))
+                                      current-assigned-analysis datum:unsafe-undefined))
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-letrec-strategy current-ffi-foreigns current-provider-owned-primitive-aliases
                   current-debug-allocations? current-debug-procedures?)
@@ -17,7 +24,7 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (module foreign-provider racket/base
-  (provide not-id fixnum-id)
+  (provide not-id fixnum-id pair-id)
   ;; not : any/c -> symbol?
   ;;   Supply a different same-spelled binding for ownership checks.
   (define (not value) 'foreign)
@@ -25,8 +32,14 @@
   ;; fixnum? : any/c -> symbol?
   ;;   Supply a second foreign binding with the spelling of a core predicate.
   (define (fixnum? value) 'foreign)
-  (define fixnum-id #'fixnum?))
-(require (submod "." foreign-provider) (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]))
+  (define fixnum-id #'fixnum?)
+  ;; pair? : any/c -> any
+  ;;   Return two results from a same-spelled, unrelated binding.
+  (define (pair? value) (values value value))
+  (define pair-id #'pair?))
+(require (submod "." foreign-provider)
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?])
+         (prefix-in unary: racket/base))
 
 ;; simplified : syntax? symbol? -> datum?
 ;;   Observe simplified output using one deletion policy and stable source bindings.
@@ -38,6 +51,13 @@
 ;; lowered : syntax? symbol? symbol? boolean? -> string?
 ;;   Compare recursive lowering with normal prerequisite passes and stable counters.
 (define (lowered source mode strategy simplify?)
+  ;; normalize-placeholder : datum? -> datum?
+  ;;   Give the uninterned initialization sentinel a stable printed form.
+  (define (normalize-placeholder data)
+    (cond
+      [(eq? data compiler:datum:unsafe-undefined) '#:unsafe-undefined]
+      [(pair? data) (cons (normalize-placeholder (car data)) (normalize-placeholder (cdr data)))]
+      [else data]))
   (parameterize ([current-primitive-discard-mode mode] [current-letrec-strategy strategy])
     (compiler:reset-counter!)
     (define parsed (compiler:parse (compiler:unexpand (topexpand source))))
@@ -51,7 +71,79 @@
         (compiler:lower-letrec-values renamed)))
     ;; Generated identifiers can be uninterned. Compare stable printed IR across
     ;; independent runs instead of comparing those fresh symbol objects.
-    (~s (compiler:unparse-all (compiler:unparse-LFE2+ lowered)))))
+    (~s (normalize-placeholder (compiler:unparse-all (compiler:unparse-LFE2+ lowered))))))
+
+;; unary-simplified : syntax? symbol? -> datum?
+;;   Compare all three decisions while running the production simplifier.
+(define (unary-simplified source mode)
+  (parameterize ([current-primitive-arity-mode mode]
+                 [current-primitive-single-result-mode mode])
+    (compiler:reset-counter!)
+    (simplified source mode)))
+
+(test-case "unary predicate simplification agrees for safe and retained calls"
+  (define baseline (open-output-bytes))
+  ;; contexts : symbol? -> list?
+  ;;   Exercise one-result uses, dead calls, and operands that must still run.
+  (define (contexts name)
+    (define rename (unary-predicate-alias name))
+    `((lambda (x) (let ([unused (,name x)]) 42))
+      (lambda (x) (let ([result (,name x)]) result))
+      (lambda (x) (begin0 42 (,name x)))
+      (lambda (x) (let ([unused (,name (begin (display x) #f))]) 42))
+      (lambda (produce) (let ([unused (,name (produce))]) 42))
+      (lambda (x) (let ([unused (,name (values x x))]) 42))
+      (lambda (x) (let ([unused (,name)]) 42))
+      (lambda (,name) (let ([unused (,name #f)]) 42))
+      (lambda (x) (let ([unused (,rename x)]) 42))))
+  (for* ([name (in-list unary-predicate-names)] [debug? '(#f #t)])
+    (parameterize ([current-debug-allocations? debug?] [current-debug-procedures? debug?])
+      (for ([expression (in-list (contexts name))] [index (in-naturals)])
+        (define source (datum->syntax #'here expression))
+        (define previous (unary-simplified source 'legacy))
+        (when (zero? index)
+          (check-equal? previous (unary-simplified #'(lambda (x) 42) 'legacy) (~s expression)))
+        (write previous baseline)
+        (newline baseline)
+        (for ([mode '(compare metadata)])
+          (check-equal? (unary-simplified source mode) previous (~s (list expression debug? mode)))))))
+  (printf "unary predicate simplifier: ~a contexts in both debug settings, legacy SHA-1 ~a\n"
+          (* 9 (length unary-predicate-names))
+          (sha1 (open-input-bytes (get-output-bytes baseline)))))
+
+(test-case "unary predicate recursive pruning agrees in all three strategies"
+  (define removable
+    (for/list ([name (in-list unary-predicate-names)])
+      `(letrec ([unused (,name #f)]) 42)))
+  (define retained
+    '((letrec-values ([() (pair? #f)]) 42)
+      (letrec-values ([(x y) (pair? #f)]) 42)
+      (letrec ([unused (pair? later)] [later 7]) 42)
+      (letrec ([unused (pair? unused)]) 42)
+      (letrec ([unused (pair? (values))]) 42)
+      (letrec ([unused (pair? (values 1 2))]) 42)
+      (letrec ([unused (pair? (begin (display 'operand) #f))]) 42)))
+  (define baseline (open-output-bytes))
+  (for* ([expression (in-list (append removable retained))]
+         [strategy '(basic waddell scc)]
+         [simplify? '(#f #t)])
+    (define source (datum->syntax #'here expression))
+    (define previous
+      (parameterize ([current-primitive-arity-mode 'legacy]
+                     [current-primitive-single-result-mode 'legacy])
+        (lowered source 'legacy strategy simplify?)))
+    (when (and (eq? strategy 'scc) (not simplify?))
+      (if (memq expression removable)
+          (check-equal? previous "(topbegin (quote 42))" (~s expression))
+          (check-true (string-contains? previous "pair?") (~s expression))))
+    (writeln previous baseline)
+    (for ([mode '(compare metadata)])
+      (parameterize ([current-primitive-arity-mode mode]
+                     [current-primitive-single-result-mode mode])
+        (check-equal? (lowered source mode strategy simplify?) previous
+                      (~s (list expression strategy simplify? mode))))))
+  (printf "unary predicate recursive pruning: ~a removable and ~a retained contexts across three strategies, legacy SHA-1 ~a\n"
+          (length removable) (length retained) (sha1 (open-input-bytes (get-output-bytes baseline)))))
 
 (test-case "metadata permission agrees with the existing whitelist before adoption"
   (for ([argc '(0 1 2 3 4 8 1000)])
@@ -63,11 +155,14 @@
         (check-equal? (primitive-discard-ref '(core not) argc (lambda () previous)) previous))))
   (printf "not discard agreement: arities 0, 1, 2, 3, 4, 8 and 1000\n"))
 
-(test-case "only the two reviewed declarations are projected"
+(test-case "only the reviewed unary declarations are projected"
   (define projection (make-primitive-discard-table primitive-semantics-table))
-  (check-equal? projection (hash '(core not) 1 '(core fixnum?) 1))
+  (check-equal? (hash-count projection) 19)
+  (check-equal? projection
+                (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names))])
+                  (values (list 'core name) 1)))
   (check-true (immutable? projection))
-  (for ([key '((core not) (core fixnum?))])
+  (for ([key '((core not) (core fixnum?) (core pair?))])
     (check-exn #rx"missing approved declaration"
                (lambda () (make-primitive-discard-table (hash-remove primitive-semantics-table key))))
     (define entry (primitive-semantics-ref primitive-semantics-table key))
@@ -82,7 +177,7 @@
     (check-equal? (make-primitive-discard-table (hash-set primitive-semantics-table key stripped)) projection)))
 
 (test-case "missing safety facts, remaining checks and unknown result counts deny deletion"
-  (for ([key '((core not) (core fixnum?))])
+  (for ([key '((core not) (core fixnum?) (core pair?))])
     (define entry     (primitive-semantics-ref primitive-semantics-table key))
     (define signature (car (primitive-semantics-signatures entry)))
     (define behavior  (primitive-signature-behavior signature))
@@ -129,7 +224,7 @@
                (lambda () (primitive-discard-ref '(core not) 1 (lambda () #f))))
     (check-exn #rx"permission disagreement"
                (lambda () (primitive-discard-ref '(core not) 0 (lambda () #t)))))
-  (for* ([mode '(legacy compare metadata)] [name '(vector-ref box values void number? eq? call-with-values)]
+  (for* ([mode '(legacy compare metadata)] [name '(vector-ref box values void procedure? eq? call-with-values)]
          [argc '(0 1 2 3)])
     (define previous (compiler:discardable-primitive-call?/legacy name argc))
     (define calls 0)
@@ -140,6 +235,62 @@
   (parameterize ([current-primitive-discard-mode 'metadata])
     (check-true (primitive-discard-ref '(core not) 1 (lambda () (error 'legacy "unexpected whitelist lookup")))))
   (check-exn exn:fail:contract? (lambda () (current-primitive-discard-mode 'typo))))
+
+(test-case "the seventeen unary predicates migrate all 51 decisions with exact agreement"
+  (check-equal? (length unary-predicate-names) 17)
+  (for ([name (in-list unary-predicate-names)])
+    (define id (datum->syntax #'here (unary-predicate-alias name)))
+    (define key (list 'core name))
+    (check-equal? (primitive-discard-binding-key id compiler:simplify-primitive-identifier) key)
+    (check-equal? (compiler:primitive-arity/legacy name) 1)
+    (check-true (compiler:single-valued-primitive?/legacy name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-arity-mode mode]
+                     [current-primitive-single-result-mode mode]
+                     [current-primitive-discard-mode mode])
+        (check-equal? (compiler:primitive-arity name) 1)
+        (check-equal? (compiler:primitive-arity id) 1)
+        (check-true (compiler:single-valued-primitive? name))
+        (check-true (compiler:single-valued-primitive? (variable id)))
+        (for ([argc '(0 1 2 3 6 8 1000)])
+          (define expected (compiler:discardable-primitive-call?/legacy name argc))
+          (check-equal? expected (= argc 1))
+          (check-equal? (compiler:primitive-arity-accepts? name argc) expected)
+          (check-equal? (compiler:discardable-primitive-call? id argc) expected)
+          (check-equal? (compiler:discardable-primitive-call? name argc) expected))))
+    (parameterize ([current-primitive-discard-mode 'metadata])
+      (check-true (primitive-discard-ref key 1 (lambda () (error 'legacy "unexpected fallback"))))
+      (check-false (primitive-discard-ref key 2 (lambda () (error 'legacy "unexpected fallback")))))
+    (printf "unary predicate ~a: arity 1, one normal result, discard only at arity 1\n" name)))
+
+(test-case "unary predicate proofs follow core identity through all three queries"
+  (define lexical (let ([pair? values]) (quote-syntax pair? #:local)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode]
+                   [current-primitive-single-result-mode mode]
+                   [current-primitive-discard-mode mode])
+      (for ([id (list lexical pair-id (datum->syntax #f 'pair?))])
+        (check-false (compiler:primitive-arity id))
+        (check-false (compiler:single-valued-primitive? id))
+        (check-false (compiler:discardable-primitive-call? id 1)))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'pair?)])
+        (check-false (compiler:primitive-arity #'unary:pair?))
+        (check-false (compiler:single-valued-primitive? #'unary:pair?))
+        (check-false (compiler:discardable-primitive-call? #'unary:pair? 1)))
+      (check-equal? (compiler:primitive-arity 'pair?) 1)
+      (dynamic-wind
+        void
+        (lambda ()
+          (parameterize ([current-ffi-foreigns (list (foreign 'pair? "probe" "foreignPair" '(value value) '(value)))])
+            (compiler:reset-ffi-primitives)
+            (check-equal? (compiler:primitive-arity 'pair?) 2)
+            (check-false (compiler:primitive-arity #'unary:pair?))
+            (check-false (compiler:single-valued-primitive? 'pair?))
+            (check-false (compiler:discardable-primitive-call? 'pair? 1))))
+        compiler:reset-ffi-primitives)
+      (check-equal? (compiler:primitive-arity 'pair?) 1)
+      (check-true (compiler:single-valued-primitive? 'pair?))
+      (check-true (compiler:discardable-primitive-call? 'pair? 1)))))
 
 (test-case "renaming retains ownership; lexical, foreign, unbound, provider and FFI names cannot claim it"
   (for ([mode '(legacy compare metadata)])

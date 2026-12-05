@@ -7,6 +7,7 @@
          "support/vector-predicate-cases.rkt"
          "support/constructor-predicate-cases.rkt"
          "support/constructor-call-cases.rkt"
+         "support/unary-predicate-cases.rkt"
          (only-in "support/primitive-semantics-validation.rkt" observation-definitions))
 
 (define-runtime-path repo/relative "..")
@@ -21,15 +22,16 @@
 (define operations '())
 (define base-expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate) (#t (#t 1) arity arity contract #f foreign-predicate #t) (#f (#f 1) arity arity contract #t foreign-predicate (#f #f 8 7)) ((#t (#t 1) arity arity contract #f foreign-predicate) (#f (#f 1) arity arity contract #t foreign-predicate) (#t #f #f 8 7)))\n#<void>\n")
 (define reused-case-groups
-  (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases))
+  (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
+        unary-predicate-cases))
 (define expected
   (format "~s\n#<void>\n"
           (append (read (open-input-string base-expected))
                   (for/list ([cases (in-list reused-case-groups)])
                     (map (lambda (row) (list (car row) (caddr row))) cases)))))
-;; constructor-library-text : string?
-;;   Reuse the constructor observations in source-free and cache-invalidated libraries.
-(define constructor-library-text
+;; reused-library-text : string?
+;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
+(define reused-library-text
   (with-output-to-string
     (lambda ()
       (define observe-form
@@ -39,7 +41,8 @@
       (newline)
       (write observe-form)
       (newline)
-      (for ([name '(immutable-box-results vector-results constructor-predicate-results constructor-call-results)]
+      (for ([name '(immutable-box-results vector-results constructor-predicate-results constructor-call-results
+                    unary-predicate-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -129,8 +132,8 @@
    "(define (boxed-kind-immutable-results) (list (boxed-kind-immutable 7) (boxed-kind-immutable-effects) (counted-error (lambda () (immutable-box? (box (values))))) (counted-error (lambda () (immutable-box? (box (values 1 2))))) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (immutable-box? (box (car #f)))) (boxed-kind-immutable-shadow) (boxed-kind-immutable-outer-shadow)))\n"
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
-   constructor-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results)))\n"))
+   reused-library-text
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.

@@ -20,6 +20,7 @@
          "support/vector-predicate-cases.rkt"
          "support/constructor-predicate-cases.rkt"
          "support/constructor-call-cases.rkt"
+         "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -70,6 +71,12 @@
              (prefix-in box-kind-provider: "box-kind-provider.rkt")
              (prefix-in immutable-box-provider: "immutable-box-provider.rkt")
              (prefix-in vector-provider: "vector-provider.rkt"))))
+
+(define unary-predicate-imports
+  `((require (only-in racket/base
+                      ,@(for/list ([name (in-list unary-predicate-names)])
+                          (list name (unary-predicate-alias name))))
+             (prefix-in unary-provider: "unary-predicate-provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -131,9 +138,14 @@
         `(list ,@(for/list ([row (in-list (append constructor-single-result-cases
                                                   (if module? module-constructor-single-result-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define unary-predicate-expression
+        `(list ,@(for/list ([row (in-list (append unary-predicate-cases
+                                                  (if module? module-unary-predicate-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
+         (if module? unary-predicate-imports '())
          (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
@@ -156,7 +168,8 @@
                        ,repeatability-results-expression ,fixnum-repeatability-results-expression
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
-                       ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression)))))
+                       ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
+                       ,unary-predicate-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
@@ -167,7 +180,7 @@
     (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
-          vector-results constructor-results constructor-calls)
+          vector-results constructor-results constructor-calls unary-predicate-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -244,6 +257,12 @@
   (for ([actual (in-list constructor-calls)] [row (in-list call-cases)])
     (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
   (printf "~a constructor call contexts: ~a\n" label (length constructor-calls))
+  (define unary-cases
+    (append unary-predicate-cases (if module? module-unary-predicate-cases '())))
+  (check-equal? (map car unary-predicate-results) (map car unary-cases) label)
+  (for ([actual (in-list unary-predicate-results)] [row (in-list unary-cases)])
+    (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
+  (printf "~a unary predicate contexts: ~a\n" label (length unary-predicate-results))
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -254,13 +273,15 @@
        (check-equal? actual expected (format "~a ~a" label (cadr actual))))
      (check-equal? witnesses native-witnesses label)
      (check-equal? arities native-arities label)])
-  (check-equal? arities '((#f #t #f #f #f) (#f #t #f #f #f) (#f #f #t #f #f)
-                         (#f #t #t #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
-                         (#f #f #t #f #f) (#t #t #f #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
-                         (#t #t #t #t #t) (#f #t #f #f #f)
-                         (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f) (#f #t #f #f #f)
-                         (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
-                         (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f)))
+  (check-equal? arities
+                (append '((#f #t #f #f #f) (#f #t #f #f #f) (#f #f #t #f #f)
+                          (#f #t #t #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
+                          (#f #f #t #f #f) (#t #t #f #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
+                          (#t #t #t #t #t) (#f #t #f #f #f)
+                          (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f) (#f #t #f #f #f)
+                          (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
+                          (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
+                        (make-list (length unary-predicate-names) '(#f #t #f #f #f))))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -285,6 +306,7 @@
                                 'vectorPredicateChecks (length vector-results)
                                 'constructorPredicateChecks (length constructor-results)
                                 'constructorCallChecks (length constructor-calls)
+                                'unaryPredicateChecks (length unary-predicate-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -377,6 +399,9 @@
  "#lang racket/base\n(provide vector vector? immutable? mutable-vector? immutable-vector? calls)\n(define calls 0)\n(define (vector . elements) (set! calls (add1 calls)) (apply vector-immutable elements))\n(define (foreign-predicate value) (set! calls (add1 calls)) 'foreign-predicate)\n(define vector? foreign-predicate)\n(define immutable? foreign-predicate)\n(define mutable-vector? foreign-predicate)\n(define immutable-vector? foreign-predicate)\n"
  (build-path work "vector-provider.rkt"))
 (display-to-file constructor-provider-source (build-path work "constructor-provider.rkt"))
+(display-to-file
+ "#lang racket/base\n(require (only-in racket/base [pair? core-pair?]))\n(provide pair? core-pair? calls)\n(define calls 0)\n(define (pair? value) (set! calls (add1 calls)) (values value value))\n"
+ (build-path work "unary-predicate-provider.rkt"))
 (write-source! native #t #t)
 (write-source! bootstrap #f #f)
 (write-source! module-source #f #t)

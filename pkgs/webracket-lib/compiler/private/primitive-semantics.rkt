@@ -3,9 +3,9 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose 22 argument arities,
-;; 20 single-result proofs, two boolean-result proofs, two constant-fold
-;; policies, two unused-call permissions, values' call-specific result count
+;; Experimental metadata. Restricted adapters expose 39 argument arities,
+;; 37 single-result proofs, two boolean-result proofs, two constant-fold
+;; policies, 19 unused-call permissions, values' call-specific result count
 ;; and unary identity rule, comparison repeatability for not and fixnum?,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
@@ -72,7 +72,11 @@
                                  (symbol->immutable-string . 1) (keyword->immutable-string . 1)
                                  (bytes . ,(arity-at-least 0)) (make-bytes . (1 2)) (bytes->immutable-bytes . 1)
                                  (values . ,(arity-at-least 0))
-                                 (call-with-values . 2) (current-output-port . (0 1))))])
+                                 (call-with-values . 2) (current-output-port . (0 1))
+                                 (boolean? . 1) (char? . 1) (null? . 1) (void? . 1) (eof-object? . 1)
+                                 (pair? . 1) (string? . 1) (bytes? . 1) (symbol? . 1) (keyword? . 1)
+                                 (vector? . 1) (box? . 1)
+                                 (number? . 1) (real? . 1) (rational? . 1) (integer? . 1) (exact-integer? . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -432,9 +436,9 @@
 (define (primitive-semantics-ref table binding)
   (and (binding-key? binding) (hash-ref table binding #f)))
 
-;; Pilot declarations. Only approved arities, single-result proofs, two
-;; boolean-result proofs, two constant-fold policies and the unused-call
-;; permissions for not and fixnum? are adopted by the compiler. SCC pruning also
+;; Pilot declarations. The compiler adopts approved arities, single-result
+;; proofs, two boolean-result proofs, two constant-fold policies and the
+;; reviewed unary unused-call permissions. SCC pruning also
 ;; adopts values' call-specific normal result count through a separate adapter.
 ;; Another adapter supplies values' existing direct unary identity rules.
 ;; Comparison repeatability for core not and fixnum? is also adopted.
@@ -647,6 +651,36 @@
   [lowering current-output-port]
   [notes "Omitting the optional port argument reads the active parameterization."])
 
+;; These unary helpers check tags, immediates or immutable numeric data.
+;; Their only call validation is the ordinary one-argument calling convention.
+(define-syntax-rule (define-unary-predicate-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([x any]) -> (values boolean)]]
+    [effects none]
+    [allocation none]
+    [raises checks-only]
+    [termination guaranteed]
+    [lowering name]))
+
+(define-unary-predicate-semantics boolean?)
+(define-unary-predicate-semantics char?)
+(define-unary-predicate-semantics null?)
+(define-unary-predicate-semantics void?)
+(define-unary-predicate-semantics eof-object?)
+(define-unary-predicate-semantics pair?)
+(define-unary-predicate-semantics string?)
+(define-unary-predicate-semantics bytes?)
+(define-unary-predicate-semantics symbol?)
+(define-unary-predicate-semantics keyword?)
+(define-unary-predicate-semantics vector?)
+(define-unary-predicate-semantics box?)
+(define-unary-predicate-semantics number?)
+(define-unary-predicate-semantics real?)
+(define-unary-predicate-semantics rational?)
+(define-unary-predicate-semantics integer?)
+(define-unary-predicate-semantics exact-integer?)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -654,5 +688,9 @@
         vector-immutable:semantics vector->immutable-vector:semantics
         string:semantics make-string:semantics string-copy:semantics string->immutable-string:semantics
         string-append-immutable:semantics symbol->immutable-string:semantics keyword->immutable-string:semantics
-        bytes:semantics make-bytes:semantics bytes->immutable-bytes:semantics))
+        bytes:semantics make-bytes:semantics bytes->immutable-bytes:semantics
+        boolean?:semantics char?:semantics null?:semantics void?:semantics eof-object?:semantics
+        pair?:semantics string?:semantics bytes?:semantics symbol?:semantics keyword?:semantics
+        vector?:semantics box?:semantics
+        number?:semantics real?:semantics rational?:semantics integer?:semantics exact-integer?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

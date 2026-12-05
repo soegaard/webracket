@@ -1,14 +1,16 @@
 #lang racket/base
 
-;; See docs/primitive-semantics.md. Only unused-call permissions for core not and
-;; fixnum? are adopted. Callers still prove safe, single-valued operand evaluation.
+;; See docs/primitive-semantics.md. Only reviewed unary unused-call permissions
+;; are adopted. Callers still prove safe, single-valued operand evaluation.
 (require "primitive-semantics.rkt")
 
 (provide make-primitive-discard-table primitive-discard-ref primitive-discard-binding-key
          current-primitive-discard-mode)
 
 ;; New declarations never opt in to deletion automatically.
-(define primitive-discard-pilot-names '(not fixnum?))
+(define primitive-discard-pilot-names
+  '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
+    number? real? rational? integer? exact-integer?))
 
 ;; make-primitive-discard-table : hash? -> immutable-hash?
 ;;   Project a reviewed call arity or #f when any required safety fact is absent.
@@ -70,7 +72,7 @@
     [(metadata) (if adopted? proposed (legacy))]))
 
 ;; primitive-discard-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
-;;   Identify the two approved core bindings by identity, including renamed imports.
+;;   Identify the approved core bindings by identity, including renamed imports.
 (define (primitive-discard-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))

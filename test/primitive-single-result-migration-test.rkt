@@ -2,6 +2,7 @@
 
 (require rackunit
          "support/constructor-call-cases.rkt"
+         "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -38,8 +39,9 @@
 (test-case "only the approved unconditional normal-result facts cross the adapter boundary"
   (define expected
     (append '(not fixnum? make-vector box current-output-port vector-ref)
-            (map constructor-example-name constructor-examples)))
-  (check-equal? (hash-count results) 20)
+            (map constructor-example-name constructor-examples)
+            unary-predicate-names))
+  (check-equal? (hash-count results) 37)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))

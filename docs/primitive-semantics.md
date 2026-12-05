@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 22 argument arities, 20 single-result proofs,
-two boolean-result proofs, two constant-fold policies, two unused-call
+table. **The compiler consumes 39 argument arities, 37 single-result proofs,
+two boolean-result proofs, two constant-fold policies, 19 unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
@@ -12,7 +12,7 @@ facts around core `box` and `box-immutable`, and four predicate facts around cor
 constructors and conversions. All uses go through
 restricted adapters. Other metadata is descriptive.
 
-The pilot contains 22 entries. Its validation checks declarations against
+The pilot contains 39 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -200,6 +200,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arity-cache-regression.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
+  test/scc-pruning-regression.rkt \
   test/trivial-let-values-test.rkt \
   test/trivial-let-values-regression.rkt
 ```
@@ -208,7 +209,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 22 entries, captures observations independently
+suite generates calls for all 39 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -230,7 +231,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 22 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 39 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -249,7 +250,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 110 first-class arity queries per configuration. Removing all non-arity
+checks 195 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -274,8 +275,9 @@ copied installation, outputs and private caches, while retaining receipts.
 ## Second compiler consumer: single-result proofs
 
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
-`box`, `current-output-port`, `vector-ref`, and the fourteen constructors and
-conversions below. Every declared signature must have exactly one fixed
+`box`, `current-output-port`, `vector-ref`, the fourteen constructors and
+conversions below, and the seventeen unary predicates listed under unused-call
+elimination. Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
 adapter boundary. Unknown, `never`, conditional and varying result counts produce
@@ -453,9 +455,9 @@ consolidates existing behavior; no new optimization or speedup is claimed.
 
 ## Fifth compiler consumer: unused-call elimination
 
-`private/primitive-discard.rkt` adopts deletion permissions for core `not` and
-`fixnum?`. The `not` permission agrees with the old whitelist; `fixnum?` adds a
-reviewed optimization that the whitelist missed. The projection requires exactly
+`private/primitive-discard.rkt` adopts deletion permissions for `not`, `fixnum?`,
+and seventeen other core predicates. Before migration, the old whitelist
+already covered the other eighteen entries. The projection requires exactly
 one `any` argument, no rest/last or keyword
 arguments, no dependent requirements, and one known normal result. It also
 requires all four behavior facts: `effects none`, `allocation none`,
@@ -475,18 +477,17 @@ The two consumers retain their independent obligations:
 
 The compiler query accepts verified source identifiers, including renamed predicates,
 and existing compiler-owned primitive IDs. Providers and FFI overrides are
-excluded before consulting metadata. Only core `not` and `fixnum?` are projected;
-every other primitive retains its existing whitelist decision. The
-adapter does not grant repetition or code-motion permission.
+excluded before consulting metadata. Primitives outside the projection use
+the independent whitelist decision.
 
 The internal `current-primitive-discard-mode` parameter provides `legacy`,
 `compare` and `metadata` (the default). Comparison returns the independent old
 whitelist decision and permits only one disagreement: a verified unary core
 `fixnum?` call may change from denied to permitted. Reverse changes and changes at
-other arities are rejected. The original `not` migration required exact agreement.
-Comparison mode runs through the real simplifier, all three recursive-lowering
-strategies, and the full runtime matrix before enabling metadata by default. Per-call lookup
-is constant-time; there is no new recursive analysis or decision cache.
+other arities are rejected. Each other adopted entry requires exact agreement.
+The simplifier and all three recursive-lowering strategies run in comparison mode
+before enabling metadata by default. The metadata lookup for a resolved
+primitive ID is constant-time.
 
 The existing `not` optimization now also applies to `fixnum?`:
 
@@ -519,6 +520,34 @@ The source-free/cache fixture checks these behaviors after publishing a dependen
 and removing its source; edits to the deletion adapter invalidate ordinary and
 separate-compilation caches. The `fixnum?` extension removes additional safe calls;
 no runtime or startup speedup has been measured.
+
+### Arity, one normal result and unused-call permission for seventeen predicates
+
+The three adapters each explicitly admit the same seventeen reviewed core bindings.
+
+| Runtime check | Predicates |
+| --- | --- |
+| Immediate tag or value | `boolean?`, `char?`, `null?`, `void?`, `eof-object?` |
+| Heap type | `pair?`, `string?`, `bytes?`, `symbol?`, `keyword?`, `vector?`, `box?` |
+| Number type or immutable numeric data | `number?`, `real?`, `rational?`, `integer?`, `exact-integer?` |
+
+Each takes one unrestricted value and returns one boolean. The Wasm helpers
+have no calls, allocation, writes, loops, or validation beyond the unary call
+shape. For `rational?` and `integer?`, reading a flonum payload inspects an
+immutable field. The allocation-free proof applies to these reviewed
+implementations. Procedure testing on a struct follows a separate helper
+that allocates a sentinel pair.
+
+The migration requires all 51 decisions to match the independent legacy paths.
+Deletion still requires the simplifier or SCC pruning to establish one value,
+safe operand evaluation, and readiness of recursive references. For example,
+`(let ([unused (pair? (values 1 2))]) 42)` raises an arity exception.
+`(letrec ([unused (pair? #f)]) 42)` is eligible for pruning before constant folding.
+
+The comparison covers 153 simplifier contexts under both debug settings and
+24 recursive-initializer cases in basic, Waddell and SCC lowering, with
+simplification off and on. The runtime matrix and source-free/cache checks reuse
+the same independently specified results for ordinary and recursive contexts.
 
 ## Sixth compiler consumer: call-specific result counts
 

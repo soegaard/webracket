@@ -3,6 +3,7 @@
 ;; A review aid, not an optimizer or a proof of effect absence. Full transitive
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
+         "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
          "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
@@ -26,7 +27,9 @@
 
 (define-runtime-path repo "..")
 (define work (make-temporary-file "primitive-semantics-evidence-~a" 'directory (build-path repo "local")))
-(define roots '((not . $not) (fixnum? . $fixnum?) (vector-ref . $vector-ref)
+(define roots
+  (append
+   '((not . $not) (fixnum? . $fixnum?) (vector-ref . $vector-ref)
                 (make-vector . $make-vector) (box . $box) (values . $values)
                 (call-with-values . $call-with-values) (current-output-port . $current-output-port)
                 (box-immutable . $box-immutable) (vector . $vector)
@@ -34,7 +37,9 @@
                 (string . $string) (make-string . $make-string) (string-copy . $string-copy)
                 (string->immutable-string . $string->immutable-string) (string-append-immutable . $string-append-immutable)
                 (symbol->immutable-string . $symbol->immutable-string) (keyword->immutable-string . $keyword->immutable-string)
-                (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes)))
+                (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes))
+   (for/list ([name (in-list unary-predicate-names)])
+     (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
 ;; helper-form : symbol? -> datum?
@@ -170,7 +175,10 @@
   (define reflected (primitive->description name))
   (define inline (old:primitive-inline-spec-ref name))
   (hasheq
-   'name (~a name) 'classification (map ~a (hash-ref classifications name))
+   'name (~a name)
+   'classification (map ~a (if (memq name unary-predicate-names)
+                               '(unrestricted-unary-predicate)
+                               (hash-ref classifications name)))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
@@ -212,12 +220,15 @@
               (list arity)))
         (for ([argc (in-list counts)])
           (check-equal? (primitive-signature-result-arity signature argc) 1 (~a name)))))
-    (check-equal? (hash-ref row 'oldFoldable) (and (memq name '(not fixnum?)) #t))
-    (check-equal? (hash-ref row 'oldPartialFoldable) (and (memq name '(vector-ref values)) #t))
+    (check-equal? (hash-ref row 'oldFoldable)
+                  (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
+                                       vector? box? number? real? rational? integer?)) #t) (~a name))
+    (check-equal? (hash-ref row 'oldPartialFoldable)
+                  (and (memq name '(vector-ref values null? pair? bytes? vector? box?)) #t) (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
-(test-case "all twenty-two roots and reviewed support helpers are in the runtime inventory"
+(test-case "all declared roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
                (make-vector $vector-length/i32/who $make-vector/checked)
@@ -228,6 +239,33 @@
                (current-output-port $parameter-value-or-global $parameterization-ref $extend-current-parameterization!))])
     (for ([helper (in-list (cdr item))])
       (check-not-false (member (~a helper) (hash-ref (hash-ref inventories (car item)) 'helpers))))))
+
+(test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
+  (check-equal? (length unary-predicate-names) 17)
+  (for ([name (in-list unary-predicate-names)])
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define signature (first (primitive-semantics-signatures entry)))
+    (check-equal? (primitive-semantics-signatures entry) (list signature) (~a name))
+    (check-equal? (primitive-signature-arity signature) 1 (~a name))
+    (check-equal? (map primitive-argument-type (primitive-signature-arguments signature)) '(any) (~a name))
+    (check-equal? (primitive-signature-requirements signature) '() (~a name))
+    (check-equal? (primitive-signature-keywords signature) '() (~a name))
+    (check-equal? (primitive-signature-results signature) '(values boolean) (~a name))
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'none 'none 'checks-only 'guaranteed 'never) (~a name))
+    (check-equal? (old:primitive-arity/legacy name) 1 (~a name))
+    (check-true (old:single-valued-primitive?/legacy name) (~a name))
+    (for ([count '(0 1 2 3 6 8 1000)])
+      (check-equal? (old:discardable-primitive-call?/legacy name count) (= count 1) (~a name)))
+    (define root (cdr (assq name roots)))
+    (define inv (hash-ref inventories name))
+    (check-equal? (hash-ref inv 'helpers) (list (~a root)) (~a name))
+    (for ([key '(unresolved indirectCallHelpers rootDirectCalls rootAllocations)])
+      (check-equal? (hash-ref inv key) '() (format "~a ~a" name key)))
+    ;; Field reads in the numeric helpers inspect immutable number payloads.
+    (check-equal? (instructions (helper-form root)
+                                '(global.set struct.set array.set i32.store i64.store unreachable loop))
+                  '() (~a name))))
 
 (call-with-output-file (build-path work "evidence.json")
   (lambda (out) (write-json (hasheq 'comparison comparison 'runtimeHelperInventories inventories

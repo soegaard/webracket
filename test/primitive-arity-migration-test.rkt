@@ -2,6 +2,7 @@
 
 (require rackunit
          "support/constructor-call-cases.rkt"
+         "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -34,8 +35,9 @@
 (test-case "only the approved argument arities cross the adapter boundary"
   (define expected
     (append '(not fixnum? vector-ref make-vector box values call-with-values current-output-port)
-            (map constructor-example-name constructor-examples)))
-  (check-equal? (hash-count arities) 22)
+            (map constructor-example-name constructor-examples)
+            unary-predicate-names))
+  (check-equal? (hash-count arities) 39)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
