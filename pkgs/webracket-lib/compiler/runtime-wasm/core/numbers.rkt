@@ -6728,7 +6728,9 @@
    'generic-bitwise-runtime-only-helpers
    `(
         ,@(let ()
-            (define (gen-bitop name integer-op)
+            ;; gen-bitop : symbol? symbol? datum? -> (listof datum?)
+            ;;   Build binary and rest-only entries for an exact-integer bitwise operation.
+            (define (gen-bitop name integer-op identity)
               (define $name/2 (string->symbol (~a "$" name "/2")))
               (define $name   (string->symbol (~a "$" name)))
               (define $who    (string->symbol (~a "$symbol:" name)))
@@ -6745,10 +6747,11 @@
                                       (local.get $y))
                                 (unreachable)))
                       (call ,integer-op (local.get $x) (local.get $y)))
-                (func ,$name (type $Prim>=1)
-                      (param $x0 (ref eq)) (param $xs0 (ref eq)) (result (ref eq))
+                (func ,$name (type $Prim>=0)
+                      (param $xs0 (ref eq)) (result (ref eq))
                       (local $xs   (ref eq))
                       (local $node (ref $Pair))
+                      (local $x0   (ref eq))
                       (local $v    (ref eq))
                       (local $r    (ref eq))
                       (local.set $xs
@@ -6758,12 +6761,20 @@
                                                  (ref.cast (ref $Args) (local.get $xs0))
                                                  (i32.const 0)))
                                      (else (local.get $xs0))))
+                      (if (ref.eq (local.get $xs) (global.get $null))
+                          (then (return ,identity)))
+                      (if (i32.eqz (ref.test (ref $Pair) (local.get $xs)))
+                          (then (call $raise-pair-expected (local.get $xs))
+                                (unreachable)))
+                      (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
+                      (local.set $x0 (struct.get $Pair $a (local.get $node)))
                       (if (ref.eq (call $exact-integer? (local.get $x0)) (global.get $false))
                           (then (call $raise-expected-exact-integer
                                       (global.get ,$who)
                                       (local.get $x0))
                                 (unreachable)))
                       (local.set $r (local.get $x0))
+                      (local.set $xs (struct.get $Pair $d (local.get $node)))
                       (block $done
                              (loop $loop
                                    (br_if $done (ref.eq (local.get $xs) (global.get $null)))
@@ -6773,9 +6784,9 @@
                                    (local.set $xs   (struct.get $Pair $d (local.get $node)))
                                    (br $loop)))
                       (local.get $r))))
-            (append (gen-bitop 'bitwise-and '$integer-bitwise-and/2)
-                    (gen-bitop 'bitwise-ior '$integer-bitwise-ior/2)
-                    (gen-bitop 'bitwise-xor '$integer-bitwise-xor/2)))
+            (append (gen-bitop 'bitwise-and '$integer-bitwise-and/2 (Imm -1))
+                    (gen-bitop 'bitwise-ior '$integer-bitwise-ior/2 '(global.get $zero))
+                    (gen-bitop 'bitwise-xor '$integer-bitwise-xor/2 '(global.get $zero))))
 
 
         (func $bitwise-not (type $Prim1)

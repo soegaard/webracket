@@ -72,6 +72,8 @@
                   primitive-repeatability-ref primitive-repeatability-binding-key)
          (only-in "private/primitive-comparison-result.rkt"
                   primitive-comparison-result-ref)
+         (only-in "private/primitive-arithmetic-result.rkt"
+                  primitive-arithmetic-result-ref)
          (only-in "private/primitive-result-mutability.rkt"
                   primitive-result-mutability-ref primitive-result-mutability-binding-key)
          (only-in "private/primitive-result-predicate.rkt"
@@ -1352,6 +1354,25 @@
        (not (ffi-primitive? sym))
        (primitive-comparison-result-ref (list 'core sym)
                                        (lambda () (primitive-comparison-result-kind/legacy sym)))))
+
+;; primitive-arithmetic-result?/legacy : (or/c symbol? #f) symbol? -> boolean?
+;;   Preserve the original numeric and exact-integer primitive lists for comparison.
+(define (primitive-arithmetic-result?/legacy sym kind)
+  (define names
+    (case kind
+      [(number) '(+ - * / add1 sub1 abs)]
+      [(exact-integer) '(bitwise-and bitwise-ior bitwise-xor add1 sub1)]
+      [else '()]))
+  (and (memq sym names) #t))
+
+;; primitive-arithmetic-result? : (or/c symbol? #f) symbol? -> boolean?
+;;   Read a normal-result fact for an already resolved core primitive.
+;; The simplifier separately proves the corresponding type for every operand.
+(define (primitive-arithmetic-result? sym kind)
+  (and (compiler-primitive? sym)
+       (not (ffi-primitive? sym))
+       (primitive-arithmetic-result-ref (list 'core sym) kind
+         (lambda () (primitive-arithmetic-result?/legacy sym kind)))))
 
 ;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable 'immutable #f)
 ;;   Retain independent facts from the reviewed immutable? constructor rules.
@@ -5711,9 +5732,6 @@
     ;; obviously-number-valued-expression?/raw : LFE Expr -> boolean?
     ;;   Compute the proof, reusing cached facts for child expressions.
     (define (obviously-number-valued-expression?/raw e)
-      (define (numeric-primitive? e0)
-        (memq (primitive-reference-symbol e0)
-              '(+ - * / add1 sub1 abs)))
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (number? (datum-value d))]
@@ -5735,7 +5753,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-number-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (numeric-primitive? e0)
+         (and (primitive-arithmetic-result? (primitive-reference-symbol e0) 'number)
               (andmap obviously-number-valued-expression? e1))]
         [else
          #f]))
@@ -5746,9 +5764,6 @@
     ;; obviously-exact-integer-valued-expression?/raw : LFE Expr -> boolean?
     ;;   Compute the proof, reusing cached facts for child expressions.
     (define (obviously-exact-integer-valued-expression?/raw e)
-      (define (exact-integer-primitive? e0)
-        (memq (primitive-reference-symbol e0)
-              '(bitwise-and bitwise-ior bitwise-xor add1 sub1)))
       (nanopass-case (LFE Expr) e
         [(quote ,s ,d)
          (exact-integer? (datum-value d))]
@@ -5770,7 +5785,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-exact-integer-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (exact-integer-primitive? e0)
+         (and (primitive-arithmetic-result? (primitive-reference-symbol e0) 'exact-integer)
               (andmap obviously-exact-integer-valued-expression? e1))]
         [else
          #f]))
@@ -21117,7 +21132,6 @@
 
         [(bitwise-and bitwise-ior bitwise-xor)
          (define aes (AExpr* ae1))
-         (when (null? aes) (error 'primapp "too few arguments: ~a" sym))
          (define $prim ($ sym))
          (define $op (case sym
                         [(bitwise-and) '$bitwise-and/2]
@@ -21129,7 +21143,7 @@
               (case sym
                 [(bitwise-and) (Imm -1)]
                 [else           '(global.get $zero)])]
-             [(list ae0) `(call ,$prim ,ae0 (global.get $null))]
+             [(list _) `(call ,$prim ,(build-rest-args aes))]
              [(list* ae0 ae1 aes*)
               `(call ,$op (call ,$op ,ae0 ,ae1) ,(loop aes*))]))]
 

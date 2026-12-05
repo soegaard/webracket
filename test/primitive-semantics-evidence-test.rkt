@@ -4,6 +4,7 @@
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
          (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
+         (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -43,7 +44,7 @@
                 (char-foldcase . $char-foldcase) (char-titlecase . $char-titlecase)
                 (integer->char . $integer->char) (char->integer . $char->integer)
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
-   (for/list ([name (in-list unary-predicate-names)])
+   (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -192,9 +193,9 @@
   (define inline (old:primitive-inline-spec-ref name))
   (hasheq
    'name (~a name)
-   'classification (map ~a (if (memq name unary-predicate-names)
-                               '(unrestricted-unary-predicate)
-                               (hash-ref classifications name)))
+   'classification (map ~a (cond [(memq name unary-predicate-names) '(unrestricted-unary-predicate)]
+                                 [(memq name arithmetic-primitives) '(arithmetic-result conservative-resource-facts)]
+                                 [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
@@ -238,15 +239,22 @@
           (check-equal? (primitive-signature-result-arity signature argc) 1 (~a name)))))
     (check-equal? (hash-ref row 'oldFoldable)
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
-                                       vector? box? number? real? rational? integer?)) #t) (~a name))
+                                       vector? box? number? real? rational? integer? + - * /)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?)) #t) (~a name))
+                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
+                                               + - * / bitwise-and bitwise-ior bitwise-xor)) #t) (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
 (test-case "all declared roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
+               (add1 $integer-add/2 $exact-rational-add/2 $+/2)
+               (sub1 $integer-sub/2 $exact-rational-sub/2 $-/2)
+               (abs $integer-abs $exact-rational-abs)
+               (bitwise-and $bitwise-and/2 $integer-bitwise-and/2)
+               (bitwise-ior $bitwise-ior/2 $integer-bitwise-ior/2)
+               (bitwise-xor $bitwise-xor/2 $integer-bitwise-xor/2)
                (string-ref $string-index/i32/who $string-ref/checked)
                (string-append $string-append/who $string-copy)
                (string->symbol $string->symbol/checked $symbol-table-find $symbol-table-insert)

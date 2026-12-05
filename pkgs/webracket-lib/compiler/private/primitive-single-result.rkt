@@ -22,6 +22,7 @@
     bytes make-bytes bytes->immutable-bytes
     char-upcase char-downcase char-foldcase char-titlecase integer->char char->integer
     string-ref string-append string->symbol
+    + - * / add1 sub1 abs bitwise-and bitwise-ior bitwise-xor
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

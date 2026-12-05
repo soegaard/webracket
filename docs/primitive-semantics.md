@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 48 argument arities, 46 single-result proofs,
-19 boolean-result proofs, 12 character, string and symbol result proofs,
+table. **The compiler consumes 58 argument arities, 56 single-result proofs,
+19 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
@@ -13,7 +13,7 @@ facts around core `box` and `box-immutable`, and four predicate facts around cor
 constructors and conversions. All uses go through
 restricted adapters. Other metadata is descriptive.
 
-The pilot contains 48 entries. Its validation checks declarations against
+The pilot contains 58 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -153,7 +153,8 @@ evaluator; it cannot accidentally name that evaluator as portable.
 The registry contains interface declarations only. The parser does not load or
 execute proof rules, result rules, evaluators, guards, rewrite rules, or lowering
 code. The result-rule and fold-guard registries are empty. The rewrite registry
-contains `comparison-repeatability` for the reviewed typed comparison operands.
+contains `comparison-repeatability` for the reviewed typed comparison operands
+and `exact-integer-preserving` for the two reviewed unary arithmetic operations.
 Validation clients can supply a `primitive-semantics-registry` to
 `parse-primitive-semantics` with `#:registry`; macro declarations use the default
 pilot registry.
@@ -182,6 +183,9 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-validation-regression.rkt \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
+  test/primitive-arithmetic-migration-test.rkt \
+  test/inexact-regrouping-regression.rkt \
+  test/simplifier-scaling-test.rkt \
   test/constructor-call-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
@@ -213,7 +217,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 48 entries, captures observations independently
+suite generates calls for all 58 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -235,7 +239,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 48 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 58 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -254,7 +258,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 240 first-class arity queries per configuration. Removing all non-arity
+checks 290 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -281,7 +285,8 @@ copied installation, outputs and private caches, while retaining receipts.
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
 `box`, `current-output-port`, `vector-ref`, the fourteen constructors and
 conversions below, the seventeen unary predicates listed under unused-call
-elimination, and the nine operations described after the constructors.
+elimination, the nine character and string operations, and the ten arithmetic
+operations described under arithmetic result proofs.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -1187,3 +1192,43 @@ with the metadata and the adapters.
 Adopting more result types, call-specific result counts, effects, additional
 folds, deletion permissions, or a new lowering rule requires a separate review
 and regressions.
+
+## Arithmetic result proofs
+
+The arithmetic batch adopts 32 decisions for ten core primitives. Their arguments
+and normal returns use the existing arity and single-result adapters. Every normal
+return contains exactly one value.
+
+| Primitives | Argument count | Result facts used by arithmetic rewrites |
+| --- | --- | --- |
+| `+`, `*` | Zero or more | Number |
+| `-`, `/` | One or more | Number |
+| `abs` | One | Real, usable as a number |
+| `add1`, `sub1` | One | Number, and an exact integer when the operand is an exact integer |
+| `bitwise-and`, `bitwise-ior`, `bitwise-xor` | Zero or more | Exact integer |
+
+`private/primitive-arithmetic-result.rkt` projects seven numeric proofs, three
+fixed exact-integer proofs, and two conditional exact-integer proofs. Only the
+reviewed primitive and proof-kind combinations enter the adapter. The
+`exact-integer-preserving` rule requires the unary number signature and a proof
+that the operand is an exact integer. The simplifier retains its separate proofs
+about operands, including evaluation and error preservation.
+
+With an exact operand, `(bitwise-ior (add1 (if b 1 2)))` simplifies to
+`(add1 (if b 1 2))`. With inexact operands `1.0` and `2.0`, the outer
+`bitwise-ior` still checks the result and raises a contract error. The division
+`(/ 1 3)` returns a rational, so an enclosing bitwise operation also requires
+its own exact-integer check.
+
+`current-primitive-arithmetic-result-mode` selects `legacy`, `compare`, or
+`metadata`. Comparison checks the independent legacy answer and returns it.
+The simplifier resolves core ownership before looking up a proof. Lexical,
+provider-owned, and FFI replacements retain their own behavior. Normal-result
+proofs preserve the existing eligibility for identity, regrouping and other
+arithmetic rewrites. The compiler still evaluates operand expressions using
+the rewrite's original evaluation policy.
+
+Direct zero-argument bitwise calls now produce `-1`, `0`, and `0`. First-class
+calls dispatch to rest-only target entries, matching the existing zero-or-more
+procedure arities. Nonempty calls validate each exact-integer operand. Both
+paths have regression coverage alongside the two simplifier repros.

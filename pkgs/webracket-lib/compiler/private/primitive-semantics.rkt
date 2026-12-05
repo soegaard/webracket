@@ -3,9 +3,9 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose 48 argument arities,
-;; 46 single-result proofs, 19 boolean-result proofs, 12 comparison result
-;; kinds, fifteen constant-fold
+;; Experimental metadata. Restricted adapters expose 58 argument arities,
+;; 56 single-result proofs, 19 boolean-result proofs, 12 comparison result
+;; kinds, 12 arithmetic result proofs, fifteen constant-fold
 ;; policies, 19 unused-call permissions, 19 fixed result counts, values' call-specific result count
 ;; and unary identity rule, 32 comparison-repeatability decisions,
 ;; and the mutable normal result of make-vector, including three predicates
@@ -68,7 +68,7 @@
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
    '()
-   '(comparison-repeatability)
+   '(comparison-repeatability exact-integer-preserving)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -85,7 +85,12 @@
                                  (boolean? . 1) (char? . 1) (null? . 1) (void? . 1) (eof-object? . 1)
                                  (pair? . 1) (string? . 1) (bytes? . 1) (symbol? . 1) (keyword? . 1)
                                  (vector? . 1) (box? . 1)
-                                 (number? . 1) (real? . 1) (rational? . 1) (integer? . 1) (exact-integer? . 1)))])
+                                 (number? . 1) (real? . 1) (rational? . 1) (integer? . 1) (exact-integer? . 1)
+                                 (+ . ,(arity-at-least 0)) (- . ,(arity-at-least 1))
+                                 (* . ,(arity-at-least 0)) (/ . ,(arity-at-least 1))
+                                 (add1 . 1) (sub1 . 1) (abs . 1)
+                                 (bitwise-and . ,(arity-at-least 0)) (bitwise-ior . ,(arity-at-least 0))
+                                 (bitwise-xor . ,(arity-at-least 0))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -759,6 +764,71 @@
 (define-unary-predicate-semantics integer? (portable host-integer?))
 (define-unary-predicate-semantics exact-integer? never)
 
+;; Arithmetic describes normal returns. In particular, division can raise
+;; after its type checks, and exact integer inputs can yield a rational result.
+(define-primitive-semantics +
+  [binding (core +)]
+  [signatures [(#:rest [xs number]) -> (values number)]]
+  [allocation may]
+  [lowering +])
+
+(define-primitive-semantics -
+  [binding (core -)]
+  [signatures [([x number] #:rest [xs number]) -> (values number)]]
+  [allocation may]
+  [lowering -])
+
+(define-primitive-semantics *
+  [binding (core *)]
+  [signatures [(#:rest [xs number]) -> (values number)]]
+  [allocation may]
+  [lowering *])
+
+(define-primitive-semantics /
+  [binding (core /)]
+  [signatures [([x number] #:rest [xs number]) -> (values number)]]
+  [allocation may]
+  [raises may]
+  [lowering /])
+
+(define-primitive-semantics add1
+  [binding (core add1)]
+  [signatures [([x number]) -> (values number)]]
+  [allocation may]
+  [rewrites exact-integer-preserving]
+  [lowering add1])
+
+(define-primitive-semantics sub1
+  [binding (core sub1)]
+  [signatures [([x number]) -> (values number)]]
+  [allocation may]
+  [rewrites exact-integer-preserving]
+  [lowering sub1])
+
+(define-primitive-semantics abs
+  [binding (core abs)]
+  [signatures [([x real]) -> (values real)]]
+  [allocation may]
+  [lowering abs])
+
+(define-primitive-semantics bitwise-and
+  [binding (core bitwise-and)]
+  [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
+  [allocation may]
+  [lowering bitwise-and])
+
+(define-primitive-semantics bitwise-ior
+  [binding (core bitwise-ior)]
+  [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
+  [allocation may]
+  [lowering bitwise-ior])
+
+(define-primitive-semantics bitwise-xor
+  [binding (core bitwise-xor)]
+  [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
+  [allocation may]
+  [lowering bitwise-xor])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -772,5 +842,7 @@
         boolean?:semantics char?:semantics null?:semantics void?:semantics eof-object?:semantics
         pair?:semantics string?:semantics bytes?:semantics symbol?:semantics keyword?:semantics
         vector?:semantics box?:semantics
-        number?:semantics real?:semantics rational?:semantics integer?:semantics exact-integer?:semantics))
+        number?:semantics real?:semantics rational?:semantics integer?:semantics exact-integer?:semantics
+        +:semantics -:semantics *:semantics /:semantics add1:semantics sub1:semantics abs:semantics
+        bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

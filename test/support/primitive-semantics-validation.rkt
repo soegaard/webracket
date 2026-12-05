@@ -5,6 +5,7 @@
 ;; native Racket supplies a second oracle for the finite, resource-bounded probes.
 (require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "typed-count-cases.rkt" typed-count-primitives)
+         (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -72,6 +73,18 @@
      '((0) (2) (2 255) (0 256) (-1) (#f) (1.0) (18446744073709551616))]
     [(bytes->immutable-bytes)
      '((#"") (#"abc") ((bytes 0 255)) (#f))]
+    [(+ - *)
+     '(() (7) (1/3 2/3) (536870911 2) (2+3i 5-2i) (+nan.0 2)
+       (1 2 3 4 5 6) (2 #f))]
+    [(/)
+     '((7) (5 2) (120 2 3 5) (536870912 2) (5 0) (1.0 -0.0) (2 #f))]
+    [(add1 sub1)
+     '((536870911) (-536870912) (18446744073709551616) (1/3) (0.0) (2+3i) (+inf.0) (#f))]
+    [(abs)
+     '((-536870912) (-18446744073709551616) (-5/2) (-0.0) (-inf.0) (2+3i) (#f))]
+    [(bitwise-and bitwise-ior bitwise-xor)
+     '(() (7) (7 3) (18446744073709551616 -1) (1 2 3 4 5 6)
+       (2.0) (#f 7) (7 #f))]
     [(call-with-values)
      '(((lambda () (values)) list)
        ((lambda () 7) list)
@@ -281,7 +294,8 @@
               symbol->immutable-string keyword->immutable-string
               bytes make-bytes bytes->immutable-bytes
               ,@unary-predicate-names
-              ,@typed-count-primitives)))
+              ,@typed-count-primitives
+              ,@arithmetic-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

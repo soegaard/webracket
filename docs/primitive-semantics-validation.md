@@ -2,8 +2,9 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 48 argument arities, 46 single-result proofs, 19
+The compiler uses 58 argument arities, 56 single-result proofs, 19
 boolean-result proofs, 12 character, string and symbol result proofs,
+12 arithmetic result proofs,
 15 constant-fold policies, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
@@ -65,6 +66,9 @@ handling; it is not an automatic proof of a primitive's effects.
 | `call-with-values` | `control-flow.rkt`: `$call-with-values`; procedure predicate and indirect invokers | Validates both procedures, invokes the producer with zero arguments, packages its results and invokes the consumer. Probes observe callback order, zero/one/many results and propagated callback/arity errors. | Result count, allocation, raising and termination remain unknown. Callback effects are transitive; no host fold is permitted. |
 | `current-output-port` | `ports.rkt`: `$current-output-port`; `parameters.rkt`: `$parameter-value-or-global`, `$parameterization-ref`, `$parameterization-set!`, `$extend-current-parameterization!` | Getter searches the active finite overlay then the root cell. Setter checks the port, reads the overlay to select a binding, and writes that binding or the root; it returns void. Scoped tests verify restoration and actual output routing. | Allocation stays unknown for the entry. Setter resource failure is unknown: inserting a binding allocates a parameterization and pairs. Getter retains `checks-only`; both valid paths traverse finite internal chains. |
 | Seventeen unary predicates | Corresponding `$name` helpers in the core runtime. See the [predicate inventory](primitive-semantics.md#arity-one-normal-result-and-unused-call-permission-for-seventeen-predicates). | These helpers return immediate booleans after tag checks or inspection of immutable numeric payloads. The inventory records zero calls and allocation instructions for each helper. The runtime matrix covers true and false results, incorrect arities, and effect and exception preservation for unused calls. | The three adapters adopt arity, one normal result, and the existing unary deletion decision. Deletion also requires safe evaluation of the argument. |
+| `+`, `-`, `*`, `/` | `numbers.rkt` and its integer, rational, flonum and complex helpers | The variadic and binary entries return one number. Probes include exact rationals, bignums, complex numbers, wrong types, and unary and rest arities. Division checks also observe a divide-by-zero exception after operand evaluation. | Allocation is `may`. The existing regrouping rules require separate exact-integer proofs. |
+| `add1`, `sub1`, `abs` | `numbers.rkt` and its integer and rational helpers | `add1` and `sub1` dispatch both fixnums and bignums to exact integer arithmetic. Rational, flonum and complex branches return one number. `abs` checks for a real operand and returns a real. | The exact-integer proof for `add1` and `sub1` requires a proof about the operand. |
+| Three generic bitwise operations | `numbers.rkt` variadic and binary helpers, integer bitwise helpers in `bignums.rkt` | The rest-only entries accept empty bundles, check each nonempty operand, and return a single exact integer. First-class and direct checks cover the zero-argument identities and nonempty calls. | Results can be bignums. Resource behavior and termination still use conservative declarations. |
 
 Error paths reach formatters, handlers, indirect calls and JS imports such as
 `$js-flonum->string` and `$js-lookup-external`. The inventory records these gaps
@@ -914,10 +918,37 @@ configuration. The 75 common cases also run from a published dependency with
 its source removed and after isolated edits to the arity, single-result and
 result-count adapters.
 
+## Arithmetic arity and result proofs
+
+The original compiler's ten arities and ten single-result answers match the
+declarations. Both paths give the same result-type proofs in the seven numeric
+and three bitwise cases. The last stage moves the conditional exact-integer
+proofs for `add1` and `sub1`. Its negative controls remove the reviewed rewrite
+rule or change the signature. Both edits block the conditional proof while the
+numeric proof still applies.
+
+The exact and inexact `bitwise-ior` repros exercise one and two simplifier passes.
+The first drops the outer identity call. The other preserves its exact-integer
+contract check. The host checks also exercise a fractional division result,
+operand value counts, binding identity and unknown operand types.
+The runtime matrix and inexact-regrouping regression compare observed values,
+exactness, signed zero, divide-by-zero exceptions, and operand effect order.
+The scaling regression checks the number of proof computations on growing
+expressions.
+
+The original compiler reported a zero-or-more arity for generic `bitwise-and`,
+`bitwise-ior`, and `bitwise-xor`. Direct lowering rejected a zero-argument call.
+First-class dispatch expected a rest-only Wasm entry with one parameter while
+the runtime defined a mandatory operand and a rest parameter. The calling
+convention fixes were verified separately before adopting the arithmetic
+metadata. Both repros run in the full matrix and from published artifacts with
+dependency sources removed. Cache checks cover edits to the arithmetic adapter
+and the number runtime, with a warm repeat after each edit.
+
 ## Before further adoption
 
-All 48 argument arities, 46 single-result proofs, 19 boolean-result proofs,
-12 character, string and symbol result proofs, 15
+All 58 argument arities, 56 single-result proofs, 19 boolean-result proofs,
+12 character, string and symbol result proofs, 12 arithmetic result proofs, 15
 constant-fold policies, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for

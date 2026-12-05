@@ -5,6 +5,7 @@
          "support/constructor-call-cases.rkt"
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-alias)
          (only-in "support/typed-count-cases.rkt" typed-count-primitives)
+         (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -47,8 +48,8 @@
   (define expected
     (append '(not fixnum? make-vector box current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
-            unary-predicate-names typed-count-primitives))
-  (check-equal? (hash-count results) 46)
+            unary-predicate-names typed-count-primitives arithmetic-primitives))
+  (check-equal? (hash-count results) 56)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -188,6 +189,16 @@
         (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
           (check-false (compiler:single-valued-primitive? alias))))))
   (printf "typed single result: ~a exact IR comparisons at both debug settings\n" (length exact-typed-results)))
+
+(test-case "ten arithmetic single-result proofs apply to verified renamed bindings"
+  (for ([name (in-list arithmetic-primitives)])
+    (define alias (datum->syntax #'renamed-not (typed-comparison-alias name)))
+    (check-equal? (primitive-single-result-binding-key alias compiler:simplify-primitive-identifier) (list 'core name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-true (compiler:single-valued-primitive? alias))
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:single-valued-primitive? alias)))))))
 
 (test-case "string->symbol has one normal result and retains its entire call"
   (define key '(core string->symbol))

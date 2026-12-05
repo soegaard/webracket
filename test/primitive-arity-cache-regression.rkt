@@ -11,6 +11,7 @@
          (only-in "support/unary-comparison-cases.rkt" unary-comparison-cases)
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-cases)
          (only-in "support/typed-count-cases.rkt" typed-count-cases)
+         (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-cases)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -30,7 +31,7 @@
 (define reused-case-groups
   (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
         unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases typed-comparison-cases
-        typed-count-cases predicate-result-count-cases))
+        typed-count-cases predicate-result-count-cases arithmetic-cases))
 (define expected
   (format "~s\n#<void>\n"
           (append (read (open-input-string base-expected))
@@ -50,7 +51,7 @@
       (newline)
       (for ([name '(immutable-box-results vector-results constructor-predicate-results constructor-call-results
                     unary-predicate-results unary-fold-results unary-repeatability-results unary-comparison-results
-                    typed-comparison-results typed-count-results predicate-count-results)]
+                    typed-comparison-results typed-count-results predicate-count-results arithmetic-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -141,7 +142,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -242,7 +243,7 @@
 ;; change-implementation! : string? -> void?
 ;;   Change only one copied compiler input, making size and mtime changes explicit.
 (define (change-implementation! name)
-  (define path (build-path installation "pkgs/webracket-lib/compiler/private" name))
+  (define path (build-path installation "pkgs/webracket-lib/compiler" name))
   (define old-time (file-or-directory-modify-seconds path))
   (call-with-output-file path (lambda (out) (displayln ";; Isolated arity cache invalidation probe." out)) #:exists 'append)
   (file-or-directory-modify-seconds path (max (add1 old-time) (current-seconds))))
@@ -258,9 +259,23 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([file '("primitive-semantics.rkt" "primitive-arity.rkt" "primitive-single-result.rkt" "primitive-boolean-result.rkt" "primitive-fold.rkt" "primitive-discard.rkt" "primitive-result-count.rkt" "primitive-values-identity.rkt" "primitive-repeatability.rkt" "primitive-comparison-result.rkt" "primitive-result-mutability.rkt" "primitive-result-predicate.rkt" "primitive-constructor-result.rkt")]
-             [label '("metadata" "arity-adapter" "result-adapter" "boolean-adapter" "fold-adapter" "discard-adapter" "count-adapter" "identity-adapter" "repeatability-adapter" "comparison-result-adapter" "mutability-adapter" "predicate-adapter" "constructor-result-adapter")])
-        (change-implementation! file)
+      (for ([edit '(["private/primitive-semantics.rkt" "metadata"]
+                    ["private/primitive-arity.rkt" "arity-adapter"]
+                    ["private/primitive-single-result.rkt" "result-adapter"]
+                    ["private/primitive-arithmetic-result.rkt" "arithmetic-adapter"]
+                    ["runtime-wasm/core/numbers.rkt" "number-runtime"]
+                    ["private/primitive-boolean-result.rkt" "boolean-adapter"]
+                    ["private/primitive-fold.rkt" "fold-adapter"]
+                    ["private/primitive-discard.rkt" "discard-adapter"]
+                    ["private/primitive-result-count.rkt" "count-adapter"]
+                    ["private/primitive-values-identity.rkt" "identity-adapter"]
+                    ["private/primitive-repeatability.rkt" "repeatability-adapter"]
+                    ["private/primitive-comparison-result.rkt" "comparison-result-adapter"]
+                    ["private/primitive-result-mutability.rkt" "mutability-adapter"]
+                    ["private/primitive-result-predicate.rkt" "predicate-adapter"]
+                    ["private/primitive-constructor-result.rkt" "constructor-result-adapter"])])
+        (define label (cadr edit))
+        (change-implementation! (car edit))
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)
         (define rebuilt (separate! (string-append "separate-" label "-edit") #f))
