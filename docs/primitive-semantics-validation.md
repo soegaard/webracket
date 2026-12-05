@@ -2,11 +2,11 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 94 argument arities, 92 single-result proofs, 31
+The compiler uses 114 argument arities, 112 single-result proofs, 32
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 19 unused-call permissions,
+partial folds, seven quoted accessor folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -1059,7 +1059,7 @@ success and refusal, including invalid argument types and false results.
 The simplifier regression checks the `string=?` trivial-let repro, retained
 operand evaluation, and lexical, provider and FFI ownership boundaries.
 
-The runtime matrix checks 1,761 observations and 470 first-class arity queries
+The comparison batch checked 1,761 observations and 470 first-class arity queries
 in each of the eight Wasm configurations. The cases include renamed bindings,
 operand value-count errors, NaN, signed zeros, and integers near the precision
 boundary for flonums.
@@ -1068,12 +1068,43 @@ the dependency library source is removed. The cache editing checks cover
 the compiler, the comparison declarations and adapters, and the four
 affected runtime source files.
 
+## Collection arities, results and quoted accessors
+
+The baseline had exact arity agreement for all twenty operations. It kept the
+bindings in the `unbox` and `vector-empty?` trivial-let repros. The metadata
+path removes those bindings and retains their applications. The other eighteen
+single-result decisions match the legacy answers, and `vector-empty?` supplies
+the one new boolean-result proof. The runtime cases check arguments that raise
+and check that a shadowed accessor can still return multiple values.
+
+First-class calls to `subbytes`, `vector-copy!`, `bytes-copy!`, `string-set!`,
+and `bytes-set!` reported “primitive procedure code does not match its arity shape.”
+Their runtime functions had the correct parameters and lacked the explicit
+function types that first-class dispatch checks. Focused repros cover the
+defaulted calls and the two setters. The shared fixture also covers explicit
+bounds, overlapping copies in both directions, immutable destinations, and
+argument evaluation order. These cases run in the full matrix and through
+source-free artifacts.
+
+The seven literal rules retain the original value or refusal. The host checks
+compare printed intermediate code in legacy, comparison and metadata modes.
+The controls include a false vector element, a supplementary Unicode character,
+wrong container types, syntax quotes, and negative, inexact or oversized
+indices. Constructor folds and same-spelled provider or FFI bindings have
+separate controls. The cache regression checks edits to the declarations,
+adapters, compiler, and the affected vector, string and byte-string runtime files.
+
+Each Wasm configuration checks 2,031 observations and 570 first-class arity
+queries against the native control. The shared collection fixture contributes
+85 focused cases to each configuration and three renamed-import cases to each
+module configuration.
+
 ## Before further adoption
 
-All 94 argument arities, 92 single-result proofs, 31 boolean-result proofs,
+All 114 argument arities, 112 single-result proofs, 32 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 19 unary unused-call permissions, 19 fixed result counts and the
+partial folds, seven quoted accessor folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

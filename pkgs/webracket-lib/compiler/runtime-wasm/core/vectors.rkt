@@ -1194,7 +1194,7 @@
 ;;   Enumerate vector copy and conversion helpers used by the monolithic runtime.
 (define vector-copy-runtime-only-forms
   '(
-         (func $vector-copy!
+         (func $vector-copy! (type $Prim35)
                (param $dest       (ref eq))
                (param $dest-start (ref eq))   ;; fixnum
                (param $src        (ref eq))

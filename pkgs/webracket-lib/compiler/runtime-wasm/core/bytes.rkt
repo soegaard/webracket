@@ -637,7 +637,7 @@
                 (call $raise-bad-bytes-ref-index (local.get $a) (local.get $i))))
            (unreachable))
 
-     (func $bytes-set!
+     (func $bytes-set! (type $Prim3)
            (param $a (ref eq))
            (param $i (ref eq))
            (param $v (ref eq))
@@ -687,7 +687,7 @@
            (local.set $arr (struct.get $Bytes $bs (local.get $a)))
            (call $i8array-set! (local.get $arr) (local.get $i) (local.get $b)))
 
-     (func $subbytes
+     (func $subbytes (type $Prim23)
            (param $b     (ref eq))   ;; input byte string
            (param $start (ref eq))   ;; start index
            (param $end   (ref eq))   ;; optional end index, default = (bytes-length $b)
@@ -731,7 +731,7 @@
                        (i32.const 0)
                        (call $i8array-copy (local.get $arr) (local.get $from) (local.get $to))))
 
-     (func $bytes-copy!
+     (func $bytes-copy! (type $Prim35)
            (param $dest       (ref eq))
            (param $dest-start (ref eq))
            (param $src        (ref eq))

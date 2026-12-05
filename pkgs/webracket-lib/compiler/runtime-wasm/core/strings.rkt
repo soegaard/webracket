@@ -1204,7 +1204,7 @@
                      (global.get $string:mutable-string?)
                      (local.get $x)))
 
-         (func $string-set!
+         (func $string-set! (type $Prim3)
                (param $s   (ref eq))
                (param $i   (ref eq))
                (param $ch  (ref eq))

@@ -1,10 +1,10 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 94 argument arities, 92 single-result proofs,
-31 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 114 argument arities, 112 single-result proofs,
+32 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 19 unused-call
+partial folds, seven quoted accessor folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 94 entries. Its validation checks declarations against
+The pilot contains 114 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -206,6 +206,7 @@ python3 tools/verify-separate.py tests \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
   test/primitive-comparison-call-migration-test.rkt \
+  test/primitive-collection-migration-test.rkt \
   test/primitive-comparison-contract-regression.rkt \
   test/primitive-comparison-migration-test.rkt \
   test/quote-syntax-fold-regression.rkt \
@@ -235,7 +236,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 94 entries, captures observations independently
+suite generates calls for all 114 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -257,7 +258,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 94 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 114 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -276,7 +277,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 470 first-class arity queries per configuration. Removing all non-arity
+checks 570 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -304,8 +305,8 @@ copied installation, outputs and private caches, while retaining receipts.
 `box`, `current-output-port`, `vector-ref`, the fourteen constructors and
 conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
-operations, the fourteen pair and list operations, the ten list calls, and
-the twelve comparison calls below.
+operations, the fourteen pair and list operations, the ten list calls,
+the twelve comparison calls, and the twenty collection calls below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -406,9 +407,9 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 ## Third compiler consumer: boolean-result proofs
 
 `private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, the seventeen
-unary predicates listed under unused-call elimination, and the twelve comparison
-calls below. It checks every signature for exactly `(values boolean)` as its
-result descriptor.
+unary predicates listed under unused-call elimination, the twelve comparison
+calls below, and `vector-empty?`. It checks every signature for exactly
+`(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
 `fixnum?` is not a claim that its argument or its result is a fixnum. Unknown,
 multiple, conditional and mixed-signature results supply no proof. A present
@@ -1426,3 +1427,36 @@ the types of later arguments. Both `(string=? "a" "b" 42)` and
 Direct unary calls to `bytes=?`, `bytes<?`, and `bytes>?` use the same
 runtime check as first-class calls. A single byte string yields `#t` after
 the operand is evaluated and checked.
+
+## Collection arities, results and quoted accessors
+
+The collection batch adopts 48 decisions. Twenty entries describe arity and one
+normal result for box, vector, string and byte-string operations.
+`vector-empty?` also supplies a boolean-result proof. It joins `unbox` as one
+of two names for which the legacy lookup reported an unknown result count.
+
+| Family | Entries |
+| --- | --- |
+| Boxes | `unbox`, `set-box!` |
+| Vectors | `vector-length`, `vector-empty?`, `vector-set!`, `vector-fill!`, `vector-copy`, `vector-copy!` |
+| Strings | `string-length`, `string-set!`, `string-fill!`, `substring`, `string-copy!` |
+| Byte strings | `bytes-length`, `bytes-ref`, `bytes-set!`, `bytes-fill!`, `bytes-copy`, `bytes-copy!`, `subbytes` |
+
+Arity comparison requires exact agreement, including the optional forms of
+six operations. Direct calls keep their existing `$missing` padding. First-class
+calls use the runtime's optional-arity dispatch. `subbytes` now declares
+`$Prim23`, while `vector-copy!` and `bytes-copy!` declare `$Prim35`, matching
+the signatures that dispatch checks. First-class `string-set!` and `bytes-set!`
+use `$Prim3`. The runtime still validates the source and destination ranges,
+handles overlap, and checks destination mutability.
+
+The `literal-accessor` rewrite permission selects seven existing rules.
+`vector-length`, `vector-empty?`, `string-length`, and `bytes-length` inspect
+a quoted collection. `vector-ref`, `string-ref`, and `bytes-ref` also require
+an in-range quoted exact nonnegative index. Comparison mode checks both the
+reviewed permission and the legacy answer for each rule and requires them to
+agree. The regression compares the resulting intermediate code across all three
+modes.
+For example, `(vector-ref '#(#f) 0)` folds to `#f`, and `(bytes-ref #"a" 1)`
+still reaches the runtime bounds check. Constructor-based accessor rules use
+their existing adapter and operand-evaluation policy.

@@ -64,6 +64,7 @@
                   primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
                   primitive-arithmetic-rewrite-names primitive-arithmetic-rewrite-ref
                   primitive-typed-comparison-rewrite-names primitive-typed-comparison-rewrite-ref
+                  primitive-literal-accessor-rewrite-names primitive-literal-accessor-rewrite?
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitive-discard.rkt"
                   primitive-discard-ref primitive-discard-binding-key)
@@ -6953,6 +6954,11 @@
            (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) #f)])
              (and (andmap obviously-exact-integer-valued-expression? e*)
                   (fold-left-associative-exact-integer-runs s x e* / * 1 valued?)))])))
+    ;; literal-accessor-fold-permitted? : symbol? -> boolean?
+    ;;   Select the literal rewrite policy for a verified core call.
+    (define (literal-accessor-fold-permitted? sym)
+      (primitive-literal-accessor-rewrite? (list 'core sym)
+                                          (lambda () (and (partial-foldable? sym) #t))))
     ;; partial-fold-primitive-application : syntax? variable? (listof LFE Expr) exact-nonnegative-integer?
     ;;                                      -> (or/c LFE Expr #f)
     ;;   Apply cheap local algebraic simplifications for selected primitives.
@@ -7251,38 +7257,40 @@
         [(list 'vector-length (list e0))
          ; (vector-length '#(...)) => 'n
          ; (vector-length (vector ...)) => 'n
-         (or (quote-when-found s (quoted-vector-length e0))
-             (constructor-accessor-result s e0 'vector-length))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (quote-when-found s (quoted-vector-length e0)))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-length)))]
         [(list 'vector-empty? (list e0))
          ; (vector-empty? '#(...)) => #t/#f
          ; (vector-empty? (vector ...)) => #t/#f
-         (or (match (quoted-vector-length e0)
-               [#:no-partial-fold #f]
-               [n (Quote s (zero? n))])
-             (constructor-accessor-result s e0 'vector-empty?))]
+         (or (and (literal-accessor-fold-permitted? sym)
+                  (match (quoted-vector-length e0)
+                    [#:no-partial-fold #f]
+                    [n (Quote s (zero? n))]))
+             (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-empty?)))]
         [(list 'vector-ref (list e0 e1))
          ; (vector-ref '#(...) i) => 'v
          ; (vector-ref (vector ...) i) => v
          (match (quoted-exact-nonnegative-integer e1)
            [#f #f]
            [i
-            (or (quote-when-found s (quoted-vector-element e0 i))
-                (constructor-accessor-result s e0 'vector-ref #:index i))])]
+            (or (and (literal-accessor-fold-permitted? sym)
+                     (quote-when-found s (quoted-vector-element e0 i)))
+                (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-ref #:index i)))])]
         [(list 'string-ref (list e0 e1))
          ; (string-ref "..." i) => '#\c
-         (match (quoted-exact-nonnegative-integer e1)
-           [#f #f]
-           [i
-            (quote-when-found s (quoted-string-character e0 i))])]
+         (and (literal-accessor-fold-permitted? sym)
+              (match (quoted-exact-nonnegative-integer e1)
+                [#f #f]
+                [i (quote-when-found s (quoted-string-character e0 i))]))]
         [(list 'string-length (list e0))
          ; (string-length "...") => 'n
-         (nanopass-case (LFE Expr) e0
-           [(quote ,s0 ,d0)
-            (define v (datum-value d0))
-            (and (string? v)
-                 (Quote s (string-length v)))]
-           [else
-            #f])]
+         (and (literal-accessor-fold-permitted? sym)
+              (nanopass-case (LFE Expr) e0
+                [(quote ,s0 ,d0)
+                 (define v (datum-value d0))
+                 (and (string? v) (Quote s (string-length v)))]
+                [else #f]))]
         [(list 'bytes? (list e0))
          ; (bytes? #"...") => #t
          (nanopass-case (LFE Expr) e0
@@ -7310,13 +7318,14 @@
              (retained-constructor-predicate-result s e0 'bytes 'mutable-bytes?))]
         [(list 'bytes-length (list e0))
          ; (bytes-length #"...") => 'n
-         (quote-when-found s (quoted-bytes-length e0))]
+         (and (literal-accessor-fold-permitted? sym)
+              (quote-when-found s (quoted-bytes-length e0)))]
         [(list 'bytes-ref (list e0 e1))
          ; (bytes-ref #"..."" i) => 'b
-         (match (quoted-exact-nonnegative-integer e1)
-           [#f #f]
-           [i
-            (quote-when-found s (quoted-bytes-element e0 i))])]
+         (and (literal-accessor-fold-permitted? sym)
+              (match (quoted-exact-nonnegative-integer e1)
+                [#f #f]
+                [i (quote-when-found s (quoted-bytes-element e0 i))]))]
         [(list 'list-ref (list e0 e1))
          ; (list-ref '(...) i) => 'v
          ; (list-ref (list ...) i) => v
@@ -7756,6 +7765,7 @@
                 primitive-sym
                 (or (memq primitive-sym primitive-arithmetic-rewrite-names)
                     (memq primitive-sym primitive-typed-comparison-rewrite-names)
+                    (memq primitive-sym primitive-literal-accessor-rewrite-names)
                     (partial-foldable? primitive-sym))
                 (let ([argc (length e1)])
                   (and (primitive-arity-accepts? primitive-sym argc)

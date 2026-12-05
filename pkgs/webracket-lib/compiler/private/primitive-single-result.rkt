@@ -26,6 +26,9 @@
     cons list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref list-tail
     append member memq memv assoc assq assv remove remq remv
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
+    unbox set-box! vector-length vector-empty? vector-set! vector-fill! vector-copy vector-copy!
+    string-length string-set! string-fill! substring string-copy!
+    bytes-length bytes-ref bytes-set! bytes-fill! bytes-copy bytes-copy! subbytes
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -73,7 +76,8 @@
        (and (member key '((core vector-ref) (core string->symbol)
                           (core append) (core member) (core assoc) (core assq) (core assv)
                           (core remove) (core remq) (core remv)
-                          (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)))
+                          (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)
+                          (core unbox) (core vector-empty?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

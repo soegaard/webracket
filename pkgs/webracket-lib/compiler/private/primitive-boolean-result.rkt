@@ -14,7 +14,8 @@
 (define primitive-boolean-result-pilot-names
   '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
     keyword? vector? box? number? real? rational? integer? exact-integer?
-    boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?))
+    boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
+    vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.

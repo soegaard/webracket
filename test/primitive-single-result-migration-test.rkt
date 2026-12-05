@@ -9,6 +9,7 @@
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives list-call-result-refinements)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives comparison-result-refinements)
+         (only-in "support/primitive-collection-cases.rkt" collection-primitives collection-result-refinements)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -52,8 +53,8 @@
     (append '(not fixnum? make-vector box current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
-            comparison-primitives))
-  (check-equal? (hash-count results) 92)
+            comparison-primitives collection-primitives))
+  (check-equal? (hash-count results) 112)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -70,7 +71,7 @@
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
   (for ([name (in-list primitive-single-result-pilot-names)]
         #:unless (memq name (append '(vector-ref string->symbol) list-call-result-refinements
-                                    comparison-result-refinements)))
+                                    comparison-result-refinements collection-result-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])

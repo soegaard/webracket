@@ -11,6 +11,8 @@
          primitive-arithmetic-rewrite-ref
          primitive-typed-comparison-rewrite-names make-primitive-typed-comparison-rewrite-table
          primitive-typed-comparison-rewrite-ref
+         primitive-literal-accessor-rewrite-names make-primitive-literal-accessor-rewrite-table
+         primitive-literal-accessor-rewrite?
          current-primitive-fold-mode
          (struct-out primitive-fold-success) (struct-out primitive-fold-declined))
 
@@ -237,9 +239,46 @@
                  (memq 'same-typed-operands (primitive-semantics-rewrites entry))
                  (car (hash-ref comparison-fold-shapes name))))))
 
+(define literal-accessor-shapes
+  '((vector-length (vector) exact-nonnegative-integer #f)
+    (vector-empty? (vector) boolean #f)
+    (vector-ref (vector exact-nonnegative-integer) any vector-index-in-range)
+    (string-length (string) exact-nonnegative-integer #f)
+    (string-ref (string exact-nonnegative-integer) char string-index-in-range)
+    (bytes-length (bytes) exact-nonnegative-integer #f)
+    (bytes-ref (bytes exact-nonnegative-integer) byte bytes-index-in-range)))
+
+(define primitive-literal-accessor-rewrite-names (map car literal-accessor-shapes))
+
+;; make-primitive-literal-accessor-rewrite-table : hash? -> immutable-hash?
+;;   Check the declared permission and signature for each reviewed literal accessor.
+(define (make-primitive-literal-accessor-rewrite-table table)
+  (for/hash ([shape (in-list literal-accessor-shapes)])
+    (match-define (list name argument-types result-type range-check) shape)
+    (define key (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
+    (values key
+            (and (equal? (primitive-semantics-binding entry) key)
+                 (eq? (primitive-semantics-lowering entry) name)
+                 (memq 'literal-accessor (primitive-semantics-rewrites entry))
+                 (match (primitive-semantics-signatures entry)
+                   [(list signature)
+                    (define args (primitive-signature-arguments signature))
+                    (define requirements
+                      (if range-check (list (cons range-check (map primitive-argument-name args))) '()))
+                    (and (equal? (map primitive-argument-type args) argument-types)
+                         (equal? (primitive-signature-results signature) (list 'values result-type))
+                         (equal? (primitive-signature-requirements signature) requirements)
+                         (not (primitive-signature-rest signature))
+                         (not (primitive-signature-last signature))
+                         (null? (primitive-signature-keywords signature)))]
+                   [_ #f])))))
+
 (define pilot-folds (make-primitive-fold-table primitive-semantics-table))
 (define arithmetic-rewrites (make-primitive-arithmetic-rewrite-table primitive-semantics-table))
 (define typed-comparison-rewrites (make-primitive-typed-comparison-rewrite-table primitive-semantics-table))
+(define literal-accessor-rewrites (make-primitive-literal-accessor-rewrite-table primitive-semantics-table))
 
 ;; primitive-rewrite-ref : symbol? any/c (-> any/c) hash? -> any/c
 ;;   Compare the approved rewrite information with the independent legacy answer.
@@ -267,3 +306,8 @@
 ;; Rewrites defaults to the live projection.
 (define (primitive-typed-comparison-rewrite-ref key legacy #:rewrites [rewrites typed-comparison-rewrites])
   (primitive-rewrite-ref 'comparison key legacy rewrites))
+
+;; primitive-literal-accessor-rewrite? : any/c (-> boolean?) [#:rewrites hash?] -> boolean?
+;;   Select the reviewed permission. The simplifier still checks literals and bounds.
+(define (primitive-literal-accessor-rewrite? key legacy #:rewrites [rewrites literal-accessor-rewrites])
+  (primitive-rewrite-ref 'literal-accessor key legacy rewrites))

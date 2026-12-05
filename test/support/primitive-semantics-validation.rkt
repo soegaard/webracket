@@ -9,6 +9,7 @@
          (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "primitive-list-call-cases.rkt" list-call-primitives)
          (only-in "primitive-comparison-call-cases.rkt" comparison-primitives)
+         (only-in "primitive-collection-cases.rkt" collection-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -76,6 +77,40 @@
      '((0) (2) (2 255) (0 256) (-1) (#f) (1.0) (18446744073709551616))]
     [(bytes->immutable-bytes)
      '((#"") (#"abc") ((bytes 0 255)) (#f))]
+    [(unbox) '(((box #f)) ((box-immutable 42)) (#f))]
+    [(set-box!) '(((box 0) #f) ((box-immutable 1) 2) (#f 2))]
+    [(vector-length vector-empty?) '(((vector)) ((vector 1 2)) ('#(1)) (#f))]
+    [(vector-set!)
+     '(((vector 3 4) 1 #f) ('#(1) 0 7) ((vector) 0 7) ((vector 1) -1 7) (#f 0 7))]
+    [(vector-fill!) '(((vector 1 2) #f) ((vector) 3) ('#(1) 7) (#f 7))]
+    [(vector-copy)
+     '(('#(1 2 3)) ('#(1 2 3) 1) ('#(1 2 3) 1 2) ('#(1 2 3) 3 3)
+       ('#(1 2 3) 2 1) ('#(1) 0 2) (#f))]
+    [(vector-copy!)
+     '(((vector 0 0) 0 '#(1 2)) ((vector 0) 0 '#(1 2) 1)
+       ((vector 0) 0 '#(1 2) 0 1) ('#(0) 0 '#(1)) ((vector 0) 0 '#(1 2)))]
+    [(string-length) '(("") ("λ🙂") ((string #\a)) (#f))]
+    [(string-set!)
+     '(((string #\a #\b) 1 #\λ) ("a" 0 #\x) ((string) 0 #\x)
+       ((string #\a) 0.0 #\x) ((string #\a) 0 120))]
+    [(string-fill!) '(((string #\a #\b) #\λ) ((string) #\nul) ("a" #\x) ((string) #f) (#f #\x))]
+    [(substring) '(("λ🙂b" 1) ("λ🙂b" 0 1) ("λ🙂b" 3 3) ("a" -1) ("a" 0 2) (#f 0))]
+    [(string-copy!)
+     '(((string #\0 #\0) 0 "λ🙂") ((string #\0) 0 "ab" 1)
+       ((string #\0) 0 "ab" 0 1) ("0" 0 "a") ((string #\0) 0 "ab"))]
+    [(bytes-length) '((#"") (#"ab") ((bytes 0 255)) (#f))]
+    [(bytes-ref)
+     '((#"ab" 0) ((bytes 0 255) 1) (#"" 0) (#"a" -1)
+       (#"a" 0.0) (#"a" 18446744073709551616) (#f 0))]
+    [(bytes-set!)
+     '(((bytes 0 0) 1 255) (#"a" 0 0) ((bytes) 0 0)
+       ((bytes 0) 0 256) ((bytes 0) 0 -1) (#f 0 1))]
+    [(bytes-fill!) '(((bytes 1 2) 255) ((bytes) 0) (#"a" 0) ((bytes) 256) (#f 1))]
+    [(bytes-copy) '((#"") (#"ab") ((bytes 0 255)) (#f))]
+    [(bytes-copy!)
+     '(((bytes 0 0) 0 #"ab") ((bytes 0) 0 #"ab" 1)
+       ((bytes 0) 0 #"ab" 0 1) (#"0" 0 #"a") ((bytes 0) 0 #"ab"))]
+    [(subbytes) '((#"abc" 1) (#"abc" 1 2) (#"abc" 3 3) (#"a" -1) (#"a" 0 2) (#f 0))]
     [(+ - *)
      '(() (7) (1/3 2/3) (536870911 2) (2+3i 5-2i) (+nan.0 2)
        (1 2 3 4 5 6) (2 #f))]
@@ -338,7 +373,8 @@
               ,@arithmetic-primitives
               ,@pair-list-primitives
               ,@list-call-primitives
-              ,@comparison-primitives)))
+              ,@comparison-primitives
+              ,@collection-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -435,6 +471,11 @@
        (define index (descriptor-value (hash-ref environment i)))
        (and (descriptor-has-type? 'string str) (exact-nonnegative-integer? index)
             (< index (length (cdr (cadr str)))))]
+      [`(bytes-index-in-range ,b ,i)
+       (define bs (hash-ref environment b))
+       (define index (descriptor-value (hash-ref environment i)))
+       (and (descriptor-has-type? 'bytes bs) (exact-nonnegative-integer? index)
+            (< index (length (cdr (cadr bs)))))]
       [`(unicode-scalar-value ,n)
        (define cp (descriptor-value (hash-ref environment n)))
        (and (exact-integer? cp) (or (<= 0 cp #xD7FF) (<= #xE000 cp #x10FFFF)))]

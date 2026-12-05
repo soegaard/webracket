@@ -3,21 +3,7 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose 72 argument arities,
-;; 70 single-result proofs, 19 boolean-result proofs, 12 comparison result
-;; kinds, 12 arithmetic result proofs, fifteen constant-fold
-;; policies, 19 unused-call permissions, 19 fixed result counts, values' call-specific result count
-;; and unary identity rule, 32 comparison-repeatability decisions,
-;; and the mutable normal result of make-vector, including three predicates
-;; of that result through a separately reviewed result-type adapter. The same
-;; adapter also supplies the existing box?/box, mutable-box?/box and
-;; immutable-box?/box result facts. Box's mutable-box
-;; result supplies the existing immutable?/box decision through the mutability
-;; adapter, with the consumer's original operand-evaluation policy.
-;; Box-immutable supplies the same four existing predicate folds through these
-;; two adapters. Vector supplies four existing predicate folds through the
-;; same adapters, recognizing only its reviewed rest-any signature.
-;; A call-specific adapter supplies twelve predicates of cons, list and list* results.
+;; Restricted adapters project the reviewed facts listed in the adoption guide.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
 ;; argument expression is valid, single-valued, effect-free, or initialized.
@@ -61,7 +47,7 @@
          bytes mutable-bytes immutable-bytes)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
-           'string-index-in-range 2 'unicode-scalar-value 1)
+           'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target
            'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
@@ -78,7 +64,7 @@
      unary-identity empty-list-search-result empty-list-removal-result
      drop-zero drop-one drop-minus-one subtract-zero divide-by-one zero-annihilator
      regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division
-     same-typed-operands)
+     same-typed-operands literal-accessor)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -112,7 +98,14 @@
                                  (char=? . ,(arity-at-least 1)) (string=? . ,(arity-at-least 1))
                                  (bytes=? . ,(arity-at-least 1)) (string-ci=? . ,(arity-at-least 1))
                                  (= . ,(arity-at-least 1)) (< . ,(arity-at-least 1)) (<= . ,(arity-at-least 1))
-                                 (> . ,(arity-at-least 1)) (>= . ,(arity-at-least 1))))])
+                                 (> . ,(arity-at-least 1)) (>= . ,(arity-at-least 1))
+                                 (unbox . 1) (set-box! . 2)
+                                 (vector-length . 1) (vector-empty? . 1) (vector-set! . 3) (vector-fill! . 2)
+                                 (vector-copy . (1 2 3)) (vector-copy! . (3 4 5))
+                                 (string-length . 1) (string-set! . 3) (string-fill! . 2)
+                                 (substring . (2 3)) (string-copy! . (3 4 5))
+                                 (bytes-length . 1) (bytes-ref . 2) (bytes-set! . 3) (bytes-fill! . 2)
+                                 (bytes-copy . 1) (bytes-copy! . (3 4 5)) (subbytes . (2 3))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -521,6 +514,7 @@
   [allocation none]
   [raises checks-only]
   [termination guaranteed]
+  [rewrites literal-accessor]
   [lowering vector-ref])
 
 (define-primitive-semantics make-vector
@@ -707,7 +701,7 @@
   [allocation none]
   [raises checks-only]
   [termination guaranteed]
-  [rewrites comparison-repeatability]
+  [rewrites comparison-repeatability literal-accessor]
   [lowering string-ref])
 
 (define-primitive-semantics string-append
@@ -989,6 +983,149 @@
 (define-variadic-comparison-semantics > real [fold (portable host->)])
 (define-variadic-comparison-semantics >= real [fold (portable host->=)])
 
+(define-primitive-semantics unbox
+  [binding (core unbox)]
+  [signatures [([b box]) -> (values any)]]
+  [effects (read heap)]
+  [lowering unbox])
+
+(define-primitive-semantics set-box!
+  [binding (core set-box!)]
+  [signatures [([b mutable-box] [value any]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [lowering set-box!])
+
+(define-primitive-semantics vector-length
+  [binding (core vector-length)]
+  [signatures [([v vector]) -> (values exact-nonnegative-integer)]]
+  [effects (read heap)]
+  [rewrites literal-accessor]
+  [lowering vector-length])
+
+(define-primitive-semantics vector-empty?
+  [binding (core vector-empty?)]
+  [signatures [([v vector]) -> (values boolean)]]
+  [effects (read heap)]
+  [rewrites literal-accessor]
+  [lowering vector-empty?])
+
+(define-primitive-semantics vector-set!
+  [binding (core vector-set!)]
+  [signatures [([v mutable-vector] [i exact-nonnegative-integer] [value any]) -> (values void)
+               [requires (vector-index-in-range v i)]]]
+  [effects (read heap) (write heap)]
+  [lowering vector-set!])
+
+(define-primitive-semantics vector-fill!
+  [binding (core vector-fill!)]
+  [signatures [([v mutable-vector] [value any]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [lowering vector-fill!])
+
+(define-primitive-semantics vector-copy
+  [binding (core vector-copy)]
+  [signatures [([v vector]) -> (values vector)]
+              [([v vector] [start exact-nonnegative-integer]) -> (values vector)]
+              [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values vector)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering vector-copy]
+  [notes "Omitted bounds default to 0 and the vector length."])
+
+;; Optional copy bounds describe the source range. The runtime validates
+;; both ranges and handles overlap when the operands share backing storage.
+(define-syntax-rule (define-collection-copy!-semantics name mutable-type source-type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures
+     [([dest mutable-type] [at exact-nonnegative-integer] [src source-type]) -> (values void)]
+     [([dest mutable-type] [at exact-nonnegative-integer] [src source-type]
+       [start exact-nonnegative-integer]) -> (values void)]
+     [([dest mutable-type] [at exact-nonnegative-integer] [src source-type]
+       [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values void)]]
+    [effects (read heap) (write heap)]
+    [lowering name]
+    [notes "Omitted source bounds default to 0 and the source length."]))
+
+(define-collection-copy!-semantics vector-copy! mutable-vector vector)
+
+(define-primitive-semantics string-length
+  [binding (core string-length)]
+  [signatures [([s string]) -> (values exact-nonnegative-integer)]]
+  [effects (read heap)]
+  [rewrites literal-accessor]
+  [lowering string-length])
+
+(define-primitive-semantics string-set!
+  [binding (core string-set!)]
+  [signatures [([s mutable-string] [i exact-nonnegative-integer] [value char]) -> (values void)
+               [requires (string-index-in-range s i)]]]
+  [effects (read heap) (write heap)]
+  [lowering string-set!])
+
+(define-primitive-semantics string-fill!
+  [binding (core string-fill!)]
+  [signatures [([s mutable-string] [value char]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [lowering string-fill!])
+
+(define-primitive-semantics substring
+  [binding (core substring)]
+  [signatures [([s string] [start exact-nonnegative-integer]) -> (values string)]
+              [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering substring]
+  [notes "The optional end defaults to the string length in characters."])
+
+(define-collection-copy!-semantics string-copy! mutable-string string)
+
+(define-primitive-semantics bytes-length
+  [binding (core bytes-length)]
+  [signatures [([b bytes]) -> (values exact-nonnegative-integer)]]
+  [effects (read heap)]
+  [rewrites literal-accessor]
+  [lowering bytes-length])
+
+(define-primitive-semantics bytes-ref
+  [binding (core bytes-ref)]
+  [signatures [([b bytes] [i exact-nonnegative-integer]) -> (values byte)
+               [requires (bytes-index-in-range b i)]]]
+  [effects (read heap)]
+  [rewrites literal-accessor]
+  [lowering bytes-ref])
+
+(define-primitive-semantics bytes-set!
+  [binding (core bytes-set!)]
+  [signatures [([b mutable-bytes] [i exact-nonnegative-integer] [value byte]) -> (values void)
+               [requires (bytes-index-in-range b i)]]]
+  [effects (read heap) (write heap)]
+  [lowering bytes-set!])
+
+(define-primitive-semantics bytes-fill!
+  [binding (core bytes-fill!)]
+  [signatures [([b mutable-bytes] [value byte]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [lowering bytes-fill!])
+
+(define-primitive-semantics bytes-copy
+  [binding (core bytes-copy)]
+  [signatures [([b bytes]) -> (values bytes)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering bytes-copy])
+
+(define-collection-copy!-semantics bytes-copy! mutable-bytes bytes)
+
+(define-primitive-semantics subbytes
+  [binding (core subbytes)]
+  [signatures [([b bytes] [start exact-nonnegative-integer]) -> (values bytes)]
+              [([b bytes] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values bytes)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering subbytes]
+  [notes "The optional end defaults to the byte-string length."])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1012,5 +1149,11 @@
         assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics
         boolean=?:semantics char=?:semantics string=?:semantics symbol=?:semantics
         bytes=?:semantics string-ci=?:semantics
-        =:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics))
+        =:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics
+        unbox:semantics set-box!:semantics
+        vector-length:semantics vector-empty?:semantics vector-set!:semantics vector-fill!:semantics
+        vector-copy:semantics vector-copy!:semantics string-length:semantics string-set!:semantics
+        string-fill!:semantics substring:semantics string-copy!:semantics bytes-length:semantics
+        bytes-ref:semantics bytes-set!:semantics bytes-fill!:semantics bytes-copy:semantics
+        bytes-copy!:semantics subbytes:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

@@ -8,6 +8,7 @@
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
+         (only-in "support/primitive-collection-cases.rkt" collection-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -48,7 +49,8 @@
                 (integer->char . $integer->char) (char->integer . $char->integer)
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
-                                    pair-list-primitives list-call-primitives comparison-primitives))])
+                                    pair-list-primitives list-call-primitives comparison-primitives
+                                    collection-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -202,6 +204,7 @@
                                  [(memq name pair-list-primitives) '(single-normal-result pair-list-contracts)]
                                  [(memq name list-call-primitives) '(single-normal-result list-call-contracts)]
                                  [(memq name comparison-primitives) '(boolean-result comparison-contracts)]
+                                 [(memq name collection-primitives) '(single-normal-result collection-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
@@ -253,7 +256,8 @@
                                                + - * / bitwise-and bitwise-ior bitwise-xor
                                                list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
                                                append member memq memv assoc assq assv remove remq remv
-                                               boolean=? char=? string=? symbol=?)) #t)
+                                               boolean=? char=? string=? symbol=?
+                                               unbox vector-length vector-empty? string-length bytes-length bytes-ref)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
@@ -280,6 +284,16 @@
                (current-output-port $parameter-value-or-global $parameterization-ref $extend-current-parameterization!))])
     (for ([helper (in-list (cdr item))])
       (check-not-false (member (~a helper) (hash-ref (hash-ref inventories (car item)) 'helpers))))))
+
+(test-case "collection entry points declare the types checked by first-class dispatch"
+  (for ([entry '([$subbytes $Prim23]
+                 [$vector-copy! $Prim35]
+                 [$bytes-copy! $Prim35]
+                 [$string-set! $Prim3]
+                 [$bytes-set! $Prim3])])
+    (match-define (list name expected) entry)
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form name))
+    (check-eq? type expected)))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)
