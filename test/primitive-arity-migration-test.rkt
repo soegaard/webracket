@@ -1,6 +1,7 @@
 #lang racket
 
 (require rackunit
+         "support/constructor-call-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -31,9 +32,12 @@
          [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))]))
 
 (test-case "only the approved argument arities cross the adapter boundary"
-  (check-equal? (hash-count arities) 8)
+  (define expected
+    (append '(not fixnum? vector-ref make-vector box values call-with-values current-output-port)
+            (map constructor-example-name constructor-examples)))
+  (check-equal? (hash-count arities) 22)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
-                (sort (map (lambda (name) (list 'core name)) primitive-arity-pilot-names) symbol<? #:key cadr))
+                (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
   (check-equal? (make-primitive-arity-table
                 (build-primitive-semantics-table (map without-facts primitive-semantics-entries))) arities)
@@ -44,7 +48,7 @@
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-arity-table (hash-remove primitive-semantics-table '(core not))))))
 
-(test-case "compare all eight independent answers before selecting metadata"
+(test-case "all approved arities match the independent legacy answers"
   (for ([name (in-list primitive-arity-pilot-names)])
     (define legacy (compiler:primitive-arity/legacy name))
     (define key (list 'core name))
@@ -52,6 +56,8 @@
       (parameterize ([current-primitive-arity-mode mode])
         (check-equal? (primitive-arity-ref key (lambda () legacy)) legacy)
         (check-equal? (compiler:primitive-arity name) legacy)))
+    (parameterize ([current-primitive-arity-mode 'metadata])
+      (check-equal? (primitive-arity-ref key (lambda () (error 'legacy "unexpected lookup"))) legacy))
     (printf "arity agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref arities key))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"

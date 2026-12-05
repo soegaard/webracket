@@ -12,10 +12,14 @@
 
 ;; Deliberate adoption list: adding a descriptive entry does not opt it in.
 (define primitive-arity-pilot-names
-  '(not fixnum? vector-ref make-vector box values call-with-values current-output-port))
+  '(not fixnum? vector-ref make-vector box values call-with-values current-output-port
+    box-immutable vector vector-immutable vector->immutable-vector
+    string make-string string-copy string->immutable-string string-append-immutable
+    symbol->immutable-string keyword->immutable-string
+    bytes make-bytes bytes->immutable-bytes))
 
 ;; make-primitive-arity-table : hash? -> immutable-hash?
-;;   Project only the eight approved core arities from an ownership-keyed table.
+;;   Project only the approved core arities from an ownership-keyed table.
 (define (make-primitive-arity-table table)
   (for/hash ([name (in-list primitive-arity-pilot-names)])
     (define key (list 'core name))

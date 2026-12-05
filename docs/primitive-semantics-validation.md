@@ -2,16 +2,16 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses eight argument arities, six single-result proofs, two
+The compiler uses 22 argument arities, 20 single-result proofs, two
 boolean-result proofs, two constant-fold policies, two unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
 comparison repeatability for `not` and `fixnum?`, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
-facts around core `vector`. The latest batch adopts the normal result facts
-behind 22 existing predicates of string, bytes and immutable vector constructors
-and conversions. All uses go through restricted adapters.
+facts around core `vector`. It also uses normal result facts for 22 existing
+predicates of string, bytes and immutable vector constructors and conversions.
+All uses go through restricted adapters.
 The [schema guide](primitive-semantics.md) describes the notation, migrations and
 command for reproducing this review's checks.
 
@@ -98,8 +98,8 @@ instead of flattening them into an equivalence assertion.
 | `vector-ref` | `pure restricted partial-foldable` is a legacy motion/rewrite classification. The new record separately describes the heap read and bounds requirement. Racket CS reflection can report an unconstrained result count, so the legacy single-value check is conservative. The adopted target proof now reports one normal result. Existing rewrites can use that fact; effects, result types and fold rules have not been migrated. |
 | `make-vector` | Arity, allocation and the existing mutable-result decision agree. The result-mutability adapter supplies the `immutable?` fold while retaining the complete constructor. A separate result-type adapter enables the previously absent `vector?`, `mutable-vector?` and `immutable-vector?` folds with the same retention requirement. The description records the target size requirement and conservative resource behavior separately. |
 | `box` | The result-predicate and result-mutability adapters supply the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?` answers without changing their operand-only evaluation policies. The normal result is explicitly `mutable-box`; a generic box result proves only `box?`. The old `allocates` classification agrees with allocation; the pilot additionally states fresh identity, without resource guarantees. |
-| `box-immutable` | Its unary signature and immutable normal result agree with the four existing predicate folds. The result adapters preserve their operand-only policy. Other compiler consumers are unchanged. |
-| `vector` | Its zero-or-more arity and mutable normal result agree with the existing compiler decisions. The four migrated predicates retain ordered single-value evaluation of every operand. The descriptive variadic arity is compared with the old table but is not adopted by the arity adapter. |
+| `box-immutable` | Its unary signature and single normal return agree with the legacy queries. The four predicate folds use its immutable result and retain their operand-only policy. |
+| `vector` | Its zero-or-more arity and single normal return agree with the legacy queries. The four predicate folds use its mutable result and retain ordered single-value evaluation of every operand. |
 | The twelve string, bytes and immutable vector entries | Normal result facts agree with the 22 existing folds. The declarations record type checks and heap reads independently of optimizer flags. For example, `string->immutable-string` may read and copy a mutable input even though the old table uses `pure`. The compiler retains that call before substituting the predicate answer. |
 | `values` | `multi` agrees with varying result count; the pilot gives the exact conditional count. The old `pure` label's stated no-allocation meaning does not match temporary runtime packaging. This is a legacy metadata discrepancy, not evidence that moving a particular call is wrong. The unary identity fold now uses the reviewed relation; its single-value guards remain separate. |
 | `call-with-values` | `ordered multi` is consistent with the pilot's unknown result count and callback behavior, but provides less detail. |
@@ -763,9 +763,34 @@ twelve metadata and adapter files, including the new shared signature inventory.
 Build manifests establish actual rebuilds followed by zero-work reuse. Actual
 program output is checked in every ordinary, separate, and source-free run.
 
+## Arity and one normal result for fourteen constructors and conversions
+
+The existing declarations supply positional arity and single-result facts for
+fourteen more core bindings. Each of the 28 decisions agrees with the legacy
+query. The test compares direct and tail-call argument packaging at zero, one,
+two, three and six arguments. It also compares emitted Wasm with both proofs
+enabled together and independently. The arity test still rejects mismatches
+and the single-result test permits only the earlier `vector-ref` refinement.
+Negative controls cover lexical and foreign names, provider ownership and FFI
+overrides, including a core arity cached before an override.
+
+The simplifier comparison covers 134 contexts, including trivial lets, unknown
+operand producers, zero and multiple values, recursive reads, shadows, and
+renamed imports. The native control and every Wasm run check 58 common
+call cases. Module configurations add 15 cases using renamed core and
+same-named foreign bindings. The size constructors exercise omitted and explicit
+fills, and invalid fills still raise when the result is unused. Separate
+constructor-result and trivial-let regressions check captured output, value
+counts, and compile-time rejection of invalid direct calls.
+
+The cache fixture embeds the 58 common cases and checks the actual output
+after edits to each adapter. It also removes the dependency source and runs
+an artifact-only consumer. The manifests verify rebuilds and subsequent
+zero-work reuse.
+
 ## Before further adoption
 
-Argument arity, six single-result proofs, two boolean-result proofs, two
+All 22 argument arities, 20 single-result proofs, two boolean-result proofs, two
 constant-fold policies, the `not`/`fixnum?` unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
 comparison repeatability for `not` and `fixnum?` and result mutability for

@@ -3,8 +3,8 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose eight argument arities,
-;; six single-result proofs, two boolean-result proofs, two constant-fold
+;; Experimental metadata. Restricted adapters expose 22 argument arities,
+;; 20 single-result proofs, two boolean-result proofs, two constant-fold
 ;; policies, two unused-call permissions, values' call-specific result count
 ;; and unary identity rule, comparison repeatability for not and fixnum?,
 ;; and the mutable normal result of make-vector, including three predicates
@@ -13,9 +13,8 @@
 ;; immutable-box?/box result facts. Box's mutable-box
 ;; result supplies the existing immutable?/box decision through the mutability
 ;; adapter, with the consumer's original operand-evaluation policy.
-;; A ninth entry, box-immutable, supplies the same four existing predicate folds
-;; through these two adapters. Its arity and other properties are not adopted.
-;; A tenth entry, vector, supplies four existing predicate folds through the
+;; Box-immutable supplies the same four existing predicate folds through these
+;; two adapters. Vector supplies four existing predicate folds through the
 ;; same adapters, recognizing only its reviewed rest-any signature.
 ;; Other facts stay descriptive.
 ;; Types and results describe normal calls/returns; they do not prove that an
@@ -433,7 +432,7 @@
 (define (primitive-semantics-ref table binding)
   (and (binding-key? binding) (hash-ref table binding #f)))
 
-;; Pilot declarations. Only arities, six approved single-result proofs, two
+;; Pilot declarations. Only approved arities, single-result proofs, two
 ;; boolean-result proofs, two constant-fold policies and the unused-call
 ;; permissions for not and fixnum? are adopted by the compiler. SCC pruning also
 ;; adopts values' call-specific normal result count through a separate adapter.

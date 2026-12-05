@@ -15,7 +15,11 @@
 ;; Deliberate adoption list. Call-specific values facts require separate review;
 ;; adding a descriptive entry cannot opt it in.
 (define primitive-single-result-pilot-names
-  '(not fixnum? make-vector box current-output-port vector-ref))
+  '(not fixnum? make-vector box current-output-port vector-ref
+    box-immutable vector vector-immutable vector->immutable-vector
+    string make-string string-copy string->immutable-string string-append-immutable
+    symbol->immutable-string keyword->immutable-string
+    bytes make-bytes bytes->immutable-bytes))
 
 ;; make-primitive-single-result-table : hash? -> immutable-hash?
 ;;   Project a conservative one-result proof for all signatures of each entry.

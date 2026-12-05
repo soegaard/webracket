@@ -19,6 +19,7 @@
          "support/box-immutable-predicate-cases.rkt"
          "support/vector-predicate-cases.rkt"
          "support/constructor-predicate-cases.rkt"
+         "support/constructor-call-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -126,6 +127,10 @@
         `(list ,@(for/list ([row (in-list (append constructor-predicate-cases
                                                   (if module? module-constructor-predicate-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define constructor-calls-expression
+        `(list ,@(for/list ([row (in-list (append constructor-single-result-cases
+                                                  (if module? module-constructor-single-result-cases '())))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -151,14 +156,19 @@
                        ,repeatability-results-expression ,fixnum-repeatability-results-expression
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
-                       ,vector-results-expression ,constructor-results-expression)))))
+                       ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
-  (match-define (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results count-results identity-results repeatability-results fixnum-repeatability-results mutability-results predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results vector-results constructor-results) (read in))
+  (match-define
+    (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results
+          count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
+          predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
+          vector-results constructor-results constructor-calls)
+    (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
@@ -228,6 +238,12 @@
   (for ([actual (in-list constructor-results)] [row (in-list constructor-cases)])
     (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
   (printf "~a remaining constructor predicate contexts: ~a\n" label (length constructor-results))
+  (define call-cases
+    (append constructor-single-result-cases (if module? module-constructor-single-result-cases '())))
+  (check-equal? (map car constructor-calls) (map car call-cases) label)
+  (for ([actual (in-list constructor-calls)] [row (in-list call-cases)])
+    (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
+  (printf "~a constructor call contexts: ~a\n" label (length constructor-calls))
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -268,6 +284,7 @@
                                 'boxImmutablePredicateChecks (length immutable-box-results)
                                 'vectorPredicateChecks (length vector-results)
                                 'constructorPredicateChecks (length constructor-results)
+                                'constructorCallChecks (length constructor-calls)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -324,7 +341,7 @@
                                     [behavior (transform (primitive-signature-behavior signature))]))))
 
 (display-to-file
- "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box vector-ref)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n(define (vector-ref v i) (core-values 7 8))\n"
+ "#lang racket/base\n(require (only-in racket/base [values core-values]))\n(provide not fixnum? values box vector-ref make-string)\n(define (not x y) 'foreign-not)\n(define (fixnum? x) 'foreign-fixnum)\n(define (values x) (list x x))\n(define (box x) (core-values x x))\n(define (vector-ref v i) (core-values 7 8))\n(define (make-string n fill) (core-values n fill))\n"
  (build-path work "provider.rkt"))
 (display-to-file
  "#lang racket/base\n(provide not fixnum? calls)\n(define calls 0)\n(define (not value) (set! calls (add1 calls)) (values value value))\n(define (fixnum? value) (set! calls (add1 calls)) (values value value))\n"

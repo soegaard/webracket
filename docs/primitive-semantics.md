@@ -1,15 +1,15 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes eight argument arities, six single-result proofs,
+table. **The compiler consumes 22 argument arities, 20 single-result proofs,
 two boolean-result proofs, two constant-fold policies, two unused-call
 permissions, the call-specific result count for `values`, its unary
 identity simplification, comparison repeatability for `not` and `fixnum?`, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
-`vector`**. The latest batch adds **22 existing folds around string, byte string
-and immutable vector constructors and conversions**. All uses go through
+`vector`**, plus 22 existing folds around string, byte string and immutable vector
+constructors and conversions. All uses go through
 restricted adapters. Other metadata is descriptive.
 
 The pilot contains 22 entries. Its validation checks declarations against
@@ -180,6 +180,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-validation-regression.rkt \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
+  test/constructor-call-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
   test/primitive-fold-migration-test.rkt \
@@ -229,7 +230,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects only argument counts for the explicit eight
+`private/primitive-arity.rkt` projects argument counts for 22 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -248,7 +249,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 40 first-class arity queries per configuration. Removing all non-arity
+checks 110 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -273,8 +274,9 @@ copied installation, outputs and private caches, while retaining receipts.
 ## Second compiler consumer: single-result proofs
 
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
-`box`, `current-output-port`, and `vector-ref`. For each entry, every declared
-signature must have exactly one fixed result. Both the getter and setter signatures of
+`box`, `current-output-port`, `vector-ref`, and the fourteen constructors and
+conversions below. Every declared signature must have exactly one fixed
+result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
 adapter boundary. Unknown, `never`, conditional and varying result counts produce
 no proof; a missing entry uses the legacy lookup. A present entry with no proof
@@ -324,6 +326,32 @@ same-spelled foreign `box` and `vector-ref` bindings returning multiple values.
 Host regressions compare simplified expressions across all three modes, assert
 the intended `vector-ref` IR change, and reject unrelated comparison mismatches.
 No compile-time or startup speed benefit has been measured for this refinement.
+
+### Arity and one normal result for constructors and conversions
+
+The two adapters explicitly admit the fourteen previously validated entries
+below for their positional arities and single normal results.
+
+| Accepted positional arguments | Core primitives |
+| --- | --- |
+| One | `box-immutable`, `vector->immutable-vector`, `string-copy`, `string->immutable-string`, `symbol->immutable-string`, `keyword->immutable-string`, `bytes->immutable-bytes` |
+| One or two | `make-string`, `make-bytes` |
+| Zero or more | `vector`, `vector-immutable`, `string`, `string-append-immutable`, `bytes` |
+
+These are migrations of existing decisions. The compiler still pads a direct
+one-argument `make-string` or `make-bytes` call with `$missing` so the runtime
+supplies the default fill. The report of one normal result leaves operand
+evaluation, argument checks and failure paths in place. Calls through different
+bindings, including provider and FFI names, continue to use their own arity and
+result behavior.
+
+Comparison requires exact agreement for every new arity and result query.
+`constructor-call-migration-test.rkt` compares 134 simplified expressions
+after one and two passes, and compares emitted Wasm for direct and first-class
+references with simplification off and on. The comparison normalizes named
+function order and temporary local names. The runtime matrix adds 58 common
+call cases and 15 module cases. The cache regression repeats the common cases
+after isolated compiler edits and after removing the compiled library's source.
 
 ## Third compiler consumer: boolean-result proofs
 
@@ -899,7 +927,8 @@ The ninth entry describes core `box-immutable` as a unary operation taking `any`
 and normally returning one `immutable-box`. The declaration records no effects
 on existing state and `allocation may`; raising and termination remain unknown,
 and constant folding remains `never`. It makes no freshness claim. Adding this
-entry does not expand the eight-entry arity adapter or any other consumer.
+entry initially supplied facts for the result predicate and mutability adapters.
+Its arity and single-result facts were adopted in the later constructor batch.
 
 Four existing folds now obtain their answers from the two result adapters:
 
@@ -948,7 +977,8 @@ The tenth entry describes the variadic core constructor:
 It accepts zero or more values and normally returns one mutable vector, including
 for zero arguments. The declaration leaves raising and termination unknown,
 keeps constant folding at `never`, and makes no freshness claim. Its addition
-does not expand the eight-entry arity adapter or the single-result consumer.
+initially supplied facts for the result predicate and mutability adapters.
+Its arity and single-result facts were adopted in the later constructor batch.
 
 | Expression | Predicate result on a normal return | Adapter |
 | --- | --- | --- |

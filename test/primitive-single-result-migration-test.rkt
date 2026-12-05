@@ -1,6 +1,7 @@
 #lang racket
 
 (require rackunit
+         "support/constructor-call-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -34,9 +35,13 @@
          [requirements '()]
          [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))]))
 
-(test-case "only six unconditional normal-result facts cross the adapter boundary"
+(test-case "only the approved unconditional normal-result facts cross the adapter boundary"
+  (define expected
+    (append '(not fixnum? make-vector box current-output-port vector-ref)
+            (map constructor-example-name constructor-examples)))
+  (check-equal? (hash-count results) 20)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
-                '((core box) (core current-output-port) (core fixnum?) (core make-vector) (core not) (core vector-ref)))
+                (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
   (check-true (andmap values (hash-values results)))
   (check-equal? (make-primitive-single-result-table
@@ -48,7 +53,7 @@
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-single-result-table (hash-remove primitive-semantics-table '(core not))))))
 
-(test-case "all five legacy and metadata decisions agree before selecting metadata"
+(test-case "reviewed normal-result facts agree with the independent legacy answers"
   (for ([name (in-list primitive-single-result-pilot-names)] #:unless (eq? name 'vector-ref))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
@@ -56,6 +61,8 @@
       (parameterize ([current-primitive-single-result-mode mode])
         (check-equal? (primitive-single-result-ref (list 'core name) (lambda () legacy)) legacy)
         (check-equal? (compiler:single-valued-primitive? name) legacy)))
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-true (primitive-single-result-ref (list 'core name) (lambda () (error 'legacy "unexpected reflection")))))
     (printf "single-result agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref results (list 'core name)))))
 
 (test-case "false, unknown, conditional, and partial-signature claims cannot become proofs"
@@ -83,10 +90,12 @@
 
 (test-case "renaming preserves identity; lexical, foreign and unbound references stay conservative"
   (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-make-vector #'renamed-box #'renamed-port #'renamed-vector-ref)]
-        [name (in-list primitive-single-result-pilot-names)])
+        [name '(not fixnum? make-vector box current-output-port vector-ref)])
     (check-equal? (primitive-single-result-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
-    (check-true (compiler:single-valued-primitive? id))
-    (check-true (compiler:single-valued-primitive? (variable id))))
+    ;; The existing vector-ref refinement is visible only in metadata mode.
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-true (compiler:single-valued-primitive? id))
+      (check-true (compiler:single-valued-primitive? (variable id)))))
   (define lexical (let ([not (lambda (x) (values x x))]) (quote-syntax not #:local)))
   (for ([id (list not-id lexical (datum->syntax #f 'not))])
     (check-false (primitive-single-result-binding-key id compiler:simplify-primitive-identifier))
