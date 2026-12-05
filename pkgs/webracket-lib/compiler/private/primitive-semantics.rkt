@@ -67,12 +67,15 @@
            'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
            'host-string? 'portable 'host-bytes? 'portable 'host-symbol? 'portable
            'host-vector? 'portable 'host-box? 'portable
-           'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
+           'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable
+           'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable)
    '()
    '(comparison-repeatability exact-integer-preserving list-result-follows-tail
      box-content-from-operand pair-fields-from-operands list-elements-from-operands
      list*-prefix-and-tail-from-operands vector-elements-from-operands
-     unary-identity empty-list-search-result empty-list-removal-result)
+     unary-identity empty-list-search-result empty-list-removal-result
+     drop-zero drop-one drop-minus-one subtract-zero divide-by-one zero-annihilator
+     regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -784,18 +787,24 @@
   [binding (core +)]
   [signatures [(#:rest [xs number]) -> (values number)]]
   [allocation may]
+  [fold (portable host-add)]
+  [rewrites unary-identity regroup-exact-integers drop-zero]
   [lowering +])
 
 (define-primitive-semantics -
   [binding (core -)]
   [signatures [([x number] #:rest [xs number]) -> (values number)]]
   [allocation may]
+  [fold (portable host-subtract)]
+  [rewrites subtract-zero regroup-subtraction]
   [lowering -])
 
 (define-primitive-semantics *
   [binding (core *)]
   [signatures [(#:rest [xs number]) -> (values number)]]
   [allocation may]
+  [fold (portable host-multiply)]
+  [rewrites unary-identity zero-annihilator regroup-exact-integers drop-one]
   [lowering *])
 
 (define-primitive-semantics /
@@ -803,6 +812,8 @@
   [signatures [([x number] #:rest [xs number]) -> (values number)]]
   [allocation may]
   [raises may]
+  [fold (portable host-divide)]
+  [rewrites divide-by-one regroup-division]
   [lowering /])
 
 (define-primitive-semantics add1
@@ -829,18 +840,21 @@
   [binding (core bitwise-and)]
   [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
   [allocation may]
+  [rewrites unary-identity zero-annihilator regroup-bitwise-constants drop-minus-one]
   [lowering bitwise-and])
 
 (define-primitive-semantics bitwise-ior
   [binding (core bitwise-ior)]
   [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
   [allocation may]
+  [rewrites unary-identity regroup-bitwise-constants drop-zero]
   [lowering bitwise-ior])
 
 (define-primitive-semantics bitwise-xor
   [binding (core bitwise-xor)]
   [signatures [(#:rest [xs exact-integer]) -> (values exact-integer)]]
   [allocation may]
+  [rewrites unary-identity regroup-bitwise-constants drop-zero]
   [lowering bitwise-xor])
 
 (define-primitive-semantics cons

@@ -3,7 +3,7 @@
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes 82 argument arities, 80 single-result proofs,
 19 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-15 constant-fold policies, 19 unused-call
+19 constant-fold policies, 21 arithmetic partial folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
@@ -194,6 +194,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arity-migration-test.rkt \
   test/primitive-single-result-migration-test.rkt \
   test/primitive-arithmetic-migration-test.rkt \
+  test/primitive-arithmetic-fold-migration-test.rkt \
   test/primitive-pair-list-migration-test.rkt \
   test/primitive-accessor-migration-test.rkt \
   test/primitive-list-call-migration-test.rkt \
@@ -470,13 +471,14 @@ their normal runtime checks and evaluation.
 ## Fourth compiler consumer: constant folding
 
 `private/primitive-fold.rkt` adopts existing constant folds for `not`, `fixnum?`,
-and thirteen other unary predicates. The compiler supplies explicit host
+thirteen other unary predicates, and the four numeric operators described
+under [arithmetic folds](#arithmetic-folds). The compiler supplies explicit host
 predicates and the target evaluator `wr-signed-fixnum?`. The metadata parser
 records symbolic evaluator names. The fold adapter selects the reviewed
 descriptor for each adopted binding.
 
 For example, the adapter accepts `(portable host-not)` for `not` and
-`(target wr-signed-fixnum?)` for `fixnum?`. Every signature must
+`(target wr-signed-fixnum?)` for `fixnum?`. For a predicate, the signature must
 describe one `any` argument and one boolean result, without rest/last arguments,
 keywords or dependent requirements. Disabled or unrecognized descriptions decline
 folding. Effects, allocation, termination, predicate annotations and lowering
@@ -484,10 +486,10 @@ facts do not grant permission through this adapter.
 
 The evaluation protocol distinguishes `(primitive-fold-success #f)` from
 `(primitive-fold-declined)`. Wrong argument counts, missing handlers, evaluator
-exceptions and zero, multiple or nonboolean results decline the fold. A declined
+exceptions and results that fail the reviewed count or type check decline the fold. A declined
 fold retains the original application for normal compilation and runtime checks.
-Successful results pass through the existing constant normalizer. Each
-adopted evaluator returns one immediate boolean.
+Successful results pass through the existing constant normalizer. Predicate
+evaluators return one immediate boolean. Numeric evaluators return one number.
 
 The simplifier requires a verified core reference and operands it can extract as
 quoted datums. The extractor declines syntax quotes and keeps literal `#f` as a
@@ -496,8 +498,8 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-Other primitives keep the independent legacy folding implementation. Partial
-folds, discardability and repeatability checks are unchanged.
+Primitives outside the constant-fold adoption list use the independent legacy
+folding implementation. Discardability and repeatability have their own adapters.
 
 The internal `current-primitive-fold-mode` parameter provides `legacy`, `compare`
 and `metadata` (the default). Comparison requires identical permissions and
@@ -1247,6 +1249,37 @@ Direct zero-argument bitwise calls now produce `-1`, `0`, and `0`. First-class
 calls dispatch to rest-only target entries, matching the existing zero-or-more
 procedure arities. Nonempty calls validate each exact-integer operand. Both
 paths have regression coverage alongside the two simplifier repros.
+
+## Arithmetic folds
+
+The four numeric constant-fold policies use the reviewed `host-add`,
+`host-subtract`, `host-multiply`, and `host-divide` evaluators. They call the
+same Racket operations on the original operand sequence. The adapter verifies
+the binding, lowering, and variadic signature. Failed evaluations, including
+`(/ 1 0)`, keep the runtime call.
+
+The 21 partial folds use symbolic `rewrites` on those four entries and on
+`bitwise-and`, `bitwise-ior`, and `bitwise-xor`.
+
+| Rules | Decisions |
+| --- | ---: |
+| Unary forwarding, removal of an exact neutral operand, and zero annihilation | 14 |
+| Exact-integer regrouping for addition, multiplication, and bitwise operations, plus ordered constant runs for subtraction and division | 7 |
+
+The adapter admits only the reviewed operator and rule pairs in their existing
+precedence. Full constant folding runs first. The simplifier keeps its operand
+proofs and evaluation order. Numeric regrouping requires a proof that every
+operand produces an exact integer. A bitwise fold can combine literal constants
+around unknown operands when the remaining call still checks them.
+
+For example, `(+ 3 (if b 1 2) 4)` becomes `(+ 7 (if b 1 2))`.
+`(lambda (x) (* 3 x 3))` retains its multiplication order because `x` may be
+inexact. The partial division fold also leaves a failing constant run at its
+original runtime site.
+
+`current-primitive-fold-mode` covers both the partial rule selection and the
+full evaluator. Comparison checks the independent legacy rule order, evaluator
+permissions, and successful or declined evaluations.
 
 ## Pair and list constructor results
 

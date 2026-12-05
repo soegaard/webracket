@@ -125,14 +125,16 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "only the fifteen reviewed fold descriptors are projected"
+(test-case "only the nineteen reviewed fold descriptors are projected"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
-   (for/fold ([plans (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?))])
+   (for/fold ([plans (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)
+                          '(core +) '(portable host-add) '(core -) '(portable host-subtract)
+                          '(core *) '(portable host-multiply) '(core /) '(portable host-divide))])
              ([name (in-list unary-fold-names)])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 15)
+  (check-equal? (hash-count projection) 19)
   (check-true (immutable? projection))
   (parameterize ([current-primitive-fold-mode 'metadata])
     (for ([name (in-list unary-fold-names)])
@@ -164,7 +166,8 @@
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-fold-mode mode])
       (define called? #f)
-      (check-equal? (primitive-fold-evaluate '(core +) '(1 2) (lambda () (set! called? #t) (primitive-fold-success 3))
+      (check-equal? (primitive-fold-evaluate '(core bitwise-ior) '(1 2)
+                                            (lambda () (set! called? #t) (primitive-fold-success 3))
                                             #:evaluators evaluators) (primitive-fold-success 3))
       (check-true called?)))
   (check-exn exn:fail:contract? (lambda () (current-primitive-fold-mode 'typo))))

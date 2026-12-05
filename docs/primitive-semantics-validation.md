@@ -5,7 +5,7 @@ This review covers the descriptive pilot in
 The compiler uses 82 argument arities, 80 single-result proofs, 19
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-15 constant-fold policies, 19 unused-call permissions,
+19 constant-fold policies, 21 arithmetic partial folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -248,9 +248,8 @@ the adapter boundary. Wrong call/result shapes and dependent requirements declin
 the fold; unrelated behavior facts cannot enable it. Injected handler failures,
 missing handlers, zero/multiple results and nonboolean results produce refusal.
 Folded `#f` remains a success. Negative comparisons must raise rather than being
-swallowed by the normal refusal handling. Non-pilot primitives retain their old
-permissions and evaluator path; host checks compare representative arithmetic,
-string and failing selector expressions.
+swallowed by the normal refusal handling. Host checks compare successful and
+declined folds, including representative arithmetic, string and selector calls.
 
 The integrated comparison path ran the full eight-configuration matrix before
 the metadata default was enabled. The matrix adds 20 focused folding contexts
@@ -949,6 +948,25 @@ metadata. Both repros run in the full matrix and from published artifacts with
 dependency sources removed. Cache checks cover edits to the arithmetic adapter
 and the number runtime, with a warm repeat after each edit.
 
+## Arithmetic folds
+
+The 25 decisions were compared in three stages. The 14 identity and
+annihilator decisions preserve single-value checks and operand evaluation. The
+seven regrouping decisions preserve the distinction between exact integer
+operands, unknown bitwise operands that still need runtime checks, and
+possibly inexact numeric operands. The four constant-fold policies use the
+same host operations and agree on exactness, signed zero, nonfinite results,
+and refusal on bad arguments.
+
+The regression includes the exact sum, inexact product, and constant and
+partial division-by-zero repros. The runtime matrix compares direct literal
+arithmetic to first-class calls. The inexact-regrouping regression also checks
+rounding and exception order. The scaling test compares proof computations
+on growing expressions and exercises wide bitwise calls and long constant runs.
+The source-free fixture exercises the same arithmetic cases after removing
+the published library's source. The cache regression checks the metadata and
+fold adapter among its isolated edits.
+
 ## Pair and list arity, single-result and constructor proofs
 
 The fourteen arities and fourteen single-result answers match the independent
@@ -1014,8 +1032,8 @@ publication, and checks reuse and invalidation for the declarations and adapters
 ## Before further adoption
 
 All 82 argument arities, 80 single-result proofs, 19 boolean-result proofs,
-12 character, string and symbol result proofs, 12 arithmetic result proofs, 15
-constant-fold policies, 19 unary unused-call permissions, 19 fixed result counts and the
+12 character, string and symbol result proofs, 12 arithmetic result proofs, 19
+constant-fold policies, 21 arithmetic partial folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

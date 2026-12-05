@@ -12,6 +12,7 @@
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-cases)
          (only-in "support/typed-count-cases.rkt" typed-count-cases)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-cases)
+         (only-in "support/primitive-arithmetic-fold-cases.rkt" arithmetic-fold-cases)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-cases)
          (only-in "support/primitive-accessor-cases.rkt" accessor-cases accessor-ordinals)
          (only-in "support/primitive-list-call-cases.rkt" list-call-cases)
@@ -30,16 +31,17 @@
 (define separate (build-path scratch "separate"))
 (define artifact-cache (build-path scratch "artifacts"))
 (define operations '())
+(define baseline-stdout #f)
 (define base-expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate) (#t (#t 1) arity arity contract #f foreign-predicate #t) (#f (#f 1) arity arity contract #t foreign-predicate (#f #f 8 7)) ((#t (#t 1) arity arity contract #f foreign-predicate) (#f (#f 1) arity arity contract #t foreign-predicate) (#t #f #f 8 7)))\n#<void>\n")
 (define reused-case-groups
   (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
         unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases typed-comparison-cases
-        typed-count-cases predicate-result-count-cases arithmetic-cases pair-list-cases accessor-cases list-call-cases))
+        typed-count-cases predicate-result-count-cases (append arithmetic-cases arithmetic-fold-cases)
+        pair-list-cases accessor-cases list-call-cases))
 (define expected
-  (format "~s\n#<void>\n"
-          (append (read (open-input-string base-expected))
-                  (for/list ([cases (in-list reused-case-groups)])
-                    (map (lambda (row) (list (car row) (caddr row))) cases)))))
+  (append (read (open-input-string base-expected))
+          (for/list ([cases (in-list reused-case-groups)])
+            (map (lambda (row) (list (car row) (caddr row))) cases))))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -204,11 +206,17 @@
            (append (list "-y" (build-path installation "webracket.rkt")) args)))
 
 ;; check-run! : string? path? -> void?
-;;   Assert every output character and empty stderr from the generated program.
+;;   Check the returned datum and require identical output across cache runs.
 (define (check-run! label host)
   (define-values (out err) (invoke! (string-append label "-run") (find-executable-path "node") (list host)))
+  (define in (open-input-string out))
   (check-equal? err "" label)
-  (check-equal? out expected label))
+  ;; Native and Wasm printers can choose different spellings for a flonum.
+  (check-equal? (read in) expected label)
+  (check-equal? (port->string in) "\n#<void>\n" label)
+  (if baseline-stdout
+      (check-equal? out baseline-stdout label)
+      (set! baseline-stdout out)))
 
 ;; ordinary! : string? boolean? -> void?
 ;;   Require an actual output-cache hit or miss, then check the resulting program.

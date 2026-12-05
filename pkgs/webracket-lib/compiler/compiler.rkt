@@ -61,6 +61,7 @@
                   primitive-boolean-result-ref primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
          (only-in "private/primitive-fold.rkt"
                   primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
+                  primitive-arithmetic-rewrite-names primitive-arithmetic-rewrite-ref
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitive-discard.rkt"
                   primitive-discard-ref primitive-discard-binding-key)
@@ -1614,7 +1615,8 @@
           'host-boolean? boolean? 'host-char? char? 'host-null? null? 'host-pair? pair?
           'host-string? string? 'host-bytes? bytes? 'host-symbol? symbol?
           'host-vector? vector? 'host-box? box?
-          'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?))
+          'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?
+          'host-add + 'host-subtract - 'host-multiply * 'host-divide /))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
 ;;   Preserve the old evaluator, arity guard and failure behavior independently.
@@ -6894,9 +6896,63 @@
               (loop rest #f acc* changed?*)]
              [else
               (loop (cdr remaining) #f (cons e0 acc-rev) changed?)])])))
-    ;; partial-fold-primitive-application : syntax? variable? (listof LFE Expr) -> (or/c LFE Expr #f)
+    ;; arithmetic-rewrites/legacy : symbol? -> (listof symbol?)
+    ;;   Retain the independent order and eligibility of the original arithmetic rules.
+    (define (arithmetic-rewrites/legacy name)
+      (if (partial-foldable? name)
+          (case name
+            [(+) '(unary-identity regroup-exact-integers drop-zero)]
+            [(*) '(unary-identity zero-annihilator regroup-exact-integers drop-one)]
+            [(-) '(subtract-zero regroup-subtraction)]
+            [(/) '(divide-by-one regroup-division)]
+            [(bitwise-and) '(unary-identity zero-annihilator regroup-bitwise-constants drop-minus-one)]
+            [(bitwise-ior bitwise-xor) '(unary-identity regroup-bitwise-constants drop-zero)]
+            [else '()])
+          '()))
+    ;; fold-arithmetic-application : syntax? variable? symbol? (listof LFE Expr) exact-nonnegative-integer?
+    ;;                               -> (or/c LFE Expr #f)
+    ;;   Apply the first permitted arithmetic rule whose operand checks succeed.
+    (define (fold-arithmetic-application s x name e* argc)
+      (define rules
+        (primitive-arithmetic-rewrite-ref (list 'core name) (lambda () (arithmetic-rewrites/legacy name))))
+      (define valued? (if (memq name '(bitwise-and bitwise-ior bitwise-xor))
+                          obviously-exact-integer-valued-expression?
+                          obviously-number-valued-expression?))
+      (define unary-numeric? (and (= argc 1) (memq name '(+ *))))
+      (for/or ([rule (in-list rules)]
+               #:when (or (not unary-numeric?) (eq? rule 'unary-identity)))
+        (case rule
+          [(unary-identity) (and (= argc 1) (keep-valued valued? (car e*)))]
+          [(drop-zero) (drop-identity-arguments s x e* quoted-zero? 0 valued?)]
+          [(drop-one) (drop-identity-arguments s x e* quoted-one? 1 valued?)]
+          [(drop-minus-one) (drop-identity-arguments s x e* quoted-neg-one? -1 valued?)]
+          [(zero-annihilator) (annihilate-on-exact-zero s e* valued?)]
+          [(subtract-zero)
+           (and (= argc 2) (quoted-zero? (second e*)) (keep-valued valued? (first e*)))]
+          [(divide-by-one)
+           (and (= argc 2) (quoted-one? (second e*)) (keep-valued valued? (first e*)))]
+          [(regroup-exact-integers)
+           (and (andmap obviously-exact-integer-valued-expression? e*)
+                (case name
+                  [(+) (fold-exact-integer-subset s x e* + 0 valued?)]
+                  [(*) (fold-exact-integer-subset s x e* * 1 valued?)]))]
+          [(regroup-bitwise-constants)
+           (case name
+             [(bitwise-and) (fold-exact-integer-subset s x e* bitwise-and -1 valued?)]
+             [(bitwise-ior) (fold-exact-integer-subset s x e* bitwise-ior 0 valued?)]
+             [(bitwise-xor) (fold-exact-integer-subset s x e* bitwise-xor 0 valued?)])]
+          [(regroup-subtraction)
+           (and (andmap obviously-exact-integer-valued-expression? e*)
+                (fold-left-associative-exact-integer-runs s x e* - + 0 valued?))]
+          [(regroup-division)
+           ;; A failing run stays at the original runtime site.
+           (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) #f)])
+             (and (andmap obviously-exact-integer-valued-expression? e*)
+                  (fold-left-associative-exact-integer-runs s x e* / * 1 valued?)))])))
+    ;; partial-fold-primitive-application : syntax? variable? (listof LFE Expr) exact-nonnegative-integer?
+    ;;                                      -> (or/c LFE Expr #f)
     ;;   Apply cheap local algebraic simplifications for selected primitives.
-    (define (partial-fold-primitive-application s x e*)
+    (define (partial-fold-primitive-application s x e* argc)
       (define sym (syntax-e (variable-id x)))
       (match (list sym e*)
         [(list (? (λ (sym) (memq sym '(eq? eqv? equal? equal-always?))))
@@ -7275,7 +7331,6 @@
               (keep-valued obviously-single-valued-expression? e0))]
         [(list (? (λ (name) (memq name primitive-list-call-names))) _)
          ;; A supplied comparator still requires the runtime checks, even for '().
-         (define argc (length e*))
          (define empty? (and (= argc 2) (null? (quoted-constant-value (cadr e*)))))
          (match (primitive-list-call-result-ref (list 'core sym) argc empty?
                                                 (lambda () (list-call-result/legacy sym argc empty?)))
@@ -7286,75 +7341,8 @@
                 (Quote s result)
                 (sequence-then-quote s e* result obviously-single-valued-expression?))]
            [#f #f])]
-        [(list '+ (list e0))
-         ; (+ x) => x
-         (keep-valued obviously-number-valued-expression? e0)]
-        [(list '+ _)
-         ; (+ c1 ... x ... c2 ...) => (+ c x ...)
-         ; (+ ... 0 ...) => (+ ...)
-         ;; Regrouping requires exact operands; being number-valued is insufficient.
-         (or (and (andmap obviously-exact-integer-valued-expression? e*)
-                  (fold-exact-integer-subset s x e* + 0 obviously-number-valued-expression?))
-             (drop-identity-arguments s x e* quoted-zero? 0 obviously-number-valued-expression?))]
-        [(list '* (list e0))
-         ; (* x) => x
-         (keep-valued obviously-number-valued-expression? e0)]
-        [(list '* _)
-         ; (* ... 0 ...) => (begin ... 0)
-         ; (* c1 ... x ... c2 ...) => (* c x ...)
-         ; (* ... 1 ...) => (* ...)
-         (or (annihilate-on-exact-zero s e* obviously-number-valued-expression?)
-             (and (andmap obviously-exact-integer-valued-expression? e*)
-                  (fold-exact-integer-subset s x e* * 1 obviously-number-valued-expression?))
-             (drop-identity-arguments s x e* quoted-one? 1 obviously-number-valued-expression?))]
-        [(list 'bitwise-ior _)
-         ; (bitwise-ior x) => x
-         ; (bitwise-ior c1 ... x ... c2 ...) => (bitwise-ior c x ...)
-         ; (bitwise-ior ... 0 ...) => (bitwise-ior ...)
-         (or (and (= (length e*) 1)
-                  (keep-valued obviously-exact-integer-valued-expression? (car e*)))
-             (fold-exact-integer-subset s x e* bitwise-ior 0 obviously-exact-integer-valued-expression?)
-             (drop-identity-arguments s x e* quoted-zero? 0 obviously-exact-integer-valued-expression?))]
-        [(list 'bitwise-xor _)
-         ; (bitwise-xor x) => x
-         ; (bitwise-xor c1 ... x ... c2 ...) => (bitwise-xor c x ...)
-         ; (bitwise-xor ... 0 ...) => (bitwise-xor ...)
-         (or (and (= (length e*) 1)
-                  (keep-valued obviously-exact-integer-valued-expression? (car e*)))
-             (fold-exact-integer-subset s x e* bitwise-xor 0 obviously-exact-integer-valued-expression?)
-             (drop-identity-arguments s x e* quoted-zero? 0 obviously-exact-integer-valued-expression?))]
-        [(list 'bitwise-and _)
-         ; (bitwise-and x) => x
-         ; (bitwise-and ... 0 ...) => (begin ... 0)
-         ; (bitwise-and c1 ... x ... c2 ...) => (bitwise-and c x ...)
-         ; (bitwise-and ... -1 ...) => (bitwise-and ...)
-         (or (and (= (length e*) 1)
-                  (keep-valued obviously-exact-integer-valued-expression? (car e*)))
-             (annihilate-on-exact-zero s e* obviously-exact-integer-valued-expression?)
-             (fold-exact-integer-subset s x e* bitwise-and -1 obviously-exact-integer-valued-expression?)
-             (drop-identity-arguments s x e* quoted-neg-one? -1 obviously-exact-integer-valued-expression?))]
-        [(list '- _)
-         ; (- x 0) => x
-         ; (- c1 c2 ... x ... c3 c4 ...) => (- c x ... c)
-         (or (and (= (length e*) 2)
-                  (quoted-zero? (second e*))
-                  (keep-valued obviously-number-valued-expression? (first e*)))
-             ;; Even adjacent constants cannot be regrouped after an inexact result.
-             (and (andmap obviously-exact-integer-valued-expression? e*)
-                  (fold-left-associative-exact-integer-runs s x e* - + 0
-                                                          obviously-number-valued-expression?)))]
-        [(list '/ _)
-         ; (/ x 1) => x
-         ; (/ c1 c2 ... x ... c3 c4 ...) => (/ c x ... c)
-         (or (and (= (length e*) 2)
-                  (quoted-one? (second e*))
-                  (keep-valued obviously-number-valued-expression? (first e*)))
-             ;; A failing constant run must stay at its original runtime site,
-             ;; including in a handler or an uncalled procedure body.
-             (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) #f)])
-               (and (andmap obviously-exact-integer-valued-expression? e*)
-                    (fold-left-associative-exact-integer-runs s x e* / * 1
-                                                            obviously-number-valued-expression?))))]
+        [(list (? (λ (name) (memq name primitive-arithmetic-rewrite-names))) _)
+         (fold-arithmetic-application s x sym e* argc)]
         [_ #f]))
     ;; constant-binding : variable? LFE Expr -> (or/c (cons/c variable? LFE Expr) #f)
     ;;   Return a constant binding for a single-variable clause when possible.
@@ -7765,9 +7753,11 @@
          (define partially-folded
            (and (not folded)
                 primitive-sym
-                (partial-foldable? primitive-sym)
-                (primitive-arity-accepts? primitive-sym (length e1))
-                (partial-fold-primitive-application s e0 e1)))
+                (or (memq primitive-sym primitive-arithmetic-rewrite-names)
+                    (partial-foldable? primitive-sym))
+                (let ([argc (length e1)])
+                  (and (primitive-arity-accepts? primitive-sym argc)
+                       (partial-fold-primitive-application s e0 e1 argc)))))
          (when folded
            (simplify-profile-note! 'primitive-constant-fold
                                    `(app ,s ,e0 ,e1 ...)

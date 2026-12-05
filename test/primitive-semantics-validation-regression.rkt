@@ -25,6 +25,7 @@
          "support/typed-comparison-cases.rkt"
          "support/typed-count-cases.rkt"
          "support/primitive-arithmetic-cases.rkt"
+         "support/primitive-arithmetic-fold-cases.rkt"
          "support/primitive-pair-list-cases.rkt"
          "support/primitive-accessor-cases.rkt"
          "support/primitive-list-call-cases.rkt"
@@ -40,7 +41,8 @@
 (define native-witnesses #f)
 (define native-arities #f)
 (define evaluators
-  (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+  (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
+             'host-add + 'host-subtract - 'host-multiply * 'host-divide /))
 
 ;; boolean-cases-for : boolean? -> list?
 ;;   Include the renamed and foreign comparison cases for module programs.
@@ -66,7 +68,7 @@
 ;; fold-cases-for : boolean? boolean? -> list?
 ;;   Add renamed and foreign predicate calls for module programs.
 (define (fold-cases-for native? module?)
-  (append (make-fold-cases native?) (if module? module-unary-fold-cases '())))
+  (append (make-fold-cases native?) arithmetic-fold-cases (if module? module-unary-fold-cases '())))
 
 ;; repeatability-cases-for : boolean? -> list?
 ;;   Exercise the comparison consumers on the same core and module calls.
