@@ -2,6 +2,7 @@
 
 (require rackunit
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-names)
+         (only-in "support/unary-comparison-cases.rkt" new-repeatable-predicates)
          "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -46,7 +47,7 @@
   (define signature (car (primitive-semantics-signatures entry)))
   (define behavior (primitive-signature-behavior signature))
   (define expected
-    (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names))])
+    (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names new-repeatable-predicates))])
       (values (list 'core name) #t)))
   (check-equal? (make-primitive-repeatability-table primitive-semantics-table) expected)
   (check-exn #rx"missing approved declaration"

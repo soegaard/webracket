@@ -2,9 +2,9 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes 39 argument arities, 37 single-result proofs,
-two boolean-result proofs, 15 constant-fold policies, 19 unused-call
+19 boolean-result proofs, 15 constant-fold policies, 19 unused-call
 permissions, the call-specific result count for `values`, its unary
-identity simplification, six comparison-repeatability decisions, and
+identity simplification, 19 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
@@ -358,8 +358,9 @@ after isolated compiler edits and after removing the compiled library's source.
 
 ## Third compiler consumer: boolean-result proofs
 
-`private/primitive-boolean-result.rkt` adopts only `not` and `fixnum?`. It projects
-whether every signature has exactly `(values boolean)` as its result descriptor.
+`private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, and the seventeen
+unary predicates listed under unused-call elimination. It projects whether every
+signature has exactly `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
 `fixnum?` is not a claim that its argument or its result is a fixnum. Unknown,
 multiple, conditional and mixed-signature results supply no proof. A present
@@ -376,10 +377,10 @@ conditions.
 The internal `current-primitive-boolean-result-mode` parameter provides `legacy`,
 `compare` and `metadata` (the default). The old boolean analysis had no primitive
 application case, so its answer is unknown. Comparison returns that old answer
-while permitting only the two reviewed unknown-to-boolean refinements. Other
-disagreements, including a reverse refinement, are errors. Comparison was run
-before enabling the metadata default. Memoization distinguishes modes and the
-per-parse FFI reset clears the cache.
+while permitting unknown-to-boolean refinements for the explicitly approved
+entries. Other disagreements, including a reverse refinement, are errors.
+Comparison was run before enabling the metadata default. Memoization
+distinguishes modes, and the per-parse FFI reset clears the cache.
 
 The minimal repro now removes the redundant boolean comparison:
 
@@ -394,17 +395,35 @@ The minimal repro now removes the redundant boolean comparison:
 
 The separate repeatability proof now admits both `not` and `fixnum?` through
 the restricted adapter described below, while excluding mutable vector reads.
-Knowing a boolean result alone does not grant repeatability. Effects, errors and reads before
-initialization remain governed by their existing checks. No execution-time or
+Knowing a boolean result alone does not grant repeatability. Effects, errors and
+reads before initialization remain governed by their existing checks. No execution-time or
 startup speedup is claimed from the smaller expression alone.
 
 The host regression covers the repro, comparison policy, projection boundaries,
 binding identity, FFI/provider exclusions, argument checks and compound boolean
-proofs. The full runtime matrix adds 35 boolean-result contexts per configuration
-and checks renamed/foreign bindings in module mode. These cover true/false
-results, target fixnum boundaries, zero/multiple-valued operands, effects,
+proofs. The runtime matrix covers the original boolean-result contexts and 43
+additional cases, with 19 additional import and re-export cases in module mode.
+These cover true and false results, target fixnum boundaries, operands that
+return zero or multiple values, effects,
 mutations, exceptions and shadowed names. Module fixtures explicitly import
 `boolean=?` from `racket/bool`; module-free fixtures use the bootstrap primitive.
+
+### Staged comparison simplification
+
+The same comparison used for `not` applies to the seventeen reviewed predicates.
+The boolean-result proofs first enable the fold for `boolean?`, `char?`,
+`string?`, and `symbol?`, which already had repeatability proofs. Adding the
+remaining thirteen repeatability proofs enables the fold for the rest. The
+checker requires two ordered predicate evaluations in the first rewritten
+expression. For example, `(boolean=? (pair? x) (pair? x))` becomes two bindings
+of `(pair? x)` followed by `#t`. A later pass may remove unused calls after
+checking operand evaluation and initialization.
+
+The two adapters retain independent comparison parameters. The regression
+selects each path separately, checks the expected refinements and verifies
+which comparisons remain. Cases with invalid arity, zero or multiple operand
+values, mutable reads, foreign procedures and distinct bindings still exercise
+their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
@@ -674,12 +693,11 @@ no-ops. This preserves existing optimization behavior; no speedup is claimed.
 
 ## Eighth compiler consumer: comparison repeatability
 
-`private/primitive-repeatability.rkt` reads the existing repeatability decisions
-for five core predicates and supplies the reviewed proof for core `fixnum?`. This fact
-means that, when its operand repeats the same value,
-normally returning calls repeat the same boolean. It does not prove that the
-operand is repeatable or that either evaluation can be omitted. For example,
-the existing rule can simplify this comparison:
+`private/primitive-repeatability.rkt` reads existing repeatability decisions
+for five core predicates and supplies reviewed refinements for fourteen more.
+A repeatable predicate returns the same boolean on normally returning calls
+given the same operand value. The comparison rule separately checks whether the
+operand is repeatable and initially preserves both evaluations:
 
 ```racket
 (lambda (x) (boolean=? (not x) (not x)))
@@ -688,14 +706,12 @@ the existing rule can simplify this comparison:
   (let* ([first (not x)] [second (not x)]) #t))
 ```
 
-The projection admits the six reviewed predicate lowerings with one unrestricted
+The projection admits nineteen reviewed predicate lowerings with one unrestricted
 argument, one boolean result, no additional requirements, no effects or
 allocation, checked argument errors, and guaranteed normal termination. The
-implementation audit establishes the missing connection: `$not` compares its
-argument with the false immediate, while `$fixnum?` checks its representation
-tag. Both return immediate booleans without reading mutable user state. There is
-no generic inference from `effects none` to repeatability, and adding a new
-entry cannot enable this consumer.
+reviewed implementations inspect tags, types, or immutable value data and
+return immediate booleans. Each lowering requires explicit approval for this
+projection.
 
 The query remains primitive-wide, matching the old whitelist. Actual call
 arity, result type, operand value counts, source expression identity and operand
@@ -704,8 +720,8 @@ scaffolding retains effects, exceptions and recursive reads. Later deletion
 requires its own independent proof. The expression proof keeps its existing
 per-pass memoization; the adapter adds no recursive analysis or decision cache.
 
-The projection covers `not`, `fixnum?`, `boolean?`, `char?`, `string?`, and
-`symbol?`. Unsupported or incomplete declarations yield
+The projection covers `not`, `fixnum?`, and the seventeen unary predicates
+listed under unused-call elimination. Unsupported or incomplete declarations yield
 `#f` without a stronger legacy fallback, and a missing adopted declaration is
 an error. Unknown callbacks, mutable reads and parameter reads do not
 gain repeatability. Source queries require binding identity and exclude
@@ -714,9 +730,9 @@ provider-owned aliases and FFI names. Unadopted comparison primitives retain
 
 `current-primitive-repeatability-mode` provides `legacy`, `compare` and
 `metadata` (the default). Comparison returns the old decision and requires exact
-agreement except for one reviewed refinement: core `fixnum?` may change from
-false to true. The independent old whitelist remains unchanged. Reverse changes
-and differences for other adopted bindings are rejected.
+agreement for existing permissions. It accepts false to true for the explicit
+list of fourteen reviewed refinements. Reverse changes and differences for
+other adopted bindings are rejected.
 
 Before enabling that refinement, the default simplifier retained this comparison:
 

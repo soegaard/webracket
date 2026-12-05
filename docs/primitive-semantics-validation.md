@@ -2,10 +2,10 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 39 argument arities, 37 single-result proofs, two
+The compiler uses 39 argument arities, 37 single-result proofs, 19
 boolean-result proofs, 15 constant-fold policies, 19 unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
-six comparison-repeatability decisions, and the mutable normal result
+19 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
@@ -843,12 +843,32 @@ The common fold and repeatability observations also run from a published
 dependency after its source is removed. Isolated edits to the adapters verify
 cache rebuilds followed by zero-work repeats.
 
+## Staged boolean-result and repeatability proofs for seventeen predicates
+
+The baseline retained `boolean=?` when both operands called the same reviewed
+predicate on the same variable. This occurred for all seventeen predicates.
+The first stage enables a one-boolean normal-result proof for each entry.
+Four comparisons fold at that point because their predicates already had
+repeatability proofs. The other thirteen fold after the second stage admits the
+reviewed lowerings to the repeatability adapter. For each stage, comparison
+returns the old answer and accepts the expected false-to-true decisions.
+
+Host checks require two ordered predicate calls before the folded boolean and
+test each proof path independently. The new comparison cases cover equal and
+distinct inputs, changing operands, lexical and foreign bindings, arity
+failures, errors before subsequent operands run, and uninitialized recursive
+reads. The native control and every Wasm run check 43 common contexts. Native
+and module configurations also check nineteen renamed, re-exported or foreign
+calls. The source-free fixture exercises the 43 common contexts from a published
+dependency after removing its source. Its cache manifests verify rebuilds after
+edits to the two adapters followed by zero-work repeats.
+
 ## Before further adoption
 
-All 39 argument arities, 37 single-result proofs, two boolean-result proofs, 15
+All 39 argument arities, 37 single-result proofs, 19 boolean-result proofs, 15
 constant-fold policies, 19 unary unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
-six comparison-repeatability decisions and result mutability for
+19 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core

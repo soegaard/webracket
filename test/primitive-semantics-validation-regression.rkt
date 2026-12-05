@@ -21,6 +21,7 @@
          "support/constructor-predicate-cases.rkt"
          "support/constructor-call-cases.rkt"
          "support/unary-predicate-cases.rkt"
+         "support/unary-comparison-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -34,6 +35,12 @@
 (define native-arities #f)
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?))
+
+;; boolean-cases-for : boolean? -> list?
+;;   Include the renamed and foreign comparison cases for module programs.
+(define (boolean-cases-for module?)
+  (append boolean-result-cases unary-comparison-cases
+          (if module? module-unary-comparison-cases '())))
 
 ;; fold-cases-for : boolean? boolean? -> list?
 ;;   Add renamed and foreign predicate calls for module programs.
@@ -101,7 +108,7 @@
         `(list ,@(for/list ([row (in-list single-result-cases)])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define boolean-results-expression
-        `(list ,@(for/list ([row (in-list boolean-result-cases)])
+        `(list ,@(for/list ([row (in-list (boolean-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define fold-results-expression
         `(list ,@(for/list ([row (in-list (fold-cases-for native? module?))])
@@ -205,7 +212,7 @@
                                      (returned #t) (returned #t) contract contract) 'module-free))
   (check-equal? single-results (map (lambda (row) (list (car row) (caddr row))) single-result-cases) label)
   (printf "~a single-result contexts: ~s\n" label single-results)
-  (check-equal? boolean-results (map (lambda (row) (list (car row) (caddr row))) boolean-result-cases) label)
+  (check-equal? boolean-results (map (lambda (row) (list (car row) (caddr row))) (boolean-cases-for module?)) label)
   (printf "~a boolean-result contexts: ~s\n" label boolean-results)
   (check-equal? fold-results (map (lambda (row) (list (car row) (caddr row))) (fold-cases-for native? module?)) label)
   (printf "~a constant-fold contexts: ~s\n" label fold-results)

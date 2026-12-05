@@ -4,9 +4,9 @@
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
 ;; Experimental metadata. Restricted adapters expose 39 argument arities,
-;; 37 single-result proofs, two boolean-result proofs, fifteen constant-fold
+;; 37 single-result proofs, 19 boolean-result proofs, fifteen constant-fold
 ;; policies, 19 unused-call permissions, values' call-specific result count
-;; and unary identity rule, six comparison-repeatability decisions,
+;; and unary identity rule, 19 comparison-repeatability decisions,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
 ;; adapter also supplies the existing box?/box, mutable-box?/box and
@@ -441,11 +441,11 @@
   (and (binding-key? binding) (hash-ref table binding #f)))
 
 ;; Pilot declarations. The compiler adopts approved arities, single-result
-;; proofs, two boolean-result proofs, fifteen constant-fold policies and the
+;; proofs, 19 boolean-result proofs, fifteen constant-fold policies and the
 ;; reviewed unary unused-call permissions. SCC pruning also
 ;; adopts values' call-specific normal result count through a separate adapter.
 ;; Another adapter supplies values' existing direct unary identity rules.
-;; Six reviewed core predicates supply comparison repeatability.
+;; Nineteen reviewed core predicates supply comparison repeatability.
 ;; The immutable? fold reads make-vector's mutable result and retains its call.
 ;; Three vector predicates also read its result type while retaining the call.
 ;; The box?, mutable-box?, immutable-box? and immutable? folds around box read its

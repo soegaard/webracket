@@ -2,6 +2,7 @@
 
 (require rackunit file/sha1
          "support/primitive-repeatability-cases.rkt"
+         (only-in "support/unary-comparison-cases.rkt" new-repeatable-predicates)
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -107,11 +108,13 @@
         #'(lambda (x) (boolean=? (not x x) (not x x)))
         #'(lambda (not x) (boolean=? (not x) (not x)))))
 
-(test-case "independent whitelist agrees except for the reviewed fixnum extension"
-  (for ([name (append original-whitelist '(fixnum? vector-ref box values call-with-values current-output-port #f))])
+(test-case "independent whitelist agrees except for the reviewed repeatability refinements"
+  (define refinements (cons 'fixnum? new-repeatable-predicates))
+  (for ([name (append original-whitelist refinements '(vector-ref box values call-with-values current-output-port #f))])
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-repeatability-mode mode])
-        (define expected (or (and (eq? name 'fixnum?) (eq? mode 'metadata)) (original-repeatable? name)))
+        (define expected (or (and (eq? mode 'metadata) (memq name refinements) #t)
+                             (original-repeatable? name)))
         (check-equal? (primitive-repeatability-ref (list 'core name) (lambda () (original-repeatable? name)))
                       expected)
         (check-equal? (compiler:repeatable-comparison-primitive?/legacy name) (original-repeatable? name))
@@ -129,7 +132,7 @@
 (test-case "not projection ignores unrelated annotations while retaining the fixnum proof"
   (define projection (make-primitive-repeatability-table primitive-semantics-table))
   (check-equal? projection
-                (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names))])
+                (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names new-repeatable-predicates))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
@@ -192,7 +195,7 @@
     (check-exn #rx"repeatability disagreement" (lambda () (primitive-repeatability-ref '(core not) (lambda () #f))))
     (check-exn #rx"repeatability disagreement"
                (lambda () (primitive-repeatability-ref '(core not) (lambda () #t) #:proofs (hash '(core not) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(number? string-ref vector-ref box current-output-port)])
+  (for* ([mode '(legacy compare metadata)] [name '(procedure? string-ref vector-ref box current-output-port)])
     (parameterize ([current-primitive-repeatability-mode mode])
       (define calls 0)
       (check-equal? (primitive-repeatability-ref (list 'core name)
@@ -202,6 +205,25 @@
   (parameterize ([current-primitive-repeatability-mode 'metadata])
     (check-true (primitive-repeatability-ref '(core not) (lambda () (error 'legacy "unexpected fallback")))))
   (check-exn exn:fail:contract? (lambda () (current-primitive-repeatability-mode 'typo))))
+
+(test-case "new repeatability proofs also reach the existing character comparison rule"
+  (for ([name (in-list new-repeatable-predicates)])
+    (define source (datum->syntax #'here `(lambda (x) ,(unary-repeat-comparison name 'x))))
+    (define legacy (simplified source 'legacy))
+    (check-not-false (member 'char=? (flatten legacy)) (~a name))
+    (check-equal? (simplified source 'compare) legacy (~a name))
+    (check-false (member 'char=? (flatten (simplified source 'metadata))) (~a name))
+    (define id (datum->syntax #'here (unary-predicate-alias name)))
+    (define key (list 'core name))
+    (check-equal? (primitive-repeatability-binding-key id compiler:simplify-primitive-identifier) key)
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-repeatability-mode mode])
+        (check-equal? (compiler:repeatable-comparison-primitive? (variable id)) (eq? mode 'metadata))
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:repeatable-comparison-primitive? id)))))
+    (parameterize ([current-primitive-repeatability-mode 'metadata])
+      (check-true (primitive-repeatability-ref key (lambda () (error 'legacy "unexpected fallback"))))))
+  (printf "new repeatability proofs also simplify ~a character comparisons\n" (length new-repeatable-predicates)))
 
 (test-case "binding identity recognizes renamed core not, excluding unrelated spellings"
   (check-equal? (primitive-repeatability-binding-key #'renamed-not compiler:simplify-primitive-identifier) '(core not))

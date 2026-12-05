@@ -11,7 +11,9 @@
          primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
 
 ;; Explicit adoption: a new declaration cannot enable a result-type consumer.
-(define primitive-boolean-result-pilot-names '(not fixnum?))
+(define primitive-boolean-result-pilot-names
+  '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
+    keyword? vector? box? number? real? rational? integer? exact-integer?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.
@@ -48,8 +50,9 @@
     [(compare)
      (define previous (legacy))
      (define reviewed-refinement?
-       (and (member key '((core not) (core fixnum?)))
-            (eq? previous #f) (eq? boolean-result? #t)))
+       (and (eq? previous #f)
+            (eq? boolean-result? #t)
+            (eq? (hash-ref pilot-results key #f) #t)))
      (when (and adopted? (not (equal? boolean-result? previous)) (not reviewed-refinement?))
        (error 'primitive-boolean-result "result disagreement for ~s: legacy ~s, metadata ~s"
               key previous boolean-result?))
@@ -57,7 +60,7 @@
     [(metadata) (if adopted? boolean-result? (legacy))]))
 
 ;; primitive-boolean-result-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
-;;   Resolve the two approved core bindings by identity, including renamed imports.
+;;   Resolve the approved core bindings by identity, including renamed imports.
 (define (primitive-boolean-result-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))

@@ -8,7 +8,13 @@
 (provide make-primitive-repeatability-table primitive-repeatability-ref
          primitive-repeatability-binding-key current-primitive-repeatability-mode)
 
-(define primitive-repeatability-pilot-names '(not fixnum? boolean? char? string? symbol?))
+;; These lowerings were absent from the legacy comparison whitelist.
+(define primitive-repeatability-refinement-names
+  '(fixnum? null? void? eof-object? pair? bytes? keyword? vector? box?
+    number? real? rational? integer? exact-integer?))
+
+(define primitive-repeatability-pilot-names
+  (append '(not boolean? char? string? symbol?) primitive-repeatability-refinement-names))
 
 ;; make-primitive-repeatability-table : hash? -> immutable-hash?
 ;;   Recognize only the reviewed declarations, declining unsupported facts.
@@ -22,8 +28,8 @@
     (define behavior   (and signature (primitive-signature-behavior signature)))
     (values key
             (and (equal? (primitive-semantics-binding entry) key)
-                 ;; The reviewed lowerings test immediates or representation tags
-                 ;; without reading mutable user state.
+                 ;; The reviewed lowerings test immediates, representation tags,
+                 ;; or immutable numeric data.
                  (eq? (primitive-semantics-lowering entry) name)
                  signature
                  (equal? (map primitive-argument-type (primitive-signature-arguments signature)) '(any))
@@ -49,7 +55,7 @@
       mode)))
 
 ;; primitive-repeatability-ref : any/c (-> boolean?) [#:proofs hash?] -> boolean?
-;;   Allow only the reviewed fixnum? refinement; fall back only for other keys.
+;;   Allow only reviewed false-to-true refinements for adopted bindings.
 ;; Optional proofs defaults to the live projection and supports negative controls.
 (define (primitive-repeatability-ref key legacy #:proofs [proofs pilot-repeatability])
   (define adopted? (hash-has-key? proofs key))
@@ -58,10 +64,10 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     ;; Preserve the old decision during comparison. The old whitelist omitted
-     ;; fixnum?; only this reviewed false-to-true change is expected.
      (define reviewed-refinement?
-       (and (equal? key '(core fixnum?)) (eq? previous #f) (eq? proposed #t)))
+       (and (eq? previous #f) (eq? proposed #t)
+            (for/or ([name (in-list primitive-repeatability-refinement-names)])
+              (equal? key (list 'core name)))))
      (when (and adopted? (not (equal? previous proposed)) (not reviewed-refinement?))
        (error 'primitive-repeatability "repeatability disagreement for ~s: legacy ~s, metadata ~s"
               key previous proposed))
