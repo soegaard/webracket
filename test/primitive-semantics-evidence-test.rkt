@@ -38,7 +38,11 @@
                 (string . $string) (make-string . $make-string) (string-copy . $string-copy)
                 (string->immutable-string . $string->immutable-string) (string-append-immutable . $string-append-immutable)
                 (symbol->immutable-string . $symbol->immutable-string) (keyword->immutable-string . $keyword->immutable-string)
-                (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes))
+                (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes)
+                (char-upcase . $char-upcase) (char-downcase . $char-downcase)
+                (char-foldcase . $char-foldcase) (char-titlecase . $char-titlecase)
+                (integer->char . $integer->char) (char->integer . $char->integer)
+                (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
    (for/list ([name (in-list unary-predicate-names)])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
@@ -98,6 +102,7 @@
       (vector-immutable . $vector-immutable) (vector->immutable-vector . $vector->immutable-vector)
       (string . $string) (make-string . $make-string/checked) (string-copy . $string-copy)
       (string->immutable-string . $string->immutable-string) (string-append-immutable . $string-append-immutable)
+      (string-append . $string-append/who) (string->symbol . $string->symbol/checked)
       (symbol->immutable-string . $symbol->immutable-string) (keyword->immutable-string . $keyword->immutable-string/checked)
       (bytes . $bytes) (make-bytes . $make-bytes) (bytes->immutable-bytes . $bytes->immutable-bytes)))
   (for*/list ([entry (in-list entries)]
@@ -135,6 +140,7 @@
   (check-equal? (allocation-contradictions primitive-semantics-entries) '())
   (for ([name '(box box-immutable vector values make-vector vector-immutable vector->immutable-vector
                 string make-string string-copy string->immutable-string string-append-immutable
+                string-append string->symbol
                 symbol->immutable-string keyword->immutable-string bytes make-bytes bytes->immutable-bytes)])
     (define original (primitive-semantics-ref primitive-semantics-table `(core ,name)))
     ;; Reparse a minimal false declaration: schema validation must succeed.
@@ -164,6 +170,15 @@
           'bytes '(variadic-mutable-result byte-validation)
           'make-bytes '(mutable-result target-length-requirement conservative-resource-facts)
           'bytes->immutable-bytes '(immutable-result may-return-input heap-read)
+          'char-upcase '(character-result host-unicode-helper)
+          'char-downcase '(character-result host-unicode-helper)
+          'char-foldcase '(character-result host-unicode-helper)
+          'char-titlecase '(character-result host-unicode-helper)
+          'integer->char '(character-result unicode-scalar-check)
+          'char->integer '(fixnum-result character-tag-check)
+          'string-ref '(character-result heap-read index-and-bounds-checks)
+          'string-append '(string-result heap-read conditional-allocation)
+          'string->symbol '(symbol-result symbol-table-read-and-write conditional-allocation)
           'values '(legacy-pure-versus-temporary-allocation conditional-result-count algebraic-rewrites-not-migrated)
           'call-with-values '(unknown-callback-behavior)
           'current-output-port '(case-specific-effects conservative-resource-facts)))
@@ -225,13 +240,16 @@
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
                                        vector? box? number? real? rational? integer?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(vector-ref values null? pair? bytes? vector? box?)) #t) (~a name))
+                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?)) #t) (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
 (test-case "all declared roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
+               (string-ref $string-index/i32/who $string-ref/checked)
+               (string-append $string-append/who $string-copy)
+               (string->symbol $string->symbol/checked $symbol-table-find $symbol-table-insert)
                (make-vector $vector-length/i32/who $make-vector/checked)
                (make-string $string-length/i32/who $make-string/checked)
                (make-bytes $bytes-length/i32/who $byte-value/i32/who)

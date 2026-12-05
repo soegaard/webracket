@@ -4,6 +4,7 @@
          "support/primitive-repeatability-cases.rkt"
          (only-in "support/unary-comparison-cases.rkt" new-repeatable-predicates)
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
+         (only-in "support/typed-comparison-cases.rkt" typed-comparison-examples)
          "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -132,7 +133,8 @@
 (test-case "not projection ignores unrelated annotations while retaining the fixnum proof"
   (define projection (make-primitive-repeatability-table primitive-semantics-table))
   (check-equal? projection
-                (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names new-repeatable-predicates))])
+                (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names new-repeatable-predicates
+                                                 (map car typed-comparison-examples)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
@@ -195,7 +197,7 @@
     (check-exn #rx"repeatability disagreement" (lambda () (primitive-repeatability-ref '(core not) (lambda () #f))))
     (check-exn #rx"repeatability disagreement"
                (lambda () (primitive-repeatability-ref '(core not) (lambda () #t) #:proofs (hash '(core not) #f)))))
-  (for* ([mode '(legacy compare metadata)] [name '(procedure? string-ref vector-ref box current-output-port)])
+  (for* ([mode '(legacy compare metadata)] [name '(procedure? vector-ref box current-output-port)])
     (parameterize ([current-primitive-repeatability-mode mode])
       (define calls 0)
       (check-equal? (primitive-repeatability-ref (list 'core name)

@@ -47,8 +47,20 @@
      '((0) (2) (2 #\λ) (0 #f) (-1) (#f) (1.0) (18446744073709551616))]
     [(string-copy string->immutable-string)
      '(("") ("abc") ((string #\λ)) (#f))]
+    [(string-append)
+     '(() ("λ") ((string #\a) "β" "") ("a" "b" "c" "d" "e" "f") ("ok" #f))]
     [(string-append-immutable)
      '(() ("λ") ((string)) ((string #\a) "β" "") ("a" "b" "c" "d" "e" "f") ("ok" #f))]
+    [(string-ref)
+     '(("λβ" 0) ((string #\λ #\β) 1) ("" 0) ("λ" -1) ("λ" 1)
+       ("λ" 0.0) ("λ" #f) ("λ" 18446744073709551616) (#f 0))]
+    [(integer->char)
+     '((0) (65) (#xD7FF) (#xE000) (#x10FFFF) (-1) (#xD800) (#xDFFF) (#x110000)
+       (65.0) (18446744073709551616) (#f))]
+    [(char->integer) '((#\nul) (#\λ) (#\U00010400) (65) (#f))]
+    [(char-upcase char-downcase char-foldcase char-titlecase)
+     '((#\a) (#\A) (#\λ) (#\Λ) (#\nul) (65) (#f))]
+    [(string->symbol) '(("typed") ((string #\λ)) (#f) (42))]
     [(symbol->immutable-string)
      '(((quote λ)) ((string->uninterned-symbol "probe")) (#f))]
     [(keyword->immutable-string)
@@ -358,6 +370,14 @@
        (define index (descriptor-value (hash-ref environment i)))
        (and (descriptor-has-type? 'vector vector) (exact-nonnegative-integer? index)
             (< index (length (caddr (cadr vector)))))]
+      [`(string-index-in-range ,s ,i)
+       (define str (hash-ref environment s))
+       (define index (descriptor-value (hash-ref environment i)))
+       (and (descriptor-has-type? 'string str) (exact-nonnegative-integer? index)
+            (< index (length (cdr (cadr str)))))]
+      [`(unicode-scalar-value ,n)
+       (define cp (descriptor-value (hash-ref environment n)))
+       (and (exact-integer? cp) (or (<= 0 cp #xD7FF) (<= #xE000 cp #x10FFFF)))]
       [(list (or 'target-vector-length-valid 'target-string-length-valid 'target-bytes-length-valid) n)
        (define length (descriptor-value (hash-ref environment n)))
        (and (exact-integer? length) (<= 0 length (- (expt 2 29) 1)))]

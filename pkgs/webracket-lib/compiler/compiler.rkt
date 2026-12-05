@@ -70,6 +70,8 @@
                   primitive-values-identity-ref primitive-values-identity-binding-key)
          (only-in "private/primitive-repeatability.rkt"
                   primitive-repeatability-ref primitive-repeatability-binding-key)
+         (only-in "private/primitive-comparison-result.rkt"
+                  primitive-comparison-result-ref)
          (only-in "private/primitive-result-mutability.rkt"
                   primitive-result-mutability-ref primitive-result-mutability-binding-key)
          (only-in "private/primitive-result-predicate.rkt"
@@ -1332,6 +1334,24 @@
           (not (ffi-primitive? sym))
           (primitive-repeatability-ref (list 'core sym)
                                       (lambda () (repeatable-comparison-primitive?/legacy sym))))]))
+
+;; primitive-comparison-result-kind/legacy : (or/c symbol? #f) -> (or/c 'char 'string 'symbol #f)
+;;   Retain the independent result kinds from the three comparison rules.
+(define (primitive-comparison-result-kind/legacy sym)
+  (case sym
+    [(string-ref integer->char char-upcase char-downcase char-foldcase char-titlecase) 'char]
+    [(string string-append string-append-immutable string-copy string->immutable-string) 'string]
+    [(string->symbol) 'symbol]
+    [else #f]))
+
+;; primitive-comparison-result-kind : (or/c symbol? #f) -> (or/c 'char 'string 'symbol #f)
+;;   Read a normal-result fact for a primitive whose binding identity is resolved.
+;; The simplifier retains each call, including its arity checks and failures.
+(define (primitive-comparison-result-kind sym)
+  (and (compiler-primitive? sym)
+       (not (ffi-primitive? sym))
+       (primitive-comparison-result-ref (list 'core sym)
+                                       (lambda () (primitive-comparison-result-kind/legacy sym)))))
 
 ;; primitive-result-mutability/legacy : (or/c symbol? #f) -> (or/c 'mutable 'immutable #f)
 ;;   Retain independent facts from the reviewed immutable? constructor rules.
@@ -6390,9 +6410,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-char-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (memq (primitive-reference-symbol e0)
-                    '(string-ref integer->char char-upcase char-downcase
-                                 char-foldcase char-titlecase))
+         (and (eq? (primitive-comparison-result-kind (primitive-reference-symbol e0)) 'char)
               (andmap obviously-single-valued-expression? e1))]
         [else
          #f]))
@@ -6424,9 +6442,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-string-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (memq (primitive-reference-symbol e0)
-                    '(string string-append string-append-immutable
-                             string-copy string->immutable-string))
+         (and (eq? (primitive-comparison-result-kind (primitive-reference-symbol e0)) 'string)
               (andmap obviously-single-valued-expression? e1))]
         [else
          #f]))
@@ -6458,8 +6474,7 @@
                 (and (andmap obviously-single-valued-expression? prefix)
                      (obviously-symbol-valued-expression? tail))))]
         [(app ,s ,e0 ,e1 ...)
-         (and (memq (primitive-reference-symbol e0)
-                    '(string->symbol))
+         (and (eq? (primitive-comparison-result-kind (primitive-reference-symbol e0)) 'symbol)
               (andmap obviously-single-valued-expression? e1))]
         [else
          #f]))

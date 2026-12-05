@@ -4,9 +4,10 @@
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
 ;; Experimental metadata. Restricted adapters expose 39 argument arities,
-;; 37 single-result proofs, 19 boolean-result proofs, fifteen constant-fold
+;; 37 single-result proofs, 19 boolean-result proofs, 12 comparison result
+;; kinds, fifteen constant-fold
 ;; policies, 19 unused-call permissions, values' call-specific result count
-;; and unary identity rule, 19 comparison-repeatability decisions,
+;; and unary identity rule, 32 comparison-repeatability decisions,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
 ;; adapter also supplies the existing box?/box, mutable-box?/box and
@@ -58,7 +59,8 @@
          procedure void output-port string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
-           'target-string-length-valid 1 'target-bytes-length-valid 1)
+           'target-string-length-valid 1 'target-bytes-length-valid 1
+           'string-index-in-range 2 'unicode-scalar-value 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target
            'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
@@ -66,7 +68,7 @@
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
    '()
-   '()
+   '(comparison-repeatability)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -75,6 +77,9 @@
                                  (string->immutable-string . 1) (string-append-immutable . ,(arity-at-least 0))
                                  (symbol->immutable-string . 1) (keyword->immutable-string . 1)
                                  (bytes . ,(arity-at-least 0)) (make-bytes . (1 2)) (bytes->immutable-bytes . 1)
+                                 (char-upcase . 1) (char-downcase . 1) (char-foldcase . 1) (char-titlecase . 1)
+                                 (integer->char . 1) (char->integer . 1) (string-ref . 2)
+                                 (string-append . ,(arity-at-least 0)) (string->symbol . 1)
                                  (values . ,(arity-at-least 0))
                                  (call-with-values . 2) (current-output-port . (0 1))
                                  (boolean? . 1) (char? . 1) (null? . 1) (void? . 1) (eof-object? . 1)
@@ -445,7 +450,9 @@
 ;; reviewed unary unused-call permissions. SCC pruning also
 ;; adopts values' call-specific normal result count through a separate adapter.
 ;; Another adapter supplies values' existing direct unary identity rules.
-;; Nineteen reviewed core predicates supply comparison repeatability.
+;; Nineteen core predicates and thirteen character, string, and symbol
+;; operations supply comparison repeatability. Twelve of the latter also
+;; supply result-kind proofs for the existing typed comparisons.
 ;; The immutable? fold reads make-vector's mutable result and retains its call.
 ;; Three vector predicates also read its result type while retaining the call.
 ;; The box?, mutable-box?, immutable-box? and immutable? folds around box read its
@@ -546,6 +553,7 @@
   [signatures [(#:rest [characters char]) -> (values mutable-string)]]
   [effects none]
   [allocation may]
+  [rewrites comparison-repeatability]
   [lowering string])
 
 (define-primitive-semantics make-string
@@ -566,6 +574,7 @@
   [signatures [([s string]) -> (values mutable-string)]]
   [effects (read heap)]
   [allocation may]
+  [rewrites comparison-repeatability]
   [lowering string-copy])
 
 (define-primitive-semantics string->immutable-string
@@ -573,6 +582,7 @@
   [signatures [([s string]) -> (values immutable-string)]]
   [effects (read heap)]
   [allocation may]
+  [rewrites comparison-repeatability]
   [lowering string->immutable-string])
 
 (define-primitive-semantics string-append-immutable
@@ -580,6 +590,7 @@
   [signatures [(#:rest [strings string]) -> (values immutable-string)]]
   [effects (read heap)]
   [allocation may]
+  [rewrites comparison-repeatability]
   [lowering string-append-immutable])
 
 (define-primitive-semantics symbol->immutable-string
@@ -622,6 +633,68 @@
   [effects (read heap)]
   [allocation may]
   [lowering bytes->immutable-bytes])
+
+;; Case operations return one character through the runtime's host mapping.
+(define-syntax-rule (define-character-case-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([c char]) -> (values char)]]
+    [effects (read external)]
+    [rewrites comparison-repeatability]
+    [lowering name]))
+
+(define-character-case-semantics char-upcase)
+(define-character-case-semantics char-downcase)
+(define-character-case-semantics char-foldcase)
+(define-character-case-semantics char-titlecase)
+
+(define-primitive-semantics integer->char
+  [binding (core integer->char)]
+  [signatures [([codepoint exact-integer]) -> (values char)
+               [requires (unicode-scalar-value codepoint)]]]
+  [effects none]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [rewrites comparison-repeatability]
+  [lowering integer->char])
+
+(define-primitive-semantics char->integer
+  [binding (core char->integer)]
+  [signatures [([c char]) -> (values fixnum)]]
+  [effects none]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [rewrites comparison-repeatability]
+  [lowering char->integer])
+
+(define-primitive-semantics string-ref
+  [binding (core string-ref)]
+  [signatures [([s string] [i exact-nonnegative-integer]) -> (values char)
+               [requires (string-index-in-range s i)]]]
+  [effects (read heap)]
+  [allocation none]
+  [raises checks-only]
+  [termination guaranteed]
+  [rewrites comparison-repeatability]
+  [lowering string-ref])
+
+(define-primitive-semantics string-append
+  [binding (core string-append)]
+  [signatures [(#:rest [strings string]) -> (values string)]]
+  [effects (read heap)]
+  [allocation may]
+  [rewrites comparison-repeatability]
+  [lowering string-append])
+
+(define-primitive-semantics string->symbol
+  [binding (core string->symbol)]
+  [signatures [([s string]) -> (values symbol)]]
+  [effects (read heap) (read runtime-state) (write runtime-state)]
+  [allocation may]
+  [rewrites comparison-repeatability]
+  [lowering string->symbol])
 
 (define-primitive-semantics values
   [binding (core values)]
@@ -694,6 +767,8 @@
         string:semantics make-string:semantics string-copy:semantics string->immutable-string:semantics
         string-append-immutable:semantics symbol->immutable-string:semantics keyword->immutable-string:semantics
         bytes:semantics make-bytes:semantics bytes->immutable-bytes:semantics
+        char-upcase:semantics char-downcase:semantics char-foldcase:semantics char-titlecase:semantics
+        integer->char:semantics char->integer:semantics string-ref:semantics string-append:semantics string->symbol:semantics
         boolean?:semantics char?:semantics null?:semantics void?:semantics eof-object?:semantics
         pair?:semantics string?:semantics bytes?:semantics symbol?:semantics keyword?:semantics
         vector?:semantics box?:semantics

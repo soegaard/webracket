@@ -22,6 +22,7 @@
          "support/constructor-call-cases.rkt"
          "support/unary-predicate-cases.rkt"
          "support/unary-comparison-cases.rkt"
+         "support/typed-comparison-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -50,8 +51,10 @@
 ;; repeatability-cases-for : boolean? -> list?
 ;;   Exercise the comparison consumers on the same core and module calls.
 (define (repeatability-cases-for module?)
-  (append repeatability-cases unary-repeatability-cases
-          (if module? (append module-repeatability-cases module-unary-repeatability-cases) '())))
+  (append repeatability-cases unary-repeatability-cases typed-comparison-cases
+          (if module?
+              (append module-repeatability-cases module-unary-repeatability-cases module-typed-comparison-cases)
+              '())))
 
 ;; invoke! : string? path? list? -> string?
 ;;   Retain complete transcripts, not just subprocess status, for each operation.
@@ -96,6 +99,12 @@
                       ,@(for/list ([name (in-list unary-predicate-names)])
                           (list name (unary-predicate-alias name))))
              (prefix-in unary-provider: "unary-predicate-provider.rkt"))))
+
+(define typed-comparison-imports
+  `((require (only-in racket/base
+                      ,@(for/list ([example (in-list typed-comparison-examples)])
+                          (define name (car example))
+                          (list name (typed-comparison-alias name)))))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -165,6 +174,7 @@
         (append
          (if module? module-imports '())
          (if module? unary-predicate-imports '())
+         (if module? typed-comparison-imports '())
          (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
@@ -190,6 +200,16 @@
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
                        ,unary-predicate-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
+
+;; expected-wasm-observation : datum? -> datum?
+;;   Preserve the native oracle with the established target-specific empty append result.
+(define (expected-wasm-observation native)
+  (match native
+    [`(observation ,id string-append ,style () () #t () ,result)
+     (check-equal? result '(returned (((any string mutable-string) (string))) (())) (~a id))
+     `(observation ,id string-append ,style () () #t ()
+                   (returned (((any string immutable-string) (string))) (())))]
+    [_ native]))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
@@ -231,7 +251,7 @@
   (check-equal? repeatability-results
                 (map (lambda (row) (list (car row) (caddr row)))
                      (repeatability-cases-for module?)) label)
-  (printf "~a not-repeatability contexts: ~s\n" label repeatability-results)
+  (printf "~a comparison-repeatability contexts: ~s\n" label repeatability-results)
   (check-equal? fixnum-repeatability-results
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append fixnum-repeatability-cases (if module? module-fixnum-repeatability-cases '()))) label)
@@ -289,7 +309,7 @@
      ;; Report individual counterexamples instead of obscuring one mismatch in
      ;; hundreds of otherwise equal records.
      (for ([actual (in-list observations)] [expected (in-list native-observations)])
-       (check-equal? actual expected (format "~a ~a" label (cadr actual))))
+       (check-equal? actual (expected-wasm-observation expected) (format "~a ~a" label (cadr actual))))
      (check-equal? witnesses native-witnesses label)
      (check-equal? arities native-arities label)])
   (check-equal? arities
@@ -352,6 +372,7 @@
              [fold ,(primitive-behavior-fold behavior)]))]
       ,@(if (eq? (primitive-semantics-predicate entry) 'unknown) '()
             `([predicate ,(primitive-semantics-predicate entry)]))
+      [rewrites ,@(primitive-semantics-rewrites entry)]
       [lowering ,(primitive-semantics-lowering entry)]
       [notes ,@(primitive-semantics-notes entry)]))
   (parse-primitive-semantics (primitive-semantics-name entry) clauses))

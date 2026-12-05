@@ -2,9 +2,10 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
 table. **The compiler consumes 39 argument arities, 37 single-result proofs,
-19 boolean-result proofs, 15 constant-fold policies, 19 unused-call
+19 boolean-result proofs, 12 character, string and symbol result proofs,
+15 constant-fold policies, 19 unused-call
 permissions, the call-specific result count for `values`, its unary
-identity simplification, 19 comparison-repeatability decisions, and
+identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
@@ -12,7 +13,7 @@ facts around core `box` and `box-immutable`, and four predicate facts around cor
 constructors and conversions. All uses go through
 restricted adapters. Other metadata is descriptive.
 
-The pilot contains 39 entries. Its validation checks declarations against
+The pilot contains 48 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -151,7 +152,8 @@ evaluator; it cannot accidentally name that evaluator as portable.
 
 The registry contains interface declarations only. The parser does not load or
 execute proof rules, result rules, evaluators, guards, rewrite rules, or lowering
-code. The initial result-rule, fold-guard, and rewrite registries are empty.
+code. The result-rule and fold-guard registries are empty. The rewrite registry
+contains `comparison-repeatability` for the reviewed typed comparison operands.
 Validation clients can supply a `primitive-semantics-registry` to
 `parse-primitive-semantics` with `#:registry`; macro declarations use the default
 pilot registry.
@@ -183,6 +185,7 @@ python3 tools/verify-separate.py tests \
   test/constructor-call-migration-test.rkt \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
+  test/primitive-comparison-migration-test.rkt \
   test/quote-syntax-fold-regression.rkt \
   test/primitive-fold-migration-test.rkt \
   test/primitive-discard-migration-test.rkt \
@@ -210,7 +213,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 39 entries, captures observations independently
+suite generates calls for all 48 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -695,6 +698,7 @@ no-ops. This preserves existing optimization behavior; no speedup is claimed.
 
 `private/primitive-repeatability.rkt` reads existing repeatability decisions
 for five core predicates and supplies reviewed refinements for fourteen more.
+It also projects the thirteen existing typed comparison decisions below.
 A repeatable predicate returns the same boolean on normally returning calls
 given the same operand value. The comparison rule separately checks whether the
 operand is repeatable and initially preserves both evaluations:
@@ -720,13 +724,12 @@ scaffolding retains effects, exceptions and recursive reads. Later deletion
 requires its own independent proof. The expression proof keeps its existing
 per-pass memoization; the adapter adds no recursive analysis or decision cache.
 
-The projection covers `not`, `fixnum?`, and the seventeen unary predicates
-listed under unused-call elimination. Unsupported or incomplete declarations yield
-`#f` without a stronger legacy fallback, and a missing adopted declaration is
-an error. Unknown callbacks, mutable reads and parameter reads do not
-gain repeatability. Source queries require binding identity and exclude
-provider-owned aliases and FFI names. Unadopted comparison primitives retain
-`repeatable-comparison-primitive?/legacy`, the original independent whitelist.
+The predicate projection covers `not`, `fixnum?`, and the seventeen unary
+predicates listed under unused-call elimination. Unsupported or incomplete
+declarations yield `#f` without a stronger legacy fallback, and a missing adopted
+declaration is an error. Source queries require binding identity and exclude
+provider-owned aliases and FFI names. Unadopted comparisons retain the independent
+legacy decision.
 
 `current-primitive-repeatability-mode` provides `legacy`, `compare` and
 `metadata` (the default). Comparison returns the old decision and requires exact
@@ -757,6 +760,34 @@ producers, recursive initialization and unrelated imported predicates.
 Source-free execution and cache invalidation cover the new adapter and the
 existing comparison behavior. The `fixnum?` extension removes an additional
 redundant comparison; no runtime or startup speedup has been measured.
+
+### Character, string and symbol comparisons
+
+`private/primitive-comparison-result.rkt` supplies twelve normal-result proofs
+to the existing `char=?`, `string=?`, and `symbol=?` rules. The character group
+covers `string-ref`, `integer->char`, and the four character case operations.
+The string group covers `string`, `string-copy`, `string-append`,
+`string-append-immutable`, and `string->immutable-string`. The symbol group
+covers `string->symbol`. Mutable and immutable string results both establish
+the string kind. The adapter checks approved core bindings, their lowerings and
+the declared kind of their single normal result.
+
+The repeatability projection covers those twelve bindings and `char->integer`.
+Each lowering needs its explicit `[rewrites comparison-repeatability]` approval
+and a compatible signature and effect description. The review covers the
+runtime's Unicode mapping calls, reads of string contents, string allocation,
+and the symbol table update performed by `string->symbol`. Comparison rules
+require structurally identical, repeatable operand expressions. They preserve
+both operand calls in order, including their contracts and allocations. For
+example, `(char=? (string-ref s i) (string-ref s i))` still performs both bounds
+checks when the reads succeed. String comparison uses content equality, so two
+fresh copies can compare equal.
+
+Both proof adapters have independent `legacy`, `compare`, and `metadata` modes.
+All twenty-five decisions require agreement in this migration. The proofs
+describe normally returning calls even when the operand expression can raise.
+Wrong-arity calls continue through the existing call validation in the
+preserved operand evaluations.
 
 ## Ninth compiler consumer: constructor result mutability
 

@@ -3,9 +3,10 @@
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
 The compiler uses 39 argument arities, 37 single-result proofs, 19
-boolean-result proofs, 15 constant-fold policies, 19 unused-call permissions,
+boolean-result proofs, 12 character, string and symbol result proofs,
+15 constant-fold policies, 19 unused-call permissions,
 the call-specific result count and unary identity rules for `values`,
-19 comparison-repeatability decisions, and the mutable normal result
+32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
@@ -863,12 +864,41 @@ calls. The source-free fixture exercises the 43 common contexts from a published
 dependency after removing its source. Its cache manifests verify rebuilds after
 edits to the two adapters followed by zero-work repeats.
 
+## Normal results and repeatability for character, string and symbol comparisons
+
+The baseline captures 104 simplifier contexts, with both debug settings and one
+and two passes. The twelve result proofs agree with the old primitive lists.
+The thirteen repeatability decisions were compared in groups of six character
+operations and seven string operations. All stages preserve the baseline IR.
+The baseline includes ten comparisons whose inner call uses the wrong arity.
+The original rule removes the comparison while leaving the arity errors in the
+operand evaluation. Distinct bindings, effectful inputs and zero or multiple
+operand values preserve the original comparison.
+
+The runtime inventories cover the checked index path of `string-ref`, the
+Unicode scalar check in `integer->char`, the host mapping calls for character
+case, and the conditional allocation paths of append and interning. The
+`string->symbol` proof relies on the table returning the interned symbol for
+the same name. The string constructors and conversions supply equal content
+on successful repeated calls. Full evaluation remains in the emitted rewrite.
+
+The native control and every Wasm configuration assert 27 common comparison
+cases. Native and module configurations also assert thirteen renamed imports.
+The added declaration probes cover direct and first-class calls, scalar and
+index boundaries, valid values, wrong types and arity errors. Zero-argument
+`string-append` returns an immutable empty string in WebRacket and a mutable
+empty string in native Racket. The fixture checks each result explicitly and
+the declaration uses the shared `string` result kind. The common
+comparison cases run from a published dependency with its source removed and
+after isolated edits to the result and repeatability adapters.
+
 ## Before further adoption
 
-All 39 argument arities, 37 single-result proofs, 19 boolean-result proofs, 15
+All 39 argument arities, 37 single-result proofs, 19 boolean-result proofs,
+12 character, string and symbol result proofs, 15
 constant-fold policies, 19 unary unused-call permissions and the
 call-specific result count and unary identity rules for `values`, plus
-19 comparison-repeatability decisions and result mutability for
+32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core
