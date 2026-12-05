@@ -4,6 +4,7 @@
 ;; module. Observers classify runtime values independently of the metadata, and
 ;; native Racket supplies a second oracle for the finite, resource-bounded probes.
 (require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (only-in "typed-count-cases.rkt" typed-count-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -279,7 +280,8 @@
               string make-string string-copy string->immutable-string string-append-immutable
               symbol->immutable-string keyword->immutable-string
               bytes make-bytes bytes->immutable-bytes
-              ,@unary-predicate-names)))
+              ,@unary-predicate-names
+              ,@typed-count-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

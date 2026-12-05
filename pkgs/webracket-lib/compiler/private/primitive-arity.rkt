@@ -17,6 +17,8 @@
     string make-string string-copy string->immutable-string string-append-immutable
     symbol->immutable-string keyword->immutable-string
     bytes make-bytes bytes->immutable-bytes
+    char-upcase char-downcase char-foldcase char-titlecase integer->char char->integer
+    string-ref string-append string->symbol
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

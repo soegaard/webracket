@@ -1,7 +1,10 @@
 #lang racket
 
 (require rackunit
+         (prefix-in typed: racket/base)
          "support/constructor-call-cases.rkt"
+         (only-in "support/typed-comparison-cases.rkt" typed-comparison-alias)
+         (only-in "support/typed-count-cases.rkt" typed-count-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -36,8 +39,8 @@
   (define expected
     (append '(not fixnum? vector-ref make-vector box values call-with-values current-output-port)
             (map constructor-example-name constructor-examples)
-            unary-predicate-names))
-  (check-equal? (hash-count arities) 39)
+            unary-predicate-names typed-count-primitives))
+  (check-equal? (hash-count arities) 48)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -98,6 +101,17 @@
   (parameterize ([current-provider-owned-primitive-aliases (seteq 'not)])
     (check-false (compiler:primitive-arity #'renamed-not)))
   (check-equal? (compiler:primitive-arity #'renamed-not) 1))
+
+(test-case "the nine typed arities apply to their verified renamed bindings"
+  (for ([name (in-list typed-count-primitives)])
+    (define alias (datum->syntax #'renamed-not (typed-comparison-alias name)))
+    (define old (compiler:primitive-arity/legacy name))
+    (check-equal? (primitive-arity-binding-key alias compiler:simplify-primitive-identifier) (list 'core name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-arity-mode mode])
+        (check-equal? (compiler:primitive-arity alias) old)
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:primitive-arity alias)))))))
 
 (test-case "FFI overrides and parse resets cannot reuse cached core arities"
   (for ([mode '(legacy compare metadata)])

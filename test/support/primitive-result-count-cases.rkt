@@ -1,6 +1,31 @@
 #lang racket/base
 
-(provide result-count-cases module-result-count-cases)
+(require "unary-predicate-cases.rkt")
+
+(provide result-count-cases module-result-count-cases counted-predicate-names
+         predicate-result-count-cases module-predicate-result-count-cases)
+
+(define counted-predicate-names (append '(not fixnum?) unary-predicate-names))
+
+(define predicate-result-count-cases
+  (for*/list ([name (in-list counted-predicate-names)] [bindings '(() (unused) (x y))])
+    (define count (length bindings))
+    (list (string->symbol (format "predicate-count-~a-~a" name count))
+          `(letrec-values ([,bindings (,name #f)]) 42)
+          (if (= count 1) '(returned 42) 'arity))))
+
+(define module-predicate-result-count-cases
+  '((predicate-count-renamed-one (letrec-values ([(x) (unary:pair? #f)]) 42) (returned 42))
+    (predicate-count-renamed-two (letrec-values ([(x y) (unary:pair? #f)]) 42) arity)
+    (predicate-count-foreign-two
+     (let ([before unary-provider:calls])
+       (define result (letrec-values ([(x y) (unary-provider:pair? #f)]) 42))
+       (list result (- unary-provider:calls before))) (returned (42 1)))
+    (predicate-count-foreign-one
+     (let ([before unary-provider:calls])
+       (define outcome
+         (observe-single-result (lambda () (letrec-values ([(x) (unary-provider:pair? #f)]) 42))))
+       (list outcome (- unary-provider:calls before))) (returned (arity 1)))))
 
 ;; Each row supplies a label, expression and independent expected outcome.
 ;; The containing suite provides observe-single-result and runtime-apply.

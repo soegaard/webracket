@@ -1,10 +1,10 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 39 argument arities, 37 single-result proofs,
+table. **The compiler consumes 48 argument arities, 46 single-result proofs,
 19 boolean-result proofs, 12 character, string and symbol result proofs,
 15 constant-fold policies, 19 unused-call
-permissions, the call-specific result count for `values`, its unary
+permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
@@ -235,7 +235,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 39 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 48 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -254,17 +254,17 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 195 first-class arity queries per configuration. Removing all non-arity
+checks 240 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-All nine files are included in the existing compiler-source fingerprints.
+The compiler-source fingerprints include the metadata and the adapters.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
-That dependency exercises all six adopted single-result proofs, including vector
-reads across mutation and a caught bounds error. It also checks the repeated
+That dependency exercises single-result proofs, including vector reads across
+mutation and a caught bounds error. It also checks the repeated
 `not` comparison, `fixnum?` results, effects and a same-named nonboolean function,
 plus direct constant folds including a false result and the target fixnum boundary.
 Unused `not` and `fixnum?` calls exercise ordinary and recursive bindings, observable operand
@@ -280,8 +280,9 @@ copied installation, outputs and private caches, while retaining receipts.
 
 `private/primitive-single-result.rkt` adopts `not`, `fixnum?`, `make-vector`,
 `box`, `current-output-port`, `vector-ref`, the fourteen constructors and
-conversions below, and the seventeen unary predicates listed under unused-call
-elimination. Every declared signature must have exactly one fixed
+conversions below, the seventeen unary predicates listed under unused-call
+elimination, and the nine operations described after the constructors.
+Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
 adapter boundary. Unknown, `never`, conditional and varying result counts produce
@@ -299,8 +300,8 @@ simplifier's single-value proof would require another reviewed change.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
-raises on disagreement, except for the reviewed `vector-ref` refinement from
-`#f` (unknown) to `#t` (one result). It still rejects the reverse disagreement
+raises on disagreement, with `vector-ref` and `string->symbol` explicitly
+approved to move from `#f` (unknown) to `#t` (one result). It rejects the reverse disagreement
 and discrepancies for other bindings. The original five entries agree with the
 legacy proof; comparison was exercised before selecting the metadata default.
 Memoization distinguishes modes and is cleared by the per-parse FFI reset.
@@ -325,8 +326,8 @@ also remain. The consumer review covers trivial lets, identity wrappers,
 conditionals, pair access and empty-list folds, typed-expression proofs, and
 discard/repetition checks; see the [validation review](primitive-semantics-validation.md).
 
-The runtime matrix has 78 focused single-result contexts: the original 26 plus
-52 vector-read cases covering errors, mutation, identity and consumers of the
+The runtime matrix includes 26 initial single-result contexts and 52
+vector-read cases covering errors, mutation, identity and consumers of the
 stronger proof. Module configurations also check renamed core imports and
 same-spelled foreign `box` and `vector-ref` bindings returning multiple values.
 Host regressions compare simplified expressions across all three modes, assert
@@ -358,6 +359,24 @@ references with simplification off and on. The comparison normalizes named
 function order and temporary local names. The runtime matrix adds 58 common
 call cases and 15 module cases. The cache regression repeats the common cases
 after isolated compiler edits and after removing the compiled library's source.
+
+### Arity and one normal result for character and string operations
+
+The arity adapter admits `char-upcase`, `char-downcase`, `char-foldcase`,
+`char-titlecase`, `integer->char`, `char->integer`, `string-ref`, `string-append`
+and `string->symbol`. The existing arity and single-result queries agree for
+the first eight, and the `string->symbol` arity also agrees.
+
+Host reflection leaves `string->symbol`'s result count unknown. The Wasm
+helper returns exactly one symbol both when it finds an interned name and when
+it inserts a new one. The new proof lets the simplifier remove the forwarding
+binding in `(lambda (s) (let ([x (string->symbol s)]) x))`. The rewritten body
+still evaluates `(string->symbol s)` once, with its operand evaluation, type
+checks, allocation and interning. The proof applies to verified core bindings.
+
+The runtime matrix adds 18 contexts for these operations and nine renamed
+module calls. The arity checks exercise fixed and variadic calling shapes as
+first-class procedures. The source-free and cache checks reuse the common cases.
 
 ## Third compiler consumer: boolean-result proofs
 
@@ -592,13 +611,15 @@ the same independently specified results for ordinary and recursive contexts.
 
 ## Sixth compiler consumer: call-specific result counts
 
-`private/primitive-result-count.rkt` adopts only the normal result count of core
-`values`. Its reviewed signature has no fixed, keyword or last arguments, one
+`private/primitive-result-count.rkt` adopts the normal result counts of core
+`values` and the nineteen unary predicates in the unused-call adapter. The
+`values` signature has no fixed, keyword or last arguments, one
 unrestricted rest argument, and `(same-values rest-name)` as its result relation.
 The adapter passes that projected signature and the positional argument count to
 `primitive-signature-result-arity`. Thus zero arguments give zero results, one
 argument gives one result, and so on. It does not interpret `(same-values ...)`
-as permission to substitute arguments or exploit their identity.
+as permission to substitute arguments or exploit their identity. Each reviewed
+predicate signature gives one result for a unary call.
 
 Only SCC pruning's existing count calculation uses this adapter. Before asking
 for the count, the caller still verifies core ownership, deletion permission,
@@ -610,6 +631,8 @@ count must match the number of binders. For example:
 (letrec-values ([(x y) (values 1 2)]) 42)   ; matching two results: may prune
 (letrec-values ([(x) (values 1 2)]) 42)     ; result-count error: retain
 (letrec-values ([(x) (values (values))]) 42) ; operand value-count error: retain
+(letrec-values ([(x) (pair? #f)]) 42)      ; matching one result: may prune
+(letrec-values ([() (pair? #f)]) 42)       ; result-count error: retain
 ```
 
 This migrates the former `(if (eq? sym 'values) argc 1)` calculation without
@@ -634,11 +657,13 @@ host checks compare actual lowered code for 18 contexts across basic, Waddell
 and SCC lowering, simplification off/on and both debug settings. The adapter
 adds no recursive analysis or decision cache.
 
-The full runtime matrix includes 34 result-count contexts per configuration and
-six extra module cases for renamed and foreign bindings. The tests inspect
+The full runtime matrix includes 34 `values` cases and 57 fixed-count cases
+per configuration, plus six `values` and four predicate cases in module mode.
+The tests inspect
 values, identity/order, output, effects and exception categories. Source-free
 execution and cache invalidation cover the new adapter as well. This is a
-behavior-preserving migration; no speedup is claimed.
+behavior-preserving migration. The fixed-count IR checks cover all three
+lowering strategies, both debug settings and simplification off/on.
 
 ## Seventh compiler consumer: unary values identity
 

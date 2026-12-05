@@ -3,10 +3,10 @@
 ;; Syntax, validation policy, and adoption notes:
 ;;   docs/primitive-semantics.md (relative to the repository root).
 ;;
-;; Experimental metadata. Restricted adapters expose 39 argument arities,
-;; 37 single-result proofs, 19 boolean-result proofs, 12 comparison result
+;; Experimental metadata. Restricted adapters expose 48 argument arities,
+;; 46 single-result proofs, 19 boolean-result proofs, 12 comparison result
 ;; kinds, fifteen constant-fold
-;; policies, 19 unused-call permissions, values' call-specific result count
+;; policies, 19 unused-call permissions, 19 fixed result counts, values' call-specific result count
 ;; and unary identity rule, 32 comparison-repeatability decisions,
 ;; and the mutable normal result of make-vector, including three predicates
 ;; of that result through a separately reviewed result-type adapter. The same
@@ -448,7 +448,7 @@
 ;; Pilot declarations. The compiler adopts approved arities, single-result
 ;; proofs, 19 boolean-result proofs, fifteen constant-fold policies and the
 ;; reviewed unary unused-call permissions. SCC pruning also
-;; adopts values' call-specific normal result count through a separate adapter.
+;; adopts values' call-specific normal result count and 19 fixed predicate counts.
 ;; Another adapter supplies values' existing direct unary identity rules.
 ;; Nineteen core predicates and thirteen character, string, and symbol
 ;; operations supply comparison repeatability. Twelve of the latter also

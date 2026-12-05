@@ -23,6 +23,7 @@
          "support/unary-predicate-cases.rkt"
          "support/unary-comparison-cases.rkt"
          "support/typed-comparison-cases.rkt"
+         "support/typed-count-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -42,6 +43,17 @@
 (define (boolean-cases-for module?)
   (append boolean-result-cases unary-comparison-cases
           (if module? module-unary-comparison-cases '())))
+
+;; single-result-cases-for : boolean? -> list?
+;;   Exercise typed result counts in trivial lets and with renamed bindings.
+(define (single-result-cases-for module?)
+  (append single-result-cases typed-count-cases (if module? module-typed-count-cases '())))
+
+;; recursive-count-cases-for : boolean? -> list?
+;;   Exercise rest-derived and fixed result counts in recursive bindings.
+(define (recursive-count-cases-for module?)
+  (append result-count-cases predicate-result-count-cases
+          (if module? (append module-result-count-cases module-predicate-result-count-cases) '())))
 
 ;; fold-cases-for : boolean? boolean? -> list?
 ;;   Add renamed and foreign predicate calls for module programs.
@@ -114,7 +126,7 @@
       (cond [native? (displayln "#lang racket/base" out)]
             [module? (displayln "#lang webracket/base" out)])
       (define single-results-expression
-        `(list ,@(for/list ([row (in-list single-result-cases)])
+        `(list ,@(for/list ([row (in-list (single-result-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define boolean-results-expression
         `(list ,@(for/list ([row (in-list (boolean-cases-for module?))])
@@ -126,7 +138,7 @@
         `(list ,@(for/list ([row (in-list (append discard-cases (if module? module-discard-cases '())))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define count-results-expression
-        `(list ,@(for/list ([row (in-list (append result-count-cases (if module? module-result-count-cases '())))])
+        `(list ,@(for/list ([row (in-list (recursive-count-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define identity-results-expression
         `(list ,@(for/list ([row (in-list (append values-identity-cases (if module? module-values-identity-cases '())))])
@@ -230,7 +242,7 @@
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
   (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7) arity (returned 17) arity
                                      (returned #t) (returned #t) contract contract) 'module-free))
-  (check-equal? single-results (map (lambda (row) (list (car row) (caddr row))) single-result-cases) label)
+  (check-equal? single-results (map (lambda (row) (list (car row) (caddr row))) (single-result-cases-for module?)) label)
   (printf "~a single-result contexts: ~s\n" label single-results)
   (check-equal? boolean-results (map (lambda (row) (list (car row) (caddr row))) (boolean-cases-for module?)) label)
   (printf "~a boolean-result contexts: ~s\n" label boolean-results)
@@ -242,8 +254,8 @@
   (printf "~a unused-predicate contexts: ~s\n" label discard-results)
   (check-equal? count-results
                 (map (lambda (row) (list (car row) (caddr row)))
-                     (append result-count-cases (if module? module-result-count-cases '()))) label)
-  (printf "~a values-result-count contexts: ~s\n" label count-results)
+                     (recursive-count-cases-for module?)) label)
+  (printf "~a recursive result-count contexts: ~s\n" label count-results)
   (check-equal? identity-results
                 (map (lambda (row) (list (car row) (caddr row)))
                      (append values-identity-cases (if module? module-values-identity-cases '()))) label)
@@ -320,7 +332,8 @@
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f) (#f #t #f #f #f)
                           (#t #t #t #t #t) (#f #t #f #f #f) (#f #t #f #f #f)
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
-                        (make-list (length unary-predicate-names) '(#f #t #f #f #f))))
+                        (make-list (length unary-predicate-names) '(#f #t #f #f #f))
+                        typed-count-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))

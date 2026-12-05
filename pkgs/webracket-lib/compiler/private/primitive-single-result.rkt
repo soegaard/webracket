@@ -20,6 +20,8 @@
     string make-string string-copy string->immutable-string string-append-immutable
     symbol->immutable-string keyword->immutable-string
     bytes make-bytes bytes->immutable-bytes
+    char-upcase char-downcase char-foldcase char-titlecase integer->char char->integer
+    string-ref string-append string->symbol
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -60,11 +62,12 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     ;; Racket CS can leave vector-ref's result count unconstrained. The target
-     ;; helper was reviewed to return one element normally. Only this exact
-     ;; unknown-to-one refinement is allowed; comparison still returns legacy.
+     ;; Racket CS can leave these two primitives' result counts unconstrained.
+     ;; Their reviewed target lowerings each return one value normally.
+     ;; Comparison still returns the independent legacy answer.
      (define reviewed-refinement?
-       (and (equal? key '(core vector-ref)) (eq? previous #f) (eq? single? #t)))
+       (and (member key '((core vector-ref) (core string->symbol)))
+            (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))
      previous]

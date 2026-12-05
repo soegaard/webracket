@@ -1,29 +1,36 @@
 #lang racket
 
 (require rackunit
+         (prefix-in typed: racket/base)
          "support/constructor-call-cases.rkt"
+         (only-in "support/typed-comparison-cases.rkt" typed-comparison-alias)
+         (only-in "support/typed-count-cases.rkt" typed-count-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
-                  current-ffi-foreigns current-provider-owned-primitive-aliases)
+                  current-ffi-foreigns current-provider-owned-primitive-aliases
+                  current-debug-allocations? current-debug-procedures?)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign variable)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       single-valued-primitive? single-valued-primitive?/legacy
                                       reset-ffi-primitives simplify-primitive-identifier
-                                      parse unexpand simplify-LFE unparse-all unparse-LFE))
+                                      parse unexpand simplify-LFE unparse-all unparse-LFE reset-counter!))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (module foreign-provider racket/base
-  (provide not-id)
+  (provide not-id symbol-id)
   (define (not x) (values x x))
-  (define not-id #'not))
+  (define (string->symbol x) (values x x))
+  (define not-id #'not)
+  (define symbol-id #'string->symbol))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
                   [make-vector renamed-make-vector] [box renamed-box]
                   [current-output-port renamed-port] [vector-ref renamed-vector-ref]))
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
+(define exact-typed-results (remq 'string->symbol typed-count-primitives))
 
 ;; without-behavior : primitive-semantics? -> primitive-semantics?
 ;;   Remove non-result facts to ensure they cannot grant permission in this adapter.
@@ -40,8 +47,8 @@
   (define expected
     (append '(not fixnum? make-vector box current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
-            unary-predicate-names))
-  (check-equal? (hash-count results) 37)
+            unary-predicate-names typed-count-primitives))
+  (check-equal? (hash-count results) 46)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -56,7 +63,7 @@
              (lambda () (make-primitive-single-result-table (hash-remove primitive-semantics-table '(core not))))))
 
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
-  (for ([name (in-list primitive-single-result-pilot-names)] #:unless (eq? name 'vector-ref))
+  (for ([name (in-list primitive-single-result-pilot-names)] #:unless (memq name '(vector-ref string->symbol)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -152,3 +159,77 @@
           (compiler:unparse-all (compiler:unparse-LFE (compiler:simplify-LFE input))))))
     (check-equal? (cadr outputs) (car outputs) (~s (syntax->datum stx)))
     (check-equal? (caddr outputs) (car outputs) (~s (syntax->datum stx)))))
+
+;; typed-result-ir : syntax? symbol? -> datum?
+;;   Observe one simplifier pass with the selected result policy and stable counters.
+(define (typed-result-ir source mode)
+  (parameterize ([current-primitive-single-result-mode mode])
+    (compiler:reset-counter!)
+    (define expr (compiler:parse (compiler:unexpand (topexpand source))))
+    (compiler:unparse-all (compiler:unparse-LFE (compiler:simplify-LFE expr)))))
+
+(test-case "typed single-result proofs match the old trivial-let rewrites"
+  (check-equal? (length exact-typed-results) 8)
+  (for ([name (in-list exact-typed-results)])
+    (define args (if (eq? name 'string-ref) '(s i) '(s)))
+    (define datum `(lambda ,args (let ([x (,name ,@args)]) x)))
+    (define source (datum->syntax #'renamed-not datum))
+    (define alias (datum->syntax #'renamed-not (typed-comparison-alias name)))
+    (check-equal? (primitive-single-result-binding-key alias compiler:simplify-primitive-identifier) (list 'core name))
+    (for ([debug? '(#f #t)])
+      (parameterize ([current-debug-allocations? debug?] [current-debug-procedures? debug?])
+        (define previous (typed-result-ir source 'legacy))
+        (check-equal? previous `(#%expression (λ ,args (,name ,@args))))
+        (for ([mode '(compare metadata)])
+          (check-equal? (typed-result-ir source mode) previous))))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-true (compiler:single-valued-primitive? alias))
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (check-false (compiler:single-valued-primitive? alias))))))
+  (printf "typed single result: ~a exact IR comparisons at both debug settings\n" (length exact-typed-results)))
+
+(test-case "string->symbol has one normal result and retains its entire call"
+  (define key '(core string->symbol))
+  (define repro #'(lambda (s) (let ([x (string->symbol s)]) x)))
+  (check-false (compiler:single-valued-primitive?/legacy 'string->symbol))
+  (check-equal? (primitive-single-result-binding-key #'typed:string->symbol compiler:simplify-primitive-identifier) key)
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-equal? (compiler:single-valued-primitive? 'string->symbol) (eq? mode 'metadata))
+      (check-equal? (compiler:single-valued-primitive? #'typed:string->symbol) (eq? mode 'metadata))
+      (check-false (compiler:single-valued-primitive? symbol-id))))
+  (parameterize ([current-primitive-single-result-mode 'metadata])
+    (check-true (primitive-single-result-ref key (lambda () (error 'legacy "unexpected reflection")))))
+  (for ([debug? '(#f #t)])
+    (parameterize ([current-debug-allocations? debug?] [current-debug-procedures? debug?])
+      (define before (typed-result-ir repro 'legacy))
+      (define after (typed-result-ir repro 'metadata))
+      (check-equal? before '(#%expression (λ (s) (let-values ([(x) (string->symbol s)]) x))))
+      (check-equal? (typed-result-ir repro 'compare) before)
+      (check-equal? after '(#%expression (λ (s) (string->symbol s))))
+      (unless debug?
+        (printf "string->symbol legacy IR: ~s\nstring->symbol metadata IR: ~s\n" before after)))))
+
+(test-case "the string->symbol proof preserves operand value counts and excludes other bindings"
+  (for ([source (list #'(let ([x (string->symbol (values))]) x)
+                      #'(let ([x (string->symbol (values "a" "b"))]) x)
+                      #'(lambda (f) (let ([x (string->symbol (f))]) x))
+                      #'(lambda (string->symbol s) (let ([x (string->symbol s)]) x)))])
+    (define before (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten before)))
+    (check-equal? (typed-result-ir source 'compare) before)
+    (check-equal? (typed-result-ir source 'metadata) before))
+  (parameterize ([current-primitive-single-result-mode 'metadata])
+    (parameterize ([current-provider-owned-primitive-aliases (seteq 'string->symbol)])
+      (check-false (compiler:single-valued-primitive? 'string->symbol))
+      (check-false (compiler:single-valued-primitive? #'typed:string->symbol)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (parameterize ([current-ffi-foreigns (list (foreign 'string->symbol "probe" "foreignSymbol" '(value) '(value value)))])
+          (compiler:reset-ffi-primitives)
+          (check-false (compiler:single-valued-primitive? 'string->symbol))
+          (check-false (compiler:single-valued-primitive? #'typed:string->symbol))))
+      compiler:reset-ffi-primitives)
+    (check-true (compiler:single-valued-primitive? 'string->symbol))))

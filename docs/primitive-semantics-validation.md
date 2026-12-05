@@ -2,10 +2,10 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 39 argument arities, 37 single-result proofs, 19
+The compiler uses 48 argument arities, 46 single-result proofs, 19
 boolean-result proofs, 12 character, string and symbol result proofs,
 15 constant-fold policies, 19 unused-call permissions,
-the call-specific result count and unary identity rules for `values`,
+19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
@@ -892,11 +892,33 @@ the declaration uses the shared `string` result kind. The common
 comparison cases run from a published dependency with its source removed and
 after isolated edits to the result and repeatability adapters.
 
+## Arity and result counts for the reviewed operations and predicates
+
+The baseline checked the nine character and string arities and eight existing
+single-result proofs. Those seventeen decisions match the independent legacy
+paths. The `string->symbol` repro `(lambda (s) (let ([x (string->symbol s)]) x))`
+retained its forwarding binding in the old IR. The reviewed one-result proof
+removes the binding and retains the complete interning call. Operand errors,
+shadowed bindings, providers and FFI overrides have separate checks.
+
+The 19 already approved unary predicates now supply fixed counts to SCC from
+their signatures. The caller first checks deletion eligibility and single-valued,
+initialized operands. The projection independently checks the unary shape and
+the count of one. Invalid or unsupported shapes supply an unknown count. Fifty-seven
+baseline IR contexts check zero, one and two binders. Ten guard cases compare
+basic, Waddell and SCC lowering in both debug and simplification settings.
+
+The baseline and final runtime matrix both exercise 75 added common cases and
+13 added module cases, plus 45 additional first-class arity queries per
+configuration. The 75 common cases also run from a published dependency with
+its source removed and after isolated edits to the arity, single-result and
+result-count adapters.
+
 ## Before further adoption
 
-All 39 argument arities, 37 single-result proofs, 19 boolean-result proofs,
+All 48 argument arities, 46 single-result proofs, 19 boolean-result proofs,
 12 character, string and symbol result proofs, 15
-constant-fold policies, 19 unary unused-call permissions and the
+constant-fold policies, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

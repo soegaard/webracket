@@ -1,6 +1,9 @@
 #lang racket
 
-(require rackunit
+(require rackunit file/sha1
+         (prefix-in unary: racket/base)
+         "support/primitive-result-count-cases.rkt"
+         (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-result-count.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -65,9 +68,11 @@
     (for ([mode '(compare metadata)]) (check-equal? (lowered source mode 'scc #f) before))
     (printf "values SCC baseline: ~s -> ~a\n" (syntax->datum source) before)))
 
-(test-case "projection adopts only the reviewed values relation and ignores unrelated facts"
+(test-case "the projection adopts the reviewed rest relation and fixed predicate signatures"
   (define projection (make-primitive-result-count-table primitive-semantics-table))
-  (check-equal? (hash-keys projection) '((core values)))
+  (check-equal? (sort (map cadr (hash-keys projection)) symbol<?)
+                (sort (cons 'values counted-predicate-names) symbol<?))
+  (check-equal? (hash-count projection) 20)
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-count-table (hash-remove primitive-semantics-table '(core values)))))
@@ -114,7 +119,7 @@
                  (lambda () (primitive-result-count-ref '(core values) 0 (lambda () previous)))))
     (check-exn #rx"count disagreement"
                (lambda () (primitive-result-count-ref '(core values) 2 (lambda () 0)))))
-  (for* ([mode '(legacy compare metadata)] [name '(not fixnum? void eq? number?)])
+  (for* ([mode '(legacy compare metadata)] [name '(void eq? eqv? vector-ref)])
     (define calls 0)
     (parameterize ([current-primitive-result-count-mode mode])
       (check-equal? (primitive-result-count-ref (list 'core name) 2 (lambda () (set! calls (add1 calls)) 1)) 1)
@@ -124,6 +129,58 @@
   (parameterize ([current-primitive-result-count-mode 'metadata])
     (check-equal? (primitive-result-count-ref '(core values) 0 (lambda () (error 'legacy "unexpected fallback"))) 0))
   (check-exn exn:fail:contract? (lambda () (current-primitive-result-count-mode 'typo))))
+
+(test-case "nineteen approved predicates supply one result for their valid unary call"
+  (for ([name (in-list counted-predicate-names)])
+    (define key (list 'core name))
+    (define alias (datum->syntax #'values (unary-predicate-alias name)))
+    (define previous (compiler:pruning-primitive-result-count/legacy name 1))
+    (check-equal? previous 1)
+    (check-equal? (primitive-result-count-binding-key alias compiler:simplify-primitive-identifier) key)
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-result-count-mode mode])
+        (check-equal? (primitive-result-count-ref key 1 (lambda () previous)) previous)
+        (check-equal? (compiler:pruning-primitive-result-count name 1) previous)
+        (check-equal? (compiler:pruning-primitive-result-count (variable alias) 1) previous)))
+    (parameterize ([current-primitive-result-count-mode 'metadata])
+      (define (unexpected-fallback) (error 'legacy "unexpected fallback"))
+      (check-equal? (primitive-result-count-ref key 1 unexpected-fallback) 1)
+      (for ([argc '(0 2 6)])
+        (check-false (primitive-result-count-ref key argc unexpected-fallback))
+        (check-false (compiler:pruning-primitive-result-count name argc)))))
+  (printf "predicate count migration: ~a fixed count decisions agree at the approved arity\n"
+          (length counted-predicate-names)))
+
+(test-case "unsupported predicate signatures do not supply a pruning count"
+  (define key '(core pair?))
+  (define entry (primitive-semantics-ref primitive-semantics-table key))
+  (define signature (car (primitive-semantics-signatures entry)))
+  (define unchanged
+    (struct-copy primitive-signature signature
+      [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))
+  (check-equal? (make-primitive-result-count-table
+                 (hash-set primitive-semantics-table key (struct-copy primitive-semantics entry [signatures (list unchanged)])))
+                (make-primitive-result-count-table primitive-semantics-table))
+  (define changed
+    (append
+     (for/list ([results '(unknown never (values) (values boolean boolean) (values #:rest boolean))])
+       (struct-copy primitive-signature signature [results results]))
+     (list (struct-copy primitive-signature signature [arguments '()])
+           (struct-copy primitive-signature signature [arguments (list (primitive-argument 'p 'pair))])
+           (struct-copy primitive-signature signature [rest (primitive-argument 'xs 'any)])
+           (struct-copy primitive-signature signature [last (primitive-argument 'x 'any)])
+           (struct-copy primitive-signature signature [keywords (list (primitive-keyword '#:x (primitive-argument 'x 'any) #t))])
+           (struct-copy primitive-signature signature [requirements '((future-check x))]))))
+  (for ([signatures (in-list (append (map list changed) (list '() (list signature signature))))])
+    (define table
+      (make-primitive-result-count-table
+       (hash-set primitive-semantics-table key (struct-copy primitive-semantics entry [signatures signatures]))))
+    (check-false (hash-ref table key))
+    (parameterize ([current-primitive-result-count-mode 'metadata])
+      (check-false (primitive-result-count-ref key 1 (lambda () (error 'legacy "unexpected fallback")) #:signatures table)))
+    (parameterize ([current-primitive-result-count-mode 'compare])
+      (check-exn #rx"count disagreement"
+                 (lambda () (primitive-result-count-ref key 1 (lambda () 1) #:signatures table))))))
 
 (test-case "ownership survives renaming but excludes lexical, provider and FFI bindings"
   (for ([mode '(legacy compare metadata)])
@@ -148,6 +205,24 @@
             (check-false (compiler:pruning-primitive-result-count 'values 2))))
         compiler:reset-ffi-primitives)
       (check-equal? (compiler:pruning-primitive-result-count 'values 0) 0))))
+
+(test-case "predicate counts use the same provider and FFI exclusions as values"
+  (parameterize ([current-primitive-result-count-mode 'metadata])
+    (check-equal? (compiler:pruning-primitive-result-count #'unary:pair? 1) 1)
+    (define lexical (let ([pair? (lambda (x) (values x x))]) (quote-syntax pair? #:local)))
+    (check-false (compiler:pruning-primitive-result-count lexical 1))
+    (parameterize ([current-provider-owned-primitive-aliases (seteq 'pair?)])
+      (check-false (compiler:pruning-primitive-result-count 'pair? 1))
+      (check-false (compiler:pruning-primitive-result-count #'unary:pair? 1)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (parameterize ([current-ffi-foreigns (list (foreign 'pair? "probe" "foreignPair" '(value) '(value value)))])
+          (compiler:reset-ffi-primitives)
+          (check-false (compiler:pruning-primitive-result-count 'pair? 1))
+          (check-false (compiler:pruning-primitive-result-count #'unary:pair? 1))))
+      compiler:reset-ffi-primitives)
+    (check-equal? (compiler:pruning-primitive-result-count 'pair? 1) 1)))
 
 (test-case "all lowering strategies preserve counts, effects, argument checks and initialization"
   (define sources
@@ -176,3 +251,46 @@
         (check-equal? (lowered source mode strategy simplify?) previous
                       (~s (list (syntax->datum source) strategy simplify? debug?))))))
   (printf "values result-count lowering: ~a contexts agree in all strategies, simplify and debug settings\n" (length sources)))
+
+(test-case "fixed predicate counts preserve every SCC binding check"
+  (check-equal? (length counted-predicate-names) 19)
+  (check-equal? (length predicate-result-count-cases) 57)
+  (define snapshot (open-output-bytes))
+  (for ([row (in-list predicate-result-count-cases)])
+    (match-define (list label datum expected) row)
+    (define source (datum->syntax #'values datum))
+    (define before (lowered source 'legacy 'scc #f))
+    (if (eq? expected 'arity)
+        (match-let ([(list 'letrec-values (list (list _ (list predicate _))) _) datum])
+          (check-true (string-contains? before (~s predicate)) (~s (list label before))))
+        (check-equal? before "(topbegin (quote 42))" (~a label)))
+    (writeln (list label before) snapshot)
+    (for ([mode '(compare metadata)])
+      (check-equal? (lowered source mode 'scc #f) before (~s (list label mode)))))
+  (printf "predicate count baseline: ~a SCC binder contexts, IR SHA-1 ~a\n"
+          (length predicate-result-count-cases)
+          (sha1 (open-input-bytes (get-output-bytes snapshot)))))
+
+(test-case "predicate count checks run after operand and readiness checks in all strategies"
+  (define sources
+    (list #'(letrec-values ([() (not #f)]) 42)
+          #'(letrec-values ([(x) (fixnum? 17)]) 42)
+          #'(letrec-values ([(x y) (pair? #f)]) 42)
+          #'(letrec ([x (pair? (values))]) 42)
+          #'(letrec ([x (pair? (values 1 2))]) 42)
+          #'(letrec ([x (pair? later)] [later #f]) 42)
+          #'(letrec ([x (fixnum? x)]) 42)
+          #'(letrec ([x (not (begin (display 1) #f))]) 42)
+          #'(letrec ([x (not (car #f))]) 42)
+          #'(lambda (pair?) (letrec ([x (pair? #f)]) 42))))
+  (define snapshot (open-output-bytes))
+  (for* ([source (in-list sources)] [strategy '(basic waddell scc)]
+         [simplify? '(#f #t)] [debug? '(#f #t)])
+    (parameterize ([current-debug-allocations? debug?] [current-debug-procedures? debug?])
+      (define before (lowered source 'legacy strategy simplify?))
+      (writeln (list strategy simplify? debug? before) snapshot)
+      (for ([mode '(compare metadata)])
+        (check-equal? (lowered source mode strategy simplify?) before
+                      (~s (list (syntax->datum source) strategy simplify? debug? mode))))))
+  (printf "predicate count guards: ~a contexts across all strategies and simplify/debug settings, IR SHA-1 ~a\n"
+          (length sources) (sha1 (open-input-bytes (get-output-bytes snapshot)))))

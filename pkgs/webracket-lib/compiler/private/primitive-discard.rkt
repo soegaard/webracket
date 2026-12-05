@@ -4,7 +4,8 @@
 ;; are adopted. Callers still prove safe, single-valued operand evaluation.
 (require "primitive-semantics.rkt")
 
-(provide make-primitive-discard-table primitive-discard-ref primitive-discard-binding-key
+(provide primitive-discard-pilot-names
+         make-primitive-discard-table primitive-discard-ref primitive-discard-binding-key
          current-primitive-discard-mode)
 
 ;; New declarations never opt in to deletion automatically.
