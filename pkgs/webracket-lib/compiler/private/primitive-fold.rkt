@@ -9,6 +9,8 @@
          primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
          primitive-arithmetic-rewrite-names make-primitive-arithmetic-rewrite-table
          primitive-arithmetic-rewrite-ref
+         primitive-typed-comparison-rewrite-names make-primitive-typed-comparison-rewrite-table
+         primitive-typed-comparison-rewrite-ref
          current-primitive-fold-mode
          (struct-out primitive-fold-success) (struct-out primitive-fold-declined))
 
@@ -26,11 +28,24 @@
           'real? '(portable host-real?) 'rational? '(portable host-rational?)
           'integer? '(portable host-integer?)
           '+ '(portable host-add) '- '(portable host-subtract)
-          '* '(portable host-multiply) '/ '(portable host-divide)))
+          '* '(portable host-multiply) '/ '(portable host-divide)
+          'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
+          'symbol=? '(portable host-symbol=?) 'zero? '(portable host-zero?)
+          '= '(portable host-=) '< '(portable host-<) '<= '(portable host-<=)
+          '> '(portable host->) '>= '(portable host->=)))
 
 (define primitive-fold-pilot-names (sort (hash-keys approved-evaluators) symbol<?))
 
 (define numeric-fold-names '(+ * - /))
+
+;; One mandatory operand precedes the rest arguments of variadic comparisons.
+(define comparison-fold-shapes
+  (hasheq 'boolean=? '(boolean 2) 'char=? '(char variadic)
+          'string=? '(string variadic) 'symbol=? '(symbol 2) 'zero? '(number 1)
+          '= '(number variadic) '< '(real variadic) '<= '(real variadic)
+          '> '(real variadic) '>= '(real variadic)))
+
+(define primitive-typed-comparison-rewrite-names '(boolean=? char=? string=? symbol=?))
 
 ;; reviewed-predicate-signature : primitive-semantics? -> (or/c primitive-signature? #f)
 ;;   Require one unrestricted operand and one boolean result.
@@ -46,6 +61,27 @@
           signature)]
     [_ #f]))
 
+;; reviewed-comparison-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
+;;   Require the reviewed comparison binding, operand types, arity, and boolean result.
+(define (reviewed-comparison-signature name entry)
+  (match-define (list type arity) (hash-ref comparison-fold-shapes name))
+  (define variadic? (eq? arity 'variadic))
+  (match (primitive-semantics-signatures entry)
+    [(list signature)
+     (define args (primitive-signature-arguments signature))
+     (define rest (primitive-signature-rest signature))
+     (and (equal? (primitive-semantics-binding entry) (list 'core name))
+          (eq? (primitive-semantics-lowering entry) name)
+          (= (length args) (if variadic? 1 arity))
+          (for/and ([arg (in-list args)]) (eq? (primitive-argument-type arg) type))
+          (if variadic? (and rest (eq? (primitive-argument-type rest) type)) (not rest))
+          (not (primitive-signature-last signature))
+          (null? (primitive-signature-keywords signature))
+          (null? (primitive-signature-requirements signature))
+          (equal? (primitive-signature-results signature) '(values boolean))
+          signature)]
+    [_ #f]))
+
 ;; make-primitive-fold-table : hash? -> immutable-hash?
 ;;   Project only the approved evaluators with their reviewed call/result shape.
 (define (make-primitive-fold-table table)
@@ -54,9 +90,11 @@
     (define entry    (primitive-semantics-ref table key))
     (define expected (hash-ref approved-evaluators name))
     (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
-    (define signature (if (memq name numeric-fold-names)
-                          (reviewed-arithmetic-signature name entry)
-                          (reviewed-predicate-signature entry)))
+    (define signature
+      (cond
+        [(memq name numeric-fold-names) (reviewed-arithmetic-signature name entry)]
+        [(hash-has-key? comparison-fold-shapes name) (reviewed-comparison-signature name entry)]
+        [else (reviewed-predicate-signature entry)]))
     (values key
             (and signature
                  (equal? (primitive-behavior-fold (primitive-signature-behavior signature)) expected)
@@ -97,11 +135,17 @@
     (define plan (hash-ref folds key #f))
     (define name (match key [(list 'core name) name] [_ #f]))
     (define expected (hash-ref approved-evaluators name #f))
+    (define shape (hash-ref comparison-fold-shapes name #f))
     (define arity-ok?
-      (case name
-        [(+ *) #t]
-        [(- /) (pair? arguments)]
-        [else (and (pair? arguments) (null? (cdr arguments)))]))
+      (cond
+        [shape
+         (define arity (cadr shape))
+         (if (eq? arity 'variadic) (pair? arguments) (= (length arguments) arity))]
+        [else
+         (case name
+           [(+ *) #t]
+           [(- /) (pair? arguments)]
+           [else (and (pair? arguments) (null? (cdr arguments)))])]))
     (cond
       [(and expected (equal? plan expected) arity-ok?)
        (define evaluator (hash-ref evaluators (cadr plan) #f))
@@ -181,13 +225,25 @@
                   rule)
                 '()))))
 
+;; make-primitive-typed-comparison-rewrite-table : hash? -> immutable-hash?
+;;   Project the required operand type for each reviewed same-expression rule.
+(define (make-primitive-typed-comparison-rewrite-table table)
+  (for/hash ([name (in-list primitive-typed-comparison-rewrite-names)])
+    (define key (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
+    (values key
+            (and (reviewed-comparison-signature name entry)
+                 (memq 'same-typed-operands (primitive-semantics-rewrites entry))
+                 (car (hash-ref comparison-fold-shapes name))))))
+
 (define pilot-folds (make-primitive-fold-table primitive-semantics-table))
 (define arithmetic-rewrites (make-primitive-arithmetic-rewrite-table primitive-semantics-table))
+(define typed-comparison-rewrites (make-primitive-typed-comparison-rewrite-table primitive-semantics-table))
 
-;; primitive-arithmetic-rewrite-ref : any/c (-> list?) [#:rewrites hash?] -> list?
-;;   Select the reviewed rules. The simplifier checks every operand before applying them.
-;; Rewrites defaults to the live projection and can be overridden for validation.
-(define (primitive-arithmetic-rewrite-ref key legacy #:rewrites [rewrites arithmetic-rewrites])
+;; primitive-rewrite-ref : symbol? any/c (-> any/c) hash? -> any/c
+;;   Compare the approved rewrite information with the independent legacy answer.
+(define (primitive-rewrite-ref family key legacy rewrites)
   (case (current-primitive-fold-mode)
     [(legacy) (legacy)]
     [(compare)
@@ -195,7 +251,19 @@
      (when (hash-has-key? rewrites key)
        (define proposed (hash-ref rewrites key))
        (unless (equal? previous proposed)
-         (error 'primitive-fold "arithmetic rewrite disagreement for ~s: legacy ~s, metadata ~s"
-                key previous proposed)))
+         (error 'primitive-fold "~a rewrite disagreement for ~s: legacy ~s, metadata ~s"
+                family key previous proposed)))
      previous]
     [(metadata) (hash-ref rewrites key legacy)]))
+
+;; primitive-arithmetic-rewrite-ref : any/c (-> list?) [#:rewrites hash?] -> list?
+;;   Select the reviewed arithmetic rules. The simplifier checks each operand.
+;; Rewrites defaults to the live projection.
+(define (primitive-arithmetic-rewrite-ref key legacy #:rewrites [rewrites arithmetic-rewrites])
+  (primitive-rewrite-ref 'arithmetic key legacy rewrites))
+
+;; primitive-typed-comparison-rewrite-ref : any/c (-> (or/c symbol? #f)) [#:rewrites hash?] -> (or/c symbol? #f)
+;;   Select the operand type to prove before replacing a same-expression comparison.
+;; Rewrites defaults to the live projection.
+(define (primitive-typed-comparison-rewrite-ref key legacy #:rewrites [rewrites typed-comparison-rewrites])
+  (primitive-rewrite-ref 'comparison key legacy rewrites))

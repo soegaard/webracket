@@ -68,14 +68,17 @@
            'host-string? 'portable 'host-bytes? 'portable 'host-symbol? 'portable
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable
-           'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable)
+           'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
+           'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
+           'host-= 'portable 'host-< 'portable 'host-<= 'portable 'host-> 'portable 'host->= 'portable)
    '()
    '(comparison-repeatability exact-integer-preserving list-result-follows-tail
      box-content-from-operand pair-fields-from-operands list-elements-from-operands
      list*-prefix-and-tail-from-operands vector-elements-from-operands
      unary-identity empty-list-search-result empty-list-removal-result
      drop-zero drop-one drop-minus-one subtract-zero divide-by-one zero-annihilator
-     regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division)
+     regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division
+     same-typed-operands)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -104,7 +107,12 @@
                                  (append . ,(arity-at-least 0))
                                  (member . (2 3)) (memq . 2) (memv . 2)
                                  (assoc . (2 3)) (assq . 2) (assv . 2)
-                                 (remove . (2 3)) (remq . 2) (remv . 2)))])
+                                 (remove . (2 3)) (remq . 2) (remv . 2)
+                                 (boolean=? . 2) (symbol=? . 2) (zero? . 1)
+                                 (char=? . ,(arity-at-least 1)) (string=? . ,(arity-at-least 1))
+                                 (bytes=? . ,(arity-at-least 1)) (string-ci=? . ,(arity-at-least 1))
+                                 (= . ,(arity-at-least 1)) (< . ,(arity-at-least 1)) (<= . ,(arity-at-least 1))
+                                 (> . ,(arity-at-least 1)) (>= . ,(arity-at-least 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -943,6 +951,44 @@
   [signatures [([xs any] [index exact-nonnegative-integer]) -> (values any)]]
   [lowering list-tail])
 
+(define-primitive-semantics boolean=?
+  [binding (core boolean=?)]
+  [signatures [([left boolean] [right boolean]) -> (values boolean)]]
+  [fold (portable host-boolean=?)]
+  [rewrites same-typed-operands]
+  [lowering boolean=?])
+
+(define-primitive-semantics symbol=?
+  [binding (core symbol=?)]
+  [signatures [([left symbol] [right symbol]) -> (values boolean)]]
+  [fold (portable host-symbol=?)]
+  [rewrites same-typed-operands]
+  [lowering symbol=?])
+
+(define-primitive-semantics zero?
+  [binding (core zero?)]
+  [signatures [([value number]) -> (values boolean)]]
+  [fold (portable host-zero?)]
+  [lowering zero?])
+
+(define-syntax-rule (define-variadic-comparison-semantics name type clause ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([first type] #:rest [rest type]) -> (values boolean)]]
+    [lowering name]
+    clause ...))
+
+(define-variadic-comparison-semantics char=? char [rewrites same-typed-operands])
+(define-variadic-comparison-semantics string=? string
+  [fold (portable host-string=?)] [rewrites same-typed-operands])
+(define-variadic-comparison-semantics bytes=? bytes)
+(define-variadic-comparison-semantics string-ci=? string)
+(define-variadic-comparison-semantics = number [fold (portable host-=)])
+(define-variadic-comparison-semantics < real [fold (portable host-<)])
+(define-variadic-comparison-semantics <= real [fold (portable host-<=)])
+(define-variadic-comparison-semantics > real [fold (portable host->)])
+(define-variadic-comparison-semantics >= real [fold (portable host->=)])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -963,5 +1009,8 @@
         car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
         cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics
         append:semantics member:semantics memq:semantics memv:semantics
-        assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics))
+        assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics
+        boolean=?:semantics char=?:semantics string=?:semantics symbol=?:semantics
+        bytes=?:semantics string-ci=?:semantics
+        =:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

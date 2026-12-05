@@ -312,9 +312,11 @@
             `(func ,$cmp (type $Prim>=1) (param $c0 (ref eq)) (param $cs (ref eq)) (result (ref eq))
                    (local $node  (ref $Pair))
                    (local $ch    (ref eq))
+                   (local $result (ref eq))
                    ;; Validate the first argument
                    (if (ref.eq (call $char? (local.get $c0)) (global.get $false))
                        (then ,(raise-char-expected-form $cmp '(local.get $c0))))
+                    (local.set $result (global.get $true))
                     (block $done
                            (loop $loop
                                  (br_if $done (ref.eq (local.get $cs) (global.get $null)))
@@ -323,12 +325,11 @@
                                  ;; Validate each subsequent argument
                                  (if (ref.eq (call $char? (local.get $ch)) (global.get $false))
                                      (then ,(raise-char-expected-form $cmp '(local.get $ch))))
-                                 (if (ref.eq (call ,$cmp/2 (local.get $c0) (local.get $ch))
-                                             (global.get $false))
-                                     (then (return (global.get $false))))
+                                 (if (ref.eq (local.get $result) (global.get $true))
+                                     (then (local.set $result (call ,$cmp/2 (local.get $c0) (local.get $ch)))))
                                  (local.set $cs (struct.get $Pair $d (local.get $node)))
                                 (br $loop)))
-                   (global.get $true)))
+                   (local.get $result)))
 
         ,@(for/list ([$cmp   (in-list '($char-ci=?   $char-ci<?   $char-ci<=?   $char-ci>?   $char-ci>=?))]
                      [$cmp/2 (in-list '($char-ci=?/2 $char-ci<?/2 $char-ci<=?/2 $char-ci>?/2 $char-ci>=?/2))]

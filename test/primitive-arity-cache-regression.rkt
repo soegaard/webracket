@@ -16,6 +16,7 @@
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-cases)
          (only-in "support/primitive-accessor-cases.rkt" accessor-cases accessor-ordinals)
          (only-in "support/primitive-list-call-cases.rkt" list-call-cases)
+         (only-in "support/primitive-comparison-call-cases.rkt" comparison-call-cases)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -35,7 +36,8 @@
 (define base-expected "(#t #t seven 9 (3 4) #t (1 2) contract (#t #t #f) (#f 2) contract (#t #f #t #f) (42 42 1 arity arity) (42 42 1 arity arity) (42 42 42 arity arity (1 2) (arity 1)) (#t #t #t 1 arity arity arity (7 7)) (#t #t (#f 2) arity arity (#f 2)) (#t #t #t (#f 2) arity arity (#f 2)) (#f #f contract (#f (size fill)) #t) ((#t #t #f) (#t #t #f) (contract contract contract) ((#t #t #f) (vector mutable immutable)) (#t #f #t) foreign-predicate) (#t (#t 1) arity arity contract #f foreign-predicate #t) (#f (#f 1) arity arity contract #t foreign-predicate (#f #f 8 7)) ((#t (#t 1) arity arity contract #f foreign-predicate) (#f (#f 1) arity arity contract #t foreign-predicate) (#t #f #f 8 7)))\n#<void>\n")
 (define reused-case-groups
   (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
-        unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases typed-comparison-cases
+        unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases
+        (append typed-comparison-cases comparison-call-cases)
         typed-count-cases predicate-result-count-cases (append arithmetic-cases arithmetic-fold-cases)
         pair-list-cases accessor-cases list-call-cases))
 (define expected
@@ -279,7 +281,8 @@
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
-      (for ([edit '(["private/primitive-semantics.rkt" "metadata"]
+      (for ([edit '(["compiler.rkt" "compiler"]
+                    ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
                     ["private/primitive-list-result.rkt" "list-result-adapter"]
@@ -287,6 +290,9 @@
                     ["private/define-foreign.rkt" "ffi-wrappers"]
                     ["private/primitive-arithmetic-result.rkt" "arithmetic-adapter"]
                     ["runtime-wasm/core/numbers.rkt" "number-runtime"]
+                    ["runtime-wasm/core/characters.rkt" "character-runtime"]
+                    ["runtime-wasm/core/strings.rkt" "string-runtime"]
+                    ["runtime-wasm/core/bytes.rkt" "byte-string-runtime"]
                     ["private/primitive-boolean-result.rkt" "boolean-adapter"]
                     ["private/primitive-fold.rkt" "fold-adapter"]
                     ["private/primitive-discard.rkt" "discard-adapter"]

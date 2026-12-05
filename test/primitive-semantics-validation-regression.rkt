@@ -3,6 +3,7 @@
 ;; Validate all pilot claims and the restricted compiler consumers.
 ;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
+         (only-in racket/bool boolean=? symbol=?)
          "support/primitive-semantics-validation.rkt"
          "support/primitive-boolean-result-cases.rkt"
          "support/primitive-fold-cases.rkt"
@@ -29,6 +30,7 @@
          "support/primitive-pair-list-cases.rkt"
          "support/primitive-accessor-cases.rkt"
          "support/primitive-list-call-cases.rkt"
+         "support/primitive-comparison-call-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -42,7 +44,9 @@
 (define native-arities #f)
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
-             'host-add + 'host-subtract - 'host-multiply * 'host-divide /))
+             'host-add + 'host-subtract - 'host-multiply * 'host-divide /
+             'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
+             'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; boolean-cases-for : boolean? -> list?
 ;;   Include the renamed and foreign comparison cases for module programs.
@@ -68,7 +72,8 @@
 ;; fold-cases-for : boolean? boolean? -> list?
 ;;   Add renamed and foreign predicate calls for module programs.
 (define (fold-cases-for native? module?)
-  (append (make-fold-cases native?) arithmetic-fold-cases (if module? module-unary-fold-cases '())))
+  (append (make-fold-cases native?) arithmetic-fold-cases comparison-call-cases
+          (if module? (append module-unary-fold-cases module-comparison-call-cases) '())))
 
 ;; repeatability-cases-for : boolean? -> list?
 ;;   Exercise the comparison consumers on the same core and module calls.
@@ -146,6 +151,10 @@
 (define list-call-imports
   '((require (only-in racket/base [append renamed-append] [member renamed-member]))))
 
+(define comparison-call-imports
+  '((require (only-in racket/base [string=? renamed-string=?] [< renamed-<])
+             (only-in racket/bool [boolean=? renamed-boolean=?]))))
+
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
@@ -218,6 +227,7 @@
          (if module? arithmetic-imports '())
          (if module? pair-list-imports '())
          (if module? list-call-imports '())
+         (if module? comparison-call-imports '())
          (if module? (constructor-case-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
@@ -365,7 +375,7 @@
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
-                        list-call-arity-checks))
+                        list-call-arity-checks comparison-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))

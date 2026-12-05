@@ -2,10 +2,11 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 82 argument arities, 80 single-result proofs, 19
+The compiler uses 94 argument arities, 92 single-result proofs, 31
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-19 constant-fold policies, 21 arithmetic partial folds, 19 unused-call permissions,
+28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+partial folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -116,16 +117,17 @@ instead of flattening them into an equivalence assertion.
 | `current-output-port` | `ordered` remains conservative. The pilot distinguishes getter reads from setter reads/writes and leaves setter resource behavior unknown. |
 | Seventeen unary predicates | All 51 decisions agree, including discard permission only at one argument. `void?` already appears in the discard whitelist and has an `ordered` classification in the legacy table. The separate queries preserve those respective decisions. |
 
-All 39 effective arities agree, and existing inline shapes cover the declared
-call arities. Runtime probes cover both direct calls and calls through a
-procedure argument. Invalid outer arities use the latter, because a known direct
-arity mismatch can be rejected before runtime.
+The earlier review found exact arity agreement for its 39 entries and verified
+that their inline shapes covered the declared calls. Runtime probes cover direct
+calls and calls through a procedure argument. Invalid outer arities use the
+latter, because a known direct arity mismatch can be rejected before runtime.
 
 ## Regression coverage and negative controls
 
-The additional runtime matrix has 896 calls per configuration, with 622 normal
-returns and 274 caught exceptions, plus four general state/identity witnesses and 195
-first-class arity queries. It runs a native control and eight Wasm configurations:
+The initial expanded matrix covered 896 calls per configuration, with 622 normal
+returns and 274 caught exceptions, plus four general state/identity witnesses
+and 195 first-class arity queries. The matrix runs a native control and eight
+Wasm configurations.
 
 - Module and module-free compilation.
 - Split and monolithic runtimes.
@@ -1029,11 +1031,49 @@ position fails on a successful call with a non-list tail.
 The cache fixture embeds the common cases, removes the library source after
 publication, and checks reuse and invalidation for the declarations and adapters.
 
+## Comparison call arities, results and folds
+
+The two runtime repros are `(string=? "a" "b" 42)` and `(< 2 1 'bad)`.
+The original Wasm helpers returned `#f` as soon as the first pair failed,
+before reaching the third argument. The corrected helpers continue validating
+the remaining arguments after the outcome is determined. The numeric equality
+path accepts complex numbers, and the four ordering paths require real
+numbers. The first 39 observations in the focused regression cover the
+repros, first-class equivalents, and well-typed tails whose comparison still
+returns `#f`.
+
+The full matrix also exposed a direct unary call bug. `(bytes=? #f)`,
+`(bytes<? #f)`, and `(bytes>? #f)` returned `#t` in the committed compiler.
+The lowering emitted a constant result after operand evaluation, bypassing the
+type check. The three direct calls now supply an empty rest list to the runtime
+entry point, which validates the operand. Twelve additional observations cover
+direct and first-class calls, valid operands, and a single operand effect on both
+normal and exceptional paths.
+
+The migration captured the independent legacy answers with the runtime fix
+in place. It then compared twelve arities, twelve single-result proofs,
+twelve boolean-result proofs, nine literal fold policies and four typed
+partial rules. Eight single-result answers matched and four were refined.
+All twelve boolean-result proofs refine unknown. Both fold paths agree on
+success and refusal, including invalid argument types and false results.
+The simplifier regression checks the `string=?` trivial-let repro, retained
+operand evaluation, and lexical, provider and FFI ownership boundaries.
+
+The runtime matrix checks 1,761 observations and 470 first-class arity queries
+in each of the eight Wasm configurations. The cases include renamed bindings,
+operand value-count errors, NaN, signed zeros, and integers near the precision
+boundary for flonums.
+The source-free fixture exercises the repros and verifies no-op reuse after
+the dependency library source is removed. The cache editing checks cover
+the compiler, the comparison declarations and adapters, and the four
+affected runtime source files.
+
 ## Before further adoption
 
-All 82 argument arities, 80 single-result proofs, 19 boolean-result proofs,
-12 character, string and symbol result proofs, 12 arithmetic result proofs, 19
-constant-fold policies, 21 arithmetic partial folds, 19 unary unused-call permissions, 19 fixed result counts and the
+All 94 argument arities, 92 single-result proofs, 31 boolean-result proofs,
+12 character, string and symbol result proofs, 12 arithmetic result proofs,
+28 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+partial folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

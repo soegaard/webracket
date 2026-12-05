@@ -22,6 +22,7 @@
     + - * / add1 sub1 abs bitwise-and bitwise-ior bitwise-xor
     cons list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref list-tail
     append member memq memv assoc assq assv remove remq remv
+    boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

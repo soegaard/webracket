@@ -7,6 +7,7 @@
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
+         (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
@@ -47,7 +48,7 @@
                 (integer->char . $integer->char) (char->integer . $char->integer)
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
-                                    pair-list-primitives list-call-primitives))])
+                                    pair-list-primitives list-call-primitives comparison-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -200,6 +201,7 @@
                                  [(memq name arithmetic-primitives) '(arithmetic-result conservative-resource-facts)]
                                  [(memq name pair-list-primitives) '(single-normal-result pair-list-contracts)]
                                  [(memq name list-call-primitives) '(single-normal-result list-call-contracts)]
+                                 [(memq name comparison-primitives) '(boolean-result comparison-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
@@ -244,12 +246,14 @@
           (check-equal? (primitive-signature-result-arity signature argc) 1 (~a name)))))
     (check-equal? (hash-ref row 'oldFoldable)
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
-                                       vector? box? number? real? rational? integer? + - * /)) #t) (~a name))
+                                               vector? box? number? real? rational? integer? + - * /
+                                               boolean=? string=? symbol=? = < <= > >= zero?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
                                                list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
-                                               append member memq memv assoc assq assv remove remq remv)) #t)
+                                               append member memq memv assoc assq assv remove remq remv
+                                               boolean=? char=? string=? symbol=?)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))

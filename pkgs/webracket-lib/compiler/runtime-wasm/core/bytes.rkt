@@ -521,10 +521,8 @@
              (local $next/any  (ref eq))       ;; raw car from the list
              (local $next      (ref $Bytes))   ;; refined to (ref $Bytes)
              (local $curr      (ref $Bytes))
-             ;; Compare first two
-             (if (ref.eq (call ,name/2/checked (local.get $b0) (local.get $b1))
-                         (global.get $false))
-                 (then (return (global.get $false))))
+             (local $result    (ref eq))
+             (local.set $result (call ,name/2/checked (local.get $b0) (local.get $b1)))
              (local.set $curr (local.get $b1))
              ;; Iterate remaining arguments
              (block $done
@@ -537,13 +535,12 @@
                                     (unreachable)))
                           (local.set $next
                                      (ref.cast (ref $Bytes) (local.get $next/any)))
-                          (if (ref.eq (call ,name/2/checked (local.get $curr) (local.get $next))
-                                      (global.get $false))
-                              (then (return (global.get $false))))
+                          (if (ref.eq (local.get $result) (global.get $true))
+                              (then (local.set $result (call ,name/2/checked (local.get $curr) (local.get $next)))))
                           (local.set $curr (local.get $next))
                           (local.set $bs   (struct.get $Pair $d (local.get $node)))
                           (br $loop)))
-             (global.get $true))
+             (local.get $result))
       `(func ,name (type $Prim>=1)
              (param $b0 (ref eq)) ; bytes?
              (param $bs (ref eq)) ; rest list

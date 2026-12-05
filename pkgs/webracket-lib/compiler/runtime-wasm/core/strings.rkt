@@ -2501,6 +2501,7 @@
                (local $restlist (ref eq))
                (local $pair     (ref $Pair))
                (local $next     (ref eq))
+               (local $result   (ref eq))
 
                ;; Type check first argument
                (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2511,13 +2512,10 @@
                (local.set $prev (ref.cast (ref $String) (local.get $a)))
                (local.set $restlist (local.get $rest))
 
-               ;; Single argument => #t
-               (if (ref.eq (local.get $restlist) (global.get $null))
-                   (then (return (global.get $true))))
-
+               (local.set $result (global.get $true))
                (loop $loop
                      (if (ref.eq (local.get $restlist) (global.get $null))
-                         (then (return (global.get $true))))
+                         (then (return (local.get $result))))
                      (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                          (then (call $raise-pair-expected (local.get $restlist))
                                (unreachable)))
@@ -2529,8 +2527,10 @@
                                      (local.get $next))
                                (unreachable)))
                      (local.set $curr (ref.cast (ref $String) (local.get $next)))
-                     (if (i32.eqz (call $string=?/i32/checked (local.get $prev) (local.get $curr)))
-                         (then (return (global.get $false))))
+                     (if (ref.eq (local.get $result) (global.get $true))
+                         (then
+                          (if (i32.eqz (call $string=?/i32/checked (local.get $prev) (local.get $curr)))
+                              (then (local.set $result (global.get $false))))))
                      (local.set $prev (local.get $curr))
                      (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                      (br $loop))
@@ -2923,6 +2923,7 @@
                                   (local $pair (ref $Pair))
                                   (local $next (ref eq))
                                   (local $cmp i32)
+                                  (local $result (ref eq))
 
                                   ;; Type check first argument
                                   (if (i32.eqz (ref.test (ref $String) (local.get $a)))
@@ -2933,13 +2934,10 @@
                                   (local.set $prev (ref.cast (ref $String) (local.get $a)))
                                   (local.set $restlist (local.get $rest))
 
-                                  ;; Single argument => #t
-                                  (if (ref.eq (local.get $restlist) (global.get $null))
-                                      (then (return (global.get $true))))
-
+                                  (local.set $result (global.get $true))
                                   (loop $loop
                                         (if (ref.eq (local.get $restlist) (global.get $null))
-                                            (then (return (global.get $true))))
+                                            (then (return (local.get $result))))
                                         (if (i32.eqz (ref.test (ref $Pair) (local.get $restlist)))
                                             (then (call $raise-pair-expected (local.get $restlist))
                                                   (unreachable)))
@@ -2951,9 +2949,10 @@
                                                         (local.get $next))
                                                   (unreachable)))
                                         (local.set $curr (ref.cast (ref $String) (local.get $next)))
-                                        (local.set $cmp (call $string-ci-compare/checked (local.get $prev) (local.get $curr)))
-                                        (if ,fail-cond
-                                            (then (return (global.get $false))))
+                                        (if (ref.eq (local.get $result) (global.get $true))
+                                            (then
+                                             (local.set $cmp (call $string-ci-compare/checked (local.get $prev) (local.get $curr)))
+                                             (if ,fail-cond (then (local.set $result (global.get $false))))))
                                         (local.set $prev (local.get $curr))
                                         (local.set $restlist (struct.get $Pair $d (local.get $pair)))
                                         (br $loop))

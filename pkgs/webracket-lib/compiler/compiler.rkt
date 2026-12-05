@@ -2,6 +2,7 @@
 (module+ test (require rackunit))
 (provide (all-defined-out))
 (require (only-in racket/flonum flvector? in-flvector)
+         (only-in racket/bool boolean=? symbol=?)
          racket/set
          racket/list
          racket/promise
@@ -62,6 +63,7 @@
          (only-in "private/primitive-fold.rkt"
                   primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
                   primitive-arithmetic-rewrite-names primitive-arithmetic-rewrite-ref
+                  primitive-typed-comparison-rewrite-names primitive-typed-comparison-rewrite-ref
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitive-discard.rkt"
                   primitive-discard-ref primitive-discard-binding-key)
@@ -1616,7 +1618,9 @@
           'host-string? string? 'host-bytes? bytes? 'host-symbol? symbol?
           'host-vector? vector? 'host-box? box?
           'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?
-          'host-add + 'host-subtract - 'host-multiply * 'host-divide /))
+          'host-add + 'host-subtract - 'host-multiply * 'host-divide /
+          'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
+          'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
 ;;   Preserve the old evaluator, arity guard and failure behavior independently.
@@ -6970,29 +6974,26 @@
                   (negate-truthiness-expression s e1))
              (and (false-constant-expression? e1)
                   (negate-truthiness-expression s e0)))]
-        [(list 'boolean=? e*)
-         ; (boolean=? b ... b) => #t
-         (and (all-same-expression? e*)
+        [(list (? (λ (name) (memq name primitive-typed-comparison-rewrite-names))) _)
+         (define type
+           (primitive-typed-comparison-rewrite-ref
+            (list 'core sym)
+            (lambda ()
+              (and (partial-foldable? sym)
+                   (case sym
+                     [(boolean=?) 'boolean] [(char=?) 'char] [(string=?) 'string] [(symbol=?) 'symbol]
+                     [else #f])))))
+         (define known-type?
+           (case type
+             [(boolean) obviously-boolean-valued-expression?]
+             [(char) obviously-char-valued-expression?]
+             [(string) obviously-string-valued-expression?]
+             [(symbol) obviously-symbol-valued-expression?]
+             [else #f]))
+         (and known-type?
+              (all-same-expression? e*)
               (andmap repeatable-comparison-expression? e*)
-              (andmap obviously-boolean-valued-expression? e*)
-              (constructor-constant-result s e* #t))]
-        [(list 'char=? e*)
-         ; (char=? c ... c) => #t
-         (and (all-same-expression? e*)
-              (andmap repeatable-comparison-expression? e*)
-              (andmap obviously-char-valued-expression? e*)
-              (constructor-constant-result s e* #t))]
-        [(list 'string=? e*)
-         ; (string=? s ... s) => #t
-         (and (all-same-expression? e*)
-              (andmap repeatable-comparison-expression? e*)
-              (andmap obviously-string-valued-expression? e*)
-              (constructor-constant-result s e* #t))]
-        [(list 'symbol=? e*)
-         ; (symbol=? s ... s) => #t
-         (and (all-same-expression? e*)
-              (andmap repeatable-comparison-expression? e*)
-              (andmap obviously-symbol-valued-expression? e*)
+              (andmap known-type? e*)
               (constructor-constant-result s e* #t))]
         [(list 'procedure? (list e0))
          ; (procedure? (lambda (...) ...)) => #t
@@ -7754,6 +7755,7 @@
            (and (not folded)
                 primitive-sym
                 (or (memq primitive-sym primitive-arithmetic-rewrite-names)
+                    (memq primitive-sym primitive-typed-comparison-rewrite-names)
                     (partial-foldable? primitive-sym))
                 (let ([argc (length e1)])
                   (and (primitive-arity-accepts? primitive-sym argc)
@@ -20984,7 +20986,7 @@
                                   ,(loop (rest aes))))))
              `(call ,$cmp ,c0 ,xs)])]
 
-        [(bytes=?)
+        [(bytes=? bytes<? bytes>?)
          ; variadic, at least one argument
          (define n (length ae1))
          (when (< n 1) (error 'primapp "too few arguments: ~a" sym))
@@ -20992,19 +20994,7 @@
          (define $cmp   ($ sym))
          (define $cmp/2 ($ (string->symbol (~a sym "/2"))))
          (case n
-           [(1)  `(global.get $true)]
-           [(2)  `(call ,$cmp/2 ,@aes)]
-           [else `(call ,$cmp ,(first aes) ,(build-rest-args (rest aes)))])]
-
-        [(bytes<? bytes>?)
-         ; variadic, at least one argument
-         (define n (length ae1))
-         (when (< n 1) (error 'primapp "too few arguments: ~a" sym))
-         (define aes    (AExpr* ae1))
-         (define $cmp   ($ sym))
-         (define $cmp/2 ($ (string->symbol (~a sym "/2"))))
-         (case n
-           [(1)  `(global.get $true)]
+           [(1)  `(call ,$cmp ,(first aes) (global.get $null))]
            [(2)  `(call ,$cmp/2 ,@aes)]
            [else `(call ,$cmp ,(first aes) ,(build-rest-args (rest aes)))])]
         

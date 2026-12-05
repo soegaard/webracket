@@ -8,6 +8,7 @@
          (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "primitive-list-call-cases.rkt" list-call-primitives)
+         (only-in "primitive-comparison-call-cases.rkt" comparison-primitives)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -112,6 +113,18 @@
        (7 '() #f) (7 '() (lambda (x) #t)))]
     [(assq assv)
      '((7 '()) (7 '((8 . a) (7 . b))) (7 '((8 . a))) (7 '(bad)))]
+    [(boolean=?) '((#t #t) (#f #f) (#t #f) (#f 7))]
+    [(symbol=?) '(( 'same 'same) ('left 'right) ('value 7))]
+    [(char=?) '((#\λ) (#\λ #\λ) (#\a #\a #\a) (#\a #\b) (#\a #\b #f) (#f))]
+    [(string=?) '(("") ("λ" "λ") ("a" "a" "a") ("a" "b") ("a" "b" #f) (#f))]
+    [(string-ci=?) '(("") ("λ" "Λ") ("a" "A" "a") ("a" "b") ("a" "b" #f) (#f))]
+    [(bytes=?) '((#"") (#"a" #"a") (#"a" #"a" #"a") (#"a" #"b") (#"a" #"b" #f) (#f))]
+    [(=) '((7) (1+2i) (1+2i 1+2i) (1+2i 1+3i) (-0.0 0) (+nan.0 +nan.0)
+           (9007199254740993 9007199254740992.0) (1 2 'bad) (#f))]
+    [(< <= > >=)
+     '((7) (1.0 -0.0) (1/10 0.1) (+nan.0 1) (9007199254740993 9007199254740992.0)
+       (1 2 3) (3 2 1) (2 1 'bad) (2 1 1+2i) (1+2i) (#f))]
+    [(zero?) '((0) (1) (0.0) (-0.0) (1/3) (0.0+0.0i) (1+2i) (+nan.0) (+inf.0) (#f))]
     [(call-with-values)
      '(((lambda () (values)) list)
        ((lambda () 7) list)
@@ -324,7 +337,8 @@
               ,@typed-count-primitives
               ,@arithmetic-primitives
               ,@pair-list-primitives
-              ,@list-call-primitives)))
+              ,@list-call-primitives
+              ,@comparison-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

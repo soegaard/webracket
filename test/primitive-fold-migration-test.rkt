@@ -125,16 +125,20 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "only the nineteen reviewed fold descriptors are projected"
+(test-case "only the twenty-eight reviewed fold descriptors are projected"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
    (for/fold ([plans (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)
                           '(core +) '(portable host-add) '(core -) '(portable host-subtract)
-                          '(core *) '(portable host-multiply) '(core /) '(portable host-divide))])
+                          '(core *) '(portable host-multiply) '(core /) '(portable host-divide)
+                          '(core boolean=?) '(portable host-boolean=?) '(core string=?) '(portable host-string=?)
+                          '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
+                          '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
+                          '(core >) '(portable host->) '(core >=) '(portable host->=))])
              ([name (in-list unary-fold-names)])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 19)
+  (check-equal? (hash-count projection) 28)
   (check-true (immutable? projection))
   (parameterize ([current-primitive-fold-mode 'metadata])
     (for ([name (in-list unary-fold-names)])
@@ -142,7 +146,7 @@
       (check-equal? (primitive-fold-evaluate (list 'core name) '(#f) (lambda () (error 'legacy "unexpected fallback"))
                                             #:evaluators evaluators)
                     (primitive-fold-success result)))
-    (for ([name '(void? eof-object? keyword? exact-integer?)])
+    (for ([name '(void? eof-object? keyword? exact-integer? char=? bytes=? string-ci=?)])
       (check-false (compiler:foldable? name))))
   (for ([fold '(never (portable host-not))])
     (define entry (parse-primitive-semantics 'fixnum?

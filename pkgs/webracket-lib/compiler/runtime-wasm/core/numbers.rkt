@@ -6415,6 +6415,12 @@
                  [else (error 'gen-variadic-cmp "unknown expected numeric contract: ~a" expected)]))
 
              (define (gen-variadic-cmp name who expected cmp/2)
+               (define curr '(local.get $curr))
+               (define curr-real? `(call $real-number?/i32 ,curr))
+               (define curr-valid?
+                 (if (eq? expected 'number)
+                     `(i32.or ,curr-real? (ref.test (ref $Complex) ,curr))
+                     curr-real?))
                `(func ,name (type $Prim>=1)
                       (param $x0  (ref eq))
                       (param $xs0 (ref eq))
@@ -6472,9 +6478,12 @@
                                              (unreachable)))
                                    (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
                                    (local.set $curr (struct.get $Pair $a (local.get $node)))
-                                   (local.set $res  (call ,cmp/2 (local.get $prev) (local.get $curr)))
-                                   (if (ref.eq (local.get $res) ,(Imm #f))
-                                       (then (return ,(Imm #f))))
+                                   ;; A false comparison still requires checking the rest.
+                                   (if (ref.eq (local.get $res) ,(Imm #t))
+                                       (then (local.set $res (call ,cmp/2 (local.get $prev) (local.get $curr))))
+                                       (else
+                                        (if (i32.eqz ,curr-valid?)
+                                            (then ,@(raise-expected expected who curr)))))
                                    (local.set $prev (local.get $curr))
                                    (local.set $xs   (struct.get $Pair $d (local.get $node)))
                                    (br $loop)))

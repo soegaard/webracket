@@ -3,6 +3,7 @@
 (require rackunit
          "support/unary-predicate-cases.rkt"
          "support/unary-comparison-cases.rkt"
+         (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -49,7 +50,7 @@
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
   (check-equal? projection
-                (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names))])
+                (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (define stripped
@@ -93,7 +94,7 @@
                          (hash-set primitive-semantics-table '(core fixnum?) predicate-only)) '(core fixnum?))))
 
 (test-case "comparison accepts only the reviewed refinements and keeps legacy decisions"
-  (for ([name (in-list (append '(not fixnum?) unary-predicate-names))])
+  (for ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
       (check-false (primitive-boolean-result-ref key (lambda () #f)))

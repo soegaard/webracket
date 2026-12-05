@@ -13,7 +13,8 @@
 ;; Explicit adoption: a new declaration cannot enable a result-type consumer.
 (define primitive-boolean-result-pilot-names
   '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
-    keyword? vector? box? number? real? rational? integer? exact-integer?))
+    keyword? vector? box? number? real? rational? integer? exact-integer?
+    boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.
