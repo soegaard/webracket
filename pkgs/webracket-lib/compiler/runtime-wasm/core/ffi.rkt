@@ -24,6 +24,7 @@
          unsafe-ffi-runtime-only-helper-forms)
 
 (require "../core-helper.rkt"
+         (only-in "../../private/define-foreign.rkt" ffi-global-name)
          (only-in "../../private/parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "../../private/wasm-utils.rkt"
                   $
@@ -1791,7 +1792,7 @@
                    (define pr (foreign-racket-name f))
                    `(call $register-unsafe-ffi-primitive!
                           (global.get ,($ (string->symbol (~a "symbol:" pr))))
-                          (global.get ,($ (prim: pr))))))))
+                          (global.get ,(ffi-global-name pr)))))))
 
 ;; ffi-runtime-only-form-ref : symbol? -> datum?
 ;;   Render the registered helper with the given Wasm function name.

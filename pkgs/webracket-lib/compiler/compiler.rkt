@@ -80,6 +80,8 @@
                   primitive-result-predicate-ref primitive-result-predicate-binding-key)
          (only-in "private/primitive-list-result.rkt"
                   primitive-list-result-ref)
+         (only-in "private/primitive-accessor-result.rkt"
+                  primitive-accessor-result-ref)
          (only-in "private/primitives-db.rkt"
                   primitive-db
                   primitive-info-name
@@ -1481,6 +1483,62 @@
        [(list?) (and (positive? argc) tail-answer)]
        [(pair? null? empty?) (and (>= argc 2) (list 'constant (eq? predicate 'pair?)))]
        [else #f])]
+    [else #f]))
+
+;; fixed-list-element-index : symbol? -> (or/c exact-nonnegative-integer? #f)
+;;   Return the original index for fixed-offset access to a proper list.
+(define (fixed-list-element-index accessor)
+  (case accessor
+    [(first) 0] [(cadr second) 1] [(caddr third) 2] [(cadddr fourth) 3] [(fifth) 4]
+    [(sixth) 5] [(seventh) 6] [(eighth) 7] [(ninth) 8] [(tenth) 9]
+    [else #f]))
+
+;; constructor-accessor/legacy : symbol? symbol? exact-nonnegative-integer? (or/c exact-nonnegative-integer? #f) boolean? -> (or/c list? #f)
+;;   Keep the original constructor access decisions available for comparison.
+(define (constructor-accessor/legacy constructor accessor argc index proper?)
+  (case accessor
+    [(unbox)
+     (and (memq constructor '(box box-immutable)) (= argc 1) '(argument 0))]
+    [(car)
+     (and (case constructor
+            [(cons) (= argc 2)]
+            [(list) (positive? argc)]
+            [(list*) (>= argc 2)]
+            [else #f])
+          '(argument 0))]
+    [(cdr)
+     (case constructor
+       [(cons) (and (= argc 2) '(argument 1))]
+       [(list) (and (positive? argc) '(list-tail 1))]
+       [(list*) (and (>= argc 2) '(list*-tail 1))]
+       [else #f])]
+    [(rest) (and proper? (constructor-accessor/legacy constructor 'cdr argc index #f))]
+    [(cddr cdddr)
+     (define offset (if (eq? accessor 'cddr) 2 3))
+     (case constructor
+       [(list) (and (>= argc offset) (list 'list-tail offset))]
+       [(list*) (and (> argc offset) (list 'list*-tail offset))]
+       [else #f])]
+    [(cadr caddr cadddr)
+     (define offset (fixed-list-element-index accessor))
+     (and (case constructor
+            [(list) (> argc offset)]
+            [(list*) (> argc (add1 offset))]
+            [else #f])
+          (list 'argument offset))]
+    [(first second third fourth fifth sixth seventh eighth ninth tenth)
+     (define offset (fixed-list-element-index accessor))
+     (and (eq? constructor 'list) (> argc offset) (list 'argument offset))]
+    [(list-ref)
+     (and index
+          (case constructor
+            [(list) (< index argc)]
+            [(list*) (< index (sub1 argc))]
+            [else #f])
+          (list 'argument index))]
+    [(vector-ref) (and (eq? constructor 'vector) index (< index argc) (list 'argument index))]
+    [(vector-length) (and (eq? constructor 'vector) (list 'constant argc))]
+    [(vector-empty?) (and (eq? constructor 'vector) (list 'constant (zero? argc)))]
     [else #f]))
 
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
@@ -5268,6 +5326,11 @@
                                  (and primitive-id
                                       (free-identifier=? id primitive-id)
                                       sym))))))))
+    ;; core-primitive-reference-symbol : LFE Expr -> (or/c symbol? #f)
+    ;;   Require the canonical binding to use the core runtime implementation.
+    (define (core-primitive-reference-symbol e)
+      (define name (primitive-reference-symbol e))
+      (and name (not (ffi-primitive? name)) name))
     (define blocked-constant-binding '#:blocked)
     (define simplify-profile-stats
       (current-simplify-profile-stats))
@@ -5960,7 +6023,7 @@
     (define (primitive-application-arguments e sym)
       (nanopass-case (LFE Expr) e
         [(app ,s ,e0 ,e1 ...)
-         (and (eq? sym (primitive-reference-symbol e0))
+         (and (eq? sym (core-primitive-reference-symbol e0))
               e1)]
         [else
          #f]))
@@ -6199,6 +6262,26 @@
       (let-values*-bind s e*
         (λ (x*)
           (Quote s v))))
+    ;; constructor-accessor-result : syntax? LFE Expr symbol? [#:index (or/c exact-nonnegative-integer? #f)]
+    ;;                                [#:proper? boolean?] -> (or/c LFE Expr #f)
+    ;;   Apply an accessor proof while preserving single-value, left-to-right evaluation.
+    ;; Index and properness default to no proof.
+    (define (constructor-accessor-result s e accessor #:index [index #f] #:proper? [proper? #f])
+      (nanopass-case (LFE Expr) e
+        [(app ,s0 ,e0 ,e1 ...)
+         (define name (core-primitive-reference-symbol e0))
+         (define operands e1)
+         (and name
+              (let ([argc (length operands)])
+                (match (primitive-accessor-result-ref (list 'core name) (list 'core accessor) argc
+                         (lambda () (constructor-accessor/legacy name accessor argc index proper?))
+                         #:index index #:proper? proper?)
+                  [(list 'argument i) (constructor-access-result s operands i)]
+                  [(list 'list-tail i) (constructor-list-tail-result s operands i)]
+                  [(list 'list*-tail i) (constructor-list*-tail-result s operands i)]
+                  [(list 'constant value) (constructor-constant-result s operands value)]
+                  [#f #f])))]
+        [else #f]))
     ;; retained-constructor-predicate-result : syntax? LFE Expr symbol? symbol? [#:unary? boolean?] -> (or/c LFE Expr #f)
     ;;   Replace a reviewed predicate and evaluate the complete constructor once.
     ;; Optional unary? defaults to #f. A unary rule only matches one operand.
@@ -7064,31 +7147,14 @@
         [(list 'unbox (list e0))
          ; (unbox (box x)) => x
          ; (unbox (box-immutable x)) => x
-         (or (match (primitive-application-arguments e0 'box)
-               [(list a)
-                (constructor-access-result s (list a) 0)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'box-immutable)
-               [(list a)
-                (constructor-access-result s (list a) 0)]
-               [_ #f]))]
+         (constructor-accessor-result s e0 'unbox)]
         [(list 'car (list e0))
          ; (car '(a . d)) => 'a
          ; (car (cons x y)) => x
          ; (car (list x ...)) => x
          ; (car (list* x y ...)) => x
          (or (quote-when-found s (quoted-pair-car e0))
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-access-result s (list a d) 0)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-access-result s es 0)])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-access-result s es 0))]))]
+             (constructor-accessor-result s e0 'car))]
         [(list 'caar (list e0))
          ; (caar '((a . b) . d)) => 'a
          ; (caar (cons (cons a b) d)) => a
@@ -7101,202 +7167,41 @@
          ; (cdr (list x ...)) => (list ...)
          ; (cdr (list* x y ...)) => (list* y ...)
          (or (quote-when-found s (quoted-pair-cdr e0))
-             (match (primitive-application-arguments e0 'cons)
-               [(list a d)
-                (constructor-access-result s (list a d) 1)]
-               [_ #f])
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-list-tail-result s es 1)])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-list*-tail-result s es 1))]))]
+             (constructor-accessor-result s e0 'cdr))]
         [(list 'cdar (list e0))
          ; (cdar '((a . b) . d)) => 'b
          ; (cdar (cons (cons a b) d)) => b
          ; (cdar (list (cons a b) ...)) => b
          ; (cdar (list* (cons a b) ...)) => b
          (nested-pair-access-result s e0 '() 'cdr)]
-        [(list 'cadr (list e0))
-         ; (cadr '(a b ...)) => 'b
-         ; (cadr (list a b ...)) => b
-         ; (cadr (list* a b c ...)) => b
-         (or (quote-when-found s (quoted-list-element e0 1))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-access-result s es 1)])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 3)
-                        (constructor-access-result s es 1))]))]
-        [(list 'caddr (list e0))
-         ; (caddr '(a b c ...)) => 'c
-         ; (caddr (list a b c ...)) => c
-         ; (caddr (list* a b c d ...)) => c
-         (or (quote-when-found s (quoted-list-element e0 2))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 3)
-                        (constructor-access-result s es 2))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 4)
-                        (constructor-access-result s es 2))]))]
-        [(list 'cddr (list e0))
-         ; (cddr '(a b . d)) => 'd
-         ; (cddr (list a b ...)) => (list ...)
-         ; (cddr (list* a b c ...)) => (list* c ...)
-         (or (quote-when-found s (quoted-list-tail e0 2))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-list-tail-result s es 2))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 3)
-                        (constructor-list*-tail-result s es 2))]))]
-        [(list 'cadddr (list e0))
-         ; (cadddr '(a b c d ...)) => 'd
-         ; (cadddr (list a b c d ...)) => d
-         ; (cadddr (list* a b c d e ...)) => d
-         (or (quote-when-found s (quoted-list-element e0 3))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 4)
-                        (constructor-access-result s es 3))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 5)
-                        (constructor-access-result s es 3))]))]
-        [(list 'cdddr (list e0))
-         ; (cdddr '(a b c . d)) => 'd
-         ; (cdddr (list a b c ...)) => (list ...)
-         ; (cdddr (list* a b c d ...)) => (list* d ...)
-         (or (quote-when-found s (quoted-list-tail e0 3))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 3)
-                        (constructor-list-tail-result s es 3))])
-             (match (primitive-application-arguments e0 'list*)
-               [#f #f]
-               [es (and (>= (length es) 4)
-                        (constructor-list*-tail-result s es 3))]))]
-        [(list 'first (list e0))
-         ; (first '(a ...)) => 'a
-         ; (first (list a ...)) => a
-         (or (quote-when-found s (quoted-list-element e0 0))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (constructor-access-result s es 0)]))]
-        [(list 'second (list e0))
-         ; (second '(a b ...)) => 'b
-         ; (second (list a b ...)) => b
-         (or (quote-when-found s (quoted-list-element e0 1))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 2)
-                        (constructor-access-result s es 1))]))]
-        [(list 'third (list e0))
-         ; (third '(a b c ...)) => 'c
-         ; (third (list a b c ...)) => c
-         (or (quote-when-found s (quoted-list-element e0 2))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 3)
-                        (constructor-access-result s es 2))]))]
-        [(list 'fourth (list e0))
-         ; (fourth '(a b c d ...)) => 'd
-         ; (fourth (list a b c d ...)) => d
-         (or (quote-when-found s (quoted-list-element e0 3))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 4)
-                        (constructor-access-result s es 3))]))]
-        [(list 'fifth (list e0))
-         ; (fifth '(a b c d e ...)) => 'e
-         ; (fifth (list a b c d e ...)) => e
-         (or (quote-when-found s (quoted-list-element e0 4))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 5)
-                        (constructor-access-result s es 4))]))]
-        [(list 'sixth (list e0))
-         ; (sixth '(a b c d e f ...)) => 'f
-         ; (sixth (list a b c d e f ...)) => f
-         (or (quote-when-found s (quoted-list-element e0 5))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 6)
-                        (constructor-access-result s es 5))]))]
-        [(list 'seventh (list e0))
-         ; (seventh '(a b c d e f g ...)) => 'g
-         ; (seventh (list a b c d e f g ...)) => g
-         (or (quote-when-found s (quoted-list-element e0 6))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 7)
-                        (constructor-access-result s es 6))]))]
-        [(list 'eighth (list e0))
-         ; (eighth '(a b c d e f g h ...)) => 'h
-         ; (eighth (list a b c d e f g h ...)) => h
-         (or (quote-when-found s (quoted-list-element e0 7))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 8)
-                        (constructor-access-result s es 7))]))]
-        [(list 'ninth (list e0))
-         ; (ninth '(a b c d e f g h i ...)) => 'i
-         ; (ninth (list a b c d e f g h i ...)) => i
-         (or (quote-when-found s (quoted-list-element e0 8))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 9)
-                        (constructor-access-result s es 8))]))]
-        [(list 'tenth (list e0))
-         ; (tenth '(a b c d e f g h i j ...)) => 'j
-         ; (tenth (list a b c d e f g h i j ...)) => j
-         (or (quote-when-found s (quoted-list-element e0 9))
-             (match (primitive-application-arguments e0 'list)
-               [#f #f]
-               [es (and (>= (length es) 10)
-                        (constructor-access-result s es 9))]))]
+        [(list (or 'cadr 'caddr 'cadddr 'first 'second 'third 'fourth 'fifth
+                   'sixth 'seventh 'eighth 'ninth 'tenth) (list e0))
+         (or (quote-when-found s (quoted-list-element e0 (fixed-list-element-index sym)))
+             (constructor-accessor-result s e0 sym))]
+        [(list (or 'cddr 'cdddr) (list e0))
+         (or (quote-when-found s (quoted-list-tail e0 (if (eq? sym 'cddr) 2 3)))
+             (constructor-accessor-result s e0 sym))]
         [(list 'rest (list e0))
          ; Unlike cdr, rest requires a proper, nonempty list.
          ; (rest '(a b ...)) => '(b ...)
          ; (rest (cons x y)) => y, when y is known to be a proper list
          ; (rest (list a b ...)) => (list b ...)
          ; (rest (list* a b ...)) => (list* b ...)
-         (and (eq? (known-proper-list-result? e0) #t)
-              (or (quote-when-found s (quoted-list-tail e0 1))
-                  (match (primitive-application-arguments e0 'cons)
-                    [(list a d)
-                     (constructor-access-result s (list a d) 1)]
-                    [_ #f])
-                  (match (primitive-application-arguments e0 'list)
-                    [#f #f]
-                    [es (and (pair? es)
-                             (constructor-list-tail-result s es 1))])
-                  (match (primitive-application-arguments e0 'list*)
-                    [#f #f]
-                    [es (and (>= (length es) 2)
-                             (constructor-list*-tail-result s es 1))])))]
+         (define proper? (eq? (known-proper-list-result? e0) #t))
+         (or (and proper? (quote-when-found s (quoted-list-tail e0 1)))
+             (constructor-accessor-result s e0 'rest #:proper? proper?))]
         [(list 'vector-length (list e0))
          ; (vector-length '#(...)) => 'n
          ; (vector-length (vector ...)) => 'n
          (or (quote-when-found s (quoted-vector-length e0))
-             (match (primitive-application-arguments e0 'vector)
-               [#f #f]
-               [es (constructor-constant-result s es (length es))]))]
+             (constructor-accessor-result s e0 'vector-length))]
         [(list 'vector-empty? (list e0))
          ; (vector-empty? '#(...)) => #t/#f
          ; (vector-empty? (vector ...)) => #t/#f
          (or (match (quoted-vector-length e0)
                [#:no-partial-fold #f]
                [n (Quote s (zero? n))])
-             (match (primitive-application-arguments e0 'vector)
-               [#f #f]
-               [es (constructor-constant-result s es (null? es))]))]
+             (constructor-accessor-result s e0 'vector-empty?))]
         [(list 'vector-ref (list e0 e1))
          ; (vector-ref '#(...) i) => 'v
          ; (vector-ref (vector ...) i) => v
@@ -7304,9 +7209,7 @@
            [#f #f]
            [i
             (or (quote-when-found s (quoted-vector-element e0 i))
-                (match (primitive-application-arguments e0 'vector)
-                  [#f #f]
-                  [es (constructor-access-result s es i)]))])]
+                (constructor-accessor-result s e0 'vector-ref #:index i))])]
         [(list 'string-ref (list e0 e1))
          ; (string-ref "..." i) => '#\c
          (match (quoted-exact-nonnegative-integer e1)
@@ -7364,13 +7267,7 @@
            [#f #f]
            [i
             (or (quote-when-found s (quoted-list-element e0 i))
-                (match (primitive-application-arguments e0 'list)
-                  [#f #f]
-                  [es (constructor-access-result s es i)])
-                (match (primitive-application-arguments e0 'list*)
-                  [#f #f]
-                  [es (and (< i (sub1 (length es)))
-                           (constructor-access-result s es i))]))])]
+                (constructor-accessor-result s e0 'list-ref #:index i))])]
         [(list 'values (list e0))
          ; (values x) => x
          (and (unary-values-identity? 'values 1)
@@ -7874,7 +7771,7 @@
     [(app ,s ,e0 ,e1 ...)
      (letv ((e0 κ) (Expr e0 κ))
        (letv ((e1 κ) (Expr* e1 κ))
-         (define primitive-sym (primitive-reference-symbol e0))
+         (define primitive-sym (core-primitive-reference-symbol e0))
          (define folded
            (and primitive-sym
                 (foldable? primitive-sym)
@@ -9202,7 +9099,11 @@
           [(? unsafe-undefined-literal-marker?)
            `(quote ,s ,(datum s datum:unsafe-undefined))]
           [(? symbol? sym) `(quote ,s ,(datum s v))]
-          [(? pair? p)     `(app ,h ,(var:cons) ,(loop (car p)) ,(loop (cdr p)))]
+          [(? pair? p)
+           ;; A quotation must build a core pair even if the program
+           ;; registers a foreign primitive called cons.
+           (define constructor (variable (syntax-property (variable-id (var:cons)) 'webracket-literal-pair #t)))
+           `(app ,h ,constructor ,(loop (car p)) ,(loop (cdr p)))]
           [(? vector? v)   (let ([vs (map loop (vector->list v))])
                              `(app ,h ,(var:vector-immutable) ,vs ...))]
           [(? flvector? v) `(app ,h ,(var:flvector) ,(for/list ([x (in-flvector v)]) (loop x)) ...)]
@@ -20191,7 +20092,9 @@
          (PrimRef v)]
         [(local)      `(local.get  ,(LocalVar v))]
         [(module)     `(module.get ,(ModuleVar v))]
-        [(ffi)        'TODO]
+        [(ffi)
+         (record-used-primitive! (syntax-e (variable-id v)))
+         (program-primitive-reference v)]
         [else (error 'Reference "got: ~a" v)]))
     ;; 3. Variables assignments according to type.
     (define (Store! v e)
@@ -20225,6 +20128,16 @@
 
     (define (record-used-primitive! pr)
       (hash-set! used-primitives-ht pr #t))
+
+    ;; program-primitive-global-name : symbol? -> symbol?
+    ;;   Name the procedure object for the implementation selected by the program.
+    (define (program-primitive-global-name name)
+      (if (ffi-primitive? name) (ffi-global-name name) ($ (prim: name))))
+
+    ;; program-primitive-reference : variable? -> datum?
+    ;;   Fetch a core or foreign procedure value using its Wasm global.
+    (define (program-primitive-reference v)
+      `(global.get ,(program-primitive-global-name (syntax-e (variable-id v)))))
 
     (define primitive-func->symbol
       (for/hasheq ([pr (in-list primitives)])
@@ -20625,7 +20538,7 @@
                            '(global.get $empty-treelist)]
                           [(compiler-primitive? sym)
                            (record-used-primitive! sym)
-                           (PrimRef x)] ; reference to primitive
+                           (program-primitive-reference x)]
                           [else
                            (Reference x)]))] ; reference to non-free variable
     [(free-ref ,x ,i)
@@ -20730,17 +20643,17 @@
        [(maybe-console-bridge-primitive s)
         => (lambda (unwrapped)
              (record-used-primitive! unwrapped)
-             (PrimRef (variable (datum->syntax (variable-id x) unwrapped))))]
+             (program-primitive-reference (variable (datum->syntax (variable-id x) unwrapped))))]
        [(maybe-console-bridge-primitive sym)
         => (lambda (unwrapped)
              (record-used-primitive! unwrapped)
-             (PrimRef (variable (datum->syntax (variable-id x) unwrapped))))]
+             (program-primitive-reference (variable (datum->syntax (variable-id x) unwrapped))))]
        [(compiler-primitive? s)
         (record-used-primitive! s)
-        (PrimRef x)]
+        (program-primitive-reference x)]
        [(compiler-primitive? sym)
         (record-used-primitive! sym)
-        (PrimRef x)]
+        (program-primitive-reference x)]
        [(top-variable? x)
         (Reference x)]
        [else
@@ -20988,9 +20901,27 @@
          [else
           (error 'inline-prim/spec "unknown primitive spec kind: ~a" kind)]))
 
+     ;; primapp-arity-error : symbol? (listof datum?) -> datum?
+     ;;   Evaluate all operands before reporting a direct primitive arity mismatch.
+     (define (primapp-arity-error sym aes)
+       `(block (result (ref eq))
+               ,@(for/list ([ae aes]) `(drop ,ae))
+               (call $primitive-invoke:raise-arity-error
+                     (ref.cast (ref $PrimitiveProcedure)
+                               (global.get ,(program-primitive-global-name sym)))
+                     (i32.const ,(length aes)))))
+
      (define spec (primitive-inline-spec-ref sym))
      (define work
        (cond
+        [(syntax-property (variable-id pr) 'webracket-literal-pair)
+         (inline-prim/fixed 'cons ae1 2)]
+        [(ffi-primitive? sym)
+         (record-used-primitive! sym)
+         (define aes (AExpr* ae1))
+         (cond [(not (primitive-arity-accepts? sym (length aes))) (primapp-arity-error sym aes)]
+               [(wide-ffi-primitive? sym) `(call ,(ffi-wrapper-name sym) ,(build-rest-args aes))]
+               [else `(call ,(ffi-wrapper-name sym) ,@aes)])]
         [(eq? sym 'void)
           ;; `void` evaluates its arguments for effects only, so each argument
           ;; must be lowered as a full effect-position expression.
@@ -21208,14 +21139,6 @@
                                                ,$a)))]
          
          [else
-          (define (primapp-arity-error sym aes)
-            `(block (result (ref eq))
-                    ,@(for/list ([ae aes]) `(drop ,ae))
-                    (call $primitive-invoke:raise-arity-error
-                          (ref.cast (ref $PrimitiveProcedure)
-                                    (global.get ,($ (prim: sym))))
-                          (i32.const ,(length aes)))))
-
           (match (length ae1)
             [0 (case sym
                  [(-)        '(global.get $zero)]
@@ -21326,10 +21249,7 @@
                  (let* ([aes (AExpr* ae1)]
                         [n   (length aes)])
                     (if (primitive-arity-accepts? sym n)
-                        (if (wide-ffi-primitive? sym)
-                            `(call ,(Prim pr) ,(build-rest-args aes))
-                            `(call ,(Prim pr)
-                                   ,@(primitive-direct-call-args sym aes)))
+                        `(call ,(Prim pr) ,@(primitive-direct-call-args sym aes))
                         (primapp-arity-error sym aes)))])])])]))
      (record-used-primitives-in-wat! work)
 

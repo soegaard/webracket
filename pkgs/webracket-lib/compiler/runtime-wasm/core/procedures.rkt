@@ -45,6 +45,7 @@
          procedure-runtime-only-helpers)
 
 (require "../core-helper.rkt"
+         (only-in "../../private/define-foreign.rkt" ffi-global-name ffi-wrapper-name)
          "../../private/immediates.rkt"
          "../../private/wasm-utils.rkt")
 
@@ -388,7 +389,7 @@
 ;;   Declare globals that hold FFI primitive procedure values.
 (define (procedure-ffi-primitive-global-forms primitive-names)
   (for/list ([pr (in-list primitive-names)])
-    `(global ,($ (prim: pr)) (mut (ref eq)) ,(Imm (undefined)))))
+    `(global ,(ffi-global-name pr) (mut (ref eq)) ,(Imm (undefined)))))
 
 ;; procedure-primitive-initializer-forms : (listof (list/c symbol? any/c any/c)) -> (listof datum?)
 ;;   Initialize primitive globals as $PrimitiveProcedure values.
@@ -424,7 +425,7 @@
     ;; receiving the rest list.
     (define shape (if (> ar 6) 6 (arity->shape ar)))
     (define $name ($ (string->symbol (~a "symbol:" pr))))
-    `(global.set ,($ (prim: pr))
+    `(global.set ,(ffi-global-name pr)
                  (struct.new $PrimitiveProcedure
                   ; for $Procedure
                   (i32.const 0)                               ; hash
@@ -432,7 +433,7 @@
                   ,(arity->procedure-field-expr ar)           ; arity
                   (global.get $the-racket/primitive-realm)    ; realm
                   (ref.func ,($ (shape->invoker shape)))
-                  (ref.func ,($ pr))
+                  (ref.func ,(ffi-wrapper-name pr))
                   ,(Imm #f)))))
 
 ;; primitive-invoker-tail : exact-nonnegative-integer? -> (listof datum?)

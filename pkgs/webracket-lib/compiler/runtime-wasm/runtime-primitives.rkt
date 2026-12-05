@@ -23,6 +23,7 @@
 (require "../private/priminfo.rkt"
          "../private/structs.rkt"
          "../private/wasm-utils.rkt"
+         (only-in "../private/define-foreign.rkt" ffi-global-name)
          (only-in "core/procedures.rkt"
                   procedure-primitive-global-forms
                   procedure-ffi-primitive-global-forms
@@ -119,7 +120,7 @@
 (define (runtime-ffi-global->symbol all-ffi-foreigns)
   (for/hasheq ([f (in-list all-ffi-foreigns)])
     (define pr (foreign-racket-name f))
-    (values ($ (prim: pr)) pr)))
+    (values (ffi-global-name pr) pr)))
 
 ;; runtime-primitive-initializer-bindings : (listof symbol?) -> (listof list?)
 ;;   Return primitive global initializer metadata in runtime emission order.

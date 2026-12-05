@@ -967,6 +967,23 @@ evaluation order, and renamed and foreign bindings. The separate compilation
 fixture runs the common cases with the dependency source removed and checks
 cache invalidation after edits to the declarations and adapters.
 
+## Accessor selection from an immediate constructor
+
+The three stages compared eleven box, vector and direct pair rules, twenty-two
+fixed and indexed list rules, then three `rest` rules that also require
+properness. Cases cover positive and empty arities, exact bounds, `list*`'s
+final operand, unknown tails, renamed imports and lexical shadowing. Runtime
+checks observe operand order, result identity, contracts and single-value
+errors. The cache fixture also exercises these cases using published artifacts
+with the dependency source removed.
+
+The FFI regressions register `car` and `cons` independently and compile the
+same expression with simplification enabled and disabled. Pass dumps verify
+that the foreign call survives. The two runtime outputs distinguish a foreign
+`car` returning true from a foreign `cons` returning a nonpair, and include
+first-class calls and quoted pairs. The naming checks cover split, monolithic,
+and explicit FFI sidecar builds.
+
 ## Before further adoption
 
 All 72 argument arities, 70 single-result proofs, 19 boolean-result proofs,
@@ -977,8 +994,8 @@ call-specific result count and unary identity rules for `values`, plus
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core
-`vector`, the 22 string, bytes and immutable vector folds, and twelve pair and
-list constructor predicate proofs are adopted
+`vector`, the 22 string, bytes and immutable vector folds, twelve pair and list
+constructor predicate proofs, and 36 direct constructor accessor folds are adopted
 consumers. Each query establishes only its reviewed fact.
 Further adoption requires a separately reviewed consumer, binding ownership,
 explicit handling of unknown facts,

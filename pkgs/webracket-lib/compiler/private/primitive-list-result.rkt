@@ -4,14 +4,14 @@
 ;; binding and retains the operand evaluation of each existing rewrite.
 (require racket/match "primitive-semantics.rkt")
 
-(provide make-primitive-list-result-table primitive-list-result-ref
+(provide reviewed-list-constructor make-primitive-list-result-table primitive-list-result-ref
          current-primitive-list-result-mode)
 
-;; Each row lists the reviewed result for each arity and the admitted predicates.
+;; Each row lists the reviewed result for each arity.
 (define reviewed-constructors
-  `([cons ((2 pair)) (pair? null? empty? list?)]
-    [list ((0 (literal ())) (,(arity-at-least 1) nonempty-list)) (pair? null? empty? list?)]
-    [list* ((1 any) (,(arity-at-least 2) pair)) (pair? null? empty? list?)]))
+  `([cons ((2 pair))]
+    [list ((0 (literal ())) (,(arity-at-least 1) nonempty-list))]
+    [list* ((1 any) (,(arity-at-least 2) pair))]))
 
 ;; project-list-signature : primitive-signature? -> (or/c list? #f)
 ;;   Record the arity and single normal result of an unrestricted signature.
@@ -28,9 +28,11 @@
           (list (primitive-signature-arity signature) type))]
     [_ #f]))
 
-;; reviewed-list-constructor : hash? list? symbol? list? -> (or/c primitive-semantics? #f)
+;; reviewed-list-constructor : hash? symbol? -> (or/c primitive-semantics? #f)
 ;;   Require the reviewed core binding, lowering, and result cases.
-(define (reviewed-list-constructor table key name expected)
+(define (reviewed-list-constructor table name)
+  (define expected (cadr (assq name reviewed-constructors)))
+  (define key (list 'core name))
   (define entry (primitive-semantics-ref table key))
   (unless entry (error 'primitive-list-result "missing approved declaration: ~s" key))
   (define actual (map project-list-signature (primitive-semantics-signatures entry)))
@@ -44,10 +46,10 @@
 ;;   Project the reviewed list constructors for each approved predicate.
 (define (make-primitive-list-result-table table)
   (for*/hash ([row (in-list reviewed-constructors)]
-              #:do [(match-define (list name expected predicates) row)
+              #:do [(define name (car row))
                     (define key (list 'core name))
-                    (define entry (reviewed-list-constructor table key name expected))]
-              [predicate (in-list predicates)])
+                    (define entry (reviewed-list-constructor table name))]
+              [predicate '(pair? null? empty? list?)])
     (values (list key predicate) entry)))
 
 (define pilot-results (make-primitive-list-result-table primitive-semantics-table))

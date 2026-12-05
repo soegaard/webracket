@@ -69,7 +69,9 @@
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable)
    '()
-   '(comparison-repeatability exact-integer-preserving list-result-follows-tail)
+   '(comparison-repeatability exact-integer-preserving list-result-follows-tail
+     box-content-from-operand pair-fields-from-operands list-elements-from-operands
+     list*-prefix-and-tail-from-operands vector-elements-from-operands)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -523,6 +525,7 @@
   [signatures [([value any]) -> (values mutable-box)]]
   [effects none]
   [allocation (fresh mutable)]
+  [rewrites box-content-from-operand]
   [lowering box])
 
 (define-primitive-semantics box-immutable
@@ -532,6 +535,7 @@
   ;; A normal return is immutable; neither freshness nor resource behavior is
   ;; needed by the four result-predicate consumers. Keep those claims narrow.
   [allocation may]
+  [rewrites box-content-from-operand]
   [lowering box-immutable])
 
 (define-primitive-semantics vector
@@ -541,6 +545,7 @@
   ;; The result type does not establish allocation-elision permission or
   ;; characterize resource failures in argument packaging/backing storage.
   [allocation may]
+  [rewrites vector-elements-from-operands]
   [lowering vector])
 
 (define-primitive-semantics vector-immutable
@@ -837,7 +842,7 @@
   [binding (core cons)]
   [signatures [([head any] [tail any]) -> (values pair)]]
   [allocation may]
-  [rewrites list-result-follows-tail]
+  [rewrites list-result-follows-tail pair-fields-from-operands]
   [lowering cons])
 
 (define-primitive-semantics list
@@ -845,6 +850,7 @@
   [signatures
     [() -> (values (literal ()))]
     [([first any] #:rest [others any]) -> (values nonempty-list)]]
+  [rewrites list-elements-from-operands]
   [lowering list])
 
 (define-primitive-semantics list*
@@ -853,7 +859,7 @@
     [([tail any]) -> (values any)]
     [([first any] [second any] #:rest [others any]) -> (values pair)]]
   [allocation may]
-  [rewrites list-result-follows-tail]
+  [rewrites list-result-follows-tail list*-prefix-and-tail-from-operands]
   [lowering list*])
 
 ;; The composed selectors can require additional pairs along the access path.

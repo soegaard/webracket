@@ -4,6 +4,7 @@
          runtime-fixed-function-declarations)
 
 (require "../private/wasm-utils.rkt"
+         (only-in "../private/define-foreign.rkt" ffi-wrapper-name)
          (only-in "core/procedures.rkt"
                   shape->invoker))
 
@@ -62,7 +63,7 @@
               `(ref.func ,($ pr)))
           ;; Declare FFI-backed primitive wrappers.
           ,@(for/list ([pr (in-list ffi-primitive-names)])
-              `(ref.func ,($ pr))))))
+              `(ref.func ,(ffi-wrapper-name pr))))))
 
 (module+ test
   (require rackunit)

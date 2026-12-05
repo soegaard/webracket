@@ -23,9 +23,8 @@
          (only-in "private/structs.rkt"
                   foreign-argument-types
                   foreign-racket-name)
-         (only-in "private/wasm-utils.rkt"
-                  $
-                  prim:)
+         (only-in "private/define-foreign.rkt" ffi-global-name ffi-wrapper-name)
+         (only-in "private/wasm-utils.rkt" $)
          (only-in "runtime-wasm/entry-support.rkt"
                   entry-function-forms
                   entry-result-global-forms
@@ -613,7 +612,7 @@
             (define pr (foreign-racket-name f))
             `(call $register-unsafe-ffi-primitive!
                    (global.get ,($ (string->symbol (~a "symbol:" pr))))
-                   (global.get ,($ (prim: pr)))))
+                   (global.get ,(ffi-global-name pr))))
           '()))
     (define (split-program-ffi-foreigns)
       (if (split-direct-ffi-program-side?)
@@ -624,7 +623,7 @@
           (let ([active-foreigns (runtime-ffi-state-active-foreigns ffi-state)]
                 [active-names (runtime-ffi-state-active-primitive-names ffi-state)])
             (append (map ffi-import-name active-foreigns)
-                    (map $ active-names)
+                    (map ffi-wrapper-name active-names)
                     (if (split-ffi-sidecar-needs-initializer?)
                         (list split-ffi-sidecar-initializer-name)
                         '())))
@@ -636,7 +635,7 @@
     (define (split-program-ffi-global-names)
       (for/list ([name (in-list (runtime-ffi-state-active-primitive-names ffi-state))]
                  #:when (split-ffi-program-owned?))
-        ($ (prim: name))))
+        (ffi-global-name name)))
     (define (split-ffi-sidecar-forms)
       (if (split-ffi-sidecar?)
           (append (runtime-ffi-state-active-imports-wat ffi-state)
@@ -655,7 +654,7 @@
           '()))
     (define (split-ffi-sidecar-function-names)
       (if (split-ffi-sidecar?)
-          (append (map $ (runtime-ffi-state-active-primitive-names ffi-state))
+          (append (map ffi-wrapper-name (runtime-ffi-state-active-primitive-names ffi-state))
                   (if (split-ffi-sidecar-needs-initializer?)
                       (list split-ffi-sidecar-initializer-name)
                       '()))

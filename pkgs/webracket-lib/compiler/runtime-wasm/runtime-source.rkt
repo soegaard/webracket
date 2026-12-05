@@ -8,6 +8,8 @@
 (define-runtime-path runtime-wasm-module-dir ".")
 (define-runtime-path core-runtime-dir "core")
 (define-runtime-path priminfo-path "../private/priminfo.rkt")
+(define-runtime-path ffi-declarations-path "../private/define-foreign.rkt")
+(define-runtime-path primitive-db-path "../private/primitives-db.rkt")
 (define-runtime-path parameters-path "../private/parameters.rkt")
 (define-runtime-path structs-path "../private/structs.rkt")
 (define-runtime-path wasm-data-path "../private/wasm-data.rkt")
@@ -121,6 +123,8 @@
    (append
     (list runtime-wasm-path
           priminfo-path
+          ffi-declarations-path
+          primitive-db-path
           parameters-path
           structs-path
           wasm-data-path

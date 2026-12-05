@@ -26,6 +26,7 @@
          "support/typed-count-cases.rkt"
          "support/primitive-arithmetic-cases.rkt"
          "support/primitive-pair-list-cases.rkt"
+         "support/primitive-accessor-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -49,9 +50,9 @@
 ;; single-result-cases-for : boolean? -> list?
 ;;   Exercise typed result counts in trivial lets and with renamed bindings.
 (define (single-result-cases-for module?)
-  (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases
+  (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases accessor-cases
           (if module?
-              (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases)
+              (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases module-accessor-cases)
               '())))
 
 ;; recursive-count-cases-for : boolean? -> list?
@@ -134,7 +135,8 @@
                       [pair? renamed-pair?]
                       ,@(for/list ([name (in-list pair-list-primitives)])
                           (list name (pair-list-alias name))))
-             (only-in racket/list rest empty? [rest provider-rest])
+             (only-in racket/list rest empty? [rest provider-rest] ,@accessor-ordinals)
+             (only-in racket/vector vector-empty?)
              (prefix-in pair-list-provider: "pair-list-provider.rkt"))))
 
 ;; write-source! : path? boolean? boolean? -> void?

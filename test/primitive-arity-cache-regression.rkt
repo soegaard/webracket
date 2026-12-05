@@ -13,6 +13,7 @@
          (only-in "support/typed-count-cases.rkt" typed-count-cases)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-cases)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-cases)
+         (only-in "support/primitive-accessor-cases.rkt" accessor-cases accessor-ordinals)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -32,7 +33,7 @@
 (define reused-case-groups
   (list box-immutable-predicate-cases vector-predicate-cases constructor-predicate-cases constructor-single-result-cases
         unary-predicate-cases unary-fold-cases unary-repeatability-cases unary-comparison-cases typed-comparison-cases
-        typed-count-cases predicate-result-count-cases arithmetic-cases pair-list-cases))
+        typed-count-cases predicate-result-count-cases arithmetic-cases pair-list-cases accessor-cases))
 (define expected
   (format "~s\n#<void>\n"
           (append (read (open-input-string base-expected))
@@ -53,7 +54,7 @@
       (for ([name '(immutable-box-results vector-results constructor-predicate-results constructor-call-results
                     unary-predicate-results unary-fold-results unary-repeatability-results unary-comparison-results
                     typed-comparison-results typed-count-results predicate-count-results arithmetic-results
-                    pair-list-results)]
+                    pair-list-results accessor-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -64,10 +65,10 @@
   (string-append
    "#lang webracket/base\n"
    "(require (only-in racket/bool boolean=? symbol=?)\n"
-   "         (only-in racket/list empty? rest)\n"
+   (format "         ~s\n" `(only-in racket/list empty? rest ,@accessor-ordinals))
    "         (only-in webracket/primitives mutable-vector? immutable-vector? mutable-box? immutable-box?\n"
    "                  mutable-string? immutable-string? mutable-bytes? immutable-bytes?\n"
-   "                  symbol->immutable-string keyword->immutable-string))\n"
+   "                  symbol->immutable-string keyword->immutable-string vector-empty?))\n"
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
@@ -145,7 +146,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -273,6 +274,8 @@
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
                     ["private/primitive-list-result.rkt" "list-result-adapter"]
+                    ["private/primitive-accessor-result.rkt" "accessor-adapter"]
+                    ["private/define-foreign.rkt" "ffi-wrappers"]
                     ["private/primitive-arithmetic-result.rkt" "arithmetic-adapter"]
                     ["runtime-wasm/core/numbers.rkt" "number-runtime"]
                     ["private/primitive-boolean-result.rkt" "boolean-adapter"]

@@ -4,6 +4,9 @@
          foreigns-deduplicate
          foreign->import
          foreign->primitive
+         ffi-import-name
+         ffi-wrapper-name
+         ffi-global-name
          foreigns->primitive-names)
 ;;;
 ;;; Foreign Function Interface
@@ -363,15 +366,46 @@
 ;;;
 
 (require racket/match
-         racket/format)
+         racket/format
+         racket/string
+         (only-in "primitives-db.rkt" primitive-db primitive-info-name)
+         (only-in "wasm-utils.rkt" $ prim:))
+
+(define core-primitive-names
+  (for/hasheq ([entry (in-list primitive-db)])
+    (values (primitive-info-name entry) #t)))
+(define ffi-primitive-prefix "ffi:primitive:")
+
+;; ffi-wasm-stem : symbol? -> symbol?
+;;   Keep FFI aliases distinct from core primitives and from other FFI aliases.
+(define (ffi-wasm-stem name)
+  (define text (symbol->string name))
+  (if (or (hash-has-key? core-primitive-names name)
+          (string-prefix? text ffi-primitive-prefix))
+      (string->symbol (string-append ffi-primitive-prefix text))
+      name))
+
+;; ffi-wrapper-name : symbol? -> symbol?
+;;   Name the Wasm function that converts arguments and calls a host import.
+(define (ffi-wrapper-name name)
+  ($ (ffi-wasm-stem name)))
+
+;; ffi-global-name : symbol? -> symbol?
+;;   Name the Wasm global storing the first-class foreign procedure.
+(define (ffi-global-name name)
+  ($ (prim: (ffi-wasm-stem name))))
+
+;; ffi-import-name : foreign? -> symbol?
+;;   Keep the Wasm import ID paired with the wrapper's ID.
+(define (ffi-import-name f)
+  (string->symbol (~a (ffi-wrapper-name (foreign-racket-name f)) "/imported")))
 
 ;; Import Declarations
 
 (define (foreign->import f)
   (match f
     [(foreign racket-name module-name host-name argument-types result-types)
-     (define $racket-name          (string->symbol (~a "$" racket-name)))
-     (define $racket-name/imported (string->symbol (~a $racket-name "/imported")))
+     (define $racket-name/imported (ffi-import-name f))
      `(func ,$racket-name/imported
             (import ,module-name ,host-name)
             ,@(argument-types->wasm-import-parameters argument-types)
@@ -449,8 +483,8 @@
 (define (foreign->primitive f)
   (match f
     [(foreign racket-name module-name host-name argument-types result-types)
-     (define $racket-name          (string->symbol (~a "$" racket-name)))
-     (define $racket-name/imported (string->symbol (~a $racket-name "/imported")))
+     (define $racket-name          (ffi-wrapper-name racket-name))
+     (define $racket-name/imported (ffi-import-name f))
      (define wide-ffi-wrapper?     (> (length argument-types) 6))
      (define $prim-type
        (if wide-ffi-wrapper?
@@ -546,7 +580,7 @@
                         (then
                          (call $primitive-invoke:raise-arity-error
                                (ref.cast (ref $PrimitiveProcedure)
-                                         (global.get ,(string->symbol (~a "$prim:" racket-name))))
+                                         (global.get ,(ffi-global-name racket-name)))
                                (local.get $ffi-argc))
                          (unreachable)))
                     (local.set $ffi-rest-cursor (local.get $rest))

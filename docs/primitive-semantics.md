@@ -11,8 +11,9 @@ result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable
 facts around core `box` and `box-immutable`, and four predicate facts around core
 `vector`**, plus 22 existing folds around string, byte string and immutable vector
 constructors and conversions. All uses go through
-restricted adapters. The pair and list constructors also supply twelve
-call-specific predicate proofs. Other metadata is descriptive.
+restricted adapters. The pair and list constructors supply twelve call-specific
+predicate proofs. Box, pair, list and vector constructors also supply 36
+accessor proofs. Other metadata is descriptive.
 
 The pilot contains 72 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
@@ -160,6 +161,9 @@ contains `comparison-repeatability` for the reviewed typed comparison operands
 and `exact-integer-preserving` for the two reviewed unary arithmetic operations.
 The `list-result-follows-tail` rule relates the properness of the `cons` or
 `list*` result to its last operand.
+The operand relations describe the stored box content, pair fields, and list or
+vector elements. For `list*`, the last operand supplies the tail and the
+preceding operands supply its guaranteed elements.
 Validation clients can supply a `primitive-semantics-registry` to
 `parse-primitive-semantics` with `#:registry`; macro declarations use the default
 pilot registry.
@@ -190,6 +194,8 @@ python3 tools/verify-separate.py tests \
   test/primitive-single-result-migration-test.rkt \
   test/primitive-arithmetic-migration-test.rkt \
   test/primitive-pair-list-migration-test.rkt \
+  test/primitive-accessor-migration-test.rkt \
+  test/primitive-accessor-ffi-regression.rkt \
   test/inexact-regrouping-regression.rkt \
   test/simplifier-scaling-test.rkt \
   test/constructor-call-migration-test.rkt \
@@ -1270,3 +1276,35 @@ The adoption tests cover empty and dotted lists, one and several arguments to
 bindings. Both compilation forms exercise the difference between
 `(cdr (cons x 7))`, which returns `7`, and `(rest (cons x 7))`, which raises a
 contract error.
+
+## Accessors of known constructor results
+
+`private/primitive-accessor-result.rkt` admits 36 existing simplifier rules.
+The declarations relate the constructor's operands to its contents. A
+restricted table pairs each reviewed constructor and accessor with the
+selection it can make.
+
+| Constructor | Accessor proofs |
+| --- | --- |
+| `box` and `box-immutable` | `unbox` selects the operand. |
+| `vector` | `vector-ref` selects an in-range literal index. `vector-length` and `vector-empty?` use the operand count. |
+| `cons`, `list` and `list*` | `car` and `cdr` select an element or tail. `rest` also requires the existing proper-list proof. |
+| `list` and `list*` | `cadr`, `caddr`, `cadddr`, `cddr`, `cdddr` and `list-ref` use the known elements and tail. |
+| `list` | `first` through `tenth` select an element within the provided operands. |
+
+The adapter selects an operand, a reconstructed tail, or a constant. The
+simplifier evaluates the operands once, left to right, using the existing
+single-value bindings. An unknown index, insufficient pair prefix or unproven
+proper tail leaves the accessor call in place. These rules apply to immediate
+constructor calls with verified core bindings.
+
+`current-primitive-accessor-result-mode` selects `legacy`, `compare` or
+`metadata`. Comparison checks both the selected result and refusal to rewrite.
+The runtime checks cover both compilation forms and runtimes with
+simplification enabled and disabled.
+
+FFI bindings named `car` or `cons` previously let the simplifier remove the
+foreign call. Partial folds now require the core implementation of both
+operators. Colliding foreign wrappers and their procedure globals have
+distinct Wasm names. Quotation still constructs core pairs, and indirect
+calls use the selected foreign procedure.

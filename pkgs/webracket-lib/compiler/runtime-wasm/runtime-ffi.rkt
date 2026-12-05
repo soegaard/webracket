@@ -27,7 +27,7 @@
 
 (require "../private/parameters.rkt"
          "../private/structs.rkt"
-         "../private/wasm-utils.rkt"
+         (only-in "../private/define-foreign.rkt" ffi-import-name ffi-wrapper-name)
          (only-in "module-forms.rkt"
                   module-func-name)
          (only-in "core/ffi.rkt"
@@ -49,11 +49,6 @@
                   list->eq-set)
          (only-in "runtime-metrics.rkt"
                   runtime-metric-add!))
-
-;; ffi-import-name : foreign? -> symbol?
-;;   Return the generated Wasm import wrapper name for a foreign primitive.
-(define (ffi-import-name f)
-  (string->symbol (~a "$" (foreign-racket-name f) "/imported")))
 
 ;; runtime-ffi-state :
 ;;   (listof foreign?) (listof foreign?) list? list? -> runtime-ffi-state?
@@ -164,7 +159,8 @@
   (define active-ffi-funcs-wat
     (select-matching-module-forms
      all-ffi-funcs-wat
-     (map (lambda (f) ($ (foreign-racket-name f))) active-ffi-foreigns)))
+     (for/list ([f (in-list active-ffi-foreigns)])
+       (ffi-wrapper-name (foreign-racket-name f)))))
   (values active-ffi-foreigns
           active-ffi-imports-wat
           active-ffi-funcs-wat))
