@@ -36,6 +36,7 @@
          "support/primitive-mutability-predicate-cases.rkt"
          "support/primitive-hash-cases.rkt"
          "support/primitive-unicode-cases.rkt"
+         "support/primitive-numeric-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -46,7 +47,6 @@
 (define validations '())
 (define native-observations #f)
 (define native-witnesses #f)
-(define native-arities #f)
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
              'host-add + 'host-subtract - 'host-multiply * 'host-divide /
@@ -176,6 +176,7 @@
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
+  (define ordinary-module? (and module? (not native?)))
   (call-with-output-file path
     (lambda (out)
       (cond [native? (displayln "#lang racket/base" out)]
@@ -249,6 +250,9 @@
       (define unicode-results-expression
         `(list ,@(for/list ([row (in-list (unicode-cases-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define numeric-results-expression
+        `(list ,@(for/list ([row (in-list (numeric-predicate-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -261,6 +265,7 @@
          (if module? pair-selector-imports '())
          (if module? hash-operation-imports '())
          (if module? unicode-imports '())
+         (if module? (numeric-predicate-imports native?) '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -282,9 +287,11 @@
                    '(define target-fixnum-under-test fixnum?)))
          observation-definitions
          (list `(displayln
-                 (list (list ,@(map (lambda (probe) (probe-expression probe native?)) probes))
+                 (list (list ,@(for/list ([probe (in-list probes)]
+                                          #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
+                                 (probe-expression probe native?)))
                        ,witness-expression ,bootstrap-binding-expression
-                       ,(if module? module-binding-expression ''module-free) ,arity-expression
+                       ,(if module? module-binding-expression ''module-free) ,(arity-expression ordinary-module?)
                        ,single-results-expression ,boolean-results-expression ,fold-results-expression
                        ,discard-results-expression ,count-results-expression ,identity-results-expression
                        ,repeatability-results-expression ,fixnum-repeatability-results-expression
@@ -292,7 +299,7 @@
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
                        ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
-                       ,hash-results-expression ,unicode-results-expression)))))
+                       ,hash-results-expression ,unicode-results-expression ,numeric-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -309,18 +316,24 @@
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
 (define (validate-output! label output native? module?)
   (define in (open-input-string output))
+  (define ordinary-module? (and module? (not native?)))
   (match-define
     (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
-          hash-results unicode-results)
+          hash-results unicode-results numeric-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
-  (check-equal? (map cadr observations) (map semantic-probe-id probes) label)
+  (check-equal? (map cadr observations)
+                (for/list ([probe (in-list probes)]
+                           #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
+                  (semantic-probe-id probe)) label)
   (check-equal? (sort (remove-duplicates (map caddr observations)) symbol<?)
-                (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
+                (sort (for/list ([entry (in-list primitive-semantics-entries)]
+                                 #:when (numeric-predicate-available? (primitive-semantics-name entry) ordinary-module?))
+                        (primitive-semantics-name entry)) symbol<?))
   (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
   (check-equal? imports (if module? '(#t #t (1 2) foreign-not foreign-fixnum (7 7) arity (returned 17) arity
@@ -415,18 +428,22 @@
   (check-equal? unicode-results
                 (map (lambda (row) (list (car row) (caddr row))) (unicode-cases-for native? module?)) label)
   (printf "~a Unicode contexts: ~s\n" label unicode-results)
+  (check-equal? numeric-results
+                (map (lambda (row) (list (car row) (caddr row))) (numeric-predicate-cases-for module?)) label)
+  (printf "~a numeric predicate contexts: ~s\n" label numeric-results)
   (cond
-    [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
+    [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
      (check-not-false native-observations)
      ;; Report individual counterexamples instead of obscuring one mismatch in
      ;; hundreds of otherwise equal records.
-     (for ([actual (in-list observations)] [expected (in-list native-observations)])
+     (define expected-observations
+       (filter (lambda (row) (numeric-predicate-available? (caddr row) ordinary-module?)) native-observations))
+     (for ([actual (in-list observations)] [expected (in-list expected-observations)])
        (check-equal? (unicode-comparable-observation actual)
                      (unicode-comparable-observation (expected-wasm-observation expected))
                      (format "~a ~a" label (cadr actual))))
-     (check-equal? witnesses native-witnesses label)
-     (check-equal? arities native-arities label)])
+     (check-equal? witnesses native-witnesses label)])
   (check-equal? arities
                 (append '((#f #t #f #f #f) (#f #t #f #f #f) (#f #f #t #f #f)
                           (#f #t #t #f #f) (#f #t #f #f #f) (#t #t #t #t #t)
@@ -438,7 +455,8 @@
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
-                        mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks))
+                        mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks
+                        (numeric-predicate-arity-checks ordinary-module?)) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -468,6 +486,7 @@
                                 'pairSelectorChecks (length pair-selector-results)
                                 'hashOperationChecks (length hash-results)
                                 'unicodeChecks (length unicode-results)
+                                'numericPredicateChecks (length numeric-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -580,6 +599,18 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'even? 'inputs
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (match-define (list arg) (primitive-signature-arguments signature))
+          (struct-copy primitive-signature signature
+            [arguments (list (struct-copy primitive-argument arg [type 'exact-integer]))])))))
+  (check-false-claim 'odd? 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values integer)])))))
   (check-false-claim 'char-grapheme-step 'results
     (lambda (entry)
       (change-signatures entry

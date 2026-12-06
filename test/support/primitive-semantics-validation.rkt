@@ -16,6 +16,8 @@
                   mutability-predicate-primitives mutability-predicate-arguments)
          (only-in "primitive-hash-cases.rkt" hash-operation-primitives hash-operation-arguments)
          (only-in "primitive-unicode-cases.rkt" unicode-primitives unicode-arguments)
+         (only-in "primitive-numeric-predicate-cases.rkt"
+                  numeric-predicate-primitives numeric-predicate-arguments numeric-predicate-available?)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -184,6 +186,7 @@
        [(memq name mutability-predicate-primitives) (mutability-predicate-arguments name)]
        [(memq name hash-operation-primitives) (hash-operation-arguments name)]
        [(memq name unicode-primitives) (unicode-arguments name)]
+       [(memq name numeric-predicate-primitives) (numeric-predicate-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -382,7 +385,9 @@
          (observe-single-result (lambda () (boolean=? (foreign:fixnum? 7) (foreign:fixnum? 7))))))
 
 ;; Observe first-class procedure arities, including optional and variadic cases.
-(define arity-expression
+;; arity-expression : boolean? -> datum?
+;;   Generate first-class arity queries for the available bindings.
+(define (arity-expression ordinary-module?)
   `(map (lambda (proc)
           (map (lambda (count) (procedure-arity-includes? proc count)) '(0 1 2 3 6)))
         (list not fixnum? vector-ref make-vector box values call-with-values current-output-port box-immutable vector
@@ -400,7 +405,9 @@
               ,@pair-selector-primitives
               ,@mutability-predicate-primitives
               ,@hash-operation-primitives
-              ,@unicode-primitives)))
+              ,@unicode-primitives
+              ,@(filter (lambda (name) (numeric-predicate-available? name ordinary-module?))
+                        numeric-predicate-primitives))))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -449,6 +456,7 @@
   (match type
     [`(or ,types ...) (ormap (lambda (type) (descriptor-has-type? type descriptor)) types)]
     [`(literal ,value) (equal? value (descriptor-value descriptor))]
+    ['integer (integer? (cadr descriptor))]
     ['nonempty-list (and (memq 'pair (car descriptor)) (memq 'list (car descriptor)) #t)]
     ['association-list
      (match (cadr descriptor)

@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 209 argument arities, 204 single-result proofs, 77
+The compiler uses 228 argument arities, 223 single-result proofs, 96
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1248,9 +1248,50 @@ dependency's source removed. It compiles one new consumer and the warm rerun
 performs zero build work. All 24 cache-invalidation edits recompile and
 produce the same runtime transcript.
 
+## Numeric predicate arities and results
+
+The original Wasm runtime trapped on `(even? 2147483648.0)` and
+`(odd? 2147483649.0)` in both runtime modes. The flonum path converted its
+operand to a signed 32-bit integer, and `odd?` called that same path. Native
+Racket returned `#t` in both cases. Both Wasm runtimes now return `#t` using
+the exact half test. The regression exercises both direct and first-class
+calls, negative bounds, signed zero, values around 2^53, the largest finite
+flonum, and contract errors on nonintegers.
+
+All 19 arities agree with the legacy lookup and the checked Wasm entry points.
+Ten single-result proofs agree with legacy reflection. The other nine replace
+unknown results and let the simplifier remove forwarding bindings while
+retaining the calls. All 19 boolean-result proofs also replace unknown results.
+Comparison mode returns the legacy answers. The test checks renamed core
+bindings, provider aliases, FFI collisions, and the four existing folds. The
+new declarations leave the effects, allocation, raising, and termination
+fields unknown.
+
+After the parity fix, the focused numeric matrix captured 308 observations and
+95 first-class arity queries for each module-free configuration. Ordinary
+module configurations cover 294 observations and 90 arity queries.
+`fixnum-for-every-system?` has runtime coverage through the module-free compiler,
+and the native control uses `racket/fixnum`. The ordinary module compiler rejects
+the private provider for this import. A separate-compilation probe of the public
+`racket/fixnum` module reaches an unsupported `fxvector-length` binding. The focused
+Wasm output before and after the metadata migration agrees byte for byte in all
+eight configurations.
+
+The full matrix passed the native control and all eight Wasm configurations.
+The native and module-free configurations each checked 3,781 observations and
+1,140 first-class arity queries. Each ordinary module configuration checked
+3,767 observations and 1,135 arity queries. The validator rejected an
+exact-integer-only signature for `even?` and a nonboolean result for `odd?`.
+
+The cache fixture exercises the 17 module contexts, including both parity
+reproducers, after deleting the published library's source. The artifact-only
+build compiles one new consumer, and the warm build performs zero build work.
+All 24 compiler and runtime input edits invalidate the expected caches, and the
+102 executions produce identical output, including the source-free runs.
+
 ## Before further adoption
 
-All 209 argument arities, 204 single-result proofs, 77 boolean-result proofs,
+All 228 argument arities, 223 single-result proofs, 96 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

@@ -23,6 +23,10 @@
     hash-empty? hash-has-key?
     char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
+    complex? flonum? double-flonum? single-flonum? single-flonum-available?
+    fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
+    positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
+    positive? negative? even? odd?
     vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

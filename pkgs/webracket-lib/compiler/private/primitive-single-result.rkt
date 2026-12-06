@@ -44,6 +44,10 @@
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     char-general-category char-grapheme-break-property char-utf-8-length
     string-grapheme-span string-utf-8-length bytes-utf-8-length
+    complex? flonum? double-flonum? single-flonum? single-flonum-available?
+    fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
+    positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
+    positive? negative? even? odd?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -95,7 +99,10 @@
                           (core string<?) (core string<=?) (core string>?) (core string>=?)
                           (core unbox) (core vector-empty?)
                           (core hash-empty?) (core hash-has-key?) (core hash-set) (core hash-set!)
-                          (core hash-remove) (core hash-remove!) (core hash-clear!)))
+                          (core hash-remove) (core hash-remove!) (core hash-clear!)
+                          (core double-flonum?) (core fixnum-for-every-system?) (core fxzero?)
+                          (core positive-integer?) (core negative-integer?) (core nonpositive-integer?)
+                          (core nonnegative-integer?) (core natural?) (core odd?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

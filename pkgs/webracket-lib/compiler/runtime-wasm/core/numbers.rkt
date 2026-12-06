@@ -1677,6 +1677,7 @@
                (local $bn (ref $Bignum))
                (local $fl (ref $Flonum))
                (local $f64 f64)
+               (local $half f64)
                (local $i32 i32)
 
                ;; Fixnum case
@@ -1725,8 +1726,9 @@
                                     (local.get $n)) (unreachable)))
                     (if (f64.eq (f64.floor (local.get $f64)) (local.get $f64))
                         (then
-                         (local.set $i32 (i32.trunc_f64_s (local.get $f64)))
-                         (if (i32.eqz (i32.and (local.get $i32) (i32.const 1)))
+                         ;; Halving an integral flonum is exact. The half is integral iff n is even.
+                         (local.set $half (f64.mul (local.get $f64) (f64.const 0.5)))
+                         (if (f64.eq (local.get $half) (f64.trunc (local.get $half)))
                              (then (return (global.get $true)))
                              (else (return (global.get $false)))))
                         (else (call $raise-expected-integer

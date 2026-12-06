@@ -41,7 +41,7 @@
 
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
-   '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum byte
+   '(any boolean false number real integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void output-port string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list)
@@ -142,7 +142,14 @@
                                  (char-general-category . 1) (char-grapheme-break-property . 1)
                                  (char-utf-8-length . 1) (char-grapheme-step . 2)
                                  (string-grapheme-span . (2 3)) (string-utf-8-length . (1 2 3))
-                                 (bytes-utf-8-length . (1 2 3 4))))])
+                                 (bytes-utf-8-length . (1 2 3 4))
+                                 (complex? . 1) (flonum? . 1) (double-flonum? . 1) (single-flonum? . 1)
+                                 (single-flonum-available? . 0) (fixnum-for-every-system? . 1)
+                                 (fxzero? . 1) (byte? . 1)
+                                 (exact-nonnegative-integer? . 1) (exact-positive-integer? . 1)
+                                 (positive-integer? . 1) (negative-integer? . 1) (nonpositive-integer? . 1)
+                                 (nonnegative-integer? . 1) (natural? . 1)
+                                 (positive? . 1) (negative? . 1) (even? . 1) (odd? . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1203,29 +1210,29 @@
   [lowering subbytes]
   [notes "The optional end defaults to the byte-string length."])
 
-(define-syntax-rule (define-collection-predicate-semantics name type clause ...)
+(define-syntax-rule (define-typed-unary-predicate-semantics name type clause ...)
   (define-primitive-semantics name
     [binding (core name)]
     [signatures [([v type]) -> (values boolean)]]
     [lowering name]
     clause ...))
 
-(define-collection-predicate-semantics immutable? any [rewrites literal-predicate])
-(define-collection-predicate-semantics mutable-box? any [rewrites literal-predicate])
-(define-collection-predicate-semantics immutable-box? any [rewrites literal-predicate])
-(define-collection-predicate-semantics mutable-vector? any [rewrites literal-predicate])
-(define-collection-predicate-semantics immutable-vector? any [rewrites literal-predicate])
-(define-collection-predicate-semantics mutable-string? any [rewrites literal-predicate])
-(define-collection-predicate-semantics immutable-string? any [rewrites literal-predicate])
-(define-collection-predicate-semantics mutable-bytes? any [rewrites literal-predicate])
-(define-collection-predicate-semantics immutable-bytes? any [rewrites literal-predicate])
-(define-collection-predicate-semantics mutable-hash? any)
-(define-collection-predicate-semantics immutable-hash? any)
-(define-collection-predicate-semantics hash? any)
-(define-collection-predicate-semantics hash-eq? hash)
-(define-collection-predicate-semantics hash-eqv? hash)
-(define-collection-predicate-semantics hash-equal? hash)
-(define-collection-predicate-semantics hash-equal-always? hash)
+(define-typed-unary-predicate-semantics immutable? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics mutable-box? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics immutable-box? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics mutable-vector? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics immutable-vector? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics mutable-string? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics immutable-string? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics mutable-bytes? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics immutable-bytes? any [rewrites literal-predicate])
+(define-typed-unary-predicate-semantics mutable-hash? any)
+(define-typed-unary-predicate-semantics immutable-hash? any)
+(define-typed-unary-predicate-semantics hash? any)
+(define-typed-unary-predicate-semantics hash-eq? hash)
+(define-typed-unary-predicate-semantics hash-eqv? hash)
+(define-typed-unary-predicate-semantics hash-equal? hash)
+(define-typed-unary-predicate-semantics hash-equal-always? hash)
 
 (define-syntax-rule (define-variadic-hash-constructor-semantics name)
   (define-primitive-semantics name
@@ -1267,7 +1274,7 @@
   [signatures [([table hash]) -> (values mutable-hash)]]
   [lowering hash-copy])
 
-(define-collection-predicate-semantics hash-empty? hash)
+(define-typed-unary-predicate-semantics hash-empty? hash)
 
 (define-primitive-semantics hash-has-key?
   [binding (core hash-has-key?)]
@@ -1371,6 +1378,29 @@
   [lowering bytes-utf-8-length]
   [notes "Err-char defaults to #f, start to 0, and end to the byte-string length. The result is a decoded character count or #f."])
 
+(define-typed-unary-predicate-semantics complex? any)
+(define-typed-unary-predicate-semantics flonum? any)
+(define-typed-unary-predicate-semantics double-flonum? any)
+(define-typed-unary-predicate-semantics single-flonum? any)
+(define-primitive-semantics single-flonum-available?
+  [binding (core single-flonum-available?)]
+  [signatures [() -> (values boolean)]]
+  [lowering single-flonum-available?])
+(define-typed-unary-predicate-semantics fixnum-for-every-system? any)
+(define-typed-unary-predicate-semantics fxzero? any)
+(define-typed-unary-predicate-semantics byte? any)
+(define-typed-unary-predicate-semantics exact-nonnegative-integer? any)
+(define-typed-unary-predicate-semantics exact-positive-integer? any)
+(define-typed-unary-predicate-semantics positive-integer? any)
+(define-typed-unary-predicate-semantics negative-integer? any)
+(define-typed-unary-predicate-semantics nonpositive-integer? any)
+(define-typed-unary-predicate-semantics nonnegative-integer? any)
+(define-typed-unary-predicate-semantics natural? any)
+(define-typed-unary-predicate-semantics positive? real)
+(define-typed-unary-predicate-semantics negative? real)
+(define-typed-unary-predicate-semantics even? integer)
+(define-typed-unary-predicate-semantics odd? integer)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1426,5 +1456,11 @@
         char-blank?:semantics char-iso-control?:semantics char-extended-pictographic?:semantics
         char-general-category:semantics char-grapheme-break-property:semantics char-utf-8-length:semantics
         string-grapheme-span:semantics string-utf-8-length:semantics bytes-utf-8-length:semantics
-        char-grapheme-step:semantics))
+        char-grapheme-step:semantics
+        complex?:semantics flonum?:semantics double-flonum?:semantics single-flonum?:semantics
+        single-flonum-available?:semantics fixnum-for-every-system?:semantics fxzero?:semantics byte?:semantics
+        exact-nonnegative-integer?:semantics exact-positive-integer?:semantics
+        positive-integer?:semantics negative-integer?:semantics nonpositive-integer?:semantics
+        nonnegative-integer?:semantics natural?:semantics
+        positive?:semantics negative?:semantics even?:semantics odd?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

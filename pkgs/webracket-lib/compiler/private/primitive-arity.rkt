@@ -41,6 +41,10 @@
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     char-general-category char-grapheme-break-property char-utf-8-length char-grapheme-step
     string-grapheme-span string-utf-8-length bytes-utf-8-length
+    complex? flonum? double-flonum? single-flonum? single-flonum-available?
+    fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
+    positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
+    positive? negative? even? odd?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
