@@ -44,10 +44,11 @@
    '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void output-port string mutable-string immutable-string symbol keyword char
-         bytes mutable-bytes immutable-bytes hash)
+         bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
-           'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1)
+           'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1
+           'even-key-value-count 1)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target
            'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
@@ -124,7 +125,16 @@
                                  (mutable-string? . 1) (immutable-string? . 1)
                                  (mutable-bytes? . 1) (immutable-bytes? . 1)
                                  (mutable-hash? . 1) (immutable-hash? . 1) (hash? . 1)
-                                 (hash-eq? . 1) (hash-eqv? . 1) (hash-equal? . 1) (hash-equal-always? . 1)))])
+                                 (hash-eq? . 1) (hash-eqv? . 1) (hash-equal? . 1) (hash-equal-always? . 1)
+                                 (hash . ,(arity-at-least 0)) (hasheq . ,(arity-at-least 0))
+                                 (hasheqv . ,(arity-at-least 0)) (hashalw . ,(arity-at-least 0))
+                                 (make-hash . (0 1)) (make-hasheq . (0 1))
+                                 (make-hasheqv . (0 1)) (make-hashalw . (0 1))
+                                 (make-immutable-hash . (0 1)) (make-immutable-hasheq . (0 1))
+                                 (make-immutable-hasheqv . (0 1)) (make-immutable-hashalw . (0 1))
+                                 (hash-count . 1) (hash-copy . 1) (hash-empty? . 1) (hash-has-key? . 2)
+                                 (hash-set . 3) (hash-set! . 3) (hash-remove . 2) (hash-remove! . 2)
+                                 (hash-clear . 1) (hash-clear! . 1) (hash-ref . (2 3)) (hash-ref-key . (2 3))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1209,6 +1219,94 @@
 (define-collection-predicate-semantics hash-equal? hash)
 (define-collection-predicate-semantics hash-equal-always? hash)
 
+(define-syntax-rule (define-variadic-hash-constructor-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [(#:rest [key-values any]) -> (values immutable-hash)
+                 [requires (even-key-value-count key-values)]]]
+    [lowering name]
+    [notes "The entry point accepts any argument count. An unpaired key raises during the call."]))
+
+(define-variadic-hash-constructor-semantics hash)
+(define-variadic-hash-constructor-semantics hasheq)
+(define-variadic-hash-constructor-semantics hasheqv)
+(define-variadic-hash-constructor-semantics hashalw)
+
+(define-syntax-rule (define-alist-hash-constructor-semantics name type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [() -> (values type)]
+                [([associations association-list]) -> (values type)]]
+    [lowering name]
+    [notes "The optional association list defaults to the empty list."]))
+
+(define-alist-hash-constructor-semantics make-hash mutable-hash)
+(define-alist-hash-constructor-semantics make-hasheq mutable-hash)
+(define-alist-hash-constructor-semantics make-hasheqv mutable-hash)
+(define-alist-hash-constructor-semantics make-hashalw mutable-hash)
+(define-alist-hash-constructor-semantics make-immutable-hash immutable-hash)
+(define-alist-hash-constructor-semantics make-immutable-hasheq immutable-hash)
+(define-alist-hash-constructor-semantics make-immutable-hasheqv immutable-hash)
+(define-alist-hash-constructor-semantics make-immutable-hashalw immutable-hash)
+
+(define-primitive-semantics hash-count
+  [binding (core hash-count)]
+  [signatures [([table hash]) -> (values exact-nonnegative-integer)]]
+  [lowering hash-count])
+
+(define-primitive-semantics hash-copy
+  [binding (core hash-copy)]
+  [signatures [([table hash]) -> (values mutable-hash)]]
+  [lowering hash-copy])
+
+(define-collection-predicate-semantics hash-empty? hash)
+
+(define-primitive-semantics hash-has-key?
+  [binding (core hash-has-key?)]
+  [signatures [([table hash] [key any]) -> (values boolean)]]
+  [lowering hash-has-key?])
+
+(define-primitive-semantics hash-set
+  [binding (core hash-set)]
+  [signatures [([table immutable-hash] [key any] [value any]) -> (values immutable-hash)]]
+  [lowering hash-set])
+
+(define-primitive-semantics hash-set!
+  [binding (core hash-set!)]
+  [signatures [([table mutable-hash] [key any] [value any]) -> (values void)]]
+  [lowering hash-set!])
+
+(define-primitive-semantics hash-remove
+  [binding (core hash-remove)]
+  [signatures [([table immutable-hash] [key any]) -> (values immutable-hash)]]
+  [lowering hash-remove])
+
+(define-primitive-semantics hash-remove!
+  [binding (core hash-remove!)]
+  [signatures [([table mutable-hash] [key any]) -> (values void)]]
+  [lowering hash-remove!])
+
+(define-primitive-semantics hash-clear
+  [binding (core hash-clear)]
+  [signatures [([table immutable-hash]) -> (values immutable-hash)]]
+  [lowering hash-clear])
+
+(define-primitive-semantics hash-clear!
+  [binding (core hash-clear!)]
+  [signatures [([table mutable-hash]) -> (values void)]]
+  [lowering hash-clear!])
+
+(define-syntax-rule (define-hash-lookup-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([table hash] [key any]) -> (values any)]
+                [([table hash] [key any] [fallback any]) -> unknown]]
+    [lowering name]
+    [notes "Omitting the fallback raises on a miss. A fallback procedure can return any number of values."]))
+
+(define-hash-lookup-semantics hash-ref)
+(define-hash-lookup-semantics hash-ref-key)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1250,5 +1348,12 @@
         immutable?:semantics mutable-box?:semantics immutable-box?:semantics
         mutable-vector?:semantics immutable-vector?:semantics mutable-string?:semantics immutable-string?:semantics
         mutable-bytes?:semantics immutable-bytes?:semantics mutable-hash?:semantics immutable-hash?:semantics
-        hash?:semantics hash-eq?:semantics hash-eqv?:semantics hash-equal?:semantics hash-equal-always?:semantics))
+        hash?:semantics hash-eq?:semantics hash-eqv?:semantics hash-equal?:semantics hash-equal-always?:semantics
+        hash:semantics hasheq:semantics hasheqv:semantics hashalw:semantics
+        make-hash:semantics make-hasheq:semantics make-hasheqv:semantics make-hashalw:semantics
+        make-immutable-hash:semantics make-immutable-hasheq:semantics
+        make-immutable-hasheqv:semantics make-immutable-hashalw:semantics
+        hash-count:semantics hash-copy:semantics hash-empty?:semantics hash-has-key?:semantics
+        hash-set:semantics hash-set!:semantics hash-remove:semantics hash-remove!:semantics
+        hash-clear:semantics hash-clear!:semantics hash-ref:semantics hash-ref-key:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

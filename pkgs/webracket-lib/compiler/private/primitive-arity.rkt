@@ -33,6 +33,10 @@
     immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
     mutable-string? immutable-string? mutable-bytes? immutable-bytes?
     mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
+    hash hasheq hasheqv hashalw make-hash make-hasheq make-hasheqv make-hashalw
+    make-immutable-hash make-immutable-hasheq make-immutable-hasheqv make-immutable-hashalw
+    hash-count hash-copy hash-empty? hash-has-key? hash-set hash-set! hash-remove hash-remove!
+    hash-clear hash-clear! hash-ref hash-ref-key
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

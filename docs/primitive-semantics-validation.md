@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 166 argument arities, 164 single-result proofs, 63
+The compiler uses 190 argument arities, 186 single-result proofs, 65
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1176,9 +1176,43 @@ exports for the mutability predicates and compare them with
 repros from a published dependency with its source removed. Cache checks
 cover edits to the declarations, compiler, and arity, result, and fold adapters.
 
+## Hash construction, mutation, and lookup
+
+The arity stage checks all 24 decisions against the independent lookup and the
+actual Wasm function types. The optional direct forms still pad omitted
+operands with `$missing`. The 22 single-result decisions include 15 matching
+proofs and seven previously unknown results. The simplifier tests compare
+trivial-let IR for each refinement, verifying that the call survives and the
+redundant binding disappears. Both lookup calls retain their single-value
+checks in the IR. The final stage adds the two boolean-result proofs.
+
+The baseline checked the odd constructor calls and the zero- and two-value
+fallbacks through direct and first-class calls. Odd calls raised after recording
+all operand effects, and the fallbacks reached their receiver exactly once per
+call. A forced single-result signature for either three-argument lookup fails
+validation. The tests also reject an immutable result declaration for
+`hash-copy`, check copy isolation and mutation, and observe a custom equality
+hook even when the result of `hash-has-key?` is unused. A `hash-clear` result
+can reuse an empty table, so its native identity comparison allows reuse.
+
+The full matrix checks 3,210 observations and 950 arity queries per
+configuration. Each of the eight Wasm runs agrees with the native control on
+all 338 hash observations, including 122 contract exceptions and 70 arity
+exceptions.
+
+The baseline exposed a separate Wasm trap in `(hash-empty? (hashalw))`.
+The runtime dispatch now reads the count for the immutable `equal-always?`
+representation. The regression exercises both an empty and a populated
+table. The source-free fixture includes the hash contexts, and cache
+invalidation covers the changed runtime helper and the three adapters.
+All 38 hash contexts pass with the published dependency's source removed.
+The source-free build compiles one new consumer and its warm rerun performs
+zero build work. The cache suite checks 24 input edits and compares the
+complete runtime output after cold, warm, and source-free builds.
+
 ## Before further adoption
 
-All 166 argument arities, 164 single-result proofs, 63 boolean-result proofs,
+All 190 argument arities, 186 single-result proofs, 65 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

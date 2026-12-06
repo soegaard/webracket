@@ -36,6 +36,10 @@
     immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
     mutable-string? immutable-string? mutable-bytes? immutable-bytes?
     mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
+    hash hasheq hasheqv hashalw make-hash make-hasheq make-hasheqv make-hashalw
+    make-immutable-hash make-immutable-hasheq make-immutable-hasheqv make-immutable-hashalw
+    hash-count hash-copy hash-empty? hash-has-key? hash-set hash-set! hash-remove hash-remove!
+    hash-clear hash-clear!
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -85,7 +89,9 @@
                           (core remove) (core remq) (core remv)
                           (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)
                           (core string<?) (core string<=?) (core string>?) (core string>=?)
-                          (core unbox) (core vector-empty?)))
+                          (core unbox) (core vector-empty?)
+                          (core hash-empty?) (core hash-has-key?) (core hash-set) (core hash-set!)
+                          (core hash-remove) (core hash-remove!) (core hash-clear!)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

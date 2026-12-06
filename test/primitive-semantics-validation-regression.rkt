@@ -34,6 +34,7 @@
          "support/primitive-collection-cases.rkt"
          "support/primitive-pair-selector-cases.rkt"
          "support/primitive-mutability-predicate-cases.rkt"
+         "support/primitive-hash-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -166,6 +167,11 @@
 (define (pair-selector-cases-for module?)
   (append pair-selector-context-cases (if module? module-pair-selector-cases '())))
 
+;; hash-cases-for : boolean? -> list?
+;;   Add renamed hash operations to the runtime cases shared with the cache suite.
+(define (hash-cases-for module?)
+  (append hash-operation-cases (if module? module-hash-operation-cases '())))
+
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
 (define (write-source! path native? module?)
@@ -236,6 +242,9 @@
       (define pair-selector-results-expression
         `(list ,@(for/list ([row (in-list (pair-selector-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define hash-results-expression
+        `(list ,@(for/list ([row (in-list (hash-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -246,6 +255,7 @@
          (if module? list-call-imports '())
          (if module? comparison-call-imports '())
          (if module? pair-selector-imports '())
+         (if module? hash-operation-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -276,7 +286,8 @@
                        ,mutability-results-expression ,predicate-results-expression ,box-predicate-results-expression
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
-                       ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression)))))
+                       ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
+                       ,hash-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -297,7 +308,8 @@
     (list observations witnesses lexical imports arities single-results boolean-results fold-results discard-results
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
-          vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results)
+          vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
+          hash-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -390,6 +402,11 @@
   (for ([actual (in-list pair-selector-results)] [row (in-list pair-selector-cases)])
     (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
   (printf "~a pair selector contexts: ~s\n" label pair-selector-results)
+  (define hash-cases (hash-cases-for module?))
+  (check-equal? (map car hash-results) (map car hash-cases) label)
+  (for ([actual (in-list hash-results)] [row (in-list hash-cases)])
+    (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
+  (printf "~a hash operation contexts: ~s\n" label hash-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -411,7 +428,7 @@
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
-                        mutability-predicate-arity-checks))
+                        mutability-predicate-arity-checks hash-operation-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -439,6 +456,7 @@
                                 'unaryPredicateChecks (length unary-predicate-results)
                                 'collectionChecks (length collection-results)
                                 'pairSelectorChecks (length pair-selector-results)
+                                'hashOperationChecks (length hash-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -551,6 +569,19 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (for ([name (in-list hash-lookup-primitives)])
+    (check-false-claim name 'results
+      (lambda (entry)
+        (change-signatures entry
+          (lambda (signature)
+            (if (eq? (primitive-signature-results signature) 'unknown)
+                (struct-copy primitive-signature signature [results '(values any)])
+                signature))))))
+  (check-false-claim 'hash-copy 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values immutable-hash)])))))
   (check-false-claim 'hash-eq? 'inputs
     (lambda (entry)
       (change-signatures entry

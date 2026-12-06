@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 166 argument arities, 164 single-result proofs,
-63 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 190 argument arities, 186 single-result proofs,
+65 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 166 entries. Its validation checks declarations against
+The pilot contains 190 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -73,6 +73,8 @@ box whose contents can be changed, regardless of the contained value's type or
 mutability. Allocation annotations are separate from this result-type fact.
 `nonempty-list` describes a pair whose cdr is a proper list. The empty list can
 be described by the singleton type `(literal ())`.
+`association-list` describes a proper list of pairs. `hash` includes both
+`mutable-hash` and `immutable-hash`.
 
 Each signature can contain:
 
@@ -207,6 +209,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-boolean-result-test.rkt \
   test/primitive-comparison-call-migration-test.rkt \
   test/primitive-collection-migration-test.rkt \
+  test/primitive-hash-migration-test.rkt \
   test/primitive-mutability-predicate-migration-test.rkt \
   test/primitive-pair-selector-migration-test.rkt \
   test/primitive-comparison-contract-regression.rkt \
@@ -238,7 +241,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 166 entries, captures observations independently
+suite generates calls for all 190 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -260,7 +263,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 166 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 190 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -309,8 +312,8 @@ conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
 the twenty-seven comparison calls, the twenty collection calls, the
-twenty-one additional pair selectors, and the sixteen mutability and hash
-predicates below.
+twenty-one additional pair selectors, the sixteen mutability and hash
+predicates, and twenty-two core hash operations below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -412,7 +415,8 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 
 `private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, the seventeen
 unary predicates listed under unused-call elimination, the twenty-seven comparison
-calls, the sixteen mutability and hash predicates below, and `vector-empty?`.
+calls, the sixteen mutability and hash predicates below, `hash-empty?`,
+`hash-has-key?`, and `vector-empty?`.
 It checks every signature for exactly
 `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
@@ -1541,3 +1545,30 @@ For example, `(mutable-box? '#&1)` folds to `#f`, and
 their existing permission and evaluation rules. In particular,
 `(immutable? (make-string -1))` retains the call that checks the length
 and raises.
+
+## Hash construction, mutation, and lookup
+
+The batch adopts 48 decisions through the existing adapters.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `hash`, `hasheq`, `hasheqv`, `hashalw` | Four variadic arities and four single results |
+| The eight mutable and immutable association-list constructors | Eight optional arities and eight single results |
+| `hash-count`, `hash-copy`, `hash-empty?`, `hash-has-key?`, and the functional and mutating forms of `hash-set`, `hash-remove`, and `hash-clear` | Ten fixed arities, ten single results, and two boolean results |
+| `hash-ref`, `hash-ref-key` | Two optional arities |
+
+The variadic constructors have arity `(arity-at-least 0)`. The signature's
+`even-key-value-count` condition describes the runtime check on the alternating
+keys and values. An odd call evaluates its operands in order, then raises a
+contract error. An association-list constructor accepts zero or one argument
+and checks that a supplied list is proper and contains only pairs.
+
+`hash-empty?` and `hash-has-key?` return a boolean on normal return. A
+mutating operation such as `hash-set!` returns one void value. The proofs
+describe result counts and types. Each call still performs its table and key
+checks, allocation, mutation, and any key comparison hooks it needs.
+
+Both lookups accept two or three arguments. The three-argument signature
+records an unknown result count because a missing-key thunk can return any
+number of values. A `call-with-values` consumer receives those values and a
+single-value binding raises when the thunk returns zero or two values.

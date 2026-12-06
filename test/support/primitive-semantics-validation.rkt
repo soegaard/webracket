@@ -14,6 +14,7 @@
          (only-in "primitive-pair-selector-cases.rkt" pair-selector-primitives pair-selector-arguments)
          (only-in "primitive-mutability-predicate-cases.rkt"
                   mutability-predicate-primitives mutability-predicate-arguments)
+         (only-in "primitive-hash-cases.rkt" hash-operation-primitives hash-operation-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -180,6 +181,7 @@
        [(memq name ordered-comparison-primitives) (ordered-comparison-arguments name)]
        [(memq name pair-selector-primitives) (pair-selector-arguments name)]
        [(memq name mutability-predicate-primitives) (mutability-predicate-arguments name)]
+       [(memq name hash-operation-primitives) (hash-operation-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -253,7 +255,9 @@
                 (if (bytes? value) '(bytes) '())
                 (if (and (bytes? value) (not (immutable? value))) '(mutable-bytes) '())
                 (if (and (bytes? value) (immutable? value)) '(immutable-bytes) '())
-                (if (hash? value) '(hash) '())))
+                (cond [(not (hash? value)) '()]
+                      [(immutable? value) '(hash immutable-hash)]
+                      [else '(hash mutable-hash)])))
       (define payload
         (cond [(boolean? value) value]
               [(and (flonum? value) (not (= value value))) '(flonum nan)]
@@ -268,16 +272,20 @@
               [(vector? value) (list 'vector (immutable? value) (map describe (vector->list value)))]
               [(box? value) (list 'box (immutable? value) (describe (unbox value)))]
               [(pair? value) (list 'pair (describe (car value)) (describe (cdr value)))]
+              [(hash? value) (list 'hash (hash-count value))]
               [(output-port? value) 'output-port]
               [(input-port? value) 'input-port]
               [(procedure? value) 'procedure]
               [else 'opaque]))
       (list tags payload))
     (define (runtime-apply proc args) (apply proc args))
-    (define (identity-observation result arg)
+    (define (identity-observation primitive result arg)
       ;; Numeric/character eq? is not a portable identity oracle. Payloads
       ;; still check values; boxes, vectors, procedures and ports check identity.
-      (if (or (and (number? result) (number? arg)) (and (char? result) (char? arg)))
+      ;; hash-clear may reuse an empty hash. Separate probes check its contents.
+      (if (or (and (number? result) (number? arg))
+              (and (char? result) (char? arg))
+              (and (eq? primitive 'hash-clear) (hash? result) (hash? arg)))
           'unspecified
           (eq? result arg)))
     (define (observe id primitive style args thunk)
@@ -291,7 +299,9 @@
           (call-with-values thunk
             (lambda results
               (list 'returned (map describe results)
-                    (map (lambda (result) (map (lambda (arg) (identity-observation result arg)) args)) results))))))
+                    (map (lambda (result)
+                           (map (lambda (arg) (identity-observation primitive result arg)) args))
+                         results))))))
       (define after (map describe args))
       (define same-port? (eq? saved-port (current-output-port)))
       (define events (reverse probe-events))
@@ -386,7 +396,8 @@
               ,@comparison-primitives
               ,@collection-primitives
               ,@pair-selector-primitives
-              ,@mutability-predicate-primitives)))
+              ,@mutability-predicate-primitives
+              ,@hash-operation-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -436,6 +447,12 @@
     [`(or ,types ...) (ormap (lambda (type) (descriptor-has-type? type descriptor)) types)]
     [`(literal ,value) (equal? value (descriptor-value descriptor))]
     ['nonempty-list (and (memq 'pair (car descriptor)) (memq 'list (car descriptor)) #t)]
+    ['association-list
+     (match (cadr descriptor)
+       ['null #t]
+       [(list 'pair head tail)
+        (and (descriptor-has-type? 'pair head) (descriptor-has-type? 'association-list tail))]
+       [_ #f])]
     [(? symbol?) (and (memq type (car descriptor)) #t)]
     [_ #f]))
 
@@ -491,6 +508,13 @@
       [`(unicode-scalar-value ,n)
        (define cp (descriptor-value (hash-ref environment n)))
        (and (exact-integer? cp) (or (<= 0 cp #xD7FF) (<= #xE000 cp #x10FFFF)))]
+      [`(even-key-value-count ,key-values)
+       (define rest (primitive-signature-rest signature))
+       (unless (and rest (eq? key-values (primitive-argument-name rest)))
+         (error 'requirements-hold? "expected an alternating key/value rest argument: ~s" key-values))
+       (define fixed-count (+ (length (primitive-signature-arguments signature))
+                              (if (primitive-signature-last signature) 1 0)))
+       (even? (- (length args) fixed-count))]
       [(list (or 'target-vector-length-valid 'target-string-length-valid 'target-bytes-length-valid) n)
        (define length (descriptor-value (hash-ref environment n)))
        (and (exact-integer? length) (<= 0 length (- (expt 2 29) 1)))]

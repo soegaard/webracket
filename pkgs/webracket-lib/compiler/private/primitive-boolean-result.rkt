@@ -20,6 +20,7 @@
     immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
     mutable-string? immutable-string? mutable-bytes? immutable-bytes?
     mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
+    hash-empty? hash-has-key?
     vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

@@ -2385,6 +2385,16 @@
                                                (local.get $ht))))
                         (then (global.get $true))
                         (else (global.get $false))))))
+              (if (ref.test (ref $HashEqualAlwaysImmutable) (local.get $ht))
+                  (then
+                   (return
+                    (if (result (ref eq))
+                        (i32.eqz
+                         (struct.get $HashEqualAlwaysImmutable $count
+                                     (ref.cast (ref $HashEqualAlwaysImmutable)
+                                               (local.get $ht))))
+                        (then (global.get $true))
+                        (else (global.get $false))))))
               (if (ref.test (ref $HashEqualAlwaysMutable) (local.get $ht))
                   (then (return (call $hashalw-empty? (local.get $ht)))))
               (unreachable)))))

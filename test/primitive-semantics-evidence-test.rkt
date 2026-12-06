@@ -11,6 +11,7 @@
                   comparison-primitives ordered-comparison-primitives)
          (only-in "support/primitive-collection-cases.rkt" collection-primitives)
          (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives hash-kind-predicates)
+         (only-in "support/primitive-hash-cases.rkt" hash-operation-arities hash-operation-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -53,7 +54,8 @@
                 (string-ref . $string-ref) (string-append . $string-append) (string->symbol . $string->symbol))
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
                                     pair-list-primitives list-call-primitives comparison-primitives
-                                    collection-primitives pair-selector-primitives mutability-predicate-primitives))])
+                                    collection-primitives pair-selector-primitives mutability-predicate-primitives
+                                    hash-operation-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -209,6 +211,7 @@
                                  [(memq name comparison-primitives) '(boolean-result comparison-contracts)]
                                  [(memq name collection-primitives) '(single-normal-result collection-contracts)]
                                  [(memq name mutability-predicate-primitives) '(boolean-result collection-contracts)]
+                                 [(memq name hash-operation-primitives) '(hash-call-shape hash-contracts)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
@@ -339,6 +342,25 @@
     (define root (cdr (assq name roots)))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form root))
     (check-eq? type '$Prim1 (~a name))))
+
+(test-case "hash operations declare their checked Wasm call shapes"
+  (for ([spec (in-list hash-operation-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define expected
+      (match arity
+        [(arity-at-least 0) '$Prim>=0]
+        ['(0 1) '$Prim01]
+        ['(2 3) '$Prim23]
+        [(? exact-nonnegative-integer? n) (string->symbol (format "$Prim~a" n))]))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type expected (~a name))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)
