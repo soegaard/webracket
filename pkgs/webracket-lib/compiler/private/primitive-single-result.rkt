@@ -40,6 +40,10 @@
     make-immutable-hash make-immutable-hasheq make-immutable-hasheqv make-immutable-hashalw
     hash-count hash-copy hash-empty? hash-has-key? hash-set hash-set! hash-remove hash-remove!
     hash-clear hash-clear!
+    char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
+    char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
+    char-general-category char-grapheme-break-property char-utf-8-length
+    string-grapheme-span string-utf-8-length bytes-utf-8-length
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

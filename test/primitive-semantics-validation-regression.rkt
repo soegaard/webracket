@@ -35,6 +35,7 @@
          "support/primitive-pair-selector-cases.rkt"
          "support/primitive-mutability-predicate-cases.rkt"
          "support/primitive-hash-cases.rkt"
+         "support/primitive-unicode-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -245,6 +246,9 @@
       (define hash-results-expression
         `(list ,@(for/list ([row (in-list (hash-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define unicode-results-expression
+        `(list ,@(for/list ([row (in-list (unicode-cases-for native? module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -256,6 +260,7 @@
          (if module? comparison-call-imports '())
          (if module? pair-selector-imports '())
          (if module? hash-operation-imports '())
+         (if module? unicode-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -287,7 +292,7 @@
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
                        ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
-                       ,hash-results-expression)))))
+                       ,hash-results-expression ,unicode-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -309,7 +314,7 @@
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
-          hash-results)
+          hash-results unicode-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -407,6 +412,9 @@
   (for ([actual (in-list hash-results)] [row (in-list hash-cases)])
     (check-equal? actual (list (car row) (caddr row)) (format "~a ~a" label (car row))))
   (printf "~a hash operation contexts: ~s\n" label hash-results)
+  (check-equal? unicode-results
+                (map (lambda (row) (list (car row) (caddr row))) (unicode-cases-for native? module?)) label)
+  (printf "~a Unicode contexts: ~s\n" label unicode-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses) (set! native-arities arities)]
     [else
@@ -414,7 +422,9 @@
      ;; Report individual counterexamples instead of obscuring one mismatch in
      ;; hundreds of otherwise equal records.
      (for ([actual (in-list observations)] [expected (in-list native-observations)])
-       (check-equal? actual (expected-wasm-observation expected) (format "~a ~a" label (cadr actual))))
+       (check-equal? (unicode-comparable-observation actual)
+                     (unicode-comparable-observation (expected-wasm-observation expected))
+                     (format "~a ~a" label (cadr actual))))
      (check-equal? witnesses native-witnesses label)
      (check-equal? arities native-arities label)])
   (check-equal? arities
@@ -428,7 +438,7 @@
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
-                        mutability-predicate-arity-checks hash-operation-arity-checks))
+                        mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -457,6 +467,7 @@
                                 'collectionChecks (length collection-results)
                                 'pairSelectorChecks (length pair-selector-results)
                                 'hashOperationChecks (length hash-results)
+                                'unicodeChecks (length unicode-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -569,6 +580,16 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'char-grapheme-step 'results
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values boolean)])))))
+  (check-false-claim 'bytes-utf-8-length 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values exact-nonnegative-integer)])))))
   (for ([name (in-list hash-lookup-primitives)])
     (check-false-claim name 'results
       (lambda (entry)

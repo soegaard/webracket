@@ -13,6 +13,7 @@
          (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives)
          (only-in "support/primitive-hash-cases.rkt"
                   hash-operation-primitives hash-lookup-primitives hash-single-result-refinements)
+         (only-in "support/primitive-unicode-cases.rkt" unicode-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -58,8 +59,9 @@
             (map constructor-example-name constructor-examples)
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
-            (remove* hash-lookup-primitives hash-operation-primitives)))
-  (check-equal? (hash-count results) 186)
+            (remove* hash-lookup-primitives hash-operation-primitives)
+            (remq 'char-grapheme-step unicode-primitives)))
+  (check-equal? (hash-count results) 204)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))

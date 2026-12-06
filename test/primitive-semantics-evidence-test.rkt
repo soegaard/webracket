@@ -12,6 +12,7 @@
          (only-in "support/primitive-collection-cases.rkt" collection-primitives)
          (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives hash-kind-predicates)
          (only-in "support/primitive-hash-cases.rkt" hash-operation-arities hash-operation-primitives)
+         (only-in "support/primitive-unicode-cases.rkt" unicode-primitive-arities unicode-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -55,7 +56,7 @@
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
                                     pair-list-primitives list-call-primitives comparison-primitives
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
-                                    hash-operation-primitives))])
+                                    hash-operation-primitives unicode-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -212,6 +213,7 @@
                                  [(memq name collection-primitives) '(single-normal-result collection-contracts)]
                                  [(memq name mutability-predicate-primitives) '(boolean-result collection-contracts)]
                                  [(memq name hash-operation-primitives) '(hash-call-shape hash-contracts)]
+                                 [(memq name unicode-primitives) '(unicode-call-shape unicode-contracts)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (~s (primitive-info-arity info))
@@ -361,6 +363,31 @@
                     (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name)))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
     (check-eq? type expected (~a name))))
+
+(test-case "Unicode declarations match the checked Wasm entry points"
+  (for ([spec (in-list unicode-primitive-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define expected
+      (match arity
+        [1 '$Prim1]
+        [2 '$Prim2]
+        ['(2 3) '$Prim23]
+        ['(1 2 3) '$Prim13]
+        ['(1 2 3 4) '$Prim14]))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type expected (~a name)))
+  (check-not-false
+   (for/or ([form (in-list (instructions (helper-form '$char-grapheme-step) '(array.new_fixed)))])
+     (match form
+       [`(array.new_fixed $Values 2 ,_ ,_) #t]
+       [_ #f]))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

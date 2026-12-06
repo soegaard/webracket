@@ -134,7 +134,15 @@
                                  (make-immutable-hasheqv . (0 1)) (make-immutable-hashalw . (0 1))
                                  (hash-count . 1) (hash-copy . 1) (hash-empty? . 1) (hash-has-key? . 2)
                                  (hash-set . 3) (hash-set! . 3) (hash-remove . 2) (hash-remove! . 2)
-                                 (hash-clear . 1) (hash-clear! . 1) (hash-ref . (2 3)) (hash-ref-key . (2 3))))])
+                                 (hash-clear . 1) (hash-clear! . 1) (hash-ref . (2 3)) (hash-ref-key . (2 3))
+                                 (char-alphabetic? . 1) (char-lower-case? . 1) (char-upper-case? . 1)
+                                 (char-title-case? . 1) (char-numeric? . 1) (char-symbolic? . 1)
+                                 (char-punctuation? . 1) (char-graphic? . 1) (char-whitespace? . 1)
+                                 (char-blank? . 1) (char-iso-control? . 1) (char-extended-pictographic? . 1)
+                                 (char-general-category . 1) (char-grapheme-break-property . 1)
+                                 (char-utf-8-length . 1) (char-grapheme-step . 2)
+                                 (string-grapheme-span . (2 3)) (string-utf-8-length . (1 2 3))
+                                 (bytes-utf-8-length . (1 2 3 4))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1307,6 +1315,62 @@
 (define-hash-lookup-semantics hash-ref)
 (define-hash-lookup-semantics hash-ref-key)
 
+(define-syntax-rule (define-character-query-semantics name type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([c char]) -> (values type)]]
+    [lowering name]))
+
+(define-character-query-semantics char-alphabetic? boolean)
+(define-character-query-semantics char-lower-case? boolean)
+(define-character-query-semantics char-upper-case? boolean)
+(define-character-query-semantics char-title-case? boolean)
+(define-character-query-semantics char-numeric? boolean)
+(define-character-query-semantics char-symbolic? boolean)
+(define-character-query-semantics char-punctuation? boolean)
+(define-character-query-semantics char-graphic? boolean)
+(define-character-query-semantics char-whitespace? boolean)
+(define-character-query-semantics char-blank? boolean)
+(define-character-query-semantics char-iso-control? boolean)
+(define-character-query-semantics char-extended-pictographic? boolean)
+(define-character-query-semantics char-general-category symbol)
+(define-character-query-semantics char-grapheme-break-property symbol)
+(define-character-query-semantics char-utf-8-length (or (literal 1) (literal 2) (literal 3) (literal 4)))
+
+(define-primitive-semantics char-grapheme-step
+  [binding (core char-grapheme-step)]
+  [signatures [([c char] [state fixnum]) -> (values boolean fixnum)]]
+  [lowering char-grapheme-step]
+  [notes "Start with state 0 and pass the returned state to the next call on the same runtime."])
+
+(define-primitive-semantics string-grapheme-span
+  [binding (core string-grapheme-span)]
+  [signatures [([s string] [start exact-nonnegative-integer]) -> (values exact-nonnegative-integer)]
+              [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+               -> (values exact-nonnegative-integer)]]
+  [lowering string-grapheme-span]
+  [notes "The optional end defaults to the string length in characters. The result counts code points."])
+
+(define-primitive-semantics string-utf-8-length
+  [binding (core string-utf-8-length)]
+  [signatures [([s string]) -> (values exact-nonnegative-integer)]
+              [([s string] [start exact-nonnegative-integer]) -> (values exact-nonnegative-integer)]
+              [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+               -> (values exact-nonnegative-integer)]]
+  [lowering string-utf-8-length]
+  [notes "Start defaults to 0 and end defaults to the string length. The result counts encoded bytes."])
+
+(define-primitive-semantics bytes-utf-8-length
+  [binding (core bytes-utf-8-length)]
+  [signatures [([b bytes]) -> (values (or false exact-nonnegative-integer))]
+              [([b bytes] [err-char (or false char)]) -> (values (or false exact-nonnegative-integer))]
+              [([b bytes] [err-char (or false char)] [start exact-nonnegative-integer])
+               -> (values (or false exact-nonnegative-integer))]
+              [([b bytes] [err-char (or false char)] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+               -> (values (or false exact-nonnegative-integer))]]
+  [lowering bytes-utf-8-length]
+  [notes "Err-char defaults to #f, start to 0, and end to the byte-string length. The result is a decoded character count or #f."])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1355,5 +1419,12 @@
         make-immutable-hasheqv:semantics make-immutable-hashalw:semantics
         hash-count:semantics hash-copy:semantics hash-empty?:semantics hash-has-key?:semantics
         hash-set:semantics hash-set!:semantics hash-remove:semantics hash-remove!:semantics
-        hash-clear:semantics hash-clear!:semantics hash-ref:semantics hash-ref-key:semantics))
+        hash-clear:semantics hash-clear!:semantics hash-ref:semantics hash-ref-key:semantics
+        char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
+        char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
+        char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics
+        char-blank?:semantics char-iso-control?:semantics char-extended-pictographic?:semantics
+        char-general-category:semantics char-grapheme-break-property:semantics char-utf-8-length:semantics
+        string-grapheme-span:semantics string-utf-8-length:semantics bytes-utf-8-length:semantics
+        char-grapheme-step:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

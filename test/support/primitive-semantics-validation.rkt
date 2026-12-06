@@ -15,6 +15,7 @@
          (only-in "primitive-mutability-predicate-cases.rkt"
                   mutability-predicate-primitives mutability-predicate-arguments)
          (only-in "primitive-hash-cases.rkt" hash-operation-primitives hash-operation-arguments)
+         (only-in "primitive-unicode-cases.rkt" unicode-primitives unicode-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -182,6 +183,7 @@
        [(memq name pair-selector-primitives) (pair-selector-arguments name)]
        [(memq name mutability-predicate-primitives) (mutability-predicate-arguments name)]
        [(memq name hash-operation-primitives) (hash-operation-arguments name)]
+       [(memq name unicode-primitives) (unicode-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -397,7 +399,8 @@
               ,@collection-primitives
               ,@pair-selector-primitives
               ,@mutability-predicate-primitives
-              ,@hash-operation-primitives)))
+              ,@hash-operation-primitives
+              ,@unicode-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

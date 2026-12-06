@@ -6,6 +6,7 @@
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives)
          (only-in "support/primitive-hash-cases.rkt" hash-boolean-result-primitives)
+         (only-in "support/primitive-unicode-cases.rkt" unicode-boolean-primitives)
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -54,7 +55,7 @@
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
-                                                 '(vector-empty?)))])
+                                                 unicode-boolean-primitives '(vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (define stripped
@@ -99,7 +100,8 @@
 
 (test-case "comparison accepts only the reviewed refinements and keeps legacy decisions"
   (for ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
-                              mutability-predicate-primitives hash-boolean-result-primitives '(vector-empty?)))])
+                              mutability-predicate-primitives hash-boolean-result-primitives
+                              unicode-boolean-primitives '(vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
       (check-false (primitive-boolean-result-ref key (lambda () #f)))

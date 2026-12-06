@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 190 argument arities, 186 single-result proofs, 65
+The compiler uses 209 argument arities, 204 single-result proofs, 77
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1210,9 +1210,47 @@ The source-free build compiles one new consumer and its warm rerun performs
 zero build work. The cache suite checks 24 input edits and compares the
 complete runtime output after cold, warm, and source-free builds.
 
+## Unicode classification, graphemes, and UTF-8 lengths
+
+All 19 arities and 18 single-result proofs agree with the independent
+compiler lookup. The comparison checks the Wasm entry points and the
+`$missing` padding for the optional direct calls. The final stage adds
+boolean-result proofs for the twelve unary classification predicates.
+The simplifier tests retain both the grapheme step's single-value check and
+the argument checks of unused character and length calls. The validator
+rejects a one-result signature for `char-grapheme-step` and an integer-only
+result for `bytes-utf-8-length`.
+
+| Call | Native Racket 9.3.0.2 | WebRacket baseline |
+| --- | --- | --- |
+| `(char-grapheme-break-property #\uFE0F)` | `Extend` | `Other` |
+| `(string-grapheme-span "a\uFE0Fx" 0)` | `2` | `1` |
+| `(char-numeric? #\uF96B)` | `#t` | `#f` |
+| `(bytes-utf-8-length (bytes #xC3 #xA9) #f 0 1)` | `#f` | `1` |
+
+The first two calls exercise the same gap in the runtime grapheme property
+table. The numeric predicate uses JavaScript's Unicode general category
+`Number`, while native Racket uses the numeric-type property. The byte-length
+baseline also exposed a slice bound check that permits a continuation byte
+at the exclusive end. The repros check the recorded native and Wasm results
+through direct and first-class calls. Streaming tests feed back each
+runtime's own grapheme state and compare boundary flags and the zero-state
+sentinel.
+
+The full matrix checks 3,473 observations and 1,045 arity queries per
+configuration. Each of the eight Wasm runs checks 263 Unicode observations,
+including 60 contract exceptions and 71 arity exceptions, alongside the
+focused repros. The focused transcripts match the pre-migration baseline
+byte for byte.
+
+The source-free regression checks all 23 Unicode contexts with a published
+dependency's source removed. It compiles one new consumer and the warm rerun
+performs zero build work. All 24 cache-invalidation edits recompile and
+produce the same runtime transcript.
+
 ## Before further adoption
 
-All 190 argument arities, 186 single-result proofs, 65 boolean-result proofs,
+All 209 argument arities, 204 single-result proofs, 77 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

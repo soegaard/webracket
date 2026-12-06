@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 190 argument arities, 186 single-result proofs,
-65 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 209 argument arities, 204 single-result proofs,
+77 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 190 entries. Its validation checks declarations against
+The pilot contains 209 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -210,6 +210,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-comparison-call-migration-test.rkt \
   test/primitive-collection-migration-test.rkt \
   test/primitive-hash-migration-test.rkt \
+  test/primitive-unicode-migration-test.rkt \
   test/primitive-mutability-predicate-migration-test.rkt \
   test/primitive-pair-selector-migration-test.rkt \
   test/primitive-comparison-contract-regression.rkt \
@@ -241,7 +242,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 190 entries, captures observations independently
+suite generates calls for all 209 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -263,7 +264,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 190 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 209 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -313,7 +314,7 @@ elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
 the twenty-seven comparison calls, the twenty collection calls, the
 twenty-one additional pair selectors, the sixteen mutability and hash
-predicates, and twenty-two core hash operations below.
+predicates, twenty-two core hash operations, and eighteen Unicode queries.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -416,7 +417,7 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 `private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, the seventeen
 unary predicates listed under unused-call elimination, the twenty-seven comparison
 calls, the sixteen mutability and hash predicates below, `hash-empty?`,
-`hash-has-key?`, and `vector-empty?`.
+`hash-has-key?`, twelve Unicode character predicates, and `vector-empty?`.
 It checks every signature for exactly
 `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
@@ -1572,3 +1573,25 @@ Both lookups accept two or three arguments. The three-argument signature
 records an unknown result count because a missing-key thunk can return any
 number of values. A `call-with-values` consumer receives those values and a
 single-value binding raises when the thunk returns zero or two values.
+
+## Unicode classification, graphemes, and UTF-8 lengths
+
+The batch adopts 49 decisions through the existing adapters.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| Twelve unary character classification predicates | Twelve arities, twelve single results, and twelve boolean results |
+| `char-general-category`, `char-grapheme-break-property`, `char-utf-8-length` | Three arities and three single results |
+| `string-grapheme-span`, `string-utf-8-length`, `bytes-utf-8-length` | Three optional arities and three single results |
+| `char-grapheme-step` | One arity |
+
+Character queries retain their character argument check. The length and span
+operations retain their slice bounds checks. `bytes-utf-8-length` can return a
+character count or one `#f` when the selected bytes are invalid UTF-8. Its
+optional replacement character defaults to `#f`.
+
+`char-grapheme-step` normally produces a boolean and a fixnum state. The
+declaration records both results, and the compiler uses its arity of two.
+The state starts at zero and is fed back to the same runtime. A single-value
+binding around the call still raises. The target runtime computes Unicode
+properties and grapheme boundaries for these calls.
