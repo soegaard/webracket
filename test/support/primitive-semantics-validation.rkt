@@ -20,6 +20,8 @@
                   numeric-predicate-primitives numeric-predicate-arguments numeric-predicate-available?)
          (only-in "primitive-numeric-operation-cases.rkt"
                   numeric-operation-primitives numeric-operation-arguments)
+         (only-in "primitive-elementary-math-cases.rkt"
+                  elementary-math-primitives elementary-math-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -190,6 +192,7 @@
        [(memq name unicode-primitives) (unicode-arguments name)]
        [(memq name numeric-predicate-primitives) (numeric-predicate-arguments name)]
        [(memq name numeric-operation-primitives) (numeric-operation-arguments name)]
+       [(memq name elementary-math-primitives) (elementary-math-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -411,7 +414,8 @@
               ,@unicode-primitives
               ,@(filter (lambda (name) (numeric-predicate-available? name ordinary-module?))
                         numeric-predicate-primitives)
-              ,@numeric-operation-primitives)))
+              ,@numeric-operation-primitives
+              ,@elementary-math-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

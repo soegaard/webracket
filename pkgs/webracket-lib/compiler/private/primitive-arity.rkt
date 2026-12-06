@@ -48,6 +48,10 @@
     quotient remainder modulo quotient/remainder gcd lcm integer-sqrt integer-sqrt/remainder
     round floor ceiling truncate exact-round exact-floor exact-ceiling exact-truncate numerator denominator
     bitwise-not bitwise-bit-set? bitwise-first-bit-set bitwise-bit-field arithmetic-shift integer-length
+    exact? inexact? inexact-real? nan? infinite?
+    exact->inexact inexact->exact real->double-flonum rationalize
+    make-rectangular make-polar real-part imag-part magnitude angle conjugate
+    sqrt expt exp log sin cos tan asin acos atan
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

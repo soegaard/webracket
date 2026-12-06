@@ -30,6 +30,8 @@
                   numeric-predicate-cases-for numeric-predicate-imports)
          (only-in "support/primitive-numeric-operation-cases.rkt"
                   numeric-operation-cases-for numeric-operation-imports)
+         (only-in "support/primitive-elementary-math-cases.rkt"
+                  elementary-math-cases-for elementary-math-imports)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -59,7 +61,8 @@
         (append hash-operation-cases module-hash-operation-cases)
         (unicode-cases-for #f #t)
         (numeric-predicate-cases-for #t)
-        (numeric-operation-cases-for #t)))
+        (numeric-operation-cases-for #t)
+        (elementary-math-cases-for #t)))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
@@ -80,7 +83,8 @@
                     unary-predicate-results unary-fold-results unary-repeatability-results unary-comparison-results
                     typed-comparison-results typed-count-results predicate-count-results arithmetic-results
                     pair-list-results accessor-results list-call-results collection-results pair-selector-results
-                    hash-operation-results unicode-results numeric-predicate-results numeric-operation-results)]
+                    hash-operation-results unicode-results numeric-predicate-results
+                    numeric-operation-results elementary-math-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -104,6 +108,7 @@
    (format "~s\n" (car unicode-imports))
    (format "~s\n" (car (numeric-predicate-imports #f)))
    (format "~s\n" (car numeric-operation-imports))
+   (format "~s\n" (car elementary-math-imports))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
@@ -181,7 +186,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -312,6 +317,7 @@
       (define first (separate! "separate-cold" #f))
       (separate! "separate-warm" #t)
       (for ([edit '(["compiler.rkt" "compiler"]
+                    ["private/primitives-db.rkt" "primitive-database"]
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]

@@ -17,6 +17,8 @@
                   numeric-predicate-arities numeric-predicate-primitives)
          (only-in "support/primitive-numeric-operation-cases.rkt"
                   numeric-operation-arities numeric-operation-primitives numeric-operation-multiple-results)
+         (only-in "support/primitive-elementary-math-cases.rkt"
+                  elementary-math-arities elementary-math-primitives elementary-math-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -61,7 +63,7 @@
                                     pair-list-primitives list-call-primitives comparison-primitives
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
-                                    numeric-operation-primitives))])
+                                    numeric-operation-primitives elementary-math-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -137,7 +139,8 @@
 (define (verified-test-key id)
   (and (identifier-binding id)
        (for/first ([entry (in-list primitive-semantics-entries)]
-                    #:when (free-identifier=? id (old:simplify-primitive-identifier (primitive-semantics-name entry))))
+                    #:do [(define canonical (old:simplify-primitive-identifier (primitive-semantics-name entry)))]
+                    #:when (and canonical (free-identifier=? id canonical)))
          (primitive-semantics-binding entry))))
 
 (test-case "real renamed, foreign, lexical, and unbound identifiers"
@@ -221,6 +224,7 @@
                                  [(memq name unicode-primitives) '(unicode-call-shape unicode-contracts)]
                                  [(memq name numeric-predicate-primitives) '(boolean-result numeric-predicate-contracts)]
                                  [(memq name numeric-operation-primitives) '(numeric-call-shape numeric-result-count)]
+                                 [(memq name elementary-math-primitives) '(numeric-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -268,7 +272,7 @@
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
                                                vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
-                                               complex? flonum? positive? negative?
+                                               complex? flonum? positive? negative? exact? inexact?
                                                string<? string<=? string>? string>=?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
@@ -438,6 +442,28 @@
     (when (= expected-count 2)
       (check-not-false (member '(array.new_fixed $Values 2)
                                (map (lambda (inst) (take inst 3)) (instructions form '(array.new_fixed)))) (~a name)))))
+
+(test-case "elementary math declarations match the checked Wasm call shapes"
+  (for ([spec (in-list elementary-math-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define signatures (primitive-semantics-signatures entry))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? (map primitive-signature-arity signatures) (if (list? arity) arity (list arity)) (~a name))
+    (for ([signature (in-list signatures)])
+      (check-equal? (primitive-signature-result-arity signature (primitive-signature-arity signature)) 1 (~a name))
+      (when (memq name elementary-math-boolean-primitives)
+        (check-equal? (primitive-signature-results signature) '(values boolean) (~a name)))
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name)))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type (if (list? arity) '$Prim12 (string->symbol (format "$Prim~a" arity))) (~a name)))
+  (define atan (primitive-semantics-ref primitive-semantics-table '(core atan)))
+  (check-equal? (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature)))
+                     (primitive-semantics-signatures atan))
+                '((number) (real real))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

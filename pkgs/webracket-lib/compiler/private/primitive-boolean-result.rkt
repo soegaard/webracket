@@ -27,6 +27,7 @@
     fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
     positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
     positive? negative? even? odd?
+    exact? inexact? inexact-real? nan? infinite?
     bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

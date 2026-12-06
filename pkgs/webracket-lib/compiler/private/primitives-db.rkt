@@ -1051,6 +1051,7 @@
 (define-primitive quotient                                  2                   (ordered))
 (define-primitive quotient/remainder                        2                   (ordered multi))
 (define-primitive rational?                                 1                   (pure foldable))
+(define-primitive rationalize                               2                   (ordered))
 (define-primitive radians->degrees                          1                   (ordered))
 (define-primitive raise                                     [1 2]               (ordered))
 (define-primitive raise-argument-error                      at-least-3          (ordered))

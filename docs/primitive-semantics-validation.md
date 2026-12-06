@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 252 argument arities, 245 single-result proofs, 97
+The compiler uses 278 argument arities, 271 single-result proofs, 102
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1331,9 +1331,53 @@ consumer. All 24 compiler and runtime input edits trigger recompilation.
 The 26 warm separate builds, including the source-free rerun, perform zero
 build work. All 102 executions return identical output.
 
+## Exactness, conversion, complex numbers, and elementary math
+
+The legacy arity lookup and the checked Wasm entry points agree on 26 call
+shapes, including the two arities of `log` and `atan`. The 26 normal-result
+proofs refine sixteen unknown legacy answers, and five predicates have a
+boolean normal result. Comparison returns the legacy answers. The active
+proofs require a resolved core binding.
+
+The original exactness predicates returned false for a nonnumber.
+`inexact-real?` also returned false for NaN. The checked exactness predicates
+now raise on a nonnumber, and `inexact-real?` recognizes all flonums.
+`nan?` and `infinite?` originally skipped exact noninteger rationals and
+treated all immediates as numbers. Both now return false for exact reals
+and raise on nonreals.
+
+The two-argument `atan` originally returned inexact zero at the exact
+origin and for an exact zero y coordinate on the positive axis. It now
+raises a divide-by-zero exception for `(atan 0 0)` and returns exact zero for
+`(atan 0 1)` and `(atan 0 0.0)`. The checks distinguish direct and first-class
+calls, signed zero, nonreal coordinates, and argument evaluation order.
+
+All three stages match the corrected baseline byte for byte in all eight
+Wasm configurations. The single-result refinements remove fifteen
+forwarding bindings with canonical bootstrap identifiers, counting both call
+shapes of `log` and `atan`. The unbound bootstrap names `magnitude`,
+`angle`, and `conjugate` keep their forwarding bindings.
+
+The original module bridge could link neither the direct nor the renamed
+Racket import of `rationalize`. Its primitive database now registers the
+existing two-argument Wasm function as ordered. Both import forms return
+exact `1/3` in the focused module checks and after recovery from the
+published artifacts with the dependency source deleted.
+
+The full matrix passes the native control and all eight Wasm configurations
+with zero metadata failures. The native and module-free runs each check
+4,633 observations and 1,390 first-class arity queries. The module runs each
+check 4,619 observations and 1,385 first-class arity queries. The four Wasm
+transcripts match byte for byte within each compilation mode.
+
+All 25 compiler and runtime input edits, including the primitive database
+edit, trigger rebuilds. The 27 warm separate builds do zero work, and all
+106 executions produce identical output. The artifact-only build compiles
+one new consumer, and its warm rerun does zero work.
+
 ## Before further adoption
 
-All 252 argument arities, 245 single-result proofs, 97 boolean-result proofs,
+All 278 argument arities, 271 single-result proofs, 102 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

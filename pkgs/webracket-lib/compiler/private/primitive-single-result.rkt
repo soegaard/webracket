@@ -51,6 +51,10 @@
     quotient remainder modulo gcd lcm integer-sqrt
     round floor ceiling truncate exact-round exact-floor exact-ceiling exact-truncate numerator denominator
     bitwise-not bitwise-bit-set? bitwise-first-bit-set bitwise-bit-field arithmetic-shift integer-length
+    exact? inexact? inexact-real? nan? infinite?
+    exact->inexact inexact->exact real->double-flonum rationalize
+    make-rectangular make-polar real-part imag-part magnitude angle conjugate
+    sqrt expt exp log sin cos tan asin acos atan
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -109,7 +113,10 @@
                           (core quotient) (core remainder)
                           (core floor) (core ceiling) (core truncate)
                           (core exact-round) (core exact-floor) (core exact-ceiling) (core exact-truncate)
-                          (core bitwise-first-bit-set) (core bitwise-bit-field) (core integer-length)))
+                          (core bitwise-first-bit-set) (core bitwise-bit-field) (core integer-length)
+                          (core nan?) (core infinite?) (core exact->inexact) (core rationalize)
+                          (core magnitude) (core angle) (core conjugate) (core sqrt) (core exp) (core log)
+                          (core sin) (core cos) (core tan) (core asin) (core acos) (core atan)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

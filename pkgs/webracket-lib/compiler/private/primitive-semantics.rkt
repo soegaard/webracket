@@ -157,7 +157,14 @@
                                  (exact-round . 1) (exact-floor . 1) (exact-ceiling . 1) (exact-truncate . 1)
                                  (numerator . 1) (denominator . 1)
                                  (bitwise-not . 1) (bitwise-bit-set? . 2) (bitwise-first-bit-set . 1)
-                                 (bitwise-bit-field . 3) (arithmetic-shift . 2) (integer-length . 1)))])
+                                 (bitwise-bit-field . 3) (arithmetic-shift . 2) (integer-length . 1)
+                                 (exact? . 1) (inexact? . 1) (inexact-real? . 1) (nan? . 1) (infinite? . 1)
+                                 (exact->inexact . 1) (inexact->exact . 1)
+                                 (real->double-flonum . 1) (rationalize . 2)
+                                 (make-rectangular . 2) (make-polar . 2) (real-part . 1) (imag-part . 1)
+                                 (magnitude . 1) (angle . 1) (conjugate . 1)
+                                 (sqrt . 1) (expt . 2) (exp . 1) (log . (1 2))
+                                 (sin . 1) (cos . 1) (tan . 1) (asin . 1) (acos . 1) (atan . (1 2))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1443,6 +1450,47 @@
 (define-numeric-operation-semantics arithmetic-shift ([n exact-integer] [shift exact-integer]) exact-integer)
 (define-numeric-operation-semantics integer-length ([n exact-integer]) exact-nonnegative-integer)
 
+(define-typed-unary-predicate-semantics exact? number)
+(define-typed-unary-predicate-semantics inexact? number)
+(define-typed-unary-predicate-semantics inexact-real? any)
+(define-typed-unary-predicate-semantics nan? real)
+(define-typed-unary-predicate-semantics infinite? real)
+
+(define-numeric-operation-semantics exact->inexact ([z number]) number)
+(define-numeric-operation-semantics inexact->exact ([z number]) number)
+(define-numeric-operation-semantics real->double-flonum ([x real]) flonum)
+(define-numeric-operation-semantics rationalize ([x real] [tolerance real]) real)
+
+(define-numeric-operation-semantics make-rectangular ([x real] [y real]) number)
+(define-numeric-operation-semantics make-polar ([magnitude real] [angle real]) number)
+(define-numeric-operation-semantics real-part ([z number]) real)
+(define-numeric-operation-semantics imag-part ([z number]) real)
+(define-numeric-operation-semantics magnitude ([z number]) real)
+(define-numeric-operation-semantics angle ([z number]) real)
+(define-numeric-operation-semantics conjugate ([z number]) number)
+
+(define-numeric-operation-semantics sqrt ([z number]) number)
+(define-numeric-operation-semantics expt ([z number] [w number]) number)
+(define-numeric-operation-semantics exp ([z number]) number)
+(define-primitive-semantics log
+  [binding (core log)]
+  [signatures [([z number]) -> (values number)]
+              [([z number] [base number]) -> (values number)]]
+  [lowering log]
+  [notes "The optional base defaults to e. Exact zeros can raise divide-by-zero."])
+
+(define-numeric-operation-semantics sin ([z number]) number)
+(define-numeric-operation-semantics cos ([z number]) number)
+(define-numeric-operation-semantics tan ([z number]) number)
+(define-numeric-operation-semantics asin ([z number]) number)
+(define-numeric-operation-semantics acos ([z number]) number)
+(define-primitive-semantics atan
+  [binding (core atan)]
+  [signatures [([z number]) -> (values number)]
+              [([y real] [x real]) -> (values real)]]
+  [lowering atan]
+  [notes "One argument computes arctangent. The two-argument quadrant angle preserves exact zero and raises at the exact origin."])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1511,5 +1559,11 @@
         exact-round:semantics exact-floor:semantics exact-ceiling:semantics exact-truncate:semantics
         numerator:semantics denominator:semantics
         bitwise-not:semantics bitwise-bit-set?:semantics bitwise-first-bit-set:semantics
-        bitwise-bit-field:semantics arithmetic-shift:semantics integer-length:semantics))
+        bitwise-bit-field:semantics arithmetic-shift:semantics integer-length:semantics
+        exact?:semantics inexact?:semantics inexact-real?:semantics nan?:semantics infinite?:semantics
+        exact->inexact:semantics inexact->exact:semantics real->double-flonum:semantics rationalize:semantics
+        make-rectangular:semantics make-polar:semantics real-part:semantics imag-part:semantics
+        magnitude:semantics angle:semantics conjugate:semantics
+        sqrt:semantics expt:semantics exp:semantics log:semantics
+        sin:semantics cos:semantics tan:semantics asin:semantics acos:semantics atan:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

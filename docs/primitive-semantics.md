@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 252 argument arities, 245 single-result proofs,
-97 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 278 argument arities, 271 single-result proofs,
+102 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 252 entries. Its validation checks declarations against
+The pilot contains 278 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -248,7 +248,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 252 entries, captures observations independently
+suite generates calls for all 278 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -270,7 +270,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 252 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 278 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1651,3 +1651,24 @@ uses the root of its magnitude as the imaginary component. For a negative
 exact integer, the remainder is the negated remainder of the magnitude. For
 a negative integral flonum, the remainder retains its negative imaginary
 zero as in Racket.
+
+## Exactness, conversion, complex numbers, and elementary math
+
+The batch adopts 57 decisions for 26 operations through the same three adapters.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `exact?`, `inexact?`, `inexact-real?`, `nan?`, `infinite?` | Five arities, five single-result proofs, and five boolean-result proofs |
+| `exact->inexact`, `inexact->exact`, `real->double-flonum`, `rationalize` | Four arities and four single-result proofs |
+| `make-rectangular`, `make-polar`, `real-part`, `imag-part`, `magnitude`, `angle`, `conjugate` | Seven arities and seven single-result proofs |
+| `sqrt`, `expt`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` | Ten arities and ten single-result proofs |
+
+Both `log` and `atan` have two signatures. Unary `atan` accepts a number.
+The quadrant form takes two reals. An exact zero y coordinate on the positive
+axis gives exact zero, and two exact zeros raise a divide-by-zero exception.
+The inexact calculation retains the signs of zero coordinates.
+
+`exact?` and `inexact?` require a number, `nan?` and `infinite?` require
+a real, and `inexact-real?` accepts any value and recognizes NaNs and
+infinities as inexact reals. The five boolean facts describe normal returns.
+The normal-return proofs retain argument evaluation and contract checks.

@@ -389,72 +389,57 @@
                     (return (global.get $true))))
                (global.get $false))
 
+         ;; exact? : number? -> boolean?
+         ;;   Recognize exact real numbers and complex numbers with exact components.
          (func $exact? (type $Prim1)
-               ;; Exact numbers are fixnums, bignums, exact rationals, and
-               ;; complex numbers with exact components.
                (param $z (ref eq))
                (result   (ref eq))
 
-               (local $bits i32)
                (local $c (ref $Complex))
-               (if (result (ref eq))
-                   (ref.test (ref i31) (local.get $z))
-                   (then (local.set $bits (i31.get_u (ref.cast (ref i31) (local.get $z))))
-                         (if (result (ref eq))
-                             (i32.eqz (i32.and (local.get $bits) (i32.const 1)))
-                             (then (global.get $true))
-                             (else (global.get $false))))
-                   (else (if (result (ref eq))
-                             (i32.or (ref.test (ref $Bignum) (local.get $z))
-                                     (ref.test (ref $Rational) (local.get $z)))
-                             (then (global.get $true))
-                             (else
-                              (if (result (ref eq))
-                                  (ref.test (ref $Complex) (local.get $z))
-                                  (then
-                                   (local.set $c (ref.cast (ref $Complex) (local.get $z)))
-                                   (if (result (ref eq))
-                                       (i32.and
-                                        (ref.eq (call $exact?
-                                                      (struct.get $Complex $real
-                                                                  (local.get $c)))
-                                                (global.get $true))
-                                        (ref.eq (call $exact?
-                                                      (struct.get $Complex $imag
-                                                                  (local.get $c)))
-                                                (global.get $true)))
-                                       (then (global.get $true))
-                                       (else (global.get $false))))
-                                  (else (global.get $false))))))))
 
+               (if (call $exact-rational?/i32 (local.get $z))
+                   (then (return (global.get $true))))
+               (if (ref.test (ref $Flonum) (local.get $z))
+                   (then (return (global.get $false))))
+               (if (ref.test (ref $Complex) (local.get $z))
+                   (then
+                    (local.set $c (ref.cast (ref $Complex) (local.get $z)))
+                    (return
+                     (if (result (ref eq))
+                         (i32.and (ref.eq (call $exact? (struct.get $Complex $real (local.get $c)))
+                                          (global.get $true))
+                                  (ref.eq (call $exact? (struct.get $Complex $imag (local.get $c)))
+                                          (global.get $true)))
+                         (then (global.get $true))
+                         (else (global.get $false))))))
+               (call $raise-expected-number/who (global.get $symbol:exact?) (local.get $z))
+               (unreachable))
+
+         ;; inexact? : number? -> boolean?
+         ;;   Recognize flonums and complex numbers with an inexact component.
          (func $inexact? (type $Prim1)
-               ;; A number is inexact if it is a flonum or a complex number
-               ;; with at least one inexact component.
                (param $z (ref eq))
                (result   (ref eq))
 
                (local $c (ref $Complex))
-               (if (result (ref eq))
-                   (ref.test (ref $Flonum) (local.get $z))
-                   (then (global.get $true))
-                   (else
-                    (if (result (ref eq))
-                        (ref.test (ref $Complex) (local.get $z))
-                        (then
-                         (local.set $c (ref.cast (ref $Complex) (local.get $z)))
-                         (if (result (ref eq))
-                             (i32.or
-                              (ref.eq (call $inexact?
-                                            (struct.get $Complex $real
-                                                        (local.get $c)))
-                                      (global.get $true))
-                              (ref.eq (call $inexact?
-                                            (struct.get $Complex $imag
-                                                        (local.get $c)))
-                                      (global.get $true)))
-                             (then (global.get $true))
-                             (else (global.get $false))))
-                        (else (global.get $false))))))
+
+               (if (ref.test (ref $Flonum) (local.get $z))
+                   (then (return (global.get $true))))
+               (if (call $exact-rational?/i32 (local.get $z))
+                   (then (return (global.get $false))))
+               (if (ref.test (ref $Complex) (local.get $z))
+                   (then
+                    (local.set $c (ref.cast (ref $Complex) (local.get $z)))
+                    (return
+                     (if (result (ref eq))
+                         (i32.or (ref.eq (call $inexact? (struct.get $Complex $real (local.get $c)))
+                                         (global.get $true))
+                                 (ref.eq (call $inexact? (struct.get $Complex $imag (local.get $c)))
+                                         (global.get $true)))
+                         (then (global.get $true))
+                         (else (global.get $false))))))
+               (call $raise-expected-number/who (global.get $symbol:inexact?) (local.get $z))
+               (unreachable))
 
          (func $single-flonum? (type $Prim1)
                ;; single-flonums are not supported
@@ -476,24 +461,15 @@
                    (then (global.get $true))
                    (else (global.get $false))))
 
+         ;; inexact-real? : any/c -> boolean?
+         ;;   Recognize inexact real numbers, including NaNs and infinities.
          (func $inexact-real? (type $Prim1)
-               ;; Returns #t for inexact real numbers (flonums that are not NaN)
                (param $z (ref eq))
                (result   (ref eq))
 
-               (local $fl (ref $Flonum))
-               (local $f64 f64)
-
-               ;; Check: is z a flonum?
                (if (result (ref eq))
                    (ref.test (ref $Flonum) (local.get $z))
-                   (then
-                    (local.set $fl (ref.cast (ref $Flonum) (local.get $z)))
-                    (local.set $f64 (struct.get $Flonum $v (local.get $fl)))
-                    (if (result (ref eq))
-                        (f64.eq (local.get $f64) (local.get $f64)) ; check not NaN
-                        (then (global.get $true))
-                        (else (global.get $false))))
+                   (then (global.get $true))
                    (else (global.get $false))))
 
          (func $exact-integer? (type $Prim1)
@@ -1811,6 +1787,8 @@
                ;; Not a number
                (return (global.get $false)))
 
+         ;; nan? : real? -> boolean?
+         ;;   Detect a NaN after checking that the argument is real.
          (func $nan? (type $Prim1)
                (param $x (ref eq))
                (result (ref eq))
@@ -1818,11 +1796,7 @@
                (local $x/fl (ref $Flonum))
                (local $f64 f64)
 
-               ;; Fixnum -> #f
-               (if (ref.test (ref i31) (local.get $x))
-                   (then (return (global.get $false))))
-               ;; Bignum -> #f
-               (if (ref.test (ref $Bignum) (local.get $x))
+               (if (call $exact-rational?/i32 (local.get $x))
                    (then (return (global.get $false))))
 
                ;; Flonum -> check NaN
@@ -1834,12 +1808,11 @@
                         (then (return (global.get $true)))
                         (else (return (global.get $false))))))
 
-               ;; Not a number
-               (call $raise-expected-number/who
-                     (global.get $symbol:nan?)
-                     (local.get $x))
+               (call $raise-expected-real (global.get $symbol:nan?) (local.get $x))
                (unreachable))
 
+         ;; infinite? : real? -> boolean?
+         ;;   Detect either infinity after checking that the argument is real.
          (func $infinite? (type $Prim1)
                (param $x (ref eq))
                (result (ref eq))
@@ -1847,11 +1820,7 @@
                (local $x/fl (ref $Flonum))
                (local $f64 f64)
 
-               ;; Fixnum -> #f
-               (if (ref.test (ref i31) (local.get $x))
-                   (then (return (global.get $false))))
-               ;; Bignum -> #f
-               (if (ref.test (ref $Bignum) (local.get $x))
+               (if (call $exact-rational?/i32 (local.get $x))
                    (then (return (global.get $false))))
 
                ;; Flonum -> check ±inf
@@ -1859,16 +1828,11 @@
                    (then
                     (local.set $x/fl (ref.cast (ref $Flonum) (local.get $x)))
                     (local.set $f64 (struct.get $Flonum $v (local.get $x/fl)))
-                    (if (f64.eq (local.get $f64) (f64.const +inf))
-                        (then (return (global.get $true))))
-                    (if (f64.eq (local.get $f64) (f64.const -inf))
+                    (if (f64.eq (f64.abs (local.get $f64)) (f64.const +inf))
                         (then (return (global.get $true))))
                     (return (global.get $false))))
 
-               ;; Not a number
-               (call $raise-expected-number/who
-                     (global.get $symbol:infinite?)
-                     (local.get $x))
+               (call $raise-expected-real (global.get $symbol:infinite?) (local.get $x))
                (unreachable))
 
          (func $positive-integer? (type $Prim1)
@@ -4597,9 +4561,11 @@
                            (local.get $x))
                      (unreachable))))
 
+        ;; atan : (case-> (-> number? number?) (-> real? real? real?))
+        ;;   Compute the arctangent or the quadrant angle of y and x.
         (func $atan (type $Prim12)
-              (param $y (ref eq))
-              (param $x (ref eq))
+              (param $y (ref eq)) ;; number? for the unary call, real? for the binary call
+              (param $x (ref eq)) ;; optional real?, defaults to the missing-argument marker
               (result   (ref eq))
 
               (local $bits i32)
@@ -4607,16 +4573,27 @@
               (local $x/f64 f64)
               (local $y-exact i32)
 
-              (if (ref.eq (local.get $x) (global.get $missing))
+              (if (i32.eqz (ref.eq (local.get $x) (global.get $missing)))
                   (then
-                   (if (ref.test (ref $Complex) (local.get $y))
+                   (local.set $y/f64 (call $real->f64/checked (global.get $symbol:atan) (local.get $y)))
+                   (local.set $x/f64 (call $real->f64/checked (global.get $symbol:atan) (local.get $x)))
+                   ;; Both operands have passed their real-number checks.
+                   (if (ref.eq (local.get $y) (global.get $zero))
                        (then
-                        (return
-                         (call $complex-atan
-                               (local.get $y)))))))
+                        (if (ref.eq (local.get $x) (global.get $zero))
+                            (then (call $raise-division-by-zero/who (global.get $symbol:atan)) (unreachable)))
+                        ;; Exact y gives exact zero on the positive axis, including +0.0.
+                        (if (i32.and (f64.ge (local.get $x/f64) (f64.const 0.0))
+                                     (i32.eqz (call $flonum-negative-sign?/i32 (local.get $x/f64))))
+                            (then (return (global.get $zero))))))
+                   (return (struct.new $Flonum
+                                       (i32.const 0)
+                                       (call $js-raw-math-atan2 (local.get $y/f64) (local.get $x/f64))))))
 
-              ;; Decode y. In the one-argument case this is the ordinary
-              ;; unary atan input; with x present, Racket computes atan2(y, x).
+              (if (ref.test (ref $Complex) (local.get $y))
+                  (then (return (call $complex-atan (local.get $y)))))
+
+              ;; Decode the real input to the unary call.
               (if (ref.test (ref i31) (local.get $y))
                   (then
                    (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $y))))
@@ -4643,43 +4620,11 @@
                                         (global.get $symbol:atan)
                                         (local.get $y)) (unreachable)))))))
 
-              (if (ref.eq (local.get $x) (global.get $missing))
-                  (then
-                   (if (i32.and (local.get $y-exact)
-                                (f64.eq (local.get $y/f64) (f64.const 0.0)))
-                       (then (return ,(Imm 0))))
-                   (return (struct.new $Flonum
-                                       (i32.const 0)
-                                       (call $js-raw-math-atan (local.get $y/f64))))))
-
-              ;; Decode x for the two-argument case.
-              (if (ref.test (ref i31) (local.get $x))
-                  (then
-                   (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $x))))
-                   (if (i32.eqz (i32.and (local.get $bits) (i32.const 1)))
-                       (then (local.set $x/f64
-                                        (f64.convert_i32_s
-                                         (i32.shr_s (local.get $bits) (i32.const 1)))))
-	                       (else (call $raise-expected-number/who
-	                                   (global.get $symbol:atan)
-	                                   (local.get $x)) (unreachable))))
-                  (else
-                   (if (ref.test (ref $Flonum) (local.get $x))
-                       (then (local.set $x/f64
-                                        (struct.get $Flonum $v
-                                                    (ref.cast (ref $Flonum) (local.get $x)))))
-                       (else
-                        (if (call $exact-rational?/i32 (local.get $x))
-                            (then (local.set $x/f64
-                                             (call $exact-rational->f64
-                                                   (local.get $x))))
-                            (else (call $raise-expected-number/who
-                                        (global.get $symbol:atan)
-                                        (local.get $x)) (unreachable)))))))
-
+              (if (i32.and (local.get $y-exact) (f64.eq (local.get $y/f64) (f64.const 0.0)))
+                  (then (return (global.get $zero))))
               (struct.new $Flonum
                           (i32.const 0)
-                          (call $js-raw-math-atan2 (local.get $y/f64) (local.get $x/f64))))
+                          (call $js-raw-math-atan (local.get $y/f64))))
 
         ;; Angle conversion functions
         ,@(let ([ops '((degrees->radians 0.017453292519943295)

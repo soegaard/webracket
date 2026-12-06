@@ -38,6 +38,7 @@
          "support/primitive-unicode-cases.rkt"
          "support/primitive-numeric-predicate-cases.rkt"
          "support/primitive-numeric-operation-cases.rkt"
+         "support/primitive-elementary-math-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -257,6 +258,9 @@
       (define numeric-operation-results-expression
         `(list ,@(for/list ([row (in-list (numeric-operation-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define elementary-math-results-expression
+        `(list ,@(for/list ([row (in-list (elementary-math-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -271,6 +275,7 @@
          (if module? unicode-imports '())
          (if module? (numeric-predicate-imports native?) '())
          (if module? numeric-operation-imports '())
+         (if module? elementary-math-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -305,7 +310,7 @@
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
                        ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
                        ,hash-results-expression ,unicode-results-expression ,numeric-results-expression
-                       ,numeric-operation-results-expression)))))
+                       ,numeric-operation-results-expression ,elementary-math-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -328,7 +333,7 @@
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
-          hash-results unicode-results numeric-results numeric-operation-results)
+          hash-results unicode-results numeric-results numeric-operation-results elementary-math-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -440,6 +445,9 @@
   (check-equal? numeric-operation-results
                 (map (lambda (row) (list (car row) (caddr row))) (numeric-operation-cases-for module?)) label)
   (printf "~a numeric operation contexts: ~s\n" label numeric-operation-results)
+  (check-equal? elementary-math-results
+                (map (lambda (row) (list (car row) (caddr row))) (elementary-math-cases-for module?)) label)
+  (printf "~a elementary math contexts: ~s\n" label elementary-math-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -465,7 +473,8 @@
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
                         mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks
-                        (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks) label)
+                        (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
+                        elementary-math-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -497,6 +506,7 @@
                                 'unicodeChecks (length unicode-results)
                                 'numericPredicateChecks (length numeric-results)
                                 'numericOperationChecks (length numeric-operation-results)
+                                'elementaryMathChecks (length elementary-math-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -609,6 +619,20 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'atan 'inputs
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (match (primitive-signature-arguments signature)
+            [(list y x)
+             (struct-copy primitive-signature signature
+                          [arguments (list y (struct-copy primitive-argument x [type 'exact-integer]))])]
+            [_ signature])))))
+  (check-false-claim 'inexact-real? 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values integer)])))))
   (for ([name (in-list numeric-operation-multiple-results)])
     (check-false-claim name 'results
       (lambda (entry)

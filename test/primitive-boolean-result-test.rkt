@@ -8,6 +8,7 @@
          (only-in "support/primitive-hash-cases.rkt" hash-boolean-result-primitives)
          (only-in "support/primitive-unicode-cases.rkt" unicode-boolean-primitives)
          (only-in "support/primitive-numeric-predicate-cases.rkt" numeric-predicate-primitives)
+         (only-in "support/primitive-elementary-math-cases.rkt" elementary-math-boolean-primitives)
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -57,6 +58,7 @@
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
                                                  unicode-boolean-primitives numeric-predicate-primitives
+                                                 elementary-math-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -104,6 +106,7 @@
   (for ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                               mutability-predicate-primitives hash-boolean-result-primitives
                               unicode-boolean-primitives numeric-predicate-primitives
+                              elementary-math-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
