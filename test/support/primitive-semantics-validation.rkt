@@ -23,6 +23,7 @@
          (only-in "primitive-elementary-math-cases.rkt"
                   elementary-math-primitives elementary-math-arguments)
          (only-in "primitive-fixnum-cases.rkt" fixnum-primitives fixnum-arguments)
+         (only-in "primitive-flonum-cases.rkt" flonum-primitives flonum-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -195,6 +196,7 @@
        [(memq name numeric-operation-primitives) (numeric-operation-arguments name)]
        [(memq name elementary-math-primitives) (elementary-math-arguments name)]
        [(memq name fixnum-primitives) (fixnum-arguments name)]
+       [(memq name flonum-primitives) (flonum-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -424,7 +426,8 @@
                         numeric-predicate-primitives)
               ,@numeric-operation-primitives
               ,@elementary-math-primitives
-              ,@fixnum-primitives)))
+              ,@fixnum-primitives
+              ,@flonum-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

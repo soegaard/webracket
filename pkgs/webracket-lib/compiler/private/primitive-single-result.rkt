@@ -58,6 +58,9 @@
     fx+ fx- fx* fxabs fxquotient fxremainder fxmodulo
     fx= fx< fx<= fx> fx>= fxmin fxmax fxand fxior fxxor fxnot fxlshift fxrshift
     fx->fl fl->fx most-positive-fixnum most-negative-fixnum
+    fl+ fl- fl* fl/ flabs fl= fl< fl<= fl> fl>= flmin flmax
+    flround flfloor flceiling fltruncate flsingle fllog flexp flsqrt
+    flsin flcos fltan flasin flacos flatan flexpt ->fl fl->exact-integer flbit-field
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -120,7 +123,10 @@
                           (core nan?) (core infinite?) (core exact->inexact) (core rationalize)
                           (core magnitude) (core angle) (core conjugate) (core sqrt) (core exp) (core log)
                           (core sin) (core cos) (core tan) (core asin) (core acos) (core atan)
-                          (core most-positive-fixnum) (core most-negative-fixnum)))
+                          (core most-positive-fixnum) (core most-negative-fixnum)
+                          (core flfloor) (core flceiling) (core fltruncate)
+                          (core flexp) (core flsqrt) (core flsin) (core flcos) (core fltan)
+                          (core flasin) (core flacos) (core flexpt) (core flbit-field)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

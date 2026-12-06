@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 302 argument arities, 295 single-result proofs, 107
+The compiler uses 332 argument arities, 325 single-result proofs, 112
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1416,9 +1416,49 @@ both caches. The 28 warm separate builds do zero work, and all 110 executions
 produce identical output. The artifact-only build compiles one new consumer
 and reuses the published dependency.
 
+## Checked scalar flonum arities and results
+
+The batch adopts 30 arities, 30 single-result proofs, and five boolean-result
+proofs. All 30 arities agree with the legacy lookup. Twelve operations refine
+an unknown legacy result count to one after checking their Wasm signatures
+and normal returns. Rename, shadowing, provider, and FFI cases test which
+bindings can use the proofs.
+
+The baseline reproduced unchecked unary arithmetic, incorrectly grouped
+subtraction and addition, and mismatched first-class Wasm entry points.
+The regression probes check direct and first-class calls, operand order,
+contract errors after a false comparison, NaN, and the sign of zero.
+They compare exact integer outputs for wide conversions and bit fields,
+including the sign bit of `-0.0` extracted as the unsigned integer
+`9223372036854775808`.
+
+The published-artifact fixture exercises renamed arithmetic and comparisons
+alongside the two exact conversions and a 64-bit bit field. It denies both
+the application dependency's source and the native `racket/flonum` sources.
+The cache fixture covers changes to the compiler, its metadata adapters,
+and the flonum runtime.
+
+The focused checks compare 463 observations and 150 first-class arity queries
+in each Wasm configuration. Each stage matches the corrected legacy output
+byte for byte. The full matrix checks 48,724 observations and 1,118 flonum
+contexts across native Racket and eight Wasm configurations with zero metadata
+failures. The Wasm transcripts match within each compilation mode across both
+runtimes and simplification settings. The fixture evaluates probe groups in
+separate functions to keep the unsimplified module within V8's code-size limit.
+
+The source-free build compiles one new consumer. Removing two published Wasm
+files exercises recovery of both artifacts, and the warm builds perform zero
+work. The Node and Chromium checks read the exact output from the source-free
+consumer.
+
+All 27 compiler and runtime input edits invalidate both caches. The ordinary
+cache records 28 writes and 28 subsequent hits. The 29 warm separate builds
+perform zero work. All 114 Node executions in the cache regression produce
+identical output.
+
 ## Before further adoption
 
-All 302 argument arities, 295 single-result proofs, 107 boolean-result proofs,
+All 332 argument arities, 325 single-result proofs, 112 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

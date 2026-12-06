@@ -175,7 +175,17 @@
                                  (fxand . ,(arity-at-least 0)) (fxior . ,(arity-at-least 0))
                                  (fxxor . ,(arity-at-least 0)) (fxnot . 1)
                                  (fxlshift . 2) (fxrshift . 2) (fx->fl . 1) (fl->fx . 1)
-                                 (most-positive-fixnum . 0) (most-negative-fixnum . 0)))])
+                                 (most-positive-fixnum . 0) (most-negative-fixnum . 0)
+                                 (fl+ . ,(arity-at-least 0)) (fl- . ,(arity-at-least 1))
+                                 (fl* . ,(arity-at-least 0)) (fl/ . ,(arity-at-least 1)) (flabs . 1)
+                                 (fl= . ,(arity-at-least 1)) (fl< . ,(arity-at-least 1))
+                                 (fl<= . ,(arity-at-least 1)) (fl> . ,(arity-at-least 1))
+                                 (fl>= . ,(arity-at-least 1))
+                                 (flmin . ,(arity-at-least 1)) (flmax . ,(arity-at-least 1))
+                                 (flround . 1) (flfloor . 1) (flceiling . 1) (fltruncate . 1) (flsingle . 1)
+                                 (fllog . 1) (flexp . 1) (flsqrt . 1)
+                                 (flsin . 1) (flcos . 1) (fltan . 1) (flasin . 1) (flacos . 1) (flatan . 1)
+                                 (flexpt . 2) (->fl . 1) (fl->exact-integer . 1) (flbit-field . 3)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1546,6 +1556,49 @@
   [lowering most-negative-fixnum]
   [notes "Return the lower bound for the WebRacket target, whose fixnum width can differ from the host."])
 
+(define-numeric-operation-semantics fl+ (#:rest [xs flonum]) flonum)
+(define-numeric-operation-semantics fl- ([x flonum] #:rest [xs flonum]) flonum)
+(define-numeric-operation-semantics fl* (#:rest [xs flonum]) flonum)
+(define-numeric-operation-semantics fl/ ([x flonum] #:rest [xs flonum]) flonum)
+(define-numeric-operation-semantics flabs ([x flonum]) flonum)
+
+(define-numeric-operation-semantics fl= ([x flonum] #:rest [xs flonum]) boolean)
+(define-numeric-operation-semantics fl< ([x flonum] #:rest [xs flonum]) boolean)
+(define-numeric-operation-semantics fl<= ([x flonum] #:rest [xs flonum]) boolean)
+(define-numeric-operation-semantics fl> ([x flonum] #:rest [xs flonum]) boolean)
+(define-numeric-operation-semantics fl>= ([x flonum] #:rest [xs flonum]) boolean)
+(define-numeric-operation-semantics flmin ([x flonum] #:rest [xs flonum]) flonum)
+(define-numeric-operation-semantics flmax ([x flonum] #:rest [xs flonum]) flonum)
+
+(define-numeric-operation-semantics flround ([x flonum]) flonum)
+(define-numeric-operation-semantics flfloor ([x flonum]) flonum)
+(define-numeric-operation-semantics flceiling ([x flonum]) flonum)
+(define-numeric-operation-semantics fltruncate ([x flonum]) flonum)
+(define-numeric-operation-semantics flsingle ([x flonum]) flonum)
+(define-numeric-operation-semantics fllog ([x flonum]) flonum)
+(define-numeric-operation-semantics flexp ([x flonum]) flonum)
+(define-numeric-operation-semantics flsqrt ([x flonum]) flonum)
+(define-numeric-operation-semantics flsin ([x flonum]) flonum)
+(define-numeric-operation-semantics flcos ([x flonum]) flonum)
+(define-numeric-operation-semantics fltan ([x flonum]) flonum)
+(define-numeric-operation-semantics flasin ([x flonum]) flonum)
+(define-numeric-operation-semantics flacos ([x flonum]) flonum)
+(define-numeric-operation-semantics flatan ([x flonum]) flonum)
+(define-numeric-operation-semantics flexpt ([base flonum] [power flonum]) flonum)
+
+(define-numeric-operation-semantics ->fl ([x exact-integer]) flonum)
+(define-primitive-semantics fl->exact-integer
+  [binding (core fl->exact-integer)]
+  [signatures [([x flonum]) -> (values exact-integer)]]
+  [lowering fl->exact-integer]
+  [notes "Requires a finite integral flonum. The exact integer result may be a bignum."])
+(define-primitive-semantics flbit-field
+  [binding (core flbit-field)]
+  [signatures [([x flonum] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+               -> (values exact-nonnegative-integer)]]
+  [lowering flbit-field]
+  [notes "The selected bit range satisfies 0 <= start <= end <= 64. Its unsigned result may be a bignum."])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1625,5 +1678,11 @@
         fxquotient:semantics fxremainder:semantics fxmodulo:semantics
         fx=:semantics fx<:semantics fx<=:semantics fx>:semantics fx>=:semantics fxmin:semantics fxmax:semantics
         fxand:semantics fxior:semantics fxxor:semantics fxnot:semantics fxlshift:semantics fxrshift:semantics
-        fx->fl:semantics fl->fx:semantics most-positive-fixnum:semantics most-negative-fixnum:semantics))
+        fx->fl:semantics fl->fx:semantics most-positive-fixnum:semantics most-negative-fixnum:semantics
+        fl+:semantics fl-:semantics fl*:semantics fl/:semantics flabs:semantics
+        fl=:semantics fl<:semantics fl<=:semantics fl>:semantics fl>=:semantics flmin:semantics flmax:semantics
+        flround:semantics flfloor:semantics flceiling:semantics fltruncate:semantics flsingle:semantics
+        fllog:semantics flexp:semantics flsqrt:semantics
+        flsin:semantics flcos:semantics fltan:semantics flasin:semantics flacos:semantics flatan:semantics
+        flexpt:semantics ->fl:semantics fl->exact-integer:semantics flbit-field:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

@@ -40,6 +40,7 @@
          "support/primitive-numeric-operation-cases.rkt"
          "support/primitive-elementary-math-cases.rkt"
          "support/primitive-fixnum-cases.rkt"
+         "support/primitive-flonum-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -184,6 +185,13 @@
     (lambda (out)
       (cond [native? (displayln "#lang racket/base" out)]
             [module? (displayln "#lang webracket/base" out)])
+      ;; Keep the full set of observations within Wasm engine function-size limits.
+      (define probe-chunks
+        (for/list ([chunk (in-slice 128 (in-list probes))] [index (in-naturals)])
+          (cons (string->symbol (format "observe-primitives-~a" index))
+                (for/list ([probe (in-list chunk)]
+                           #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
+                  (probe-expression probe native?)))))
       (define single-results-expression
         `(list ,@(for/list ([row (in-list (single-result-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
@@ -265,6 +273,9 @@
       (define fixnum-results-expression
         `(list ,@(for/list ([row (in-list (fixnum-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define flonum-results-expression
+        `(list ,@(for/list ([row (in-list (flonum-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -281,6 +292,7 @@
          (if module? numeric-operation-imports '())
          (if module? elementary-math-imports '())
          (if module? fixnum-imports '())
+         (if module? flonum-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -301,10 +313,10 @@
                       (and (exact-integer? n) (<= (- (expt 2 29)) n (sub1 (expt 2 29)))))
                    '(define target-fixnum-under-test fixnum?)))
          observation-definitions
+         (for/list ([chunk (in-list probe-chunks)])
+           `(define (,(car chunk)) (list ,@(cdr chunk))))
          (list `(displayln
-                 (list (list ,@(for/list ([probe (in-list probes)]
-                                          #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
-                                 (probe-expression probe native?)))
+                 (list (append ,@(for/list ([chunk (in-list probe-chunks)]) `(,(car chunk))))
                        ,witness-expression ,bootstrap-binding-expression
                        ,(if module? module-binding-expression ''module-free) ,(arity-expression ordinary-module?)
                        ,single-results-expression ,boolean-results-expression ,fold-results-expression
@@ -316,7 +328,7 @@
                        ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
                        ,hash-results-expression ,unicode-results-expression ,numeric-results-expression
                        ,numeric-operation-results-expression ,elementary-math-results-expression
-                       ,fixnum-results-expression)))))
+                       ,fixnum-results-expression ,flonum-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -340,7 +352,7 @@
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
-          fixnum-results)
+          fixnum-results flonum-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -458,6 +470,9 @@
   (check-equal? fixnum-results
                 (map (lambda (row) (list (car row) (caddr row))) (fixnum-cases-for module?)) label)
   (printf "~a fixnum contexts: ~s\n" label fixnum-results)
+  (check-equal? flonum-results
+                (map (lambda (row) (list (car row) (caddr row))) (flonum-cases-for module?)) label)
+  (printf "~a flonum contexts: ~s\n" label flonum-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -484,7 +499,7 @@
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
                         mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks
                         (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
-                        elementary-math-arity-checks fixnum-arity-checks) label)
+                        elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -518,6 +533,7 @@
                                 'numericOperationChecks (length numeric-operation-results)
                                 'elementaryMathChecks (length elementary-math-results)
                                 'fixnumChecks (length fixnum-results)
+                                'flonumChecks (length flonum-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -630,6 +646,16 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'flbit-field 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values fixnum)])))))
+  (check-false-claim 'fl>= 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values flonum)])))))
   (check-false-claim 'fl->fx 'result-type
     (lambda (entry)
       (change-signatures entry

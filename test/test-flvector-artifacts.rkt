@@ -200,7 +200,7 @@
 (define denied (list source fixtures output store (build-path work "direct") (build-path work "math")))
 (define index #f)
 (define fresh-result #f)
-(define fresh-expected "(3 20.0 23.0 #t)\n")
+(define fresh-expected "(3 20.0 23.0 #t)\n(1.0 #t 536870912 9223372036854775808)\n")
 
 ;; artifact-args : path? path? -> list?
 ;;   Build a new consumer from published interfaces with dependency sources denied.
@@ -220,7 +220,20 @@
           (check-true (file-exists? compiled))
           (list (path->string path) (path->string compiled))))
   (set! denied (append denied native-sources))
-  (put! fresh "#lang webracket/base\n(require racket/flonum app/lib/vectors)\n(define v (samples-copy (make-samples)))\n(change-first! v)\n(displayln (list (flvector-length v) (flvector-ref v 0) (samples-sum v) (eqv? (flvector-ref literal-sample 1) -0.0)))\n")
+  (put! fresh
+        (string-append
+         "#lang webracket/base\n"
+         "(require racket/flonum app/lib/vectors\n"
+         "         (only-in racket/flonum [fl- subtract-flonums] [fl< ordered-flonums?]))\n"
+         "(define v (samples-copy (make-samples)))\n"
+         "(change-first! v)\n"
+         "(displayln (list (flvector-length v) (flvector-ref v 0) (samples-sum v)\n"
+         "                 (eqv? (flvector-ref literal-sample 1) -0.0)))\n"
+         "(define (invoke proc args) (apply proc args))\n"
+         "(displayln (list (subtract-flonums 10.0 2.0 3.0 4.0)\n"
+         "                 (invoke ordered-flonums? (list 1.0 2.0 3.0))\n"
+         "                 (fl->exact-integer (->fl 536870912))\n"
+         "                 (flbit-field -0.0 0 64)))\n"))
   (define before (digests published))
   (define args (artifact-args index (build-path work "fresh-output")))
   (set! fresh-result (operation! "source-free" args denied))

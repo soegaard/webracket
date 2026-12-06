@@ -1949,7 +1949,7 @@
       unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
       append* apply compose compose1 cartesian-product vector-count map andmap ormap
       append-map count for-each foldl foldr vector-map vector-map! filter-map      
-      min max flmin flmax gcd lcm
+      min max gcd lcm
       call-with-semaphore
       make-instance instance-set-variable-value! instance-variable-value
       make-prefab-struct
@@ -1973,7 +1973,7 @@
         [(+ * unsafe-fx+ unsafe-fx* compose compose1 cartesian-product string-append-immutable gcd lcm hash hasheq hasheqv hashalw) 0]
         [(error format) 1]
         [(- / unsafe-fx- fx-/wraparound unsafe-fx-/wraparound min max
-             flmin flmax unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax
+             unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax
              unsafe-fxmin unsafe-fxmax
              append* string-append* bytes-append* list*) 1]
         [(sync) 0]
@@ -20944,7 +20944,8 @@
           (inline-prim/spec spec sym ae1)]
          [else
           (case sym
-        [(fx+ fx- fx* fx= fx< fx> fx<= fx>= fxmin fxmax fxand fxior fxxor)
+        [(fx+ fx- fx* fx= fx< fx> fx<= fx>= fxmin fxmax fxand fxior fxxor
+              fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flmin flmax)
          (define n (length ae1))
          (define min (arity-at-least-value (primitive-arity sym)))
          (cond
@@ -21083,17 +21084,12 @@
           (match (length ae1)
             [0 (case sym
                  [(-)        '(global.get $zero)]
-                 [(fl+ fl-)  '(global.get $flzero)]
-                 [(fl*)      '(global.get $flone)]
                  [else       (if (primitive-arity-accepts? sym 0)
                                  `(call ,(Prim pr)
                                         ,@(primitive-direct-call-args sym '()))
                                  (primapp-arity-error sym '()))])]
             [1 (case sym
-                 [(fl+ fl*)  (AExpr (first ae1))]
-                 [(fl-)      `(call ,(Prim pr) (global.get $flzero) ,(AExpr (first ae1)))]
                  [(fx/)      `(call ,(Prim pr) (global.get $one)    ,(AExpr (first ae1)))]
-                 [(fl/)      `(call ,(Prim pr) (global.get $flone)  ,(AExpr (first ae1)))]
                  [else       (let ([aes (AExpr* ae1)])
                                (if (primitive-arity-accepts? sym 1)
                                    `(call ,(Prim pr)
@@ -21101,8 +21097,6 @@
                                    (primapp-arity-error sym aes)))])]
             [2 (case sym
                  [(-)           `(call ,(Prim pr)
-                                       ,(AExpr (first ae1)) ,(AExpr (second ae1)))]
-                 [(fl+ fl- fl*) `(call ,(Prim pr)
                                        ,(AExpr (first ae1)) ,(AExpr (second ae1)))]
                  [(raise-arguments-error)
                   (let* ([aes (AExpr* ae1)]
@@ -21120,20 +21114,15 @@
                                       ,@(primitive-direct-call-args sym aes))
                                (primapp-arity-error sym aes)))])]
             [_ (case sym
-                 [(fl+ fl* - fl-)
-                  (define identity
-                    (case sym
-                      [(-)        '(global.get $zero)]
-                      [(fl+ fl-) '(global.get $flzero)]
-                      [(fl*)     '(global.get $flone)]))
+                 [(-)
                   (let loop ([aes (AExpr* ae1)])
                     (match aes
-                      [(list)              identity]
+                      [(list)              '(global.get $zero)]
                       [(list  ae0)         ae0]
                       [(list* ae0 ae1 aes) `(call ,(Prim pr)
                                                   (call ,(Prim pr) ,ae0 ,ae1)
                                                   ,(loop aes))]))]
-                 [(fx/ fl/)
+                 [(fx/)
                   (define aes (AExpr* ae1))
                   (define first-two
                     `(call ,(Prim pr)

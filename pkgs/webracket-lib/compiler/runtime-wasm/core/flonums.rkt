@@ -22,8 +22,7 @@
     (fl->fx-error:result-for      "result for ")
     (fl->fx-error:outside-fixnum  " would be outside of fixnum range")
     (flbit-field:index            "(integer-in 0 64)")
-    (flbit-field:start<=end       "start must be <= end")
-    (flbit-field:outside-fixnum   "result would be outside of WebRacket fixnum range")))
+    (flbit-field:start<=end       "start must be <= end")))
 
 ;; flonum-runtime-symbol-constants : (listof symbol?)
 ;;   Declare symbols used by flonum helpers and errors.
@@ -126,14 +125,18 @@
     $fl+
     $fl-
     $fl*
+    $fl/
+    $fl+/2
+    $fl-/2
+    $fl*/2
+    $fl//2
     $unsafe-fl</2
     $unsafe-fl>/2
     $unsafe-fl<
     $unsafe-fl>
     $unsafe-fl/
     $fl//checked
-    $raise-check-flonum
-    $fl/))
+    $raise-check-flonum))
 
 ;; flonum-unary-math-ops : (listof (list symbol? datum?))
 ;;   Enumerate unary flonum math operators and their f64 implementations.
@@ -175,27 +178,18 @@
 (define (flonum-unsafe-name name)
   (string->symbol (format "$unsafe-~a" name)))
 
-;; wasm-name->runtime-symbol : symbol? -> symbol?
-;;   Convert a Wasm helper name such as `$fl+` to the public `fl+` symbol.
-(define (wasm-name->runtime-symbol name)
-  (define s (symbol->string name))
-  (if (string-prefix? s "$")
-      (string->symbol (substring s 1))
-      name))
-
-;; wasm-name->symbol-global : symbol? -> symbol?
-;;   Convert a Wasm helper name to the matching `$symbol:...` global.
-(define (wasm-name->symbol-global name)
-  (string->symbol
-   (format "$symbol:~a" (wasm-name->runtime-symbol name))))
+;; flonum-binary-name : symbol? -> symbol?
+;;   Name the checked binary specialization of a public runtime entry point.
+(define (flonum-binary-name name)
+  (string->symbol (format "~a/2" name)))
 
 ;; flonum-helper-who-symbol-global : symbol? -> symbol?
 ;;   Return the user-facing `who` symbol global for a flonum helper.
 (define (flonum-helper-who-symbol-global name)
-  (case name
-    [($flmin/2) '$symbol:flmin]
-    [($flmax/2) '$symbol:flmax]
-    [else       (wasm-name->symbol-global name)]))
+  (define helper-name (symbol->string name))
+  (define name-length (string-length helper-name))
+  (define end (if (string-suffix? helper-name "/2") (- name-length 2) name-length))
+  (string->symbol (string-append "$symbol:" (substring helper-name 1 end))))
 
 ;; flonum-math-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for flonum math helpers.
@@ -230,39 +224,96 @@
     $fl>
     $fl<=
     $fl>=
+    $fl=/2
+    $fl</2
+    $fl>/2
+    $fl<=/2
+    $fl>=/2
     $flrandom
     $unsafe-flrandom
     $flbit-field))
 
-;; flonum-binary-arithmetic-runtime-helper : symbol? symbol? -> core-runtime-helper?
-;;   Build a checked binary flonum arithmetic helper.
-(define (flonum-binary-arithmetic-runtime-helper name flbinop)
+;; flonum-argument-check : symbol? symbol? -> datum?
+;;   Generate an argument check with the public procedure's name in the error.
+(define (flonum-argument-check name local-name)
+  `(if (i32.eqz (ref.test (ref $Flonum) (local.get ,local-name)))
+       (then (call $raise-argument-error:flonum-expected
+                   (global.get ,(flonum-helper-who-symbol-global name))
+                   (local.get ,local-name))
+             (unreachable))))
+
+;; local-flonum-f64 : symbol? -> datum?
+;;   Read the unboxed payload of a validated flonum operand.
+(define (local-flonum-f64 name)
+  `(struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get ,name))))
+
+;; flonum-binary-runtime-helper : symbol? symbol? boolean? -> core-runtime-helper?
+;;   Build a checked binary flonum operation returning a flonum or boolean.
+(define (flonum-binary-runtime-helper public-name op comparison?)
+  (define name (flonum-binary-name public-name))
+  (define result `(,op ,(local-flonum-f64 '$x) ,(local-flonum-f64 '$y)))
   (core-runtime-helper
    name
    (symbol->string name)
    (lambda ()
-     `(func ,name
-            (param $x (ref eq)) (param $y (ref eq))
+     `(func ,name (type $Prim2)
+            (param $x (ref eq)) ;; first flonum operand
+            (param $y (ref eq)) ;; second flonum operand
             (result (ref eq))
-            ;; Type checks
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $x)))
-                (then (call $raise-argument-error:flonum-expected
-                            (global.get ,(flonum-helper-who-symbol-global name))
-                            (local.get $x))
-                      (unreachable)))
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $y)))
-                (then (call $raise-argument-error:flonum-expected
-                            (global.get ,(flonum-helper-who-symbol-global name))
-                            (local.get $y))
-                      (unreachable)))
-            ;; Compute and box result
-            (struct.new $Flonum
-                        (i32.const 0)
-                        (,flbinop
-                         (struct.get $Flonum $v
-                                     (ref.cast (ref $Flonum) (local.get $x)))
-                         (struct.get $Flonum $v
-                                     (ref.cast (ref $Flonum) (local.get $y)))))))))
+            ,(flonum-argument-check public-name '$x)
+            ,(flonum-argument-check public-name '$y)
+            ,(if comparison?
+                 `(if (result (ref eq)) ,result
+                      (then (global.get $true))
+                      (else (global.get $false)))
+                 `(struct.new $Flonum (i32.const 0) ,result))))))
+
+;; flonum-arithmetic-runtime-helper : symbol? symbol? -> core-runtime-helper?
+;;   Combine evaluated flonum arguments in order, rounding once per operation.
+(define (flonum-arithmetic-runtime-helper name op)
+  (define empty-result
+    (case name
+      [($fl+) '(global.get $flzero)]
+      [($fl*) '(global.get $flone)]
+      [else #f]))
+  (define unary-result
+    (case name
+      [($fl-) '(struct.new $Flonum (i32.const 0) (f64.neg (local.get $acc)))]
+      [($fl/) '(struct.new $Flonum (i32.const 0) (f64.div (f64.const 1.0) (local.get $acc)))]
+      [else '(local.get $first)]))
+  (core-runtime-helper
+   name
+   (symbol->string name)
+   (lambda ()
+     `(func ,name (type ,(if empty-result '$Prim>=0 '$Prim>=1))
+            ,@(if empty-result '() '((param $first (ref eq)))) ;; first flonum, when required
+            (param $rest (ref eq)) ;; remaining arguments as a list
+            (result (ref eq))
+            ,@(if empty-result '((local $first (ref eq))) '())
+            (local $node (ref $Pair))
+            (local $next (ref eq))
+            (local $acc f64)
+            ,@(if empty-result
+                  `((if (ref.eq (local.get $rest) (global.get $null))
+                        (then (return ,empty-result)))
+                    (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                    (local.set $first (struct.get $Pair $a (local.get $node)))
+                    (local.set $rest (struct.get $Pair $d (local.get $node))))
+                  '())
+            ,(flonum-argument-check name '$first)
+            (local.set $acc ,(local-flonum-f64 '$first))
+            (if (ref.eq (local.get $rest) (global.get $null))
+                (then (return ,unary-result)))
+            (block $done
+                   (loop $loop
+                         (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                         (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                         (local.set $next (struct.get $Pair $a (local.get $node)))
+                         ,(flonum-argument-check name '$next)
+                         (local.set $acc (,op (local.get $acc) ,(local-flonum-f64 '$next)))
+                         (local.set $rest (struct.get $Pair $d (local.get $node)))
+                         (br $loop)))
+            (struct.new $Flonum (i32.const 0) (local.get $acc))))))
 
 ;; flonum-unary-math-runtime-helper : symbol? datum? boolean? -> core-runtime-helper?
 ;;   Build a unary flonum math helper, optionally assuming a validated argument.
@@ -329,33 +380,38 @@
                         ,expr)))))
 
 ;; flonum-comparison-runtime-helper : symbol? symbol? -> core-runtime-helper?
-;;   Build a checked binary flonum comparison helper.
-(define (flonum-comparison-runtime-helper flname flcmp)
+;;   Compare successive flonums and validate every argument.
+(define (flonum-comparison-runtime-helper name op)
   (core-runtime-helper
-   flname
-   (symbol->string flname)
+   name
+   (symbol->string name)
    (lambda ()
-     `(func ,flname
-            (param $x (ref eq)) (param $y (ref eq))
+     `(func ,name (type $Prim>=1)
+            (param $first (ref eq)) ;; first flonum
+            (param $rest (ref eq)) ;; remaining arguments as a list
             (result (ref eq))
-            ;; Type checks
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $x)))
-                (then (call $raise-argument-error:flonum-expected
-                            (global.get ,(flonum-helper-who-symbol-global flname))
-                            (local.get $x))
-                      (unreachable)))
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $y)))
-                (then (call $raise-argument-error:flonum-expected
-                            (global.get ,(flonum-helper-who-symbol-global flname))
-                            (local.get $y))
-                      (unreachable)))
-            ;; Compute and box result
-            (if (result (ref eq))
-                (,flcmp
-                 (struct.get $Flonum $v
-                             (ref.cast (ref $Flonum) (local.get $x)))
-                 (struct.get $Flonum $v
-                             (ref.cast (ref $Flonum) (local.get $y))))
+            (local $node (ref $Pair))
+            (local $arg (ref eq))
+            (local $previous f64)
+            (local $next f64)
+            (local $ok i32)
+            ,(flonum-argument-check name '$first)
+            (local.set $previous ,(local-flonum-f64 '$first))
+            (local.set $ok (i32.const 1))
+            (block $done
+                   (loop $loop
+                         (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                         (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                         (local.set $arg (struct.get $Pair $a (local.get $node)))
+                         ;; An earlier false comparison does not waive later contracts.
+                         ,(flonum-argument-check name '$arg)
+                         (local.set $next ,(local-flonum-f64 '$arg))
+                         (local.set $ok (i32.and (local.get $ok)
+                                                 (,op (local.get $previous) (local.get $next))))
+                         (local.set $previous (local.get $next))
+                         (local.set $rest (struct.get $Pair $d (local.get $node)))
+                         (br $loop)))
+            (if (result (ref eq)) (local.get $ok)
                 (then (global.get $true))
                 (else (global.get $false)))))))
 
@@ -393,7 +449,12 @@
             (local.set $b/f64 (struct.get $Flonum $v (local.get $b/fl)))
             (struct.new $Flonum
                         (i32.const 0)
-                        ,expr)))))
+                        ;; Checked min/max select the later operand when two values tie.
+                        ,(if unsafe?
+                             expr
+                             `(if (result f64) (f64.eq (local.get $a/f64) (local.get $b/f64))
+                                  (then (local.get $b/f64))
+                                  (else ,expr))))))))
 
 ;; flonum-minmax-runtime-helper : symbol? symbol? boolean? -> core-runtime-helper?
 ;;   Build a variadic flonum min/max helper, optionally assuming validated arguments.
@@ -402,7 +463,8 @@
    name
    (symbol->string name)
    (lambda ()
-     `(func ,name (param $x0 (ref eq)) (param $xs (ref eq)) (result (ref eq))
+     `(func ,name ,@(if unsafe? '() '((type $Prim>=1)))
+            (param $x0 (ref eq)) (param $xs (ref eq)) (result (ref eq))
             (local $node (ref $Pair))
             (local $fx   (ref eq))
             (local $best (ref eq))
@@ -510,7 +572,7 @@
                            (global.get $string:exact-integer?)
                            (local.get $v))
                      (unreachable)))
-           (call $fx->fl/precise (local.get $v)))
+           (struct.new $Flonum (i32.const 0) (call $integer->f64 (local.get $v))))
 
      (func $raise-fl->fx
            (param $x (ref eq))
@@ -581,36 +643,25 @@
            (unreachable))
 
      (func $fl->exact-integer (type $Prim1)
-           (param $v (ref eq))
+           (param $v (ref eq)) ;; finite integral flonum
            (result (ref eq))
 
-           (local $v/fl  (ref $Flonum))
            (local $x/f64 f64)
-           (local $t/f64 f64)
-           (local $i32   i32)
 
-           ;; Check that v is a flonum
            (if (i32.eqz (ref.test (ref $Flonum) (local.get $v)))
                (then (call $raise-fl->exact-integer (local.get $v))
                      (unreachable)))
-           (local.set $v/fl  (ref.cast (ref $Flonum) (local.get $v)))
-           (local.set $x/f64 (struct.get $Flonum $v (local.get $v/fl)))
-           (local.set $t/f64 (f64.trunc (local.get $x/f64)))
-           ;; Must be integer
-           (if (f64.ne (local.get $x/f64) (local.get $t/f64))
+           (local.set $x/f64 (struct.get $Flonum $v (ref.cast (ref $Flonum) (local.get $v))))
+           ;; Truncation distinguishes fractional values and NaNs from integers.
+           (if (i32.or (f64.ne (local.get $x/f64) (f64.trunc (local.get $x/f64)))
+                       (f64.eq (f64.abs (local.get $x/f64)) (f64.const +inf)))
                (then (call $raise-fl->exact-integer (local.get $v))
                      (unreachable)))
-           ;; NaN?
-           (if (f64.ne (local.get $t/f64) (local.get $t/f64))
-               (then (call $raise-fl->exact-integer (local.get $v))
-                     (unreachable)))
-           ;; Check fixnum range
-           (if (i32.or (f64.gt (local.get $t/f64) (f64.const 536870911.0))
-                       (f64.lt (local.get $t/f64) (f64.const -536870912.0)))
-               (then (call $raise-fl->exact-integer (local.get $v))
-                     (unreachable)))
-           (local.set $i32 (i32.trunc_f64_s (local.get $t/f64)))
-           (ref.i31 (i32.shl (local.get $i32) (i32.const 1)))))))
+           (if (result (ref eq))
+               (i32.and (f64.ge (local.get $x/f64) (f64.const -536870912.0))
+                        (f64.le (local.get $x/f64) (f64.const 536870911.0)))
+               (then (ref.i31 (i32.shl (i32.trunc_f64_s (local.get $x/f64)) (i32.const 1))))
+               (else (call $f64->exact-rational (local.get $x/f64))))))))
 
 ;; flonum-arithmetic-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate flonum arithmetic helpers used by the monolithic runtime.
@@ -619,21 +670,6 @@
    (function-forms->runtime-helpers
     'flonum-arithmetic-runtime-only-helpers
     '(
-      #;(func $fl+
-              (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-              ;; Type checks
-              (if (i32.eqz (ref.test (ref $Flonum) (local.get $x)))
-                  (then (call $raise-argument-error:flonum-expected (local.get $x))))
-              (if (i32.eqz (ref.test (ref $Flonum) (local.get $y)))
-                  (then (call $raise-argument-error:flonum-expected (local.get $y))))
-              ;; Compute and box result
-              (struct.new $Flonum
-                          (f64.add
-                           (struct.get $Flonum $v
-                                       (ref.cast (ref $Flonum) (local.get $x)))
-                           (struct.get $Flonum $v
-                                       (ref.cast (ref $Flonum) (local.get $y))))))
-
       (func $raise-argument-error:flonum-expected
             (param $who (ref eq))
             (param $x   (ref eq))
@@ -642,9 +678,10 @@
                   (global.get $string:flonum?)
                   (local.get $x))
             (unreachable))))
-   (for/list ([name    '($fl+    $fl-    $fl*)]
-              [flbinop '(f64.add f64.sub f64.mul)])
-     (flonum-binary-arithmetic-runtime-helper name flbinop))
+   (let ([ops '(($fl+ f64.add) ($fl- f64.sub) ($fl* f64.mul) ($fl/ f64.div))])
+     (append
+      (for/list ([op (in-list ops)]) (apply flonum-arithmetic-runtime-helper op))
+      (for/list ([op (in-list ops)]) (flonum-binary-runtime-helper (car op) (cadr op) #f))))
    (function-forms->runtime-helpers
     'flonum-arithmetic-runtime-only-helpers
     '(
@@ -752,37 +789,7 @@
                   (local.get $who)
                   (global.get $string:flonum?)
                   (local.get $x))
-            (unreachable))
-
-      (func $fl/ (type $Prim2)
-            (param $x (ref eq))
-            (param $y (ref eq))
-            (result   (ref eq)) ; An (ref $Flonum)
-
-            (local $x/fl  (ref $Flonum))
-            (local $y/fl  (ref $Flonum))
-            (local $x/f64 f64)
-            (local $y/f64 f64)
-            ;; Type checks
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $x)))
-                (then (call $raise-check-flonum
-                            (global.get $symbol:fl/)
-                            (local.get $x))
-                      (unreachable)))
-            (if (i32.eqz (ref.test (ref $Flonum) (local.get $y)))
-                (then (call $raise-check-flonum
-                            (global.get $symbol:fl/)
-                            (local.get $y))
-                      (unreachable)))
-            ;; Cast and extract
-            (local.set $x/fl  (ref.cast (ref $Flonum) (local.get $x)))
-            (local.set $y/fl  (ref.cast (ref $Flonum) (local.get $y)))
-            (local.set $x/f64 (struct.get $Flonum $v (local.get $x/fl)))
-            (local.set $y/f64 (struct.get $Flonum $v (local.get $y/fl)))
-            ;; Compute and box result
-            (struct.new $Flonum
-                        (i32.const 0)
-                        (f64.div (local.get $x/f64) (local.get $y/f64))))))))
+            (unreachable))))))
 
 ;; flonum-math-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate flonum math helpers used by the monolithic runtime.
@@ -804,9 +811,10 @@
 ;;   Enumerate remaining flonum utility helpers used by the monolithic runtime.
 (define flonum-utility-runtime-only-helpers
   (append
-   (for/list ([flname '($fl=    $fl<    $fl>    $fl<=     $fl>=)]
-              [flcmp  '(f64.eq  f64.lt  f64.gt  f64.le    f64.ge)])
-     (flonum-comparison-runtime-helper flname flcmp))
+   (let ([ops '(($fl= f64.eq) ($fl< f64.lt) ($fl> f64.gt) ($fl<= f64.le) ($fl>= f64.ge))])
+     (append
+      (for/list ([op (in-list ops)]) (apply flonum-comparison-runtime-helper op))
+      (for/list ([op (in-list ops)]) (flonum-binary-runtime-helper (car op) (cadr op) #t))))
    (function-forms->runtime-helpers
     'flonum-utility-runtime-only-helpers
     '(
@@ -855,7 +863,6 @@
                          (f64.const 4294967298.0))))
 
 
-      ;; NOTE: Limited to results that fit in the fixnum range until bignums land.
       (func $flbit-field (type $Prim3)
             (param $a     (ref eq)) ;; [a]     flonum?
             (param $start (ref eq)) ;; [start] exact-nonnegative-integer?
@@ -870,7 +877,6 @@
             (local $mask       i64)
             (local $shifted    i64)
             (local $result64   i64)
-            (local $result/i32 i32)
 
             ;; Validate flonum argument
             (if (i32.eqz (ref.test (ref $Flonum) (local.get $a)))
@@ -934,16 +940,11 @@
                                            (i64.extend_i32_u (local.get $start/i))))
             (local.set $result64 (i64.and (local.get $shifted) (local.get $mask)))
 
-            ;; Enforce fixnum-sized result (no bignum support yet)
-            (if (i64.gt_u (local.get $result64) (i64.const 536870911))
-                (then (call $raise-arguments-error
-                            (global.get $symbol:flbit-field)
-                            (global.get $string:flbit-field:outside-fixnum)
-                            (array.new_fixed $Args 0))
-                      (unreachable)))
-
-            (local.set $result/i32 (i32.wrap_i64 (local.get $result64)))
-            (ref.i31 (i32.shl (local.get $result/i32) (i32.const 1))))))))
+            ;; Bit 63 contributes to the magnitude of an unsigned result.
+            (if (result (ref eq))
+                (i64.le_u (local.get $result64) (i64.const 536870911))
+                (then (ref.i31 (i32.shl (i32.wrap_i64 (local.get $result64)) (i32.const 1))))
+                (else (call $u64-shl->integer (local.get $result64) (i32.const 0)))))))))
 
 ;; flonum-promoted-runtime-helper-names : (listof symbol?)
 ;;   Name runtime flonum helpers that are available in the standalone core runtime.
@@ -956,6 +957,11 @@
     $fl+
     $fl-
     $fl*
+    $fl/
+    $fl+/2
+    $fl-/2
+    $fl*/2
+    $fl//2
     $unsafe-fl</2
     $unsafe-fl>/2
     $unsafe-fl<
@@ -963,7 +969,6 @@
     $unsafe-fl/
     $fl//checked
     $raise-check-flonum
-    $fl/
     $flabs
     $flround
     $flfloor
@@ -1004,7 +1009,12 @@
     $fl<
     $fl>
     $fl<=
-    $fl>=))
+    $fl>=
+    $fl=/2
+    $fl</2
+    $fl>/2
+    $fl<=/2
+    $fl>=/2))
 
 ;; flonum-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate flonum helpers in monolithic runtime order.

@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 302 argument arities, 295 single-result proofs,
-107 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 332 argument arities, 325 single-result proofs,
+112 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 302 entries. Its validation checks declarations against
+The pilot contains 332 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -238,6 +238,7 @@ python3 tools/verify-separate.py tests \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
   test/primitive-fixnum-migration-test.rkt \
+  test/primitive-flonum-migration-test.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
   test/scc-pruning-regression.rkt \
@@ -249,7 +250,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 302 entries, captures observations independently
+suite generates calls for all 332 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -271,7 +272,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 302 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 332 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1697,3 +1698,27 @@ when the result falls outside the target range. The fixes apply to ordinary and
 first-class calls. The normal-result proofs allow forwarding both bound
 queries through a single-value binding. Each call retains its operand,
 contract, and overflow checks.
+
+## Checked scalar flonum operations
+
+The batch adopts 65 decisions for 30 scalar operations.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `fl+`, `fl-`, `fl*`, `fl/`, `flabs` | Five arities and five single-result proofs |
+| `fl=`, `fl<`, `fl<=`, `fl>`, `fl>=`, `flmin`, `flmax` | Seven arities, seven single-result proofs, and five boolean-result proofs for the comparisons |
+| Rounding, `flsingle`, and elementary math through `flexpt` | Fifteen arities and fifteen single-result proofs |
+| `->fl`, `fl->exact-integer`, `flbit-field` | Three arities and three single-result proofs |
+
+Two-argument arithmetic and comparison calls use checked binary helpers.
+Variadic arithmetic combines evaluated operands from left to right with one
+binary64 rounding per operation. Unary negation changes the sign bit, including
+on zero. Comparisons check later operands after an earlier pair compares false.
+`flmin` and `flmax` propagate NaN and select the later operand when two
+values compare equal, including the two signs of zero.
+
+`->fl` accepts exact integers. `fl->exact-integer` accepts finite integral
+flonums and may produce a bignum. `flbit-field` produces an unsigned exact
+integer for a range within the 64-bit representation. The result proofs apply
+after a successful call, including calls whose exact result exceeds the
+target fixnum range.

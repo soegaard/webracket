@@ -21,6 +21,7 @@
          (only-in "support/primitive-elementary-math-cases.rkt"
                   elementary-math-primitives elementary-math-single-refinements)
          (only-in "support/primitive-fixnum-cases.rkt" fixnum-primitives fixnum-single-refinements)
+         (only-in "support/primitive-flonum-cases.rkt" flonum-primitives flonum-single-refinements)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -69,8 +70,8 @@
             (remove* hash-lookup-primitives hash-operation-primitives)
             (remq 'char-grapheme-step unicode-primitives) numeric-predicate-primitives
             (remove* numeric-operation-multiple-results numeric-operation-primitives)
-            elementary-math-primitives fixnum-primitives))
-  (check-equal? (hash-count results) 295)
+            elementary-math-primitives fixnum-primitives flonum-primitives))
+  (check-equal? (hash-count results) 325)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -90,7 +91,7 @@
                                     comparison-result-refinements collection-result-refinements
                                     hash-single-result-refinements numeric-predicate-refinements
                                     numeric-operation-single-refinements elementary-math-single-refinements
-                                    fixnum-single-refinements)))
+                                    fixnum-single-refinements flonum-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])

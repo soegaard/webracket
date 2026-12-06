@@ -21,6 +21,8 @@
                   elementary-math-arities elementary-math-primitives elementary-math-boolean-primitives)
          (only-in "support/primitive-fixnum-cases.rkt"
                   fixnum-arities fixnum-primitives fixnum-boolean-primitives)
+         (only-in "support/primitive-flonum-cases.rkt"
+                  flonum-arities flonum-primitives flonum-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -65,7 +67,8 @@
                                     pair-list-primitives list-call-primitives comparison-primitives
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
-                                    numeric-operation-primitives elementary-math-primitives fixnum-primitives))])
+                                    numeric-operation-primitives elementary-math-primitives fixnum-primitives
+                                    flonum-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -228,6 +231,7 @@
                                  [(memq name numeric-operation-primitives) '(numeric-call-shape numeric-result-count)]
                                  [(memq name elementary-math-primitives) '(numeric-call-shape normal-result)]
                                  [(memq name fixnum-primitives) '(fixnum-call-shape target-range)]
+                                 [(memq name flonum-primitives) '(flonum-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -485,6 +489,40 @@
     (check-equal? (primitive-semantics-arity entry) arity (~a name))
     (check-equal? fixed-types (make-list minimum (if (eq? name 'fl->fx) 'flonum 'fixnum)) (~a name))
     (check-equal? (and rest (primitive-argument-type rest)) (and rest? 'fixnum) (~a name))
+    (check-equal? (primitive-signature-results signature) `(values ,return-type) (~a name))
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type (string->symbol (format "$Prim~a~a" (if rest? ">=" "") minimum)) (~a name))
+    (when rest?
+      (match-define `(func ,_ (type ,binary-type) ,_ ...)
+        (helper-form (string->symbol (format "$~a/2" name))))
+      (check-eq? binary-type '$Prim2 (~a name)))))
+
+(test-case "flonum declarations match public Wasm entry points and binary specializations"
+  (for ([spec (in-list flonum-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define (list signature) (primitive-semantics-signatures entry))
+    (define fixed-types (map primitive-argument-type (primitive-signature-arguments signature)))
+    (define rest (primitive-signature-rest signature))
+    (define rest? (arity-at-least? arity))
+    (define minimum (if rest? (arity-at-least-value arity) arity))
+    (define input-types
+      (case name
+        [(->fl) '(exact-integer)]
+        [(flbit-field) '(flonum exact-nonnegative-integer exact-nonnegative-integer)]
+        [else (make-list minimum 'flonum)]))
+    (define return-type
+      (case name
+        [(fl->exact-integer) 'exact-integer]
+        [(flbit-field) 'exact-nonnegative-integer]
+        [else (if (memq name flonum-boolean-primitives) 'boolean 'flonum)]))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? fixed-types input-types (~a name))
+    (check-equal? (and rest (primitive-argument-type rest)) (and rest? 'flonum) (~a name))
     (check-equal? (primitive-signature-results signature) `(values ,return-type) (~a name))
     (check-equal? (primitive-signature-behavior signature)
                   (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))

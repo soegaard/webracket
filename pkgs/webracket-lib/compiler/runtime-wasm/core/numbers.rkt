@@ -2540,7 +2540,7 @@
                                       (local.get $x)))))
               ;; Case 4: Flonum
               (if (ref.test (ref $Flonum) (local.get $x))
-                  (then (return (call $fl* (local.get $x) (local.get $x)))))
+                  (then (return (call $fl*/2 (local.get $x) (local.get $x)))))
               ;; Case 5: Complex
               (if (ref.test (ref $Complex) (local.get $x))
                   (then (return (call $*/2
@@ -5344,7 +5344,7 @@
                     (f64.eq (local.get $y) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl+
+                     (call $fl+/2
                            (struct.new $Flonum
                                        (i32.const 0)
                                        (call $exact-rational->f64
@@ -5372,7 +5372,7 @@
                     (f64.eq (local.get $x) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl+
+                     (call $fl+/2
                            (local.get $x/fl)
                            (struct.new $Flonum
                                        (i32.const 0)
@@ -5400,7 +5400,7 @@
                     (f64.eq (local.get $y) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl-
+                     (call $fl-/2
                            (struct.new $Flonum
                                        (i32.const 0)
                                        (call $exact-rational->f64
@@ -5432,7 +5432,7 @@
                     (f64.eq (local.get $x) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl-
+                     (call $fl-/2
                            (local.get $x/fl)
                            (struct.new $Flonum
                                        (i32.const 0)
@@ -5458,7 +5458,7 @@
                (if (call $exact-rational-floatable?/i32 (local.get $x))
                    (then
                     (return
-                     (call $fl*
+                     (call $fl*/2
                            (struct.new $Flonum
                                        (i32.const 0)
                                        (call $exact-rational->f64
@@ -5469,7 +5469,7 @@
                     (f64.eq (local.get $y) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl*
+                     (call $fl*/2
                            (call $exact-sign->flonum (local.get $x))
                            (local.get $y/fl)))))
                (call $exact->inexact
@@ -5490,7 +5490,7 @@
                (if (call $exact-rational-floatable?/i32 (local.get $y))
                    (then
                     (return
-                     (call $fl*
+                     (call $fl*/2
                            (local.get $x/fl)
                            (struct.new $Flonum
                                        (i32.const 0)
@@ -5501,7 +5501,7 @@
                     (f64.eq (local.get $x) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl*
+                     (call $fl*/2
                            (local.get $x/fl)
                            (call $exact-sign->flonum (local.get $y))))))
                (call $exact->inexact
@@ -5522,7 +5522,7 @@
                (if (call $exact-rational-floatable?/i32 (local.get $x))
                    (then
                     (return
-                     (call $fl/
+                     (call $fl//2
                            (struct.new $Flonum
                                        (i32.const 0)
                                        (call $exact-rational->f64
@@ -5533,7 +5533,7 @@
                     (f64.eq (local.get $y) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl/
+                     (call $fl//2
                            (call $exact-sign->flonum (local.get $x))
                            (local.get $y/fl)))))
                (call $exact->inexact
@@ -5554,7 +5554,7 @@
                (if (call $exact-rational-floatable?/i32 (local.get $y))
                    (then
                     (return
-                     (call $fl/
+                     (call $fl//2
                            (local.get $x/fl)
                            (struct.new $Flonum
                                        (i32.const 0)
@@ -5565,7 +5565,7 @@
                     (f64.eq (local.get $x) (f64.const 0.0)))
                    (then
                     (return
-                     (call $fl/
+                     (call $fl//2
                            (local.get $x/fl)
                            (call $exact-sign->flonum (local.get $y))))))
                (call $exact->inexact
@@ -5764,15 +5764,15 @@
                                                           (global.get ,$who)
                                                           (local.get $x))
                                                     (unreachable)))))))))
-            (list (binop '$+/2 '$symbol:+ '$fl+ '$integer-add/2
+            (list (binop '$+/2 '$symbol:+ '$fl+/2 '$integer-add/2
                          '$exact-rational-add/2 '$complex-add/2
                          '$mixed-exact-flonum-add/2
                          '$mixed-flonum-exact-add/2 'add)
-                  (binop '$-/2 '$symbol:- '$fl- '$integer-sub/2
+                  (binop '$-/2 '$symbol:- '$fl-/2 '$integer-sub/2
                          '$exact-rational-sub/2 '$complex-sub/2
                          '$mixed-exact-flonum-sub/2
                          '$mixed-flonum-exact-sub/2 'sub)
-                  (binop '$*/2 '$symbol:* '$fl* '$integer-mul/2
+                  (binop '$*/2 '$symbol:* '$fl*/2 '$integer-mul/2
                          '$exact-rational-mul/2 '$complex-mul/2
                          '$mixed-exact-flonum-mul/2
                          '$mixed-flonum-exact-mul/2 'mul)))
@@ -5933,7 +5933,7 @@
                      (call $mixed-flonum-exact-div/2
                            (ref.cast (ref $Flonum) (local.get $x))
                            (local.get $y)))))
-               (call $fl/
+               (call $fl//2
                      (ref.cast (ref $Flonum) (local.get $x))
                      (ref.cast (ref $Flonum) (local.get $y))))
 
@@ -6346,11 +6346,11 @@
                             (ref.as_non_null (local.get $x-fl))
                             (ref.as_non_null (local.get $y-fl)))))
 
-             (list (gencmp '$=/2  '=  'number '$fx=/2  '$fl=)   ; maybe specialize this one?
-                   (gencmp '$</2  '<  'real   '$fx</2  '$fl<)
-                   (gencmp '$>/2  '>  'real   '$fx>/2  '$fl>)
-                   (gencmp '$<=/2 '<= 'real   '$fx<=/2 '$fl<=)
-                   (gencmp '$>=/2 '>= 'real   '$fx>=/2 '$fl>=)))
+             (list (gencmp '$=/2  '=  'number '$fx=/2  '$fl=/2)   ; maybe specialize this one?
+                   (gencmp '$</2  '<  'real   '$fx</2  '$fl</2)
+                   (gencmp '$>/2  '>  'real   '$fx>/2  '$fl>/2)
+                   (gencmp '$<=/2 '<= 'real   '$fx<=/2 '$fl<=/2)
+                   (gencmp '$>=/2 '>= 'real   '$fx>=/2 '$fl>=/2)))
 
          ;; Variadic Number Comparators
          ,@(let ()
