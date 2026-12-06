@@ -21,6 +21,8 @@
          (only-in "support/primitive-collection-cases.rkt" collection-call-cases module-collection-call-cases)
          (only-in "support/primitive-pair-selector-cases.rkt"
                   pair-selector-context-cases module-pair-selector-cases pair-selector-imports)
+         (only-in "support/primitive-mutability-predicate-cases.rkt"
+                  mutability-predicate-cases module-mutability-predicate-cases mutability-predicate-imports)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -44,7 +46,8 @@
         (append typed-comparison-cases comparison-call-cases module-comparison-call-cases)
         typed-count-cases predicate-result-count-cases (append arithmetic-cases arithmetic-fold-cases)
         pair-list-cases accessor-cases list-call-cases
-        (append collection-call-cases module-collection-call-cases)
+        (append collection-call-cases module-collection-call-cases
+                mutability-predicate-cases module-mutability-predicate-cases)
         (append pair-selector-context-cases module-pair-selector-cases)))
 (define expected
   (append (read (open-input-string base-expected))
@@ -80,9 +83,11 @@
    (format "         ~s\n" `(only-in racket/list empty? rest ,@accessor-ordinals))
    "         (only-in webracket/primitives mutable-vector? immutable-vector? mutable-box? immutable-box?\n"
    "                  mutable-string? immutable-string? mutable-bytes? immutable-bytes?\n"
+   "                  mutable-hash? immutable-hash?\n"
    "                  symbol->immutable-string keyword->immutable-string vector-empty? vector-copy))\n"
    (format "~s\n" (car pair-selector-imports))
    (format "~s\n" (car comparison-call-imports))
+   (format "~s\n" (car (mutability-predicate-imports #f)))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"

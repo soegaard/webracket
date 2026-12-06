@@ -33,6 +33,7 @@
          "support/primitive-comparison-call-cases.rkt"
          "support/primitive-collection-cases.rkt"
          "support/primitive-pair-selector-cases.rkt"
+         "support/primitive-mutability-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -157,7 +158,8 @@
 ;; collection-cases-for : boolean? -> list?
 ;;   Add the renamed core calls to module programs.
 (define (collection-cases-for module?)
-  (append collection-call-cases (if module? module-collection-call-cases '())))
+  (append collection-call-cases mutability-predicate-cases
+          (if module? (append module-collection-call-cases module-mutability-predicate-cases) '())))
 
 ;; pair-selector-cases-for : boolean? -> list?
 ;;   Add the renamed selector examples to module programs.
@@ -244,6 +246,7 @@
          (if module? list-call-imports '())
          (if module? comparison-call-imports '())
          (if module? pair-selector-imports '())
+         (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
                         (only-in racket/base [unbox renamed-unbox] [bytes-ref renamed-bytes-ref]
@@ -253,6 +256,7 @@
          (if module?
              `((require (only-in ,(if native? 'racket/mutability 'webracket/primitives)
                                 mutable-vector? immutable-vector? mutable-box? immutable-box?
+                                mutable-hash? immutable-hash?
                                 [mutable-box? renamed-mutable-box?] [immutable-box? renamed-immutable-box?]
                                 [mutable-vector? renamed-mutable-vector?] [immutable-vector? renamed-immutable-vector?])))
              '())
@@ -406,7 +410,8 @@
                           (#t #t #t #t #t) (#f #t #t #f #f) (#f #t #f #f #f))
                         (make-list (length unary-predicate-names) '(#f #t #f #f #f))
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
-                        list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks))
+                        list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
+                        mutability-predicate-arity-checks))
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -546,6 +551,13 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (check-false-claim 'hash-eq? 'inputs
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (match-define (list arg) (primitive-signature-arguments signature))
+          (struct-copy primitive-signature signature
+            [arguments (list (struct-copy primitive-argument arg [type 'box]))])))))
   (check-false-claim 'append 'inputs
     (lambda (entry)
       (change-signatures entry

@@ -44,7 +44,7 @@
    '(any boolean false number real exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void output-port string mutable-string immutable-string symbol keyword char
-         bytes mutable-bytes immutable-bytes)
+         bytes mutable-bytes immutable-bytes hash)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
            'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1)
@@ -65,7 +65,7 @@
      unary-identity empty-list-search-result empty-list-removal-result
      drop-zero drop-one drop-minus-one subtract-zero divide-by-one zero-annihilator
      regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division
-     same-typed-operands literal-accessor)
+     same-typed-operands literal-accessor literal-predicate)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
                                  (make-vector . (1 2)) (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
@@ -118,7 +118,13 @@
                                  (string-length . 1) (string-set! . 3) (string-fill! . 2)
                                  (substring . (2 3)) (string-copy! . (3 4 5))
                                  (bytes-length . 1) (bytes-ref . 2) (bytes-set! . 3) (bytes-fill! . 2)
-                                 (bytes-copy . 1) (bytes-copy! . (3 4 5)) (subbytes . (2 3))))])
+                                 (bytes-copy . 1) (bytes-copy! . (3 4 5)) (subbytes . (2 3))
+                                 (immutable? . 1) (mutable-box? . 1) (immutable-box? . 1)
+                                 (mutable-vector? . 1) (immutable-vector? . 1)
+                                 (mutable-string? . 1) (immutable-string? . 1)
+                                 (mutable-bytes? . 1) (immutable-bytes? . 1)
+                                 (mutable-hash? . 1) (immutable-hash? . 1) (hash? . 1)
+                                 (hash-eq? . 1) (hash-eqv? . 1) (hash-equal? . 1) (hash-equal-always? . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1179,6 +1185,30 @@
   [lowering subbytes]
   [notes "The optional end defaults to the byte-string length."])
 
+(define-syntax-rule (define-collection-predicate-semantics name type clause ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([v type]) -> (values boolean)]]
+    [lowering name]
+    clause ...))
+
+(define-collection-predicate-semantics immutable? any [rewrites literal-predicate])
+(define-collection-predicate-semantics mutable-box? any [rewrites literal-predicate])
+(define-collection-predicate-semantics immutable-box? any [rewrites literal-predicate])
+(define-collection-predicate-semantics mutable-vector? any [rewrites literal-predicate])
+(define-collection-predicate-semantics immutable-vector? any [rewrites literal-predicate])
+(define-collection-predicate-semantics mutable-string? any [rewrites literal-predicate])
+(define-collection-predicate-semantics immutable-string? any [rewrites literal-predicate])
+(define-collection-predicate-semantics mutable-bytes? any [rewrites literal-predicate])
+(define-collection-predicate-semantics immutable-bytes? any [rewrites literal-predicate])
+(define-collection-predicate-semantics mutable-hash? any)
+(define-collection-predicate-semantics immutable-hash? any)
+(define-collection-predicate-semantics hash? any)
+(define-collection-predicate-semantics hash-eq? hash)
+(define-collection-predicate-semantics hash-eqv? hash)
+(define-collection-predicate-semantics hash-equal? hash)
+(define-collection-predicate-semantics hash-equal-always? hash)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1216,5 +1246,9 @@
         vector-copy:semantics vector-copy!:semantics string-length:semantics string-set!:semantics
         string-fill!:semantics substring:semantics string-copy!:semantics bytes-length:semantics
         bytes-ref:semantics bytes-set!:semantics bytes-fill!:semantics bytes-copy:semantics
-        bytes-copy!:semantics subbytes:semantics))
+        bytes-copy!:semantics subbytes:semantics
+        immutable?:semantics mutable-box?:semantics immutable-box?:semantics
+        mutable-vector?:semantics immutable-vector?:semantics mutable-string?:semantics immutable-string?:semantics
+        mutable-bytes?:semantics immutable-bytes?:semantics mutable-hash?:semantics immutable-hash?:semantics
+        hash?:semantics hash-eq?:semantics hash-eqv?:semantics hash-equal?:semantics hash-equal-always?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

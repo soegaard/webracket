@@ -1,10 +1,10 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 150 argument arities, 148 single-result proofs,
-47 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 166 argument arities, 164 single-result proofs,
+63 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, 19 unused-call
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 150 entries. Its validation checks declarations against
+The pilot contains 166 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -207,6 +207,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-boolean-result-test.rkt \
   test/primitive-comparison-call-migration-test.rkt \
   test/primitive-collection-migration-test.rkt \
+  test/primitive-mutability-predicate-migration-test.rkt \
   test/primitive-pair-selector-migration-test.rkt \
   test/primitive-comparison-contract-regression.rkt \
   test/primitive-comparison-migration-test.rkt \
@@ -237,7 +238,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 150 entries, captures observations independently
+suite generates calls for all 166 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -259,7 +260,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 150 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 166 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -278,7 +279,7 @@ comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
 padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 750 first-class arity queries per configuration. Removing all non-arity
+checks 830 first-class arity queries per configuration. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -307,8 +308,9 @@ copied installation, outputs and private caches, while retaining receipts.
 conversions below, the seventeen unary predicates listed under unused-call
 elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
-the twenty-seven comparison calls, the twenty collection calls, and the
-twenty-one additional pair selectors below.
+the twenty-seven comparison calls, the twenty collection calls, the
+twenty-one additional pair selectors, and the sixteen mutability and hash
+predicates below.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -410,7 +412,8 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 
 `private/primitive-boolean-result.rkt` adopts `not`, `fixnum?`, the seventeen
 unary predicates listed under unused-call elimination, the twenty-seven comparison
-calls below, and `vector-empty?`. It checks every signature for exactly
+calls, the sixteen mutability and hash predicates below, and `vector-empty?`.
+It checks every signature for exactly
 `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
 `fixnum?` is not a claim that its argument or its result is a fixnum. Unknown,
@@ -1513,3 +1516,28 @@ keep a false result and continue checking the types of remaining operands. A val
 comparison still returns true. The four folded string comparisons use the
 existing portable evaluators. A folded false value is a successful fold, and
 a declined fold retains the original call and its contract checks.
+
+## Mutability and hash predicates
+
+The batch adopts 57 decisions. Each of the sixteen predicates supplies an
+arity, a single-result proof, and a boolean-result proof. Nine also supply
+an existing quoted-literal fold permission.
+
+| Argument | Core predicates |
+| --- | --- |
+| Any value | `immutable?`, `mutable-box?`, `immutable-box?`, `mutable-vector?`, `immutable-vector?`, `mutable-string?`, `immutable-string?`, `mutable-bytes?`, `immutable-bytes?`, `mutable-hash?`, `immutable-hash?`, `hash?` |
+| A hash table | `hash-eq?`, `hash-eqv?`, `hash-equal?`, `hash-equal-always?` |
+
+All sixteen take one argument and return one boolean on normal return. The
+four hash-kind predicates still check their argument and raise a contract
+error on a non-hash. The result proofs preserve operand evaluation, including
+the argument check in `(begin (hash-eq? #f) 'done)`.
+
+The `literal-predicate` permission selects the existing literal rules for
+`immutable?` and the box, vector, string, and byte-string mutability
+predicates. The evaluator distinguishes a false result from a refused fold.
+For example, `(mutable-box? '#&1)` folds to `#f`, and
+`(immutable? (quote-syntax "x"))` stays a call. Constructor rewrites follow
+their existing permission and evaluation rules. In particular,
+`(immutable? (make-string -1))` retains the call that checks the length
+and raises.

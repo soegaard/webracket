@@ -10,6 +10,7 @@
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          (only-in "support/primitive-collection-cases.rkt" collection-primitives)
+         (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -46,8 +47,8 @@
     (append '(not fixnum? vector-ref make-vector box values call-with-values current-output-port)
             (map constructor-example-name constructor-examples)
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
-            comparison-primitives collection-primitives pair-selector-primitives))
-  (check-equal? (hash-count arities) 150)
+            comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives))
+  (check-equal? (hash-count arities) 166)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))

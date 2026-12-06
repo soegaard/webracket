@@ -33,6 +33,9 @@
     unbox set-box! vector-length vector-empty? vector-set! vector-fill! vector-copy vector-copy!
     string-length string-set! string-fill! substring string-copy!
     bytes-length bytes-ref bytes-set! bytes-fill! bytes-copy bytes-copy! subbytes
+    immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
+    mutable-string? immutable-string? mutable-bytes? immutable-bytes?
+    mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

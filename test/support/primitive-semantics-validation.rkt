@@ -12,6 +12,8 @@
                   comparison-primitives ordered-comparison-primitives ordered-comparison-arguments)
          (only-in "primitive-collection-cases.rkt" collection-primitives)
          (only-in "primitive-pair-selector-cases.rkt" pair-selector-primitives pair-selector-arguments)
+         (only-in "primitive-mutability-predicate-cases.rkt"
+                  mutability-predicate-primitives mutability-predicate-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -177,6 +179,7 @@
      (cond
        [(memq name ordered-comparison-primitives) (ordered-comparison-arguments name)]
        [(memq name pair-selector-primitives) (pair-selector-arguments name)]
+       [(memq name mutability-predicate-primitives) (mutability-predicate-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -249,7 +252,8 @@
                 (if (char? value) '(char) '())
                 (if (bytes? value) '(bytes) '())
                 (if (and (bytes? value) (not (immutable? value))) '(mutable-bytes) '())
-                (if (and (bytes? value) (immutable? value)) '(immutable-bytes) '())))
+                (if (and (bytes? value) (immutable? value)) '(immutable-bytes) '())
+                (if (hash? value) '(hash) '())))
       (define payload
         (cond [(boolean? value) value]
               [(and (flonum? value) (not (= value value))) '(flonum nan)]
@@ -381,7 +385,8 @@
               ,@list-call-primitives
               ,@comparison-primitives
               ,@collection-primitives
-              ,@pair-selector-primitives)))
+              ,@pair-selector-primitives
+              ,@mutability-predicate-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

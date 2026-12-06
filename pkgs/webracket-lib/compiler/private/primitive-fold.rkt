@@ -13,6 +13,8 @@
          primitive-typed-comparison-rewrite-ref
          primitive-literal-accessor-rewrite-names make-primitive-literal-accessor-rewrite-table
          primitive-literal-accessor-rewrite?
+         primitive-literal-predicate-rewrite-names make-primitive-literal-predicate-rewrite-table
+         primitive-literal-predicate-rewrite?
          current-primitive-fold-mode
          (struct-out primitive-fold-success) (struct-out primitive-fold-declined))
 
@@ -289,10 +291,29 @@
                          (null? (primitive-signature-keywords signature)))]
                    [_ #f])))))
 
+(define primitive-literal-predicate-rewrite-names
+  '(immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
+    mutable-string? immutable-string? mutable-bytes? immutable-bytes?))
+
+;; make-primitive-literal-predicate-rewrite-table : hash? -> immutable-hash?
+;;   Require explicit permission and a unary boolean signature for each reviewed predicate.
+(define (make-primitive-literal-predicate-rewrite-table table)
+  (for/hash ([name (in-list primitive-literal-predicate-rewrite-names)])
+    (define key (list 'core name))
+    (define entry (primitive-semantics-ref table key))
+    (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
+    (values key
+            (and (equal? (primitive-semantics-binding entry) key)
+                 (eq? (primitive-semantics-lowering entry) name)
+                 (memq 'literal-predicate (primitive-semantics-rewrites entry))
+                 (reviewed-predicate-signature entry)
+                 #t))))
+
 (define pilot-folds (make-primitive-fold-table primitive-semantics-table))
 (define arithmetic-rewrites (make-primitive-arithmetic-rewrite-table primitive-semantics-table))
 (define typed-comparison-rewrites (make-primitive-typed-comparison-rewrite-table primitive-semantics-table))
 (define literal-accessor-rewrites (make-primitive-literal-accessor-rewrite-table primitive-semantics-table))
+(define literal-predicate-rewrites (make-primitive-literal-predicate-rewrite-table primitive-semantics-table))
 
 ;; primitive-rewrite-ref : symbol? any/c (-> any/c) hash? -> any/c
 ;;   Compare the approved rewrite information with the independent legacy answer.
@@ -325,3 +346,8 @@
 ;;   Select the reviewed permission. The simplifier still checks literals and bounds.
 (define (primitive-literal-accessor-rewrite? key legacy #:rewrites [rewrites literal-accessor-rewrites])
   (primitive-rewrite-ref 'literal-accessor key legacy rewrites))
+
+;; primitive-literal-predicate-rewrite? : any/c (-> boolean?) [#:rewrites hash?] -> boolean?
+;;   Select the quoted predicate rule for a verified core call.
+(define (primitive-literal-predicate-rewrite? key legacy #:rewrites [rewrites literal-predicate-rewrites])
+  (primitive-rewrite-ref 'literal-predicate key legacy rewrites))

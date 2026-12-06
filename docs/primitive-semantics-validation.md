@@ -2,11 +2,11 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 150 argument arities, 148 single-result proofs, 47
+The compiler uses 166 argument arities, 164 single-result proofs, 63
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, 19 unused-call permissions,
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call permissions,
 19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 32 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
@@ -1144,18 +1144,44 @@ decision against its independent legacy answer.
 The shared tests exercise the repros in direct and first-class calls, along
 with ordered and out-of-order chains, unsigned byte and Unicode scalar
 ordering, renamed bindings, operand evaluation order, and multiple-value
-operand errors. Each Wasm configuration compares 2,580 observations and
-750 first-class arity queries with the native control. The same repros run
-from a published dependency whose source has been removed. The cache
-regression checks edits to the declarations, compiler, adapters, and the
-affected runtime helpers.
+operand errors. The ordered-comparison batch compared 2,580 observations and
+750 first-class arity queries with the native control in each Wasm
+configuration. The same repros run from a published dependency whose source has
+been removed. The cache regression checks edits to the declarations, compiler,
+adapters, and the affected runtime helpers.
+
+## Mutability and hash predicates
+
+The first stage compares sixteen unary arities and sixteen single-result
+proofs with the independent compiler lookups. The runtime evidence checks all
+sixteen `$Prim1` interfaces. The second stage adopts sixteen boolean-result
+proofs. The four hash-kind signatures require the new `hash` type. The
+validator identifies hash arguments independently and rejects a declaration
+that gives `hash-eq?` a box argument. An invalid argument still raises when
+its result is unused, and an effectful argument is evaluated once.
+
+The third stage compares the nine literal permissions and their intermediate
+code in legacy, comparison, and metadata modes. The repros cover a folded
+false result, syntax-quote refusal, a retained constructor length check,
+and an unused hash-kind check. Other controls cover lexical shadows,
+same-named providers and FFI calls, and a predicate without literal-fold
+permission.
+
+The runtime matrix covers direct and first-class calls on all four mutable
+and immutable hash kinds, non-hash values, and the corresponding collection
+mutability cases. Each Wasm configuration checks 2,872 observations and 830
+first-class arity queries against native Racket. Its module fixtures use the supported `webracket/primitives`
+exports for the mutability predicates and compare them with
+`racket/mutability` on native Racket. The source-free regression executes the
+repros from a published dependency with its source removed. Cache checks
+cover edits to the declarations, compiler, and arity, result, and fold adapters.
 
 ## Before further adoption
 
-All 150 argument arities, 148 single-result proofs, 47 boolean-result proofs,
+All 166 argument arities, 164 single-result proofs, 63 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, 19 unary unused-call permissions, 19 fixed result counts and the
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 32 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,

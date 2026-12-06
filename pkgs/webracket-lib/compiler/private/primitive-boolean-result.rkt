@@ -17,6 +17,9 @@
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
     char<? char<=? char>? char>=? char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?
     string<? string<=? string>? string>=? bytes<? bytes>?
+    immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
+    mutable-string? immutable-string? mutable-bytes? immutable-bytes?
+    mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
     vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
