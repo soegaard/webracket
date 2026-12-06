@@ -57,7 +57,7 @@
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
                                                  unicode-boolean-primitives numeric-predicate-primitives
-                                                 '(vector-empty?)))])
+                                                 '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (define stripped
@@ -103,7 +103,8 @@
 (test-case "comparison accepts only the reviewed refinements and keeps legacy decisions"
   (for ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                               mutability-predicate-primitives hash-boolean-result-primitives
-                              unicode-boolean-primitives numeric-predicate-primitives '(vector-empty?)))])
+                              unicode-boolean-primitives numeric-predicate-primitives
+                              '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
       (check-false (primitive-boolean-result-ref key (lambda () #f)))

@@ -781,56 +781,60 @@
               (param $n (ref eq))
               (result (ref eq))
 
-              (local $bits i32)
-              (local $fl (ref $Flonum))
-              (local $f64 f64)
               (local $i32 i32)
               (local $bn (ref $Bignum))
+              (local $fl (ref $Flonum))
+              (local $f64 f64)
+              (local $sqrtf f64)
+              (local $negative? i32)
 
-              ;; Fixnum case
-              (if (ref.test (ref i31) (local.get $n))
+              ;; Nonnegative fixnums have an exact root after flooring in f64.
+              (if (call $fx?/i32 (local.get $n))
                   (then
-                   (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $n))))
-                   (if (i32.eqz (i32.and (local.get $bits) (i32.const 1)))
+                   (local.set $i32 (i32.shr_s (i31.get_s (ref.cast (ref i31) (local.get $n))) (i32.const 1)))
+                   (if (i32.ge_s (local.get $i32) (i32.const 0))
                        (then
-                        (local.set $i32 (i32.shr_s (local.get $bits) (i32.const 1)))
-                        (local.set $f64 (f64.floor (call $js-raw-math-sqrt (f64.convert_i32_s (local.get $i32)))))
-                        (if (i32.ge_s (local.get $i32) (i32.const 0))
-                            (then
-                             (local.set $i32 (i32.trunc_f64_s (local.get $f64)))
-                             (return (ref.i31 (i32.shl (local.get $i32) (i32.const 1)))))
-                            (else
-                             (return (struct.new $Flonum (i32.const 0) (local.get $f64))))))
-                       (else (call $raise-expected-integer
-                                   (global.get $symbol:integer-sqrt)
-                                   (local.get $n))
-                             (unreachable)))))
+                        (local.set $sqrtf (f64.floor (call $js-raw-math-sqrt (f64.convert_i32_s (local.get $i32)))))
+                        (return (ref.i31 (i32.shl (i32.trunc_f64_s (local.get $sqrtf)) (i32.const 1))))))))
 
               ;; Positive bignum case
               (if (ref.test (ref $Bignum) (local.get $n))
                   (then
                    (local.set $bn (ref.cast (ref $Bignum) (local.get $n)))
-                   (if (i32.gt_s (struct.get $Bignum $sign (local.get $bn))
-                                 (i32.const 0))
-                       (then (return (call $integer-sqrt/exact
-                                           (local.get $n)))))))
+                   (if (i32.gt_s (struct.get $Bignum $sign (local.get $bn)) (i32.const 0))
+                       (then (return (call $integer-sqrt/exact (local.get $n)))))))
 
-              ;; Flonum case
+              ;; Flonum case. A strict sign check preserves negative zero in the real case.
               (if (ref.test (ref $Flonum) (local.get $n))
                   (then
                    (local.set $fl (ref.cast (ref $Flonum) (local.get $n)))
                    (local.set $f64 (struct.get $Flonum $v (local.get $fl)))
-                   (if (f64.eq (f64.floor (local.get $f64)) (local.get $f64))
+                   (if (i32.and (f64.lt (f64.abs (local.get $f64)) (f64.const +inf))
+                                (f64.eq (f64.floor (local.get $f64)) (local.get $f64)))
                        (then
-                        (return (struct.new $Flonum
-                                            (i32.const 0)
-                                            (f64.floor (call $js-raw-math-sqrt (local.get $f64))))))
+                        (local.set $negative? (f64.lt (local.get $f64) (f64.const 0.0)))
+                        (local.set $sqrtf (f64.floor (call $js-raw-math-sqrt
+                                                         (select (f64.neg (local.get $f64))
+                                                                 (local.get $f64)
+                                                                 (local.get $negative?)))))
+                        (if (local.get $negative?)
+                            (then (return (call $make-rectangular/canonical
+                                                (global.get $zero)
+                                                (struct.new $Flonum (i32.const 0) (local.get $sqrtf))))))
+                        (return (struct.new $Flonum (i32.const 0) (local.get $sqrtf))))
                        (else (call $raise-expected-integer
                                    (global.get $symbol:integer-sqrt)
                                    (local.get $n))
                              (unreachable)))))
 
-              ;; Not a number
+              ;; The remaining exact integers are negative. Negation can promote a fixnum.
+              (if (ref.eq (call $exact-integer? (local.get $n)) (global.get $true))
+                  (then
+                   (return (call $make-rectangular/canonical
+                                 (global.get $zero)
+                                 (call $integer-sqrt/exact
+                                       (call $integer-negate (local.get $n)))))))
+
               (call $raise-expected-integer
                     (global.get $symbol:integer-sqrt)
                     (local.get $n))
@@ -840,69 +844,84 @@
               (param $n (ref eq))
               (result (ref eq))
 
-              (local $bits i32)
-              (local $fl (ref $Flonum))
-              (local $f64 f64)
               (local $i32 i32)
-              (local $sqrtf f64)
-              (local $remf f64)
               (local $sq i32)
               (local $rem i32)
               (local $bn (ref $Bignum))
+              (local $fl (ref $Flonum))
+              (local $f64 f64)
+              (local $sqrtf f64)
+              (local $squaref f64)
+              (local $negative? i32)
+              (local $parts (ref $Values))
 
-              ;; Fixnum case
-              (if (ref.test (ref i31) (local.get $n))
+              ;; Nonnegative fixnum case
+              (if (call $fx?/i32 (local.get $n))
                   (then
-                   (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $n))))
-                   (if (i32.eqz (i32.and (local.get $bits) (i32.const 1)))
+                   (local.set $i32 (i32.shr_s (i31.get_s (ref.cast (ref i31) (local.get $n))) (i32.const 1)))
+                   (if (i32.ge_s (local.get $i32) (i32.const 0))
                        (then
-                        (local.set $i32 (i32.shr_s (local.get $bits) (i32.const 1)))
                         (local.set $sqrtf (f64.floor (call $js-raw-math-sqrt (f64.convert_i32_s (local.get $i32)))))
-                        (if (i32.ge_s (local.get $i32) (i32.const 0))
-                            (then
-                             (local.set $sq   (i32.trunc_f64_s (local.get $sqrtf)))
-                             (local.set $rem  (i32.sub (local.get $i32) (i32.mul (local.get $sq) (local.get $sq))))
-                             (return (array.new_fixed $Values 2
-                                                       (ref.i31 (i32.shl (local.get $sq) (i32.const 1)))
-                                                       (ref.i31 (i32.shl (local.get $rem) (i32.const 1))))))
-                            (else
-                             (local.set $remf (f64.sub (f64.convert_i32_s (local.get $i32))
-                                                       (f64.mul (local.get $sqrtf) (local.get $sqrtf))))
-                             (return (array.new_fixed $Values 2
-                                                       (struct.new $Flonum (i32.const 0) (local.get $sqrtf))
-                                                       (struct.new $Flonum (i32.const 0) (local.get $remf))))))
-                       (else (call $raise-expected-integer
-                                   (global.get $symbol:integer-sqrt/remainder)
-                                   (local.get $n))
-                             (unreachable))))))
+                        (local.set $sq  (i32.trunc_f64_s (local.get $sqrtf)))
+                        (local.set $rem (i32.sub (local.get $i32) (i32.mul (local.get $sq) (local.get $sq))))
+                        (return (array.new_fixed $Values 2
+                                                  (ref.i31 (i32.shl (local.get $sq) (i32.const 1)))
+                                                  (ref.i31 (i32.shl (local.get $rem) (i32.const 1)))))))))
 
               ;; Positive bignum case
               (if (ref.test (ref $Bignum) (local.get $n))
                   (then
                    (local.set $bn (ref.cast (ref $Bignum) (local.get $n)))
-                   (if (i32.gt_s (struct.get $Bignum $sign (local.get $bn))
-                                 (i32.const 0))
-                       (then (return (call $integer-sqrt/remainder/exact
-                                           (local.get $n)))))))
+                   (if (i32.gt_s (struct.get $Bignum $sign (local.get $bn)) (i32.const 0))
+                       (then (return (call $integer-sqrt/remainder/exact (local.get $n)))))))
 
               ;; Flonum case
               (if (ref.test (ref $Flonum) (local.get $n))
                   (then
                    (local.set $fl (ref.cast (ref $Flonum) (local.get $n)))
                    (local.set $f64 (struct.get $Flonum $v (local.get $fl)))
-                   (if (f64.eq (f64.floor (local.get $f64)) (local.get $f64))
+                   (if (i32.and (f64.lt (f64.abs (local.get $f64)) (f64.const +inf))
+                                (f64.eq (f64.floor (local.get $f64)) (local.get $f64)))
                        (then
-                        (local.set $sqrtf (f64.floor (call $js-raw-math-sqrt (local.get $f64))))
-                        (local.set $remf (f64.sub (local.get $f64) (f64.mul (local.get $sqrtf) (local.get $sqrtf))))
+                        (local.set $negative? (f64.lt (local.get $f64) (f64.const 0.0)))
+                        (local.set $sqrtf (f64.floor (call $js-raw-math-sqrt
+                                                         (select (f64.neg (local.get $f64))
+                                                                 (local.get $f64)
+                                                                 (local.get $negative?)))))
+                        (local.set $squaref (f64.mul (local.get $sqrtf) (local.get $sqrtf)))
+                        (if (local.get $negative?)
+                            (then
+                             ;; n - (0.0 + s*i)^2 has a negative imaginary zero.
+                             (return
+                              (array.new_fixed $Values 2
+                                               (call $make-rectangular/canonical
+                                                     (global.get $zero)
+                                                     (struct.new $Flonum (i32.const 0) (local.get $sqrtf)))
+                                               (call $make-rectangular/canonical
+                                                     (struct.new $Flonum (i32.const 0)
+                                                                 (f64.add (local.get $f64) (local.get $squaref)))
+                                                     (struct.new $Flonum (i32.const 0) (f64.const -0.0)))))))
                         (return (array.new_fixed $Values 2
-                                                  (struct.new $Flonum (i32.const 0) (local.get $sqrtf))
-                                                  (struct.new $Flonum (i32.const 0) (local.get $remf)))))
+                                                 (struct.new $Flonum (i32.const 0) (local.get $sqrtf))
+                                                 (struct.new $Flonum (i32.const 0)
+                                                             (f64.sub (local.get $f64) (local.get $squaref))))))
                        (else (call $raise-expected-integer
                                    (global.get $symbol:integer-sqrt/remainder)
                                    (local.get $n))
                              (unreachable)))))
 
-              ;; Not a number
+              ;; The exact root of the magnitude becomes imaginary, and the remainder changes sign.
+              (if (ref.eq (call $exact-integer? (local.get $n)) (global.get $true))
+                  (then
+                   (local.set $parts (call $integer-sqrt/remainder/exact
+                                           (call $integer-negate (local.get $n))))
+                   (return (array.new_fixed $Values 2
+                                            (call $make-rectangular/canonical
+                                                  (global.get $zero)
+                                                  (array.get $Values (local.get $parts) (i32.const 0)))
+                                            (call $integer-negate
+                                                  (array.get $Values (local.get $parts) (i32.const 1)))))))
+
               (call $raise-expected-integer
                     (global.get $symbol:integer-sqrt/remainder)
                     (local.get $n))
@@ -2002,14 +2021,13 @@
                (local $n/exact i32)
                (local $m/exact i32)
 
-               ;; Case 1: both fixnums
-               (if (ref.test (ref i31) (local.get $n))
-                   (then (local.set $nu (i31.get_s (ref.cast i31ref (local.get $n))))
-                         (if (i32.eqz (i32.and (local.get $nu) (i32.const 1)))
-                             (then (if (ref.test (ref i31) (local.get $m))
-                                       (then (local.set $mu (i31.get_s (ref.cast i31ref (local.get $m))))
-                                             (if (i32.eqz (i32.and (local.get $mu) (i32.const 1)))
-                                                 (then (return (call $fxquotient (local.get $n) (local.get $m)))))))))))
+               ;; The smallest fixnum divided by -1 requires a bignum result.
+               (if (i32.and (call $fx?/i32 (local.get $n)) (call $fx?/i32 (local.get $m)))
+                   (then
+                    (if (i32.and (ref.eq (local.get $n) ,(Imm most-negative-fixnum))
+                                 (ref.eq (local.get $m) ,(Imm -1)))
+                        (then (return (call $integer-from-i64 (i64.const ,(- most-negative-fixnum))))))
+                    (return (call $fxquotient (local.get $n) (local.get $m)))))
 
                ;; Case 1b: exact integers
                (local.set $n/exact
@@ -2344,7 +2362,6 @@
                (local $nu i32)
                (local $mu i32)
                (local $q  i32)
-               (local $r  i32)
                (local $fl (ref $Flonum))
                (local $vals (ref $Values))
                (local $nf f64)
@@ -2355,20 +2372,17 @@
                (local $m/exact i32)
 
                ;; Case 1: both fixnums
-               (if (ref.test (ref i31) (local.get $n))
-                   (then (local.set $nu (i31.get_s (ref.cast i31ref (local.get $n))))
-                         (if (i32.eqz (i32.and (local.get $nu) (i32.const 1)))
-                             (then (if (ref.test (ref i31) (local.get $m))
-                                       (then (local.set $mu (i31.get_s (ref.cast i31ref (local.get $m))))
-                                             (if (i32.eqz (i32.and (local.get $mu) (i32.const 1)))
-                                                 (then (if (i32.eqz (local.get $mu))
-                                                           (then (call $raise-division-by-zero) (unreachable)))
-                                                      (local.set $q (i32.shl (i32.div_s (local.get $nu) (local.get $mu))
-                                                                            (i32.const 1)))
-                                                      (local.set $r (i32.rem_s (local.get $nu) (local.get $mu)))
-                                                      (return (array.new_fixed $Values 2
-                                                                              (ref.i31 (local.get $q))
-                                                                              (ref.i31 (local.get $r))))))))))))
+               (if (i32.and (call $fx?/i32 (local.get $n)) (call $fx?/i32 (local.get $m)))
+                   (then
+                    (local.set $nu (i31.get_s (ref.cast i31ref (local.get $n))))
+                    (local.set $mu (i31.get_s (ref.cast i31ref (local.get $m))))
+                    (if (i32.eqz (local.get $mu))
+                        (then (call $raise-division-by-zero) (unreachable)))
+                    ;; The tags cancel in the quotient and are retained by the remainder.
+                    (local.set $q (i32.div_s (local.get $nu) (local.get $mu)))
+                    (return (array.new_fixed $Values 2
+                                             (call $integer-from-i64 (i64.extend_i32_s (local.get $q)))
+                                             (ref.i31 (i32.rem_s (local.get $nu) (local.get $mu)))))))
 
                ;; Case 1b: exact integers
                (local.set $n/exact

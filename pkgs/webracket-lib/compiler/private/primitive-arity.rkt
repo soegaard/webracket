@@ -45,6 +45,9 @@
     fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
     positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
     positive? negative? even? odd?
+    quotient remainder modulo quotient/remainder gcd lcm integer-sqrt integer-sqrt/remainder
+    round floor ceiling truncate exact-round exact-floor exact-ceiling exact-truncate numerator denominator
+    bitwise-not bitwise-bit-set? bitwise-first-bit-set bitwise-bit-field arithmetic-shift integer-length
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

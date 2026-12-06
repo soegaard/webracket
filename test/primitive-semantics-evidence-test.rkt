@@ -15,6 +15,8 @@
          (only-in "support/primitive-unicode-cases.rkt" unicode-primitive-arities unicode-primitives)
          (only-in "support/primitive-numeric-predicate-cases.rkt"
                   numeric-predicate-arities numeric-predicate-primitives)
+         (only-in "support/primitive-numeric-operation-cases.rkt"
+                  numeric-operation-arities numeric-operation-primitives numeric-operation-multiple-results)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -58,7 +60,8 @@
    (for/list ([name (in-list (append unary-predicate-names arithmetic-primitives
                                     pair-list-primitives list-call-primitives comparison-primitives
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
-                                    hash-operation-primitives unicode-primitives numeric-predicate-primitives))])
+                                    hash-operation-primitives unicode-primitives numeric-predicate-primitives
+                                    numeric-operation-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -217,12 +220,13 @@
                                  [(memq name hash-operation-primitives) '(hash-call-shape hash-contracts)]
                                  [(memq name unicode-primitives) '(unicode-call-shape unicode-contracts)]
                                  [(memq name numeric-predicate-primitives) '(boolean-result numeric-predicate-contracts)]
+                                 [(memq name numeric-operation-primitives) '(numeric-call-shape numeric-result-count)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
-   'oldDatabaseArity (~s (primitive-info-arity info))
+   'oldDatabaseArity (and info (~s (primitive-info-arity info)))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
-   'oldProperties (map ~a (primitive-info-properties info))
+   'oldProperties (and info (map ~a (primitive-info-properties info)))
    'oldSingleValued (and (old:single-valued-primitive?/legacy name) #t)
    'hostResultArity (~s (primitive-description-result-arity reflected))
    'oldFoldable (and (old:foldable?/legacy name) #t)
@@ -414,6 +418,26 @@
     (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
     (check-eq? type (if (zero? arity) '$Prim0 '$Prim1) (~a name))))
+
+(test-case "numeric operation declarations match the checked Wasm call shapes"
+  (for ([spec (in-list numeric-operation-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define signature (car (primitive-semantics-signatures entry)))
+    (define expected-count (if (memq name numeric-operation-multiple-results) 2 1))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (for ([argc (in-list (if (arity-at-least? arity) '(0 1 6) (list arity)))])
+      (check-equal? (primitive-signature-result-arity signature argc) expected-count (~a name)))
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (define form (helper-form (cdr (assq name roots))))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type (if (arity-at-least? arity) '$Prim>=0 (string->symbol (format "$Prim~a" arity))) (~a name))
+    (when (= expected-count 2)
+      (check-not-false (member '(array.new_fixed $Values 2)
+                               (map (lambda (inst) (take inst 3)) (instructions form '(array.new_fixed)))) (~a name)))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

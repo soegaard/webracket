@@ -27,7 +27,7 @@
     fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
     positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
     positive? negative? even? odd?
-    vector-empty?))
+    bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.

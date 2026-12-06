@@ -48,6 +48,9 @@
     fixnum-for-every-system? fxzero? byte? exact-nonnegative-integer? exact-positive-integer?
     positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
     positive? negative? even? odd?
+    quotient remainder modulo gcd lcm integer-sqrt
+    round floor ceiling truncate exact-round exact-floor exact-ceiling exact-truncate numerator denominator
+    bitwise-not bitwise-bit-set? bitwise-first-bit-set bitwise-bit-field arithmetic-shift integer-length
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -102,7 +105,11 @@
                           (core hash-remove) (core hash-remove!) (core hash-clear!)
                           (core double-flonum?) (core fixnum-for-every-system?) (core fxzero?)
                           (core positive-integer?) (core negative-integer?) (core nonpositive-integer?)
-                          (core nonnegative-integer?) (core natural?) (core odd?)))
+                          (core nonnegative-integer?) (core natural?) (core odd?)
+                          (core quotient) (core remainder)
+                          (core floor) (core ceiling) (core truncate)
+                          (core exact-round) (core exact-floor) (core exact-ceiling) (core exact-truncate)
+                          (core bitwise-first-bit-set) (core bitwise-bit-field) (core integer-length)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

@@ -37,6 +37,7 @@
          "support/primitive-hash-cases.rkt"
          "support/primitive-unicode-cases.rkt"
          "support/primitive-numeric-predicate-cases.rkt"
+         "support/primitive-numeric-operation-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -253,6 +254,9 @@
       (define numeric-results-expression
         `(list ,@(for/list ([row (in-list (numeric-predicate-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define numeric-operation-results-expression
+        `(list ,@(for/list ([row (in-list (numeric-operation-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -266,6 +270,7 @@
          (if module? hash-operation-imports '())
          (if module? unicode-imports '())
          (if module? (numeric-predicate-imports native?) '())
+         (if module? numeric-operation-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -299,18 +304,19 @@
                        ,box-mutability-results-expression ,box-kind-results-expression ,immutable-box-results-expression
                        ,vector-results-expression ,constructor-results-expression ,constructor-calls-expression
                        ,unary-predicate-expression ,collection-results-expression ,pair-selector-results-expression
-                       ,hash-results-expression ,unicode-results-expression ,numeric-results-expression)))))
+                       ,hash-results-expression ,unicode-results-expression ,numeric-results-expression
+                       ,numeric-operation-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
-;;   Preserve the native oracle with the established target-specific empty append result.
+;;   Preserve the native oracle with the documented target-specific results.
 (define (expected-wasm-observation native)
   (match native
     [`(observation ,id string-append ,style () () #t () ,result)
      (check-equal? result '(returned (((any string mutable-string) (string))) (())) (~a id))
      `(observation ,id string-append ,style () () #t ()
                    (returned (((any string immutable-string) (string))) (())))]
-    [_ native]))
+    [_ (numeric-operation-wasm-observation native)]))
 
 ;; validate-output! : string? string? boolean? boolean? -> void?
 ;;   Check coverage, native agreement, metadata claims, bindings, and extra output.
@@ -322,7 +328,7 @@
           count-results identity-results repeatability-results fixnum-repeatability-results mutability-results
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
-          hash-results unicode-results numeric-results)
+          hash-results unicode-results numeric-results numeric-operation-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -431,6 +437,9 @@
   (check-equal? numeric-results
                 (map (lambda (row) (list (car row) (caddr row))) (numeric-predicate-cases-for module?)) label)
   (printf "~a numeric predicate contexts: ~s\n" label numeric-results)
+  (check-equal? numeric-operation-results
+                (map (lambda (row) (list (car row) (caddr row))) (numeric-operation-cases-for module?)) label)
+  (printf "~a numeric operation contexts: ~s\n" label numeric-operation-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -456,7 +465,7 @@
                         typed-count-arity-checks arithmetic-arity-checks pair-list-arity-checks
                         list-call-arity-checks comparison-arity-checks collection-arity-checks pair-selector-arity-checks
                         mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks
-                        (numeric-predicate-arity-checks ordinary-module?)) label)
+                        (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -487,6 +496,7 @@
                                 'hashOperationChecks (length hash-results)
                                 'unicodeChecks (length unicode-results)
                                 'numericPredicateChecks (length numeric-results)
+                                'numericOperationChecks (length numeric-operation-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -599,6 +609,22 @@
   (validate-output! "native" (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) #t #t))
 
 (test-case "structurally valid false metadata is rejected"
+  (for ([name (in-list numeric-operation-multiple-results)])
+    (check-false-claim name 'results
+      (lambda (entry)
+        (change-signatures entry
+          (lambda (signature)
+            (struct-copy primitive-signature signature [results '(values number)]))))))
+  (check-false-claim 'integer-sqrt 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values real)])))))
+  (check-false-claim 'bitwise-bit-set? 'result-type
+    (lambda (entry)
+      (change-signatures entry
+        (lambda (signature)
+          (struct-copy primitive-signature signature [results '(values exact-integer)])))))
   (check-false-claim 'even? 'inputs
     (lambda (entry)
       (change-signatures entry

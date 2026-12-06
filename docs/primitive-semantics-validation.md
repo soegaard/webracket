@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 228 argument arities, 223 single-result proofs, 96
+The compiler uses 252 argument arities, 245 single-result proofs, 97
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1289,9 +1289,51 @@ build compiles one new consumer, and the warm build performs zero build work.
 All 24 compiler and runtime input edits invalidate the expected caches, and the
 102 executions produce identical output, including the source-free runs.
 
+## Division, roots, rounding, and bit operations
+
+The original Wasm runtime returned `-536870912` for `(quotient -536870912 -1)`
+and the same quotient with a zero remainder for `quotient/remainder`. The
+fast paths tried to tag a result outside the fixnum range. Both now return
+the exact bignum `536870912`. Native Racket and both Wasm runtimes agree on
+the quotient and the two-value result.
+
+A separate mixed-division probe found that `(quotient 536870912 2.0)` returns
+`268435456.0` in native Racket. The Wasm inexact path rejects the bignum as
+an argument.
+
+The negative root paths returned NaN for `(integer-sqrt -9)` and two NaNs for
+`(integer-sqrt/remainder -9)`. The fixed paths return `0+3i`, with an exact
+zero remainder in the paired call. The checks include direct and first-class
+calls, the smallest fixnum, a negative bignum, the signed imaginary zero in
+an inexact remainder, signed input zero, and noninteger contracts.
+
+All 24 arities agree with the independent compiler lookup and the checked
+Wasm entry points. Reflection supplies the legacy arities for `numerator`
+and `denominator`. Of the 22 single-result proofs, twelve replace unknown
+legacy results. The boolean proof for `bitwise-bit-set?` also replaces an
+unknown result. Comparison
+mode returns the legacy answers, and the two paired calls still raise in
+single-value contexts.
+
+The focused suite exercises 388 observations, 120 first-class arity queries,
+and 23 module-free or 28 module contexts. Each migration stage matches the
+post-fix baseline byte for byte in all eight Wasm configurations. The full
+matrix passes the native control and all eight Wasm configurations. The
+native and module-free runs each check 4,169 observations and 1,260
+first-class arity queries. The module runs each check 4,155 observations
+and 1,255 first-class arity queries. The existing number-tower suite
+requires exact zero from WebRacket for `(lcm 0 0.0)`. The Racket CS reference
+used for this run returns `0.0`.
+
+The cache fixture exercises the 28 module contexts after deleting the
+published library's source. The artifact-only build compiles one new
+consumer. All 24 compiler and runtime input edits trigger recompilation.
+The 26 warm separate builds, including the source-free rerun, perform zero
+build work. All 102 executions return identical output.
+
 ## Before further adoption
 
-All 228 argument arities, 223 single-result proofs, 96 boolean-result proofs,
+All 252 argument arities, 245 single-result proofs, 97 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

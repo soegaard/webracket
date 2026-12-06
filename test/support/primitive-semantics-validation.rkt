@@ -18,6 +18,8 @@
          (only-in "primitive-unicode-cases.rkt" unicode-primitives unicode-arguments)
          (only-in "primitive-numeric-predicate-cases.rkt"
                   numeric-predicate-primitives numeric-predicate-arguments numeric-predicate-available?)
+         (only-in "primitive-numeric-operation-cases.rkt"
+                  numeric-operation-primitives numeric-operation-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -187,6 +189,7 @@
        [(memq name hash-operation-primitives) (hash-operation-arguments name)]
        [(memq name unicode-primitives) (unicode-arguments name)]
        [(memq name numeric-predicate-primitives) (numeric-predicate-arguments name)]
+       [(memq name numeric-operation-primitives) (numeric-operation-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -407,7 +410,8 @@
               ,@hash-operation-primitives
               ,@unicode-primitives
               ,@(filter (lambda (name) (numeric-predicate-available? name ordinary-module?))
-                        numeric-predicate-primitives))))
+                        numeric-predicate-primitives)
+              ,@numeric-operation-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.
@@ -456,6 +460,7 @@
   (match type
     [`(or ,types ...) (ormap (lambda (type) (descriptor-has-type? type descriptor)) types)]
     [`(literal ,value) (equal? value (descriptor-value descriptor))]
+    ['rational (rational? (cadr descriptor))]
     ['integer (integer? (cadr descriptor))]
     ['nonempty-list (and (memq 'pair (car descriptor)) (memq 'list (car descriptor)) #t)]
     ['association-list

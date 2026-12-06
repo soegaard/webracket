@@ -41,7 +41,7 @@
 
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
-   '(any boolean false number real integer exact-integer exact-nonnegative-integer fixnum flonum byte
+   '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void output-port string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list)
@@ -149,7 +149,15 @@
                                  (exact-nonnegative-integer? . 1) (exact-positive-integer? . 1)
                                  (positive-integer? . 1) (negative-integer? . 1) (nonpositive-integer? . 1)
                                  (nonnegative-integer? . 1) (natural? . 1)
-                                 (positive? . 1) (negative? . 1) (even? . 1) (odd? . 1)))])
+                                 (positive? . 1) (negative? . 1) (even? . 1) (odd? . 1)
+                                 (quotient . 2) (remainder . 2) (modulo . 2) (quotient/remainder . 2)
+                                 (gcd . ,(arity-at-least 0)) (lcm . ,(arity-at-least 0))
+                                 (integer-sqrt . 1) (integer-sqrt/remainder . 1)
+                                 (round . 1) (floor . 1) (ceiling . 1) (truncate . 1)
+                                 (exact-round . 1) (exact-floor . 1) (exact-ceiling . 1) (exact-truncate . 1)
+                                 (numerator . 1) (denominator . 1)
+                                 (bitwise-not . 1) (bitwise-bit-set? . 2) (bitwise-first-bit-set . 1)
+                                 (bitwise-bit-field . 3) (arithmetic-shift . 2) (integer-length . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1401,6 +1409,40 @@
 (define-typed-unary-predicate-semantics even? integer)
 (define-typed-unary-predicate-semantics odd? integer)
 
+(define-syntax-rule (define-numeric-operation-semantics name formals result ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [formals -> (values result ...)]]
+    [lowering name]))
+
+(define-numeric-operation-semantics quotient ([n integer] [m integer]) real)
+(define-numeric-operation-semantics remainder ([n integer] [m integer]) real)
+(define-numeric-operation-semantics modulo ([n integer] [m integer]) real)
+(define-numeric-operation-semantics quotient/remainder ([n integer] [m integer]) real real)
+(define-numeric-operation-semantics gcd (#:rest [xs rational]) real)
+(define-numeric-operation-semantics lcm (#:rest [xs rational]) real)
+(define-numeric-operation-semantics integer-sqrt ([n integer]) number)
+(define-numeric-operation-semantics integer-sqrt/remainder ([n integer]) number number)
+
+(define-numeric-operation-semantics round ([x real]) real)
+(define-numeric-operation-semantics floor ([x real]) real)
+(define-numeric-operation-semantics ceiling ([x real]) real)
+(define-numeric-operation-semantics truncate ([x real]) real)
+(define-numeric-operation-semantics exact-round ([x rational]) exact-integer)
+(define-numeric-operation-semantics exact-floor ([x rational]) exact-integer)
+(define-numeric-operation-semantics exact-ceiling ([x rational]) exact-integer)
+(define-numeric-operation-semantics exact-truncate ([x rational]) exact-integer)
+(define-numeric-operation-semantics numerator ([x rational]) real)
+(define-numeric-operation-semantics denominator ([x rational]) real)
+
+(define-numeric-operation-semantics bitwise-not ([n exact-integer]) exact-integer)
+(define-numeric-operation-semantics bitwise-bit-set? ([n exact-integer] [index exact-nonnegative-integer]) boolean)
+(define-numeric-operation-semantics bitwise-first-bit-set ([n exact-integer]) exact-integer)
+(define-numeric-operation-semantics bitwise-bit-field
+  ([n exact-integer] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) exact-nonnegative-integer)
+(define-numeric-operation-semantics arithmetic-shift ([n exact-integer] [shift exact-integer]) exact-integer)
+(define-numeric-operation-semantics integer-length ([n exact-integer]) exact-nonnegative-integer)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1462,5 +1504,12 @@
         exact-nonnegative-integer?:semantics exact-positive-integer?:semantics
         positive-integer?:semantics negative-integer?:semantics nonpositive-integer?:semantics
         nonnegative-integer?:semantics natural?:semantics
-        positive?:semantics negative?:semantics even?:semantics odd?:semantics))
+        positive?:semantics negative?:semantics even?:semantics odd?:semantics
+        quotient:semantics remainder:semantics modulo:semantics quotient/remainder:semantics
+        gcd:semantics lcm:semantics integer-sqrt:semantics integer-sqrt/remainder:semantics
+        round:semantics floor:semantics ceiling:semantics truncate:semantics
+        exact-round:semantics exact-floor:semantics exact-ceiling:semantics exact-truncate:semantics
+        numerator:semantics denominator:semantics
+        bitwise-not:semantics bitwise-bit-set?:semantics bitwise-first-bit-set:semantics
+        bitwise-bit-field:semantics arithmetic-shift:semantics integer-length:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

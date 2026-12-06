@@ -16,6 +16,8 @@
          (only-in "support/primitive-unicode-cases.rkt" unicode-primitives)
          (only-in "support/primitive-numeric-predicate-cases.rkt"
                   numeric-predicate-primitives numeric-predicate-refinements)
+         (only-in "support/primitive-numeric-operation-cases.rkt"
+                  numeric-operation-primitives numeric-operation-multiple-results numeric-operation-single-refinements)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -62,8 +64,9 @@
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
             (remove* hash-lookup-primitives hash-operation-primitives)
-            (remq 'char-grapheme-step unicode-primitives) numeric-predicate-primitives))
-  (check-equal? (hash-count results) 223)
+            (remq 'char-grapheme-step unicode-primitives) numeric-predicate-primitives
+            (remove* numeric-operation-multiple-results numeric-operation-primitives)))
+  (check-equal? (hash-count results) 245)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -81,7 +84,8 @@
   (for ([name (in-list primitive-single-result-pilot-names)]
         #:unless (memq name (append '(vector-ref string->symbol) list-call-result-refinements
                                     comparison-result-refinements collection-result-refinements
-                                    hash-single-result-refinements numeric-predicate-refinements)))
+                                    hash-single-result-refinements numeric-predicate-refinements
+                                    numeric-operation-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])

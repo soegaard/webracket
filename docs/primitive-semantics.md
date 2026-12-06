@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 228 argument arities, 223 single-result proofs,
-96 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 252 argument arities, 245 single-result proofs,
+97 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 228 entries. Its validation checks declarations against
+The pilot contains 252 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -70,6 +70,8 @@ Registered target types, nonempty `(or type ...)` unions, and scalar
 not contracts that the parser invokes. `fixnum` describes the target range.
 `integer` includes exact integers and finite integral flonums, following
 Racket's `integer?`. `exact-integer` describes exact integers.
+`rational` includes exact rationals and finite flonums, following Racket's
+`rational?`.
 `box` includes both mutable and immutable boxes; `mutable-box` describes a
 box whose contents can be changed, regardless of the contained value's type or
 mutability. Allocation annotations are separate from this result-type fact.
@@ -210,6 +212,7 @@ python3 tools/verify-separate.py tests \
   test/vector-ref-single-result-test.rkt \
   test/primitive-boolean-result-test.rkt \
   test/primitive-numeric-predicate-migration-test.rkt \
+  test/primitive-numeric-operation-migration-test.rkt \
   test/primitive-comparison-call-migration-test.rkt \
   test/primitive-collection-migration-test.rkt \
   test/primitive-hash-migration-test.rkt \
@@ -245,7 +248,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 228 entries, captures observations independently
+suite generates calls for all 252 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -267,7 +270,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 228 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 252 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -317,8 +320,9 @@ elimination, the nine character and string operations, the ten arithmetic
 operations, the fourteen pair and list operations, the ten list calls,
 the twenty-seven comparison calls, the twenty collection calls, the
 twenty-one additional pair selectors, the sixteen mutability and hash
-predicates, twenty-two core hash operations, eighteen Unicode queries, and
-nineteen numeric predicates.
+predicates, twenty-two core hash operations, eighteen Unicode queries,
+nineteen numeric predicates, and twenty-two operations for division, roots,
+rounding, rational queries, and bits.
 Every declared signature must have exactly one fixed
 result. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
@@ -422,7 +426,7 @@ first-class procedures. The source-free and cache checks reuse the common cases.
 unary predicates listed under unused-call elimination, the twenty-seven comparison
 calls, the sixteen mutability and hash predicates below, `hash-empty?`,
 `hash-has-key?`, twelve Unicode character predicates, nineteen numeric
-predicates, and `vector-empty?`.
+predicates, `bitwise-bit-set?`, and `vector-empty?`.
 It checks every signature for exactly
 `(values boolean)` as its result descriptor.
 The `[predicate fixnum]` annotation does not participate: a boolean result from
@@ -1623,3 +1627,27 @@ The Wasm runtime checks flonum parity by halving a finite integral input and
 testing whether the half is integral. Halving is exact for these inputs and
 works across the binary64 integer range. The existing fixnum and bignum paths
 use their low bits, and the parity procedures still raise on noninteger inputs.
+
+## Division, roots, rounding, and bit operations
+
+The batch adopts 47 decisions for 24 operations through the arity, single-result,
+and boolean-result adapters.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `quotient`, `remainder`, `modulo`, `gcd`, `lcm` | Five arities and five single-result proofs |
+| `integer-sqrt` | One arity and one single-result proof |
+| `quotient/remainder`, `integer-sqrt/remainder` | Two arities |
+| `round`, `floor`, `ceiling`, `truncate`, their four `exact-` variants, `numerator`, `denominator` | Ten arities and ten single-result proofs |
+| `bitwise-not`, `bitwise-bit-set?`, `bitwise-first-bit-set`, `bitwise-bit-field`, `arithmetic-shift`, `integer-length` | Six arities, six single-result proofs, and one boolean-result proof for `bitwise-bit-set?` |
+
+Both paired operations declare two normal results. The simplifier keeps their
+single-value binding checks. Single-result proofs concern normal returns,
+and the calls keep their argument checks and exceptional behavior.
+
+The exact quotient of the smallest target fixnum and `-1` is a bignum. Both
+division entry points now produce that bignum. The root of a negative integer
+uses the root of its magnitude as the imaginary component. For a negative
+exact integer, the remainder is the negated remainder of the magnitude. For
+a negative integral flonum, the remainder retains its negative imaginary
+zero as in Racket.
