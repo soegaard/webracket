@@ -447,7 +447,11 @@
 
                (local $bs (ref eq))
 
-               (local.set $bs (call $string->bytes/utf-8 (local.get $s) (global.get $false) (global.get $false) (global.get $false)))
+               (local.set $bs (call $string->bytes/utf-8
+                                    (local.get $s)
+                                    (global.get $missing)
+                                    (global.get $missing)
+                                    (global.get $missing)))
                (call $fasl:write-bytes (ref.cast (ref $Bytes) (local.get $bs)) (local.get $out)))
 
          (func $fasl:write-symbol

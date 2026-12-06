@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 332 argument arities, 325 single-result proofs, 112
+The compiler uses 352 argument arities, 345 single-result proofs, 116
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1456,9 +1456,41 @@ cache records 28 writes and 28 subsequent hits. The 29 warm separate builds
 perform zero work. All 114 Node executions in the cache regression produce
 identical output.
 
+## Text conversion and identifier operations
+
+The batch adopts 20 arities, 20 single-result proofs, and four boolean-result
+proofs. All 20 arities agree with the independent legacy lookup. Four entries
+refine an unknown legacy result count to one after checking their Wasm entry
+points and normal returns. The simplifier tests exercise single-value
+forwarding for `bytes-append*`, `string-append*`, `string->bytes/locale`, and
+`string->uninterned-symbol`. Renamed, local, provider-owned and FFI bindings
+exercise the ownership checks.
+
+The baseline reproduced 15 failures in every Wasm configuration. The
+regressions cover optional argument padding and dispatch, invalid replacement
+bytes and bounds, mutable conversion results, contract errors after a false
+comparison, and stable identifier names. The module checks also cover the
+`string-append*` provider's handling of the final list. Empty concatenations
+exercise the target's shared immutable results. The `gensym` observations
+check type and identity and the contexts check the prefix.
+
+The focused checks compare 287 observations and 100 first-class arity queries
+per configuration. Each comparison and adoption stage matches the corrected
+legacy output byte for byte. The full matrix passes 51,307 observations and
+366 text contexts with zero metadata failures across native Racket and eight
+Wasm configurations. Chromium loads all 18 Wasm files and produces the
+expected output in the separately compiled text probe.
+
+All 29 compiler and runtime input edits invalidate both caches. The ordinary
+cache records 30 writes and 30 subsequent hits, and all 32 warm separate
+builds perform zero work. All 124 Node executions produce identical output.
+The source-free build compiles one new consumer. After removing the published
+library Wasm, a fresh build recovers the library from its expansion artifact
+and compiles the consumer. Its next build performs zero work.
+
 ## Before further adoption
 
-All 332 argument arities, 325 single-result proofs, 112 boolean-result proofs,
+All 352 argument arities, 345 single-result proofs, 116 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

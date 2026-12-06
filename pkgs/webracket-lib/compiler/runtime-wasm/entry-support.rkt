@@ -117,9 +117,9 @@
                                   (call $current-output-port
                                         (global.get $missing)))
                             (call $format/display (global.get ,result)))
-                      (global.get $false)   ; ignored
-                      (global.get $zero)    ; start = 0
-                      (global.get $false))) ; end
+                      (global.get $missing)    ; replacement = #f
+                      (global.get $missing)    ; start = 0
+                      (global.get $missing))) ; end = string length
     (call $copy-bytes-to-memory ; copy and return length as i32
           (global.get $result-bytes) (i32.const 0))))
 
@@ -294,9 +294,9 @@
                                                 (call $current-output-port
                                                       (global.get $missing)))
                                           (call $format/display (global.get $result)))
-                                    (global.get $false)
-                                    (global.get $zero)
-                                    (global.get $false)))
+                                    (global.get $missing)
+                                    (global.get $missing)
+                                    (global.get $missing)))
                   (call $copy-bytes-to-memory
                         (global.get $result-bytes) (i32.const 0))))
 

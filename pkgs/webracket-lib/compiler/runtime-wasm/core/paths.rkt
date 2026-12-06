@@ -829,9 +829,9 @@
           (local.set $bytes
                      (call $string->bytes/utf-8
                            (local.get $str)
-                           (global.get $false)
-                           (global.get $false)
-                           (global.get $false)))
+                           (global.get $missing)
+                           (global.get $missing)
+                           (global.get $missing)))
           (call $bytes->path (local.get $bytes) (global.get $missing)))
 
     ;; string->path-element : string? [any/c] -> (or/c path-element? #f)
@@ -956,9 +956,9 @@
           (local.set $bytes
                      (call $string->bytes/utf-8
                            (local.get $str)
-                           (global.get $false)
-                           (global.get $false)
-                           (global.get $false)))
+                           (global.get $missing)
+                           (global.get $missing)
+                           (global.get $missing)))
           (call $bytes->path (local.get $bytes) (local.get $kind-raw)))
 
     (func $path-string->path/checked
@@ -1035,9 +1035,9 @@
                      (ref.cast (ref $Bytes)
                                (call $string->bytes/utf-8
                                      (local.get $str)
-                                     (global.get $false)
-                                     (global.get $false)
-                                     (global.get $false))))
+                                     (global.get $missing)
+                                     (global.get $missing)
+                                     (global.get $missing))))
           (if (result (ref eq))
               (call $path-bytes-absolute? (local.get $bytes))
               (then (global.get $true))
@@ -2269,9 +2269,9 @@
                 (ref.cast (ref $Bytes)
                           (call $string->bytes/utf-8
                                 (ref.cast (ref $String) (local.get $v))
-                                (global.get $false)
-                                (global.get $false)
-                                (global.get $false))))))
+                                (global.get $missing)
+                                (global.get $missing)
+                                (global.get $missing))))))
           (call $raise-argument-error1
                 (local.get $who)
                 (global.get $string:string-or-bytes)

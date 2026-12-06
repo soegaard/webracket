@@ -1997,9 +1997,9 @@
                           (ref.cast (ref $Bytes)
                                     (call $string->bytes/utf-8
                                           (local.get $template-raw)
-                                          (global.get $false)
-                                          (global.get $false)
-                                          (global.get $false))))))
+                                          (global.get $missing)
+                                          (global.get $missing)
+                                          (global.get $missing))))))
           (local.set $template-ar (struct.get $Bytes $bs (local.get $template-bs)))
           (local.set $template-len (array.len (local.get $template-ar)))
           (local.set $marker (i32.const -1))
@@ -2039,9 +2039,9 @@
           (local.set $digits-bs
                      (call $string->bytes/utf-8
                            (local.get $digits)
-                           (global.get $false)
-                           (global.get $false)
-                           (global.get $false)))
+                           (global.get $missing)
+                           (global.get $missing)
+                           (global.get $missing)))
           (local.set $prefix
                      (call $subbytes
                            (local.get $template-bs)
@@ -2189,9 +2189,9 @@
           (local.set $digits-bs
                      (call $string->bytes/utf-8
                            (local.get $digits)
-                           (global.get $false)
-                           (global.get $false)
-                           (global.get $false)))
+                           (global.get $missing)
+                           (global.get $missing)
+                           (global.get $missing)))
           (local.set $name-bs
                      (call $bytes-append/2
                            (call $bytes-append/2

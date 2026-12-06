@@ -528,7 +528,7 @@
 
                (struct.new $Symbol
                            (i32.const 0)            ;; hash = 0 (deferred)
-                           (local.get $str)         ;; name
+                           (ref.cast (ref $String) (call $string->immutable-string (local.get $str)))
                            (i32.const 0)            ;; readable, but not interned
                            (global.get $null)))     ;; empty property list
 
@@ -584,53 +584,48 @@
                    (else (global.get $false))))
 
          (func $symbol<? (type $Prim>=1)
-               (param $a    (ref eq))
-               (param $rest (ref eq))
+               (param $a    (ref eq)) ;; first symbol
+               (param $rest (ref eq)) ;; list of remaining symbols
                (result      (ref eq))
 
                (local $prev-str  (ref $String))
                (local $curr-str  (ref $String))
-               (local $rest-list (ref eq))
                (local $pair      (ref $Pair))
                (local $next      (ref eq))
+               (local $ordered?  i32)
 
-               ;; Type check: the first argument must be a symbol
                (if (i32.eqz (ref.test (ref $Symbol) (local.get $a)))
                    (then (call $raise-symbol-expected/who
                                (global.get $symbol:symbol<?)
-                               (local.get $a))))
-
-               ;; Extract the name of the first symbol and prepare to iterate over the rest
+                               (local.get $a))
+                         (unreachable)))
                (local.set $prev-str (struct.get $Symbol $name (ref.cast (ref $Symbol) (local.get $a))))
-               (local.set $rest-list (local.get $rest))
-
-               ;; With a single argument, the result is #t
-               (if (ref.eq (local.get $rest-list) (global.get $null))
-                   (then (return (global.get $true))))
-
-               (loop $loop
-                     (if (ref.eq (local.get $rest-list) (global.get $null))
-                         (then (return (global.get $true))))
-                     (if (i32.eqz (ref.test (ref $Pair) (local.get $rest-list)))
-                         (then (call $raise-pair-expected (local.get $rest-list))
-                               (unreachable)))
-                     (local.set $pair (ref.cast (ref $Pair) (local.get $rest-list)))
-                     (local.set $next (struct.get $Pair $a (local.get $pair)))
-                     ;; Ensure each remaining argument is a symbol
-                     (if (i32.eqz (ref.test (ref $Symbol) (local.get $next)))
-                         (then (call $raise-symbol-expected/who
-                                     (global.get $symbol:symbol<?)
-                                     (local.get $next))))
-                     (local.set $curr-str
-                                (struct.get $Symbol $name
-                                            (ref.cast (ref $Symbol) (local.get $next))))
-                    (if (ref.eq (call $string<?/2 (local.get $prev-str) (local.get $curr-str))
-                                 (global.get $false))
-                         (then (return (global.get $false))))
-                     (local.set $prev-str (local.get $curr-str))
-                     (local.set $rest-list (struct.get $Pair $d (local.get $pair)))
-                     (br $loop))
-               (unreachable))
+               (local.set $ordered? (i32.const 1))
+               (block $done
+                      (loop $loop
+                            (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                            (if (i32.eqz (ref.test (ref $Pair) (local.get $rest)))
+                                (then (call $raise-pair-expected (local.get $rest))
+                                      (unreachable)))
+                            (local.set $pair (ref.cast (ref $Pair) (local.get $rest)))
+                            (local.set $next (struct.get $Pair $a (local.get $pair)))
+                            (if (i32.eqz (ref.test (ref $Symbol) (local.get $next)))
+                                (then (call $raise-symbol-expected/who
+                                            (global.get $symbol:symbol<?)
+                                            (local.get $next))
+                                      (unreachable)))
+                            ;; Keep checking arguments after the first false comparison.
+                            (if (local.get $ordered?)
+                                (then (local.set $curr-str (struct.get $Symbol $name
+                                                                        (ref.cast (ref $Symbol) (local.get $next))))
+                                      (local.set $ordered? (call $string</i32/checked
+                                                                 (local.get $prev-str) (local.get $curr-str)))
+                                      (local.set $prev-str (local.get $curr-str))))
+                            (local.set $rest (struct.get $Pair $d (local.get $pair)))
+                            (br $loop)))
+               (if (result (ref eq)) (local.get $ordered?)
+                   (then (global.get $true))
+                   (else (global.get $false))))
 
      ))
 

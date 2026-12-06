@@ -132,7 +132,8 @@
                (if (result (ref $Keyword))
                    (ref.eq (local.get $existing) (global.get $missing))
                    (then
-                    ;; Not found – allocate and intern new keyword
+                    ;; Use the same immutable name for the keyword and the table key.
+                    (local.set $str (ref.cast (ref $String) (call $string->immutable-string (local.get $str))))
                     (local.set $kw (struct.new $Keyword
                                                (i32.const 0) ;; hash will be assigned later
                                                (local.get $str)))
@@ -210,51 +211,45 @@
 
          ;; keyword<? : (ref eq) (ref eq) ... -> (ref eq)  ;; returns #t/#f
          (func $keyword<? (type $Prim>=1)
-               (param $a    (ref eq))
-               (param $rest (ref eq))
+               (param $a    (ref eq)) ;; first keyword
+               (param $rest (ref eq)) ;; list of remaining keywords
                (result      (ref eq))
 
                (local $prev-str  (ref $String))
                (local $curr-str  (ref $String))
-               (local $rest-list (ref eq))
                (local $pair      (ref $Pair))
                (local $next      (ref eq))
+               (local $ordered?  i32)
 
-               ;; Type check: the first argument must be a keyword
                (if (i32.eqz (ref.test (ref $Keyword) (local.get $a)))
                    (then (call $raise-expected-keyword (global.get $symbol:keyword<?) (local.get $a))
                          (unreachable)))
 
-               ;; Extract underlying string (without "#:") and prepare to iterate over the rest
                (local.set $prev-str (struct.get $Keyword $str (ref.cast (ref $Keyword) (local.get $a))))
-               (local.set $rest-list (local.get $rest))
-
-               ;; With a single argument, the result is #t
-               (if (ref.eq (local.get $rest-list) (global.get $null))
-                   (then (return (global.get $true))))
-
-               (loop $loop
-                     (if (ref.eq (local.get $rest-list) (global.get $null))
-                         (then (return (global.get $true))))
-                     (if (i32.eqz (ref.test (ref $Pair) (local.get $rest-list)))
-                         (then (call $raise-pair-expected (local.get $rest-list))
-                               (unreachable)))
-                     (local.set $pair (ref.cast (ref $Pair) (local.get $rest-list)))
-                     (local.set $next (struct.get $Pair $a (local.get $pair)))
-                     ;; Ensure each remaining argument is a keyword
-                     (if (i32.eqz (ref.test (ref $Keyword) (local.get $next)))
-                         (then (call $raise-expected-keyword (global.get $symbol:keyword<?) (local.get $next))
-                               (unreachable)))
-                     (local.set $curr-str
-                                (struct.get $Keyword $str
-                                            (ref.cast (ref $Keyword) (local.get $next))))
-                    (if (ref.eq (call $string<?/2 (local.get $prev-str) (local.get $curr-str))
-                                 (global.get $false))
-                         (then (return (global.get $false))))
-                     (local.set $prev-str (local.get $curr-str))
-                     (local.set $rest-list (struct.get $Pair $d (local.get $pair)))
-                     (br $loop))
-               (unreachable))
+               (local.set $ordered? (i32.const 1))
+               (block $done
+                      (loop $loop
+                            (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                            (if (i32.eqz (ref.test (ref $Pair) (local.get $rest)))
+                                (then (call $raise-pair-expected (local.get $rest))
+                                      (unreachable)))
+                            (local.set $pair (ref.cast (ref $Pair) (local.get $rest)))
+                            (local.set $next (struct.get $Pair $a (local.get $pair)))
+                            (if (i32.eqz (ref.test (ref $Keyword) (local.get $next)))
+                                (then (call $raise-expected-keyword (global.get $symbol:keyword<?) (local.get $next))
+                                      (unreachable)))
+                            ;; Keep checking arguments after the first false comparison.
+                            (if (local.get $ordered?)
+                                (then (local.set $curr-str (struct.get $Keyword $str
+                                                                         (ref.cast (ref $Keyword) (local.get $next))))
+                                      (local.set $ordered? (call $string</i32/checked
+                                                                 (local.get $prev-str) (local.get $curr-str)))
+                                      (local.set $prev-str (local.get $curr-str))))
+                            (local.set $rest (struct.get $Pair $d (local.get $pair)))
+                            (br $loop)))
+               (if (result (ref eq)) (local.get $ordered?)
+                   (then (global.get $true))
+                   (else (global.get $false))))
 
 
      ))

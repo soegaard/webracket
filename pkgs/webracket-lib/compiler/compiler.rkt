@@ -2560,6 +2560,7 @@
          [(string-join) 'string:space]
          [(check-list
            procedure-reduce-arity procedure-reduce-arity-mask
+           string->bytes/utf-8 string->bytes/locale
                        bytes->path path->complete-path string->path-element
                        bytes->path-element datum->correlated correlated-property
                        inclusive-range inclusive-range-proc

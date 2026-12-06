@@ -58,6 +58,10 @@
     fl+ fl- fl* fl/ flabs fl= fl< fl<= fl> fl>= flmin flmax
     flround flfloor flceiling fltruncate flsingle fllog flexp flsqrt
     flsin flcos fltan flasin flacos flatan flexpt ->fl fl->exact-integer flbit-field
+    string->list list->string bytes->list list->bytes bytes-append bytes-append* string-append*
+    string->bytes/utf-8 string->bytes/locale bytes->string/utf-8 bytes->string/latin-1
+    symbol->string string->uninterned-symbol symbol-interned? symbol-unreadable? symbol<?
+    gensym keyword->string string->keyword keyword<?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

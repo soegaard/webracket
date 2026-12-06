@@ -24,6 +24,7 @@
                   elementary-math-primitives elementary-math-arguments)
          (only-in "primitive-fixnum-cases.rkt" fixnum-primitives fixnum-arguments)
          (only-in "primitive-flonum-cases.rkt" flonum-primitives flonum-arguments)
+         (only-in "primitive-text-cases.rkt" text-primitives text-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -197,6 +198,7 @@
        [(memq name elementary-math-primitives) (elementary-math-arguments name)]
        [(memq name fixnum-primitives) (fixnum-arguments name)]
        [(memq name flonum-primitives) (flonum-arguments name)]
+       [(memq name text-primitives) (text-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -313,7 +315,13 @@
                         [exn:fail? (lambda (e) '(raised failure))])
           (call-with-values thunk
             (lambda results
-              (list 'returned (map describe results)
+              (list 'returned
+                    (for/list ([value (in-list results)])
+                      (define description (describe value))
+                      ;; Check the symbol type and identity without comparing generated names.
+                      (if (and (eq? primitive 'gensym) (symbol? value))
+                          (list (car description) 'generated-symbol)
+                          description))
                     (map (lambda (result)
                            (map (lambda (arg) (identity-observation primitive result arg)) args))
                          results))))))
@@ -427,7 +435,8 @@
               ,@numeric-operation-primitives
               ,@elementary-math-primitives
               ,@fixnum-primitives
-              ,@flonum-primitives)))
+              ,@flonum-primitives
+              ,@text-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

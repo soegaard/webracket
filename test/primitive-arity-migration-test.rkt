@@ -18,6 +18,7 @@
          (only-in "support/primitive-elementary-math-cases.rkt" elementary-math-primitives)
          (only-in "support/primitive-fixnum-cases.rkt" fixnum-primitives)
          (only-in "support/primitive-flonum-cases.rkt" flonum-primitives)
+         (only-in "support/primitive-text-cases.rkt" text-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -56,8 +57,8 @@
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
-            elementary-math-primitives fixnum-primitives flonum-primitives))
-  (check-equal? (hash-count arities) 332)
+            elementary-math-primitives fixnum-primitives flonum-primitives text-primitives))
+  (check-equal? (hash-count arities) 352)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))

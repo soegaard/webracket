@@ -75,6 +75,7 @@
     (string-check:invalid-utf8-range "invalid UTF-8 range")
     (string-check:internal-invariant "internal string invariant failed")
     (build-string-procedure "(exact-nonnegative-integer? . -> . char?)")
+    (byte-or-false? "(or/c byte? #f)")
     (listof-string? "(listof string?)")
     (string-or-bytes "(or/c string? bytes?)")))
 
@@ -3154,43 +3155,17 @@
                      (local.get $len))
                (unreachable))
 
-         (func $raise-string->bytes/utf8
-               (param $bad (ref eq))
-               (call $raise-argument-error1
-                     (global.get $symbol:string->bytes/utf-8)
-                     (global.get $string:exact-nonnegative-integer?)
-                     (local.get $bad))
-               (unreachable))
+         ;; string->bytes/utf-8/who : symbol? string? [byte-or-false?] [exact-nonnegative-integer?] [exact-nonnegative-integer?] -> bytes?
+         ;;   Validate the public arguments and encode a string slice into fresh mutable bytes.
+         (func $string->bytes/utf-8/who
+               (param $who       (ref eq)) ;; name for contract errors
+               (param $str       (ref eq)) ;; source string
+               (param $err-byte  (ref eq)) ;; optional replacement byte, default = #f
+               (param $start-raw (ref eq)) ;; optional start index, default = 0
+               (param $end-raw   (ref eq)) ;; optional end index, default = string length
+               (result (ref $Bytes))
 
-         (func $raise-string->bytes/utf8:expected-string
-               (param $bad (ref eq))
-               (call $raise-argument-error1
-                     (global.get $symbol:string->bytes/utf-8)
-                     (global.get $string:string?)
-                     (local.get $bad))
-               (unreachable))
-
-         (func $raise-string->bytes/utf8:range-error
-               (param $s     (ref $String))
-               (param $start i32)
-               (param $end   i32)
-               (param $len   i32)
-               (call $raise-string-utf8-range-error
-                     (global.get $symbol:string->bytes/utf-8)
-                     (local.get $s)
-                     (local.get $start)
-                     (local.get $end)
-                     (local.get $len))
-               (unreachable))
-
-         (func $string->bytes/utf-8 (export "string->bytes/utf-8")
-               (param $str       (ref eq))
-               (param $err-byte  (ref eq)) ;; Ignored
-               (param $start-raw (ref eq))
-               (param $end-raw   (ref eq))
-               (result (ref eq))
-
-               (local $s         (ref null $String))
+               (local $s         (ref $String))
                (local $cp        (ref $I32Array))
                (local $start     i32)
                (local $end       i32)
@@ -3201,38 +3176,45 @@
                (local $char      i32)
                (local $bs        (ref $Bytes))
 
-               ;; Check and cast $str
-               (if (ref.test (ref $String) (local.get $str))
-                   (then (local.set $s (ref.cast (ref $String) (local.get $str))))
-                   (else (call $raise-string->bytes/utf8:expected-string
-                               (local.get $str)))) ;; code 1 = not a string
-               ;; Get codepoints array and length
+               (if (i32.eqz (ref.test (ref $String) (local.get $str)))
+                   (then (call $raise-argument-error:string-expected/who (local.get $who) (local.get $str))
+                         (unreachable)))
+               ;; UTF-8 represents every character, but callers must supply a valid replacement.
+               (if (i32.eqz (i32.or (ref.eq (local.get $err-byte) (global.get $missing))
+                                    (ref.eq (local.get $err-byte) (global.get $false))))
+                   (then (if (ref.eq (call $byte? (local.get $err-byte)) (global.get $false))
+                             (then (call $raise-argument-error1
+                                         (local.get $who)
+                                         (global.get $string:byte-or-false?)
+                                         (local.get $err-byte))
+                                   (unreachable)))))
+               (local.set $s (ref.cast (ref $String) (local.get $str)))
                (local.set $cp  (struct.get $String $codepoints (local.get $s)))
                (local.set $len (array.len (local.get $cp)))
-               ;; Decode start
-               (if (ref.eq (local.get $start-raw) (global.get $false))
+               (if (ref.eq (local.get $start-raw) (global.get $missing))
                    (then (local.set $start (i32.const 0)))
                    (else
                     (local.set $start
                                (call $string-index/i32/who
-                                     (global.get $symbol:string->bytes/utf-8)
+                                     (local.get $who)
                                      (local.get $start-raw)))))
-               ;; Decode end
-               (if (ref.eq (local.get $end-raw) (global.get $false))
+               (if (ref.eq (local.get $end-raw) (global.get $missing))
                    (then (local.set $end (local.get $len)))
                    (else
                     (local.set $end
                                (call $string-index/i32/who
-                                     (global.get $symbol:string->bytes/utf-8)
+                                     (local.get $who)
                                      (local.get $end-raw)))))
                ;; Bounds check
                (if (i32.or (i32.gt_u (local.get $start) (local.get $end))
                            (i32.gt_u (local.get $end) (local.get $len)))
-                   (then (call $raise-string->bytes/utf8:range-error
-                               (ref.cast (ref $String) (local.get $s))
+                   (then (call $raise-string-utf8-range-error
+                               (local.get $who)
+                               (local.get $s)
                                (local.get $start)
                                (local.get $end)
-                               (local.get $len))))
+                               (local.get $len))
+                         (unreachable)))
                ;; First pass: compute output size
                (local.set $i   (local.get $start))
                (local.set $idx (i32.const 0))
@@ -3248,7 +3230,7 @@
                (local.set $bs
                           (struct.new $Bytes
                                       (i32.const 0) ;; hash
-                                      (i32.const 1) ;; immutable
+                                      (i32.const 0) ;; mutable
                                       (local.get $out-bytes)))
                ;; Second pass: encode into buffer
                (local.set $i   (local.get $start))
@@ -3262,6 +3244,19 @@
                           (br $encode-loop))))
                (local.get $bs))
 
+         (func $string->bytes/utf-8 (export "string->bytes/utf-8") (type $Prim14)
+               (param $str       (ref eq)) ;; source string
+               (param $err-byte  (ref eq)) ;; optional replacement byte, default = #f
+               (param $start-raw (ref eq)) ;; optional start index, default = 0
+               (param $end-raw   (ref eq)) ;; optional end index, default = string length
+               (result (ref eq))
+               (call $string->bytes/utf-8/who
+                     (global.get $symbol:string->bytes/utf-8)
+                     (local.get $str)
+                     (local.get $err-byte)
+                     (local.get $start-raw)
+                     (local.get $end-raw)))
+
          (func $string->bytes/locale (type $Prim14)
                ;; string->bytes/locale : string? [err-byte] [start] [end] -> bytes?
                ;; WebRacket has no host locale layer yet, so locale encoding is
@@ -3272,7 +3267,8 @@
                (param $start-raw (ref eq)) ;; optional exact-nonnegative-integer?, default = 0
                (param $end-raw   (ref eq)) ;; optional exact-nonnegative-integer?, default = string length
                (result           (ref eq))
-               (call $string->bytes/utf-8
+               (call $string->bytes/utf-8/who
+                     (global.get $symbol:string->bytes/locale)
                      (local.get $str)
                      (local.get $err-byte)
                      (local.get $start-raw)

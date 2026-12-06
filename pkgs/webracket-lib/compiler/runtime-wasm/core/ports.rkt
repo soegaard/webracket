@@ -1149,9 +1149,9 @@
                       (ref.cast (ref $Bytes)
                                 (call $string->bytes/utf-8
                                       (local.get $str)
-                                      (global.get $false)
-                                      (global.get $false)
-                                      (global.get $false))))
+                                      (global.get $missing)
+                                      (global.get $missing)
+                                      (global.get $missing))))
            (local.set $arr (struct.get $Bytes $bs (local.get $bytes)))
            (local.set $len (array.len (local.get $arr)))
            ;; --- Initialize location and construct the port ---
@@ -3490,9 +3490,9 @@
                (then (return (global.get $eof))))
            (call $string->bytes/utf-8
                  (local.get $line)
-                 (global.get $false)
-                 (global.get $false)
-                 (global.get $false))))))
+                 (global.get $missing)
+                 (global.get $missing)
+                 (global.get $missing))))))
 
 ;; port-peek-bytes-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate byte-vector peek helpers.

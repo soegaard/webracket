@@ -2067,7 +2067,7 @@
                         (local.set $idx (i32.add (local.get $idx) (i32.const 1)))
                         (br $loop)))
 
-           (call $i32array->immutable-string (local.get $codepoints)))
+           (call $i32array->string (local.get $codepoints)))
 
 
      (func $raise-bytes->string/utf-8:bad-argument
@@ -2202,17 +2202,13 @@
                  (local.get $use-err-char)
                  (local.get $decoded-err-char)
                  (local.get $start)
-                 (local.get $end)))
+                 (local.get $end)
+                 (i32.const 0))) ;; public decoding produces a mutable string
 
      (func $bytes->string/utf-8/defaults
            (param $bs (ref $Bytes))
            (result (ref $String))
-           (ref.cast (ref $String)
-                     (call $bytes->string/utf-8
-                           (local.get $bs)
-                           (global.get $missing)    ;; err-char = #f
-                           (global.get $missing)    ;; start    = 0
-                           (global.get $missing)))) ;; end      = full length
+           (call $bytes->string/utf-8/checked (local.get $bs)))
 
      (func $bytes->string/utf-8/checked
            (param $bs (ref $Bytes))
@@ -2224,14 +2220,18 @@
                  (i32.const 0)   ;; use-err-char? = false
                  (i32.const 0)   ;; err-char = dummy
                  (i32.const 0)   ;; start
-                 (local.get $end)))
+                 (local.get $end)
+                 (i32.const 1))) ;; internal decoding is used for immutable literals and names
 
+     ;; bytes->string/utf-8:work : bytes? i32 i32 i32 i32 i32 -> string?
+     ;;   Decode a validated byte range with the caller's result mutability.
      (func $bytes->string/utf-8:work
-           (param $bs           (ref $Bytes))
-           (param $use-err-char i32)
-           (param $err-char     i32)
-           (param $start        i32)
-           (param $end          i32)
+           (param $bs           (ref $Bytes)) ;; source bytes
+           (param $use-err-char i32)          ;; replace invalid sequences when nonzero
+           (param $err-char     i32)          ;; replacement codepoint
+           (param $start        i32)          ;; first byte index
+           (param $end          i32)          ;; exclusive ending byte index
+           (param $immutable    i32)          ;; result's immutability flag
            (result              (ref $String))
 
            (local $buf  (ref $I32GrowableArray))
@@ -2312,8 +2312,10 @@
                         ;; Valid sequence
                         (call $i32growable-array-add! (local.get $buf) (local.get $cp))
                         (br $loop)))
-           ;; Convert buffer to immutable string
-           (call $i32growable-array->immutable-string (local.get $buf)))
+           (struct.new $String
+                       (i32.const 0)
+                       (local.get $immutable)
+                       (call $i32growable-array->array (local.get $buf))))
 
 
      (func $bytes->string/utf-8:determine-utf-8-sequence ; returns two i32s

@@ -30,6 +30,7 @@
     exact? inexact? inexact-real? nan? infinite?
     fx= fx< fx<= fx> fx>=
     fl= fl< fl<= fl> fl>=
+    symbol-interned? symbol-unreadable? symbol<? keyword<?
     bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

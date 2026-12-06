@@ -185,7 +185,17 @@
                                  (flround . 1) (flfloor . 1) (flceiling . 1) (fltruncate . 1) (flsingle . 1)
                                  (fllog . 1) (flexp . 1) (flsqrt . 1)
                                  (flsin . 1) (flcos . 1) (fltan . 1) (flasin . 1) (flacos . 1) (flatan . 1)
-                                 (flexpt . 2) (->fl . 1) (fl->exact-integer . 1) (flbit-field . 3)))])
+                                 (flexpt . 2) (->fl . 1) (fl->exact-integer . 1) (flbit-field . 3)
+                                 (string->list . 1) (list->string . 1)
+                                 (bytes->list . 1) (list->bytes . 1)
+                                 (bytes-append . ,(arity-at-least 0))
+                                 (bytes-append* . ,(arity-at-least 1)) (string-append* . ,(arity-at-least 1))
+                                 (string->bytes/utf-8 . (1 2 3 4)) (string->bytes/locale . (1 2 3 4))
+                                 (bytes->string/utf-8 . (1 2 3 4)) (bytes->string/latin-1 . (1 2 3 4))
+                                 (symbol->string . 1) (string->uninterned-symbol . 1)
+                                 (symbol-interned? . 1) (symbol-unreadable? . 1) (symbol<? . ,(arity-at-least 1))
+                                 (gensym . (0 1)) (keyword->string . 1) (string->keyword . 1)
+                                 (keyword<? . ,(arity-at-least 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1599,6 +1609,123 @@
   [lowering flbit-field]
   [notes "The selected bit range satisfies 0 <= start <= end <= 64. Its unsigned result may be a bignum."])
 
+(define-primitive-semantics string->list
+  [binding (core string->list)]
+  [signatures [([s string]) -> (values list)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string->list])
+
+(define-primitive-semantics list->string
+  [binding (core list->string)]
+  [signatures [([characters list]) -> (values string)]]
+  [allocation may]
+  [lowering list->string]
+  [notes "The runtime checks that every element is a character."])
+
+(define-primitive-semantics bytes->list
+  [binding (core bytes->list)]
+  [signatures [([b bytes]) -> (values list)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering bytes->list])
+
+(define-primitive-semantics list->bytes
+  [binding (core list->bytes)]
+  [signatures [([octets list]) -> (values bytes)]]
+  [allocation may]
+  [lowering list->bytes]
+  [notes "The runtime checks that every element is a byte."])
+
+(define-primitive-semantics bytes-append
+  [binding (core bytes-append)]
+  [signatures [(#:rest [parts bytes]) -> (values bytes)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering bytes-append])
+
+(define-primitive-semantics bytes-append*
+  [binding (core bytes-append*)]
+  [signatures [(#:rest [prefix bytes] #:last [tail list]) -> (values bytes)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering bytes-append*]
+  [notes "The final list supplies the remaining byte strings."])
+
+(define-primitive-semantics string-append*
+  [binding (core string-append*)]
+  [signatures [(#:rest [prefix string] #:last [tail list]) -> (values string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string-append*]
+  [notes "The final list supplies the remaining strings."])
+
+;; The runtime checks the optional replacement and verifies the bounds against the input.
+(define-syntax-rule (define-text-range-conversion-semantics name source replacement result note)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([input source]) -> (values result)]
+                [([input source] [substitute (or false replacement)]) -> (values result)]
+                [([input source] [substitute (or false replacement)] [start exact-nonnegative-integer])
+                 -> (values result)]
+                [([input source] [substitute (or false replacement)] [start exact-nonnegative-integer]
+                  [end exact-nonnegative-integer]) -> (values result)]]
+    [effects (read heap)]
+    [allocation may]
+    [lowering name]
+    [notes "The replacement defaults to #f. Start and end default to 0 and the input length." note]))
+
+(define-text-range-conversion-semantics string->bytes/utf-8 string byte mutable-bytes
+  "Bounds count characters. UTF-8 represents every character, so a valid replacement byte is unused.")
+(define-text-range-conversion-semantics string->bytes/locale string byte mutable-bytes
+  "The WebRacket target uses UTF-8 for locale conversion.")
+(define-text-range-conversion-semantics bytes->string/utf-8 bytes char mutable-string
+  "Bounds count bytes. Invalid UTF-8 raises unless a replacement character is supplied.")
+(define-text-range-conversion-semantics bytes->string/latin-1 bytes char mutable-string
+  "Bounds count bytes. Every byte has a Latin-1 character, so a valid replacement character is unused.")
+
+(define-primitive-semantics symbol->string
+  [binding (core symbol->string)]
+  [signatures [([s symbol]) -> (values string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering symbol->string])
+
+(define-primitive-semantics string->uninterned-symbol
+  [binding (core string->uninterned-symbol)]
+  [signatures [([name string]) -> (values symbol)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering string->uninterned-symbol]
+  [notes "Each call creates a distinct symbol whose name is independent of later input mutation."])
+
+(define-typed-unary-predicate-semantics symbol-interned? symbol)
+(define-typed-unary-predicate-semantics symbol-unreadable? symbol)
+(define-variadic-comparison-semantics symbol<? symbol)
+
+(define-primitive-semantics gensym
+  [binding (core gensym)]
+  [signatures [() -> (values symbol)] [([prefix (or string symbol)]) -> (values symbol)]]
+  [allocation may]
+  [lowering gensym]
+  [notes "The default prefix is g. Generated symbols retain distinct identity across calls."])
+
+(define-primitive-semantics keyword->string
+  [binding (core keyword->string)]
+  [signatures [([k keyword]) -> (values string)]]
+  [effects (read heap)]
+  [allocation may]
+  [lowering keyword->string])
+
+(define-primitive-semantics string->keyword
+  [binding (core string->keyword)]
+  [signatures [([name string]) -> (values keyword)]]
+  [allocation may]
+  [lowering string->keyword]
+  [notes "Keywords are interned by name. Later mutation of the input does not affect the name."])
+
+(define-variadic-comparison-semantics keyword<? keyword)
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1684,5 +1811,12 @@
         flround:semantics flfloor:semantics flceiling:semantics fltruncate:semantics flsingle:semantics
         fllog:semantics flexp:semantics flsqrt:semantics
         flsin:semantics flcos:semantics fltan:semantics flasin:semantics flacos:semantics flatan:semantics
-        flexpt:semantics ->fl:semantics fl->exact-integer:semantics flbit-field:semantics))
+        flexpt:semantics ->fl:semantics fl->exact-integer:semantics flbit-field:semantics
+        string->list:semantics list->string:semantics bytes->list:semantics list->bytes:semantics
+        bytes-append:semantics bytes-append*:semantics string-append*:semantics
+        string->bytes/utf-8:semantics string->bytes/locale:semantics
+        bytes->string/utf-8:semantics bytes->string/latin-1:semantics
+        symbol->string:semantics string->uninterned-symbol:semantics
+        symbol-interned?:semantics symbol-unreadable?:semantics symbol<?:semantics gensym:semantics
+        keyword->string:semantics string->keyword:semantics keyword<?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

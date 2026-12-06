@@ -34,10 +34,13 @@
                   elementary-math-cases-for elementary-math-imports)
          (only-in "support/primitive-fixnum-cases.rkt" fixnum-cases-for fixnum-core-imports)
          (only-in "support/primitive-flonum-cases.rkt" flonum-cases-for flonum-imports)
+         (only-in "support/primitive-text-cases.rkt" text-cases-for text-imports)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
-         (only-in "support/primitive-semantics-validation.rkt" observation-definitions))
+         (only-in "support/primitive-semantics-validation.rkt" observation-definitions)
+         (only-in "../pkgs/webracket-lib/compiler/build-modules.rkt" read-build-index)
+         (only-in "../pkgs/webracket-lib/compiler/module-artifact.rkt" artifact-binary-path read-module-interface))
 
 (define-runtime-path repo/relative "..")
 (define repo (simplify-path repo/relative))
@@ -66,7 +69,8 @@
         (numeric-operation-cases-for #t)
         (elementary-math-cases-for #t)
         (fixnum-cases-for #t)
-        (flonum-cases-for #t)))
+        (flonum-cases-for #t)
+        (text-cases-for #t)))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
@@ -88,7 +92,7 @@
                     typed-comparison-results typed-count-results predicate-count-results arithmetic-results
                     pair-list-results accessor-results list-call-results collection-results pair-selector-results
                     hash-operation-results unicode-results numeric-predicate-results
-                    numeric-operation-results elementary-math-results fixnum-results flonum-results)]
+                    numeric-operation-results elementary-math-results fixnum-results flonum-results text-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -115,6 +119,7 @@
    (format "~s\n" (car elementary-math-imports))
    (format "~s\n" (car fixnum-core-imports))
    (format "~s\n" (car flonum-imports))
+   (format "~s\n" (car text-imports))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
@@ -192,7 +197,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -337,6 +342,8 @@
                     ["runtime-wasm/core/characters.rkt" "character-runtime"]
                     ["runtime-wasm/core/strings.rkt" "string-runtime"]
                     ["runtime-wasm/core/bytes.rkt" "byte-string-runtime"]
+                    ["runtime-wasm/core/symbols.rkt" "symbol-runtime"]
+                    ["runtime-wasm/core/keywords.rkt" "keyword-runtime"]
                     ["runtime-wasm/core/vectors.rkt" "vector-runtime"]
                     ["runtime-wasm/core/mutable-hashes.rkt" "hash-runtime"]
                     ["private/primitive-boolean-result.rkt" "boolean-adapter"]
@@ -370,9 +377,19 @@
       (put! consumer main-text)
       (define extra (list "--artifact-only" "--artifact-index" index-path))
       (define dest (build-path scratch "source-free"))
-      (define recovered (separate! "source-free" #f consumer dest extra))
-      (check-equal? (hash-ref recovered 'compilations) 1)
+      (define source-free (separate! "source-free" #f consumer dest extra))
+      (check-equal? (hash-ref source-free 'compilations) 1)
       (separate! "source-free-warm" #t consumer dest extra)
+      (define modules (hash-ref (read-build-index index-path) 'modules))
+      (define interface (hash-ref (hash-ref modules 'arity/library) 'runtime))
+      (define binary (artifact-binary-path interface (read-module-interface interface)))
+      (delete-file binary)
+      (define recovery-dest (build-path scratch "source-free-recovery"))
+      (define recovered (separate! "source-free-recovery" #f consumer recovery-dest extra))
+      (check-equal? (hash-ref recovered 'recoveries) 1)
+      (check-equal? (hash-ref recovered 'compilations) 2)
+      (check-false (file-exists? binary))
+      (separate! "source-free-recovery-warm" #t consumer recovery-dest extra)
       (void))
     (lambda () (remove-scratch! scratch))))
 

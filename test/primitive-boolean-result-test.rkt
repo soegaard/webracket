@@ -11,6 +11,7 @@
          (only-in "support/primitive-elementary-math-cases.rkt" elementary-math-boolean-primitives)
          (only-in "support/primitive-fixnum-cases.rkt" fixnum-boolean-primitives)
          (only-in "support/primitive-flonum-cases.rkt" flonum-boolean-primitives)
+         (only-in "support/primitive-text-cases.rkt" text-boolean-primitives)
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -63,6 +64,7 @@
                                                  elementary-math-boolean-primitives
                                                  fixnum-boolean-primitives
                                                  flonum-boolean-primitives
+                                                 text-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -113,6 +115,7 @@
                               elementary-math-boolean-primitives
                               fixnum-boolean-primitives
                               flonum-boolean-primitives
+                              text-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])

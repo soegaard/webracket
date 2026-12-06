@@ -23,6 +23,7 @@
                   fixnum-arities fixnum-primitives fixnum-boolean-primitives)
          (only-in "support/primitive-flonum-cases.rkt"
                   flonum-arities flonum-primitives flonum-boolean-primitives)
+         (only-in "support/primitive-text-cases.rkt" text-arities text-primitives text-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -68,7 +69,7 @@
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
-                                    flonum-primitives))])
+                                    flonum-primitives text-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -232,6 +233,7 @@
                                  [(memq name elementary-math-primitives) '(numeric-call-shape normal-result)]
                                  [(memq name fixnum-primitives) '(fixnum-call-shape target-range)]
                                  [(memq name flonum-primitives) '(flonum-call-shape normal-result)]
+                                 [(memq name text-primitives) '(text-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -533,6 +535,25 @@
       (match-define `(func ,_ (type ,binary-type) ,_ ...)
         (helper-form (string->symbol (format "$~a/2" name))))
       (check-eq? binary-type '$Prim2 (~a name)))))
+
+(test-case "text declarations match Wasm entry points and one normal result"
+  (for ([spec (in-list text-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (match-define (list 'values type) (primitive-signature-results signature))
+      (check-equal? (eq? type 'boolean) (and (memq name text-boolean-primitives) #t) (~a name))
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never (~a name)))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (define expected-type
+      (cond [(arity-at-least? arity) (string->symbol (format "$Prim>=~a" (arity-at-least-value arity)))]
+            [(equal? arity '(1 2 3 4)) '$Prim14]
+            [(equal? arity '(0 1)) '$Prim01]
+            [else '$Prim1]))
+    (check-equal? (assq 'type (cddr (helper-form (cdr (assq name roots)))))
+                  (list 'type expected-type) (~a name))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

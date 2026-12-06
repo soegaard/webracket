@@ -61,6 +61,10 @@
     fl+ fl- fl* fl/ flabs fl= fl< fl<= fl> fl>= flmin flmax
     flround flfloor flceiling fltruncate flsingle fllog flexp flsqrt
     flsin flcos fltan flasin flacos flatan flexpt ->fl fl->exact-integer flbit-field
+    string->list list->string bytes->list list->bytes bytes-append bytes-append* string-append*
+    string->bytes/utf-8 string->bytes/locale bytes->string/utf-8 bytes->string/latin-1
+    symbol->string string->uninterned-symbol symbol-interned? symbol-unreadable? symbol<?
+    gensym keyword->string string->keyword keyword<?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -126,7 +130,9 @@
                           (core most-positive-fixnum) (core most-negative-fixnum)
                           (core flfloor) (core flceiling) (core fltruncate)
                           (core flexp) (core flsqrt) (core flsin) (core flcos) (core fltan)
-                          (core flasin) (core flacos) (core flexpt) (core flbit-field)))
+                          (core flasin) (core flacos) (core flexpt) (core flbit-field)
+                          (core bytes-append*) (core string-append*) (core string->bytes/locale)
+                          (core string->uninterned-symbol)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

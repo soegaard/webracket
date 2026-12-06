@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 332 argument arities, 325 single-result proofs,
-112 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 352 argument arities, 345 single-result proofs,
+116 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 332 entries. Its validation checks declarations against
+The pilot contains 352 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -239,6 +239,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-arity-cache-regression.rkt \
   test/primitive-fixnum-migration-test.rkt \
   test/primitive-flonum-migration-test.rkt \
+  test/primitive-text-migration-test.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
   test/scc-pruning-regression.rkt \
@@ -250,7 +251,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 332 entries, captures observations independently
+suite generates calls for all 352 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -272,7 +273,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 332 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 352 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1722,3 +1723,32 @@ flonums and may produce a bignum. `flbit-field` produces an unsigned exact
 integer for a range within the 64-bit representation. The result proofs apply
 after a successful call, including calls whose exact result exceeds the
 target fixnum range.
+
+## Text conversion and identifier operations
+
+The batch adopts 44 decisions for 20 core operations.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `string->list`, `list->string`, `bytes->list`, `list->bytes`, `bytes-append`, `bytes-append*`, `string-append*` | Seven arities and seven single-result proofs |
+| `string->bytes/utf-8`, `string->bytes/locale`, `bytes->string/utf-8`, `bytes->string/latin-1` | Four optional arities and four single-result proofs |
+| `symbol->string`, `string->uninterned-symbol`, `symbol-interned?`, `symbol-unreadable?`, `symbol<?`, `gensym`, `keyword->string`, `string->keyword`, `keyword<?` | Nine arities, nine single-result proofs, and four boolean-result proofs |
+
+Encoding and decoding accept one through four arguments. The replacement
+defaults to `#f`. Start defaults to zero and the exclusive end defaults to
+the input length. Direct and first-class UTF-8 encoders use the same omitted
+argument marker and validate supplied indices and replacement bytes.
+Public conversions return mutable results. The runtime's internal UTF-8
+decoder still builds immutable strings for uses such as reading FASL
+literals. Locale encoding in WebRacket uses UTF-8.
+
+The starred concatenators accept zero or more leading strings or byte
+strings and a required final list of elements of the same kind. The
+`racket/string` provider splices that list into the call. WebRacket reuses
+immutable empty sequences on the empty concatenation paths.
+
+`symbol<?` and `keyword<?` validate every operand, including after a pair
+compares false. Keyword interning and uninterned symbol creation retain an
+immutable copy of a mutable name. `gensym` retains its distinct identity
+on each call. The adopted facts describe arity and normal returns. Each call
+continues to perform its runtime checks and effects.

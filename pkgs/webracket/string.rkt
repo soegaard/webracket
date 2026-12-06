@@ -23,16 +23,15 @@
 ;; implementations rather than expanding `(apply string-append ...)` into a
 ;; recursive application chain.
 
-;; string-append* : (or/c (listof string?) string? ... string?) -> string?
-;;   Append a list of strings or a variadic sequence of strings.
+;; string-append* : string? ... (listof string?) -> string?
+;;   Append the preceding strings followed by the contents of the final list.
 ;;
 ;; The compiler recognizes this public alias as runtime-preferred, so compiled
 ;; calls go directly to the iterative Wasm primitive. This host definition
 ;; preserves the provider's ordinary Racket behavior and export shape.
-(define string-append*
-  (case-lambda
-    [(strings) (apply string-append strings)]
-    [strings (apply string-append strings)]))
+(define (string-append* first . rest)
+  (define strings (apply list* first rest))
+  (apply string-append strings))
 
 ;; non-empty-string? : any/c -> boolean?
 ;;   Recognize strings with positive length.

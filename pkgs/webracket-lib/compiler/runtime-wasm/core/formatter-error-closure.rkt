@@ -312,9 +312,7 @@
     $raise-string-utf8-index-out-of-range
     $raise-string-utf8-end-before-start
     $raise-string-utf8-range-error
-    $raise-string->bytes/utf8
-    $raise-string->bytes/utf8:expected-string
-    $raise-string->bytes/utf8:range-error
+    $string->bytes/utf-8/who
     $string->bytes/utf-8
     $raise-string-buffer-overflow
     $make-struct-type-descriptor/checked
