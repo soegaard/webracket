@@ -164,7 +164,18 @@
                                  (make-rectangular . 2) (make-polar . 2) (real-part . 1) (imag-part . 1)
                                  (magnitude . 1) (angle . 1) (conjugate . 1)
                                  (sqrt . 1) (expt . 2) (exp . 1) (log . (1 2))
-                                 (sin . 1) (cos . 1) (tan . 1) (asin . 1) (acos . 1) (atan . (1 2))))])
+                                 (sin . 1) (cos . 1) (tan . 1) (asin . 1) (acos . 1) (atan . (1 2))
+                                 (fx+ . ,(arity-at-least 0)) (fx- . ,(arity-at-least 1))
+                                 (fx* . ,(arity-at-least 0))
+                                 (fxabs . 1) (fxquotient . 2) (fxremainder . 2) (fxmodulo . 2)
+                                 (fx= . ,(arity-at-least 1)) (fx< . ,(arity-at-least 1))
+                                 (fx<= . ,(arity-at-least 1)) (fx> . ,(arity-at-least 1))
+                                 (fx>= . ,(arity-at-least 1))
+                                 (fxmin . ,(arity-at-least 1)) (fxmax . ,(arity-at-least 1))
+                                 (fxand . ,(arity-at-least 0)) (fxior . ,(arity-at-least 0))
+                                 (fxxor . ,(arity-at-least 0)) (fxnot . 1)
+                                 (fxlshift . 2) (fxrshift . 2) (fx->fl . 1) (fl->fx . 1)
+                                 (most-positive-fixnum . 0) (most-negative-fixnum . 0)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1491,6 +1502,50 @@
   [lowering atan]
   [notes "One argument computes arctangent. The two-argument quadrant angle preserves exact zero and raises at the exact origin."])
 
+(define-numeric-operation-semantics fx+ (#:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fx- ([x fixnum] #:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fx* (#:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fxabs ([x fixnum]) fixnum)
+(define-numeric-operation-semantics fxquotient ([x fixnum] [y fixnum]) fixnum)
+(define-numeric-operation-semantics fxremainder ([x fixnum] [y fixnum]) fixnum)
+(define-numeric-operation-semantics fxmodulo ([x fixnum] [y fixnum]) fixnum)
+
+(define-numeric-operation-semantics fx= ([x fixnum] #:rest [xs fixnum]) boolean)
+(define-numeric-operation-semantics fx< ([x fixnum] #:rest [xs fixnum]) boolean)
+(define-numeric-operation-semantics fx<= ([x fixnum] #:rest [xs fixnum]) boolean)
+(define-numeric-operation-semantics fx> ([x fixnum] #:rest [xs fixnum]) boolean)
+(define-numeric-operation-semantics fx>= ([x fixnum] #:rest [xs fixnum]) boolean)
+(define-numeric-operation-semantics fxmin ([x fixnum] #:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fxmax ([x fixnum] #:rest [xs fixnum]) fixnum)
+
+(define-numeric-operation-semantics fxand (#:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fxior (#:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fxxor (#:rest [xs fixnum]) fixnum)
+(define-numeric-operation-semantics fxnot ([x fixnum]) fixnum)
+(define-primitive-semantics fxlshift
+  [binding (core fxlshift)]
+  [signatures [([x fixnum] [count fixnum]) -> (values fixnum)]]
+  [lowering fxlshift]
+  [notes "Checked shift counts range from zero to the target sign-bit position. A left shift can overflow."])
+(define-primitive-semantics fxrshift
+  [binding (core fxrshift)]
+  [signatures [([x fixnum] [count fixnum]) -> (values fixnum)]]
+  [lowering fxrshift]
+  [notes "Checked shift counts range from zero to the target sign-bit position."])
+
+(define-numeric-operation-semantics fx->fl ([x fixnum]) flonum)
+(define-numeric-operation-semantics fl->fx ([x flonum]) fixnum)
+(define-primitive-semantics most-positive-fixnum
+  [binding (core most-positive-fixnum)]
+  [signatures [() -> (values fixnum)]]
+  [lowering most-positive-fixnum]
+  [notes "Return the upper bound for the WebRacket target, whose fixnum width can differ from the host."])
+(define-primitive-semantics most-negative-fixnum
+  [binding (core most-negative-fixnum)]
+  [signatures [() -> (values fixnum)]]
+  [lowering most-negative-fixnum]
+  [notes "Return the lower bound for the WebRacket target, whose fixnum width can differ from the host."])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1565,5 +1620,10 @@
         make-rectangular:semantics make-polar:semantics real-part:semantics imag-part:semantics
         magnitude:semantics angle:semantics conjugate:semantics
         sqrt:semantics expt:semantics exp:semantics log:semantics
-        sin:semantics cos:semantics tan:semantics asin:semantics acos:semantics atan:semantics))
+        sin:semantics cos:semantics tan:semantics asin:semantics acos:semantics atan:semantics
+        fx+:semantics fx-:semantics fx*:semantics fxabs:semantics
+        fxquotient:semantics fxremainder:semantics fxmodulo:semantics
+        fx=:semantics fx<:semantics fx<=:semantics fx>:semantics fx>=:semantics fxmin:semantics fxmax:semantics
+        fxand:semantics fxior:semantics fxxor:semantics fxnot:semantics fxlshift:semantics fxrshift:semantics
+        fx->fl:semantics fl->fx:semantics most-positive-fixnum:semantics most-negative-fixnum:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

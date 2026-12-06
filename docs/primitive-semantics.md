@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 278 argument arities, 271 single-result proofs,
-102 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 302 argument arities, 295 single-result proofs,
+107 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 278 entries. Its validation checks declarations against
+The pilot contains 302 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -237,6 +237,7 @@ python3 tools/verify-separate.py tests \
   test/make-vector-predicate-test.rkt \
   test/box-predicate-migration-test.rkt \
   test/primitive-arity-cache-regression.rkt \
+  test/primitive-fixnum-migration-test.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
   test/scc-pruning-regression.rkt \
@@ -248,15 +249,15 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 278 entries, captures observations independently
+suite generates calls for all 302 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
 false declarations must produce counterexamples.
 
 Each Wasm transcript must agree with the native control, including its exception
-categories and ordered callback events. The native control uses an explicit signed
-30-bit fixnum predicate rather than the host's fixnum range. Numeric and character
+categories and ordered callback events. The native control models the signed
+30-bit target fixnum predicate and bound queries. Numeric and character
 values are compared by their recorded payloads; their `eq?` results are not used
 as a portable object-identity oracle. Other objects exercise identity separately.
 Actual lexical bindings, renamed core imports and same-named foreign exports are
@@ -270,7 +271,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 278 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 302 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1672,3 +1673,27 @@ The inexact calculation retains the signs of zero coordinates.
 a real, and `inexact-real?` accepts any value and recognizes NaNs and
 infinities as inexact reals. The five boolean facts describe normal returns.
 The normal-return proofs retain argument evaluation and contract checks.
+
+## Checked fixnum operations and bounds
+
+The batch adopts 53 decisions for 24 operations through the same three adapters.
+
+| Core operations | Adopted facts |
+| --- | --- |
+| `fx+`, `fx-`, `fx*`, `fxabs`, `fxquotient`, `fxremainder`, `fxmodulo` | Seven arities and seven single-result proofs |
+| `fx=`, `fx<`, `fx<=`, `fx>`, `fx>=`, `fxmin`, `fxmax` | Seven arities, seven single-result proofs, and five boolean-result proofs for the comparisons |
+| `fxand`, `fxior`, `fxxor`, `fxnot`, `fxlshift`, `fxrshift` | Six arities and six single-result proofs |
+| `fx->fl`, `fl->fx`, `most-positive-fixnum`, `most-negative-fixnum` | Four arities and four single-result proofs |
+
+Two-argument calls use checked binary helpers. Variadic calls evaluate their
+operands from left to right before the runtime combines them. Subtraction
+combines from the first operand left to right and negates a sole operand.
+Comparisons validate later operands after an earlier pair compares false.
+
+The WebRacket target uses signed 30-bit fixnums. The bound queries return
+`-536870912` and `536870911`. Checked shift counts range from 0 through 29.
+Left shift, absolute value, and quotient raise a non-fixnum-result exception
+when the result falls outside the target range. The fixes apply to ordinary and
+first-class calls. The normal-result proofs allow forwarding both bound
+queries through a single-value binding. Each call retains its operand,
+contract, and overflow checks.

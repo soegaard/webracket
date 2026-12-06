@@ -28,6 +28,7 @@
     positive-integer? negative-integer? nonpositive-integer? nonnegative-integer? natural?
     positive? negative? even? odd?
     exact? inexact? inexact-real? nan? infinite?
+    fx= fx< fx<= fx> fx>=
     bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

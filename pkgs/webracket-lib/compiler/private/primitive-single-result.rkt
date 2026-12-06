@@ -55,6 +55,9 @@
     exact->inexact inexact->exact real->double-flonum rationalize
     make-rectangular make-polar real-part imag-part magnitude angle conjugate
     sqrt expt exp log sin cos tan asin acos atan
+    fx+ fx- fx* fxabs fxquotient fxremainder fxmodulo
+    fx= fx< fx<= fx> fx>= fxmin fxmax fxand fxior fxxor fxnot fxlshift fxrshift
+    fx->fl fl->fx most-positive-fixnum most-negative-fixnum
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -116,7 +119,8 @@
                           (core bitwise-first-bit-set) (core bitwise-bit-field) (core integer-length)
                           (core nan?) (core infinite?) (core exact->inexact) (core rationalize)
                           (core magnitude) (core angle) (core conjugate) (core sqrt) (core exp) (core log)
-                          (core sin) (core cos) (core tan) (core asin) (core acos) (core atan)))
+                          (core sin) (core cos) (core tan) (core asin) (core acos) (core atan)
+                          (core most-positive-fixnum) (core most-negative-fixnum)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

@@ -1949,7 +1949,7 @@
       unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
       append* apply compose compose1 cartesian-product vector-count map andmap ormap
       append-map count for-each foldl foldr vector-map vector-map! filter-map      
-      min max flmin flmax fxmin fxmax gcd lcm
+      min max flmin flmax gcd lcm
       call-with-semaphore
       make-instance instance-set-variable-value! instance-variable-value
       make-prefab-struct
@@ -1974,7 +1974,7 @@
         [(error format) 1]
         [(- / unsafe-fx- fx-/wraparound unsafe-fx-/wraparound min max
              flmin flmax unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax
-             fxmin fxmax unsafe-fxmin unsafe-fxmax
+             unsafe-fxmin unsafe-fxmax
              append* string-append* bytes-append* list*) 1]
         [(sync) 0]
         [(sync/timeout) 1]
@@ -20944,17 +20944,17 @@
           (inline-prim/spec spec sym ae1)]
          [else
           (case sym
-        [(fx= fx< fx> fx<= fx>=)
-          ; variadic, at least one argument
-          (define n   (length ae1))
-          (when (< n 1) (error 'primapp "too few arguments: ~a" sym))
-          (define aes  (AExpr* ae1))
-          (define $cmp   ($ sym))
-          (define $cmp/2 ($ (string->symbol (~a sym "/2"))))
-          (case n
-            [(1) `(call ,$cmp ,(first aes) (global.get $null))]
-            [(2) `(call ,$cmp/2 ,@aes)]
-            [else `(call ,$cmp ,(first aes) ,(build-rest-args (rest aes)))])]
+        [(fx+ fx- fx* fx= fx< fx> fx<= fx>= fxmin fxmax fxand fxior fxxor)
+         (define n (length ae1))
+         (define min (arity-at-least-value (primitive-arity sym)))
+         (cond
+           [(< n min)
+            (record-used-primitive! sym)
+            (primapp-arity-error sym (AExpr* ae1))]
+           [(= n 2)
+            `(call ,($ (string->symbol (~a sym "/2"))) ,@(AExpr* ae1))]
+           ;; Package all operands before the variadic operation can check or combine them.
+           [else (inline-prim/variadic sym ae1 min)])]
 
         [(char=? char<? char<=? char>? char>=?
                  char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?)
@@ -21010,24 +21010,6 @@
              [(list* ae0 ae1 aes*)
               `(call ,$op (call ,$op ,ae0 ,ae1) ,(loop aes*))]))]
 
-        [(fxand fxior fxxor)
-         (define aes (AExpr* ae1))
-         (define $op (case sym
-                        [(fxand) '$fxand/2]
-                        [(fxior) '$fxior/2]
-                        [(fxxor) '$fxxor/2]))
-         (let loop ([aes aes])
-           (match aes
-             [(list)
-              (case sym
-                [(fxand) (Imm -1)]
-                [else      '(global.get $zero)])]
-             [(list ae0) ae0]
-             [(list* ae0 ae1 aes*)
-             `(call ,$op (call ,$op ,ae0 ,ae1) ,(loop aes*))]))]
-
-        
-        
         [(append)
          (let loop ([aes (AExpr* ae1)])
            (match aes
@@ -21101,18 +21083,14 @@
           (match (length ae1)
             [0 (case sym
                  [(-)        '(global.get $zero)]
-                 [(fx+ fx-)  '(global.get $zero)]
                  [(fl+ fl-)  '(global.get $flzero)]
-                 [(fx*)      '(global.get $one)]
                  [(fl*)      '(global.get $flone)]
                  [else       (if (primitive-arity-accepts? sym 0)
                                  `(call ,(Prim pr)
                                         ,@(primitive-direct-call-args sym '()))
                                  (primapp-arity-error sym '()))])]
             [1 (case sym
-                 [(fx+ fx*)  (AExpr (first ae1))]
                  [(fl+ fl*)  (AExpr (first ae1))]
-                 [(fx-)      `(call ,(Prim pr) (global.get $zero)   ,(AExpr (first ae1)))]
                  [(fl-)      `(call ,(Prim pr) (global.get $flzero) ,(AExpr (first ae1)))]
                  [(fx/)      `(call ,(Prim pr) (global.get $one)    ,(AExpr (first ae1)))]
                  [(fl/)      `(call ,(Prim pr) (global.get $flone)  ,(AExpr (first ae1)))]
@@ -21123,8 +21101,6 @@
                                    (primapp-arity-error sym aes)))])]
             [2 (case sym
                  [(-)           `(call ,(Prim pr)
-                                       ,(AExpr (first ae1)) ,(AExpr (second ae1)))]
-                 [(fx+ fx- fx*) `(call ,(Prim pr)
                                        ,(AExpr (first ae1)) ,(AExpr (second ae1)))]
                  [(fl+ fl- fl*) `(call ,(Prim pr)
                                        ,(AExpr (first ae1)) ,(AExpr (second ae1)))]
@@ -21144,16 +21120,12 @@
                                       ,@(primitive-direct-call-args sym aes))
                                (primapp-arity-error sym aes)))])]
             [_ (case sym
-                 [(fx+ fl+
-                     fx* fl*
-                     - fx- fl-) ; (+ a b c ...) = (+ (+ a b) c ...)
+                 [(fl+ fl* - fl-)
                   (define identity
                     (case sym
-                      [(fx+ fx- -) '(global.get $zero)]
-                      [(fl+ fl-)    '(global.get $flzero)]
-                      [(fx*)        '(global.get $one)]
-                      [(fl*)        '(global.get $flone)]
-                      [else         '(global.get $zero)]))
+                      [(-)        '(global.get $zero)]
+                      [(fl+ fl-) '(global.get $flzero)]
+                      [(fl*)     '(global.get $flone)]))
                   (let loop ([aes (AExpr* ae1)])
                     (match aes
                       [(list)              identity]

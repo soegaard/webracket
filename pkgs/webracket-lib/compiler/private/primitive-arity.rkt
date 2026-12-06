@@ -52,6 +52,9 @@
     exact->inexact inexact->exact real->double-flonum rationalize
     make-rectangular make-polar real-part imag-part magnitude angle conjugate
     sqrt expt exp log sin cos tan asin acos atan
+    fx+ fx- fx* fxabs fxquotient fxremainder fxmodulo
+    fx= fx< fx<= fx> fx>= fxmin fxmax fxand fxior fxxor fxnot fxlshift fxrshift
+    fx->fl fl->fx most-positive-fixnum most-negative-fixnum
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

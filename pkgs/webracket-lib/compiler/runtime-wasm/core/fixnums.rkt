@@ -11,12 +11,18 @@
          "../../private/immediates.rkt"
          "../../private/wasm-utils.rkt")
 
+;; fx-max-shift : exact-nonnegative-integer?
+;;   Bound the shift count by the position of the target fixnum's sign bit.
+(define fx-max-shift (integer-length most-positive-fixnum))
+
 ;; fixnum-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by fixnum helpers and fixnum errors.
 (define fixnum-runtime-string-constants
-  '((fixnum?             "fixnum?")
+  `((fixnum?             "fixnum?")
     (fx-overflow:middle  ": fixnum overflow with arguments ")
+    (fx-overflow:unary   ": fixnum overflow with argument ")
     (fx-overflow:and     " and ")
+    (fx-shift-count      ,(format "(integer-in 0 ~a)" fx-max-shift))
     (fx-division-by-zero ": attempt to divide by zero")
     (division-by-zero    ": division by zero")
     (expected-fixnum:got "expected fixnum, got: ")))
@@ -27,7 +33,10 @@
   '(fixnum?
     fixnum
     /
-    fx/))
+    fx/
+    fxabs
+    fx= fx< fx<= fx> fx>= fxmin fxmax
+    fxand fxior fxxor fxnot fxlshift fxrshift))
 
 ;; fixnum-global-forms : (listof datum?)
 ;;   Declare globals for commonly used fixnums.
@@ -92,11 +101,14 @@
 ;;   Preserve the runtime emission order for fixnum arithmetic helpers.
 (define fixnum-arithmetic-runtime-only-helper-names
   '($fx+
+    $fx+/2
     $fx-
+    $fx-/2
     $fx/
     $raise-fx-overflow
     $ensure-fixnum-argument
     $fx*
+    $fx*/2
     $raise-division-by-zero/who
     $raise-division-by-zero
     $unsafe-fxquotient
@@ -106,14 +118,8 @@
     $unsafe-fxmodulo
     $fxmodulo
     $unsafe-fxabs
-    $fxabs))
-
-;; fixnum-bitwise-runtime-only-helper-names : (listof symbol?)
-;;   Preserve the runtime emission order for variadic fixnum bitwise helpers.
-(define fixnum-bitwise-runtime-only-helper-names
-  '($fxand
-    $fxior
-    $fxxor))
+    $fxabs
+    $fixnum-shift-count))
 
 ;; fixnum-wraparound-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for fixnum wraparound helpers.
@@ -154,84 +160,72 @@
      `(func ,name (type $Prim0) (result (ref eq))
             ,(Imm value)))))
 
-;; fixnum-equal2-runtime-helper : -> core-runtime-helper?
-;;   Build the binary fixnum equality helper.
-(define (fixnum-equal2-runtime-helper)
-  (core-runtime-helper
-   '$fx=/2
-   "$fx=/2"
-   (lambda ()
-     '(func $fx=/2 (type $Prim2) (param $v1 (ref eq)) (param $v2 (ref eq)) (result (ref eq))
-            (if (result (ref eq))
-                (ref.eq (call $fixnum? (local.get $v1))
-                        (global.get $true))
-                (then (return_call $eq? (local.get $v1) (local.get $v2)))
-                (else (global.get $false)))))))
-
 ;; fixnum-compare2-runtime-helper : symbol? symbol? -> core-runtime-helper?
 ;;   Build a binary checked fixnum comparison helper.
-(define (fixnum-compare2-runtime-helper name inst)
+(define (fixnum-compare2-runtime-helper who inst)
+  (define name  (string->symbol (format "$~a/2" who)))
+  (define $who  (string->symbol (format "$symbol:~a" who)))
   (core-runtime-helper
    name
    (symbol->string name)
    (lambda ()
-     `(func ,name
+     `(func ,name (type $Prim2)
             (param $x (ref eq))
             (param $y (ref eq))
             (result   (ref eq))
-            ; type check
-            (if (i32.eqz (ref.test (ref i31) (local.get $x)))
-                (then (call $raise-check-fixnum (local.get $x)) (unreachable)))
-            (if (i32.eqz (ref.test (ref i31) (local.get $y)))
-                (then (call $raise-check-fixnum (local.get $y)) (unreachable)))
-            ; compare
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $x))
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $y))
             (if (result (ref eq))
-                (,inst (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                       (i31.get_s (ref.cast (ref i31) (local.get $y))))
+                (,inst ,(local-fixnum-bits-s '$x) ,(local-fixnum-bits-s '$y))
                 (then (global.get $true))
                 (else (global.get $false)))))))
 
 ;; fixnum-compare-runtime-helper : symbol? symbol? -> core-runtime-helper?
 ;;   Build a variadic checked fixnum comparison helper.
-(define (fixnum-compare-runtime-helper name binary-name)
+(define (fixnum-compare-runtime-helper who inst)
+  (define name  (string->symbol (format "$~a" who)))
+  (define $who  (string->symbol (format "$symbol:~a" who)))
   (core-runtime-helper
    name
    (symbol->string name)
    (lambda ()
-     `(func ,name (param $x0 (ref eq)) (param $xs (ref eq)) (result (ref eq))
+     `(func ,name (type $Prim>=1)
+            (param $x0 (ref eq)) ;; first argument
+            (param $xs (ref eq)) ;; remaining arguments as a list
+            (result (ref eq))
             (local $node (ref $Pair))
             (local $fx   (ref eq))
-            ;; Validate the first argument
-            (if (i32.eqz (ref.test (ref i31) (local.get $x0)))
-                (then (call $raise-check-fixnum (local.get $x0)) (unreachable)))
+            (local $ok   i32)
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $x0))
+            (local.set $ok (i32.const 1))
             (block $done
                    (loop $loop
                          (br_if $done (ref.eq (local.get $xs) (global.get $null)))
                          (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
                          (local.set $fx   (struct.get $Pair $a (local.get $node)))
-                         (if (i32.eqz (ref.test (ref i31) (local.get $fx)))
-                             (then (call $raise-check-fixnum (local.get $fx)) (unreachable)))
-                         (if (ref.eq (call ,binary-name (local.get $x0) (local.get $fx))
-                                     (global.get $false))
-                             (then (return (global.get $false))))
+                         ;; An earlier false comparison does not waive later contracts.
+                         (call $ensure-fixnum-argument (global.get ,$who) (local.get $fx))
+                         (local.set $ok
+                                    (i32.and (local.get $ok)
+                                             (,inst ,(local-fixnum-bits-s '$x0)
+                                                    ,(local-fixnum-bits-s '$fx))))
                          (local.set $x0 (local.get $fx))
                          (local.set $xs (struct.get $Pair $d (local.get $node)))
                          (br $loop)))
-            (global.get $true)))))
+            (if (result (ref eq)) (local.get $ok)
+                (then (global.get $true))
+                (else (global.get $false)))))))
 
 ;; fixnum-comparison-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate fixnum comparison helpers used by the monolithic runtime.
 (define fixnum-comparison-runtime-only-helpers
-  (append
-   (list (fixnum-bound-runtime-helper '$most-positive-fixnum most-positive-fixnum)
-         (fixnum-bound-runtime-helper '$most-negative-fixnum most-negative-fixnum)
-         (fixnum-equal2-runtime-helper))
-   (for/list ([name '( $fx</2   $fx>/2   $fx<=/2  $fx>=/2)]
-              [inst '( i32.lt_s i32.gt_s i32.le_s i32.ge_s)])
-     (fixnum-compare2-runtime-helper name inst))
-   (for/list ([name        '( $fx=   $fx<   $fx>   $fx<=   $fx>=)]
-              [binary-name '( $fx=/2 $fx</2 $fx>/2 $fx<=/2 $fx>=/2)])
-     (fixnum-compare-runtime-helper name binary-name))))
+  (let ([comparisons '((fx= i32.eq) (fx< i32.lt_s) (fx> i32.gt_s)
+                       (fx<= i32.le_s) (fx>= i32.ge_s))])
+    (append
+     (list (fixnum-bound-runtime-helper '$most-positive-fixnum most-positive-fixnum)
+           (fixnum-bound-runtime-helper '$most-negative-fixnum most-negative-fixnum))
+     (map (lambda (entry) (apply fixnum-compare2-runtime-helper entry)) comparisons)
+     (map (lambda (entry) (apply fixnum-compare-runtime-helper entry)) comparisons))))
 
 ;; fixnum-predicate-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate fixnum predicate helpers used by the monolithic runtime.
@@ -313,14 +307,7 @@
   (function-forms->runtime-helpers
    'fixnum-arithmetic-runtime-only-helpers
    `(
-     #;(func $fx+ (type $Prim2)
-             (param $x (ref eq))
-             (param $y (ref eq))
-             (result   (ref eq))
-             (ref.i31 (i32.add (i31.get_s (ref.cast i31ref (local.get $x)))
-                               (i31.get_s (ref.cast i31ref (local.get $y))))))
-
-     (func $fx+ (type $Prim2)
+     (func $fx+/2 (type $Prim2)
            (param $x (ref eq))
            (param $y (ref eq))
            (result   (ref eq))
@@ -372,11 +359,7 @@
 
            (ref.i31 (i32.wrap_i64 (local.get $sum))))
 
-     #;(func $fx- (type $Prim2) (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.sub (i31.get_s (ref.cast i31ref (local.get $x)))
-                               (i31.get_s (ref.cast i31ref (local.get $y))))))
-
-     (func $fx- (type $Prim2)
+     (func $fx-/2 (type $Prim2)
            (param $x (ref eq))
            (param $y (ref eq))
            (result   (ref eq))
@@ -489,16 +472,10 @@
            (local.set $q (i32.div_s (local.get $xi) (local.get $yi)))
            (ref.i31 (i32.shl (local.get $q) (i32.const 1))))
 
-     ;; Since an integer n is represented as 2n, we need to halve one argument.
-     ;;   This version doesn't throw an exception on overflow.
-     #;(func $fx* (type $Prim2) (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.mul (i31.get_s (ref.cast i31ref (local.get $x)))
-                               ,(Half `(i31.get_s (ref.cast i31ref (local.get $y)))))))
-
      (func $raise-fx-overflow
-           (param $who (ref eq))
-           (param $x   (ref eq))
-           (param $y   (ref eq))
+           (param $who (ref eq)) ;; primitive name
+           (param $x   (ref eq)) ;; first fixnum operand
+           (param $y   (ref eq)) ;; second fixnum operand, or $missing for a unary call
 
            (local $message (ref $String))
            (local $who-str (ref $String))
@@ -508,20 +485,24 @@
 
            (local.set $who-str (call $format/display (local.get $who)))
            (local.set $x-str   (call $format/error-value->string (local.get $x)))
-           (local.set $y-str   (call $format/error-value->string (local.get $y)))
-
            (local.set $message (call $string-append/2
                                      (local.get $who-str)
-                                     (global.get $string:fx-overflow:middle)))
+                                     (if (result (ref eq))
+                                         (ref.eq (local.get $y) (global.get $missing))
+                                         (then (global.get $string:fx-overflow:unary))
+                                         (else (global.get $string:fx-overflow:middle)))))
            (local.set $message (call $string-append/2
                                      (local.get $message)
                                      (local.get $x-str)))
-           (local.set $message (call $string-append/2
-                                     (local.get $message)
-                                     (global.get $string:fx-overflow:and)))
-           (local.set $message (call $string-append/2
-                                     (local.get $message)
-                                     (local.get $y-str)))
+           (if (i32.eqz (ref.eq (local.get $y) (global.get $missing)))
+               (then
+                (local.set $y-str (call $format/error-value->string (local.get $y)))
+                (local.set $message (call $string-append/2
+                                          (local.get $message)
+                                          (global.get $string:fx-overflow:and)))
+                (local.set $message (call $string-append/2
+                                          (local.get $message)
+                                          (local.get $y-str)))))
 
            (local.set $exn     (call $exn:fail:contract:non-fixnum-result/make
                                      (ref.cast (ref eq) (local.get $message))
@@ -561,7 +542,7 @@
                 (call $raise (ref.cast (ref eq) (local.get $exn)) (global.get $true))
                 (unreachable))))
 
-     (func $fx* (type $Prim2)
+     (func $fx*/2 (type $Prim2)
            (param $x (ref eq))
            (param $y (ref eq))
            (result   (ref eq))
@@ -691,14 +672,14 @@
                (then (call $raise-division-by-zero/who
                            (global.get $symbol:fxquotient))
                      (unreachable)))
-           ;; --- compute truncating quotient ---
+           ;; The only truncating quotient outside the target fixnum range.
+           (if (i32.and
+                (i32.eq (local.get $xi) (i32.const ,most-negative-fixnum))
+                (i32.eq (local.get $yi) (i32.const -1)))
+               (then (call $raise-fx-overflow (global.get $symbol:fxquotient)
+                           (local.get $x) (local.get $y))
+                     (unreachable)))
            (local.set $q (i32.div_s (local.get $xi) (local.get $yi)))
-           ;; --- (optional) fixnum-range check: [-2^29, 2^29-1] ---
-           ;; uncomment if you want to signal overflow instead of wrapping
-           ;; (if (i32.or
-           ;;       (i32.lt_s (local.get $q) (i32.const -536870912)) ;; -2^29
-           ;;       (i32.gt_s (local.get $q) (i32.const  536870911))) ;;  2^29-1
-           ;;     (then (call $raise-fixnum-overflow) (unreachable)))
            ;; --- re-tag as fixnum ---
            (ref.i31 (i32.shl (local.get $q) (i32.const 1))))
 
@@ -793,90 +774,67 @@
 
      (func $fxabs (type $Prim1)
            (param $x (ref eq)) (result (ref eq))
-           (local $xi i32)
-           (local.set $xi (i31.get_s (ref.cast i31ref (local.get $x))))
-           (ref.i31 (if (result i32)
-                        (i32.lt_s (local.get $xi) (i32.const 0))
-                        (then (i32.sub (i32.const 0) (local.get $xi)))
-                        (else (local.get $xi))))))))
+           (call $ensure-fixnum-argument (global.get $symbol:fxabs) (local.get $x))
+           (if (ref.eq (local.get $x) ,(Imm most-negative-fixnum))
+               (then (call $raise-fx-overflow (global.get $symbol:fxabs)
+                           (local.get $x) (global.get $missing))
+                     (unreachable)))
+           (return_call $unsafe-fxabs (local.get $x)))
 
-;; fixnum-bitwise-runtime-only-helpers : (listof core-runtime-helper?)
-;;   Enumerate variadic fixnum bitwise helpers used by the monolithic runtime.
-(define fixnum-bitwise-runtime-only-helpers
-  (function-forms->runtime-helpers
-   'fixnum-bitwise-runtime-only-helpers
-   `(
-     (func $fxand (type $Prim>=0)
-           (param $xs0 (ref eq)) (result (ref eq))
-           (local $xs   (ref eq))
-           (local $node (ref $Pair))
-           (local $v    (ref eq))
-           (local $r    (ref eq))
-           (local.set $xs
-                      (if (result (ref eq))
-                          (ref.test (ref $Args) (local.get $xs0))
-                          (then (call $rest-arguments->list
-                                      (ref.cast (ref $Args) (local.get $xs0))
-                                      (i32.const 0)))
-                          (else (local.get $xs0))))
-           (local.set $r ,(Imm -1))
-           (block $done
-                  (loop $loop
-                        (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                        (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                        (local.set $v    (struct.get $Pair $a (local.get $node)))
-                        (local.set $r    (call $fxand/2 (local.get $r) (local.get $v)))
-                        (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                        (br $loop)))
-           (local.get $r))
+     ;; $fixnum-shift-count : symbol? fixnum? any/c -> i32
+     ;;   Validate both operands and return the unboxed count for a checked shift.
+     (func $fixnum-shift-count
+           (param $who (ref eq)) ;; shift primitive name
+           (param $x   (ref eq)) ;; fixnum to shift
+           (param $y   (ref eq)) ;; requested shift count
+           (result i32)
+           (local $yi i32)
+           (call $ensure-fixnum-argument (local.get $who) (local.get $x))
+           (call $ensure-fixnum-argument (local.get $who) (local.get $y))
+           (local.set $yi ,(local-fixnum-payload-s '$y))
+           (if (i32.gt_u (local.get $yi) (i32.const ,fx-max-shift))
+               (then (call $raise-argument-error1
+                           (local.get $who) (global.get $string:fx-shift-count) (local.get $y))
+                     (unreachable)))
+           (local.get $yi)))))
 
-     (func $fxior (type $Prim>=0)
-           (param $xs0 (ref eq)) (result (ref eq))
-           (local $xs   (ref eq))
-           (local $node (ref $Pair))
-           (local $v    (ref eq))
-           (local $r    (ref eq))
-           (local.set $xs
-                      (if (result (ref eq))
-                          (ref.test (ref $Args) (local.get $xs0))
-                          (then (call $rest-arguments->list
-                                      (ref.cast (ref $Args) (local.get $xs0))
-                                      (i32.const 0)))
-                          (else (local.get $xs0))))
-           (local.set $r (global.get $zero))
-           (block $done
-                  (loop $loop
-                        (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                        (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                        (local.set $v    (struct.get $Pair $a (local.get $node)))
-                        (local.set $r    (call $fxior/2 (local.get $r) (local.get $v)))
-                        (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                        (br $loop)))
-           (local.get $r))
-
-     (func $fxxor (type $Prim>=0)
-           (param $xs0 (ref eq)) (result (ref eq))
-           (local $xs   (ref eq))
-           (local $node (ref $Pair))
-           (local $v    (ref eq))
-           (local $r    (ref eq))
-           (local.set $xs
-                      (if (result (ref eq))
-                          (ref.test (ref $Args) (local.get $xs0))
-                          (then (call $rest-arguments->list
-                                      (ref.cast (ref $Args) (local.get $xs0))
-                                      (i32.const 0)))
-                          (else (local.get $xs0))))
-           (local.set $r (global.get $zero))
-           (block $done
-                  (loop $loop
-                        (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                        (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                        (local.set $v    (struct.get $Pair $a (local.get $node)))
-                        (local.set $r    (call $fxxor/2 (local.get $r) (local.get $v)))
-                        (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                        (br $loop)))
-           (local.get $r)))))
+;; fixnum-fold-runtime-helper : symbol? (or/c #f fixnum?) -> core-runtime-helper?
+;;   Build a variadic fixnum operation that combines its evaluated arguments left to right.
+(define (fixnum-fold-runtime-helper who identity)
+  (define name    (string->symbol (format "$~a" who)))
+  (define binary  (string->symbol (format "$~a/2" who)))
+  (define $who    (string->symbol (format "$symbol:~a" who)))
+  (core-runtime-helper
+   name
+   (symbol->string name)
+   (lambda ()
+     `(func ,name (type ,(if identity '$Prim>=0 '$Prim>=1))
+            ,@(if identity '() '((param $first (ref eq)))) ;; required first fixnum, when present
+            (param $xs (ref eq)) ;; remaining arguments
+            (result (ref eq))
+            (local $node (ref $Pair))
+            (local $acc  (ref eq))
+            (if (ref.test (ref $Args) (local.get $xs))
+                (then (local.set $xs (call $rest-arguments->list
+                                           (ref.cast (ref $Args) (local.get $xs))
+                                           (i32.const 0)))))
+            ,@(cond
+                [(eq? who 'fx-)
+                 `((if (ref.eq (local.get $xs) (global.get $null))
+                       (then (return_call ,binary (global.get $zero) (local.get $first)))))]
+                [(not identity)
+                 `((call $ensure-fixnum-argument (global.get ,$who) (local.get $first)))]
+                [else '()])
+            (local.set $acc ,(if identity (Imm identity) '(local.get $first)))
+            (block $done
+                   (loop $loop
+                         (br_if $done (ref.eq (local.get $xs) (global.get $null)))
+                         (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
+                         (local.set $acc (call ,binary (local.get $acc)
+                                               (struct.get $Pair $a (local.get $node))))
+                         (local.set $xs  (struct.get $Pair $d (local.get $node)))
+                         (br $loop)))
+            (local.get $acc)))))
 
 ;; fixnum-wraparound-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate variadic fixnum wraparound helpers used by the monolithic runtime.
@@ -930,7 +888,9 @@
 
 ;; fixnum-minmax2-runtime-helper : symbol? symbol? -> core-runtime-helper?
 ;;   Build a binary fixnum min/max helper with checked arguments.
-(define (fixnum-minmax2-runtime-helper name inst)
+(define (fixnum-minmax2-runtime-helper who inst)
+  (define name  (string->symbol (format "$~a/2" who)))
+  (define $who  (string->symbol (format "$symbol:~a" who)))
   (core-runtime-helper
    name
    (symbol->string name)
@@ -939,41 +899,12 @@
             (param $x (ref eq))
             (param $y (ref eq))
             (result (ref eq))
-            (if (i32.eqz (ref.test (ref i31) (local.get $x)))
-                (then (call $raise-check-fixnum (local.get $x)) (unreachable)))
-            (if (i32.eqz (ref.test (ref i31) (local.get $y)))
-                (then (call $raise-check-fixnum (local.get $y)) (unreachable)))
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $x))
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $y))
             (if (result (ref eq))
-                (,inst (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                       (i31.get_s (ref.cast (ref i31) (local.get $y))))
+                (,inst ,(local-fixnum-bits-s '$x) ,(local-fixnum-bits-s '$y))
                 (then (local.get $x))
                 (else (local.get $y)))))))
-
-;; fixnum-minmax-runtime-helper : symbol? symbol? -> core-runtime-helper?
-;;   Build a variadic fixnum min/max helper with checked arguments.
-(define (fixnum-minmax-runtime-helper name cmp)
-  (core-runtime-helper
-   name
-   (symbol->string name)
-   (lambda ()
-     `(func ,name (param $x0 (ref eq)) (param $xs (ref eq)) (result (ref eq))
-            (local $node (ref $Pair))
-            (local $fx   (ref eq))
-            (local $best (ref eq))
-            (if (i32.eqz (ref.test (ref i31) (local.get $x0)))
-                (then (call $raise-check-fixnum (local.get $x0)) (unreachable)))
-            (local.set $best (local.get $x0))
-            (block $done
-                   (loop $loop
-                         (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                         (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                         (local.set $fx   (struct.get $Pair $a (local.get $node)))
-                         (if (i32.eqz (ref.test (ref i31) (local.get $fx)))
-                             (then (call $raise-check-fixnum (local.get $fx)) (unreachable)))
-                         (local.set $best (call ,cmp (local.get $best) (local.get $fx)))
-                         (local.set $xs (struct.get $Pair $d (local.get $node)))
-                         (br $loop)))
-            (local.get $best)))))
 
 ;; fixnum-promoted-runtime-helper-names : (listof symbol?)
 ;;   Name runtime fixnum helpers that are available in the standalone core runtime.
@@ -983,10 +914,13 @@
     $fxzero?
     $fx+
     $fx-
+    $fx*
+    $fx+/2
+    $fx-/2
     $fx/
     $raise-fx-overflow
     $ensure-fixnum-argument
-    $fx*
+    $fx*/2
     $raise-division-by-zero/who
     $raise-division-by-zero
     $unsafe-fxquotient
@@ -997,6 +931,7 @@
     $fxmodulo
     $unsafe-fxabs
     $fxabs
+    $fixnum-shift-count
     $most-positive-fixnum
     $most-negative-fixnum
     $fx=/2
@@ -1016,17 +951,37 @@
 (define fixnum-all-runtime-helpers
   (append
    fixnum-predicate-runtime-only-helpers
+   (list (fixnum-fold-runtime-helper 'fx+ 0)
+         (fixnum-fold-runtime-helper 'fx- #f)
+         (fixnum-fold-runtime-helper 'fx* 1))
    fixnum-arithmetic-runtime-only-helpers
    fixnum-comparison-runtime-only-helpers
-   fixnum-bitwise-runtime-only-helpers
+   (list (fixnum-fold-runtime-helper 'fxand -1)
+         (fixnum-fold-runtime-helper 'fxior 0)
+         (fixnum-fold-runtime-helper 'fxxor 0))
    fixnum-wraparound-runtime-only-helpers
-   (for/list ([name '( $fxmin/2 $fxmax/2 )]
-              [inst '( i32.lt_s i32.gt_s )])
-     (fixnum-minmax2-runtime-helper name inst))
-   (for/list ([name '( $fxmin $fxmax )]
-              [cmp  '( $fxmin/2 $fxmax/2 )])
-     (fixnum-minmax-runtime-helper name cmp))
+   (list (fixnum-minmax2-runtime-helper 'fxmin 'i32.lt_s)
+         (fixnum-minmax2-runtime-helper 'fxmax 'i32.gt_s)
+         (fixnum-fold-runtime-helper 'fxmin #f)
+         (fixnum-fold-runtime-helper 'fxmax #f))
    fixnum-conversion-runtime-only-helpers))
+
+;; fixnum-bitwise2-runtime-helper : symbol? symbol? -> core-runtime-helper?
+;;   Build a binary bitwise operation that checks both fixnum arguments.
+(define (fixnum-bitwise2-runtime-helper who inst)
+  (define name  (string->symbol (format "$~a/2" who)))
+  (define $who  (string->symbol (format "$symbol:~a" who)))
+  (core-runtime-helper
+   name
+   (symbol->string name)
+   (lambda ()
+     `(func ,name (type $Prim2)
+            (param $x (ref eq)) ;; first fixnum operand
+            (param $y (ref eq)) ;; second fixnum operand
+            (result (ref eq))
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $x))
+            (call $ensure-fixnum-argument (global.get ,$who) (local.get $y))
+            (ref.i31 (,inst ,(local-fixnum-bits-s '$x) ,(local-fixnum-bits-s '$y)))))))
 
 ;; fixnum-base-core-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate manually defined fixnum helpers that originated in core runtime.
@@ -1067,68 +1022,60 @@
                          (i31.get_u (ref.cast (ref i31) (local.get $v)))
                          (i32.const 1))))
                  (else (i32.const 0))))))
-   ;; $fxand/2 : fixnum? fixnum? -> fixnum?
-   ;;   Compute the bitwise-and of two already validated fixnums.
-   (core-runtime-helper
-    '$fxand/2
-    "$fxand/2"
-    (lambda ()
-      `(func $fxand/2 (type $Prim2)
-             (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.and (i31.get_s (ref.cast i31ref (local.get $x)))
-                               (i31.get_s (ref.cast i31ref (local.get $y))))))))
-   ;; $fxior/2 : fixnum? fixnum? -> fixnum?
-   ;;   Compute the bitwise-ior of two already validated fixnums.
-   (core-runtime-helper
-    '$fxior/2
-    "$fxior/2"
-    (lambda ()
-      `(func $fxior/2 (type $Prim2)
-             (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.or (i31.get_s (ref.cast i31ref (local.get $x)))
-                              (i31.get_s (ref.cast i31ref (local.get $y))))))))
-   ;; $fxxor/2 : fixnum? fixnum? -> fixnum?
-   ;;   Compute the bitwise-xor of two already validated fixnums.
-   (core-runtime-helper
-    '$fxxor/2
-    "$fxxor/2"
-    (lambda ()
-      `(func $fxxor/2 (type $Prim2)
-             (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.xor (i31.get_s (ref.cast i31ref (local.get $x)))
-                               (i31.get_s (ref.cast i31ref (local.get $y))))))))
+   (fixnum-bitwise2-runtime-helper 'fxand 'i32.and)
+   (fixnum-bitwise2-runtime-helper 'fxior 'i32.or)
+   (fixnum-bitwise2-runtime-helper 'fxxor 'i32.xor)
    ;; $fxnot : fixnum? -> fixnum?
-   ;;   Compute the bitwise-not of an already validated fixnum.
+   ;;   Check the fixnum and compute its bitwise-not.
    (core-runtime-helper
     '$fxnot
     "$fxnot"
     (lambda ()
       `(func $fxnot (type $Prim1)
              (param $x (ref eq)) (result (ref eq))
+             (call $ensure-fixnum-argument (global.get $symbol:fxnot) (local.get $x))
              (ref.i31 ,(tag-fixnum-bits
                         `(i32.xor ,(local-fixnum-payload-s '$x)
                                   (i32.const -1)))))))
    ;; $fxlshift : fixnum? fixnum? -> fixnum?
-   ;;   Shift an already validated fixnum left by an already validated amount.
+   ;;   Shift a fixnum left with operand and result checks.
    (core-runtime-helper
     '$fxlshift
     "$fxlshift"
     (lambda ()
       `(func $fxlshift (type $Prim2)
-             (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
-             (ref.i31 (i32.shl ,(local-fixnum-bits-s '$x)
-                               ,(local-fixnum-payload-s '$y))))))
+             (param $x (ref eq)) ;; fixnum to shift
+             (param $y (ref eq)) ;; fixnum shift count
+             (result (ref eq))
+             (local $yi i32)
+             (local $bits i64)
+             (local.set $yi (call $fixnum-shift-count (global.get $symbol:fxlshift)
+                                  (local.get $x) (local.get $y)))
+             (local.set $bits (i64.shl (i64.extend_i32_s ,(local-fixnum-bits-s '$x))
+                                      (i64.extend_i32_u (local.get $yi))))
+             (if (i32.or
+                  (i64.lt_s (local.get $bits) (i64.const ,(* 2 most-negative-fixnum)))
+                  (i64.gt_s (local.get $bits) (i64.const ,(* 2 most-positive-fixnum))))
+                 (then (call $raise-fx-overflow (global.get $symbol:fxlshift)
+                             (local.get $x) (local.get $y))
+                       (unreachable)))
+             (ref.i31 (i32.wrap_i64 (local.get $bits))))))
    ;; $fxrshift : fixnum? fixnum? -> fixnum?
-   ;;   Shift an already validated fixnum right by an already validated amount.
+   ;;   Shift a fixnum right with operand checks.
    (core-runtime-helper
     '$fxrshift
     "$fxrshift"
     (lambda ()
       `(func $fxrshift (type $Prim2)
-             (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+             (param $x (ref eq)) ;; fixnum to shift
+             (param $y (ref eq)) ;; fixnum shift count
+             (result (ref eq))
+             (local $yi i32)
+             (local.set $yi (call $fixnum-shift-count (global.get $symbol:fxrshift)
+                                  (local.get $x) (local.get $y)))
              (ref.i31 ,(tag-fixnum-bits
                         `(i32.shr_s ,(local-fixnum-payload-s '$x)
-                                    ,(local-fixnum-payload-s '$y)))))))
+                                    (local.get $yi)))))))
    ;; $fxpopcount : fixnum? -> fixnum?
    ;;   Count one bits in an already validated fixnum.
    (core-runtime-helper

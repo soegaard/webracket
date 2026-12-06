@@ -19,6 +19,8 @@
                   numeric-operation-arities numeric-operation-primitives numeric-operation-multiple-results)
          (only-in "support/primitive-elementary-math-cases.rkt"
                   elementary-math-arities elementary-math-primitives elementary-math-boolean-primitives)
+         (only-in "support/primitive-fixnum-cases.rkt"
+                  fixnum-arities fixnum-primitives fixnum-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -63,7 +65,7 @@
                                     pair-list-primitives list-call-primitives comparison-primitives
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
-                                    numeric-operation-primitives elementary-math-primitives))])
+                                    numeric-operation-primitives elementary-math-primitives fixnum-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -225,6 +227,7 @@
                                  [(memq name numeric-predicate-primitives) '(boolean-result numeric-predicate-contracts)]
                                  [(memq name numeric-operation-primitives) '(numeric-call-shape numeric-result-count)]
                                  [(memq name elementary-math-primitives) '(numeric-call-shape normal-result)]
+                                 [(memq name fixnum-primitives) '(fixnum-call-shape target-range)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -464,6 +467,34 @@
   (check-equal? (map (lambda (signature) (map primitive-argument-type (primitive-signature-arguments signature)))
                      (primitive-semantics-signatures atan))
                 '((number) (real real))))
+
+(test-case "fixnum declarations match the public Wasm entry points and binary specializations"
+  (for ([spec (in-list fixnum-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define (list signature) (primitive-semantics-signatures entry))
+    (define fixed-types (map primitive-argument-type (primitive-signature-arguments signature)))
+    (define rest (primitive-signature-rest signature))
+    (define minimum (if (arity-at-least? arity) (arity-at-least-value arity) arity))
+    (define rest? (arity-at-least? arity))
+    (define return-type
+      (cond [(memq name fixnum-boolean-primitives) 'boolean]
+            [(eq? name 'fx->fl) 'flonum]
+            [else 'fixnum]))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? fixed-types (make-list minimum (if (eq? name 'fl->fx) 'flonum 'fixnum)) (~a name))
+    (check-equal? (and rest (primitive-argument-type rest)) (and rest? 'fixnum) (~a name))
+    (check-equal? (primitive-signature-results signature) `(values ,return-type) (~a name))
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))
+    (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type (string->symbol (format "$Prim~a~a" (if rest? ">=" "") minimum)) (~a name))
+    (when rest?
+      (match-define `(func ,_ (type ,binary-type) ,_ ...)
+        (helper-form (string->symbol (format "$~a/2" name))))
+      (check-eq? binary-type '$Prim2 (~a name)))))
 
 (test-case "seventeen new predicates have audited unary call shapes and leaf helpers"
   (check-equal? (length unary-predicate-names) 17)

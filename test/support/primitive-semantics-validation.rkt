@@ -22,6 +22,7 @@
                   numeric-operation-primitives numeric-operation-arguments)
          (only-in "primitive-elementary-math-cases.rkt"
                   elementary-math-primitives elementary-math-arguments)
+         (only-in "primitive-fixnum-cases.rkt" fixnum-primitives fixnum-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -193,6 +194,7 @@
        [(memq name numeric-predicate-primitives) (numeric-predicate-arguments name)]
        [(memq name numeric-operation-primitives) (numeric-operation-arguments name)]
        [(memq name elementary-math-primitives) (elementary-math-arguments name)]
+       [(memq name fixnum-primitives) (fixnum-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -334,7 +336,13 @@
 ;;   Emit one call, using only the native control's explicit target-range oracle.
 (define (probe-expression probe native?)
   (define name (semantic-probe-name probe))
-  (define operator (if (and native? (eq? name 'fixnum?)) 'target-fixnum-under-test name))
+  (define operator
+    (cond
+      [(not native?) name]
+      [(eq? name 'fixnum?) 'target-fixnum-under-test]
+      [(eq? name 'most-positive-fixnum) '(lambda () (sub1 (expt 2 29)))]
+      [(eq? name 'most-negative-fixnum) '(lambda () (- (expt 2 29)))]
+      [else name]))
   (define names (for/list ([arg (in-list (semantic-probe-arguments probe))] [i (in-naturals)])
                   (string->symbol (format "arg~a" i))))
   `(let ,(map list names (semantic-probe-arguments probe))
@@ -415,7 +423,8 @@
               ,@(filter (lambda (name) (numeric-predicate-available? name ordinary-module?))
                         numeric-predicate-primitives)
               ,@numeric-operation-primitives
-              ,@elementary-math-primitives)))
+              ,@elementary-math-primitives
+              ,@fixnum-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

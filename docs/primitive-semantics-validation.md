@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 278 argument arities, 271 single-result proofs, 102
+The compiler uses 302 argument arities, 295 single-result proofs, 107
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1375,9 +1375,50 @@ edit, trigger rebuilds. The 27 warm separate builds do zero work, and all
 106 executions produce identical output. The artifact-only build compiles
 one new consumer, and its warm rerun does zero work.
 
+## Checked fixnum arities and results
+
+The batch adopts 24 arities, 24 single-result proofs, and five boolean-result
+proofs. All 24 arities agree with the independent legacy lookup. The two
+zero-argument bound queries refine unknown legacy counts to one result.
+The five comparison result proofs establish one boolean on normal return.
+The host evidence checks the Wasm signatures of the public entries and their
+binary specializations. Rename, shadowing, provider, and FFI checks exercise
+binding ownership.
+
+The baseline reproduced four classes of runtime failures. Variadic subtraction
+grouped later operands incorrectly. Several first-class calls did not have the
+Wasm type their advertised arity required. Some fixnum operations accepted
+tagged non-fixnums, or stopped validating after the first false comparison.
+Absolute value, division of the smallest fixnum by `-1`, and checked shifts
+could wrap or ignore invalid shift counts. The fixtures exercise those cases
+through direct and first-class calls and check operand order through contract
+and overflow failures.
+
+The native control uses its own bounds for relative overflow and shift cases.
+For raw query observations it models the signed 30-bit target independently.
+The cache fixture uses the same regressions in a dependency recovered from
+published artifacts and includes an edit to the fixnum runtime.
+Ordinary module checks use `racket/fixnum`. The source-free fixture imports
+the operations from `webracket/primitives`. A separate build importing the
+native `racket/fixnum` module reaches the unsupported `fxvector-length`
+binding on both the legacy and migrated compilers.
+
+The focused checks compare 324 observations and 120 first-class arity queries
+in each Wasm configuration. All four stages reproduce the post-fix legacy
+output byte for byte. The full matrix passes the native control and all eight
+Wasm configurations with zero metadata failures. The native and module-free
+runs each check 4,957 observations and 1,510 first-class arity queries. The
+ordinary module runs each check 4,943 observations and 1,505 arity queries.
+The four Wasm transcripts match byte for byte within each compilation mode.
+
+All 26 compiler and runtime input edits invalidate
+both caches. The 28 warm separate builds do zero work, and all 110 executions
+produce identical output. The artifact-only build compiles one new consumer
+and reuses the published dependency.
+
 ## Before further adoption
 
-All 278 argument arities, 271 single-result proofs, 102 boolean-result proofs,
+All 302 argument arities, 295 single-result proofs, 107 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the
