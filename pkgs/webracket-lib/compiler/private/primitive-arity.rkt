@@ -104,6 +104,22 @@
     exn:fail:read make-exn:fail:read exn:fail:read?
     exn:fail:read:eof make-exn:fail:read:eof exn:fail:read:eof?
     exn:fail:read:non-char make-exn:fail:read:non-char exn:fail:read:non-char? exn:fail:read-srclocs
+    exn:fail:out-of-memory make-exn:fail:out-of-memory exn:fail:out-of-memory?
+    exn:fail:unsupported make-exn:fail:unsupported exn:fail:unsupported?
+    exn:fail:user make-exn:fail:user exn:fail:user?
+    exn:fail:filesystem make-exn:fail:filesystem exn:fail:filesystem?
+    exn:fail:filesystem:exists make-exn:fail:filesystem:exists exn:fail:filesystem:exists?
+    exn:fail:filesystem:version make-exn:fail:filesystem:version exn:fail:filesystem:version?
+    exn:fail:filesystem:errno make-exn:fail:filesystem:errno exn:fail:filesystem:errno?
+    exn:fail:filesystem:missing-module make-exn:fail:filesystem:missing-module
+    exn:fail:filesystem:missing-module?
+    exn:fail:network make-exn:fail:network exn:fail:network?
+    exn:fail:network:errno make-exn:fail:network:errno exn:fail:network:errno?
+    exn:fail:filesystem:errno-errno exn:fail:filesystem:missing-module-path exn:fail:network:errno-errno
+    exn:fail:syntax make-exn:fail:syntax exn:fail:syntax?
+    exn:fail:syntax:missing-module make-exn:fail:syntax:missing-module exn:fail:syntax:missing-module?
+    exn:fail:syntax:unbound make-exn:fail:syntax:unbound exn:fail:syntax:unbound?
+    exn:fail:syntax-exprs exn:fail:syntax:missing-module-path
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

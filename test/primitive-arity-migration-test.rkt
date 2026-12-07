@@ -36,7 +36,7 @@
                   current-ffi-foreigns current-provider-owned-primitive-aliases)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                                      primitive-arity primitive-arity/legacy reset-ffi-primitives
+                                      compiler-primitive? primitive-arity primitive-arity/legacy reset-ffi-primitives
                                       simplify-primitive-identifier primitive-direct-call-args)))
 
 (module foreign-provider racket/base
@@ -47,7 +47,11 @@
          (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values])
          (only-in "../pkgs/webracket/primitives.rkt"
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
-                  [make-exn:fail:read:eof renamed-make-read-eof] [exn-message renamed-exn-message]))
+                  [make-exn:fail:read:eof renamed-make-read-eof] [exn-message renamed-exn-message]
+                  [make-exn:fail:filesystem:missing-module renamed-make-filesystem-missing]
+                  [exn:fail:filesystem:missing-module? renamed-filesystem-missing?]
+                  [exn:fail:filesystem:missing-module-path renamed-filesystem-missing-path]
+                  [make-exn:fail:syntax:missing-module renamed-make-syntax-missing]))
 
 (define arities (make-primitive-arity-table primitive-semantics-table))
 
@@ -72,7 +76,7 @@
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
             hash-traversal-primitives exception-primitives))
-  (check-equal? (hash-count arities) 555)
+  (check-equal? (hash-count arities) 599)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -124,13 +128,21 @@
 
 (test-case "exception arities agree with the baseline and follow renamed bindings"
   (for ([spec (in-list exception-arities)])
-    (check-equal? (hash-ref arities (list 'core (car spec))) (cdr spec) (~a (car spec))))
+    (define name (car spec))
+    (check-true (compiler:compiler-primitive? name) (~a name))
+    (check-equal? (hash-ref arities (list 'core name)) (cdr spec) (~a name)))
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-arity-mode mode])
       (check-equal? (compiler:primitive-arity #'renamed-make-read-eof) 3)
       (check-equal? (compiler:primitive-arity #'renamed-exn-message) 1)
-      (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-exn:fail:read:eof)])
-        (check-false (compiler:primitive-arity #'renamed-make-read-eof))))))
+      (check-equal? (compiler:primitive-arity #'renamed-make-filesystem-missing) 3)
+      (check-equal? (compiler:primitive-arity #'renamed-filesystem-missing?) 1)
+      (check-equal? (compiler:primitive-arity #'renamed-filesystem-missing-path) 1)
+      (check-equal? (compiler:primitive-arity #'renamed-make-syntax-missing) 4)
+      (parameterize ([current-provider-owned-primitive-aliases
+                      (seteq 'make-exn:fail:read:eof 'make-exn:fail:syntax:missing-module)])
+        (check-false (compiler:primitive-arity #'renamed-make-read-eof))
+        (check-false (compiler:primitive-arity #'renamed-make-syntax-missing))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

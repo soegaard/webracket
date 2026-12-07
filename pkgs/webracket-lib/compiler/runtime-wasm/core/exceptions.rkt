@@ -2798,9 +2798,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:filesystem) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:filesystem : string? continuation-mark-set? -> exn:fail:filesystem
@@ -2809,9 +2813,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:filesystem) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:filesystem? : any/c -> boolean?
@@ -2897,9 +2905,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:exists) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:filesystem:exists) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:exists/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:exists) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:filesystem:exists : string? continuation-mark-set? -> exn:fail:filesystem:exists
@@ -2908,9 +2920,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:exists) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:filesystem:exists) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:exists/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:exists) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:filesystem:exists? : any/c -> boolean?
@@ -2996,9 +3012,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:version) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:filesystem:version) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:version/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:version) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:filesystem:version : string? continuation-mark-set? -> exn:fail:filesystem:version
@@ -3007,9 +3027,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:version) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:filesystem:version) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:version/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:version) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:filesystem:version? : any/c -> boolean?
@@ -3174,13 +3198,19 @@
                (param $errno   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:errno) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:filesystem:errno) (local.get $marks)))
+               (local.set $errno
+                          (call $exn:fail:filesystem:errno-ensure-errno
+                                (global.get $symbol:exn:fail:filesystem:errno)
+                                (local.get $errno)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:errno/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:errno) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:filesystem:errno-ensure-errno
-                                     (global.get $symbol:exn:fail:filesystem:errno)
-                                     (local.get $errno)))))
+                               (local.get $errno))))
 
          ;; make-exn:fail:filesystem:errno : string? continuation-mark-set? (cons/c exact-integer? (or/c 'posix 'windows 'gai)) -> exn:fail:filesystem:errno
          (func $make-exn:fail:filesystem:errno (type $Prim3)
@@ -3189,13 +3219,19 @@
                (param $errno   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:errno) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:filesystem:errno) (local.get $marks)))
+               (local.set $errno
+                          (call $exn:fail:filesystem:errno-ensure-errno
+                                (global.get $symbol:make-exn:fail:filesystem:errno)
+                                (local.get $errno)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:errno/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:errno) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:filesystem:errno-ensure-errno
-                                     (global.get $symbol:make-exn:fail:filesystem:errno)
-                                     (local.get $errno)))))
+                               (local.get $errno))))
 
          ;; exn:fail:filesystem:errno? : any/c -> boolean?
          (func $exn:fail:filesystem:errno? (type $Prim1)
@@ -3308,7 +3344,7 @@
          (func $exn:fail:filesystem:missing-module/make
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref $Struct))
 
                (local $std    (ref $StructType))
@@ -3329,29 +3365,37 @@
                            (local.get $std)
                            (local.get $fields)))
 
-         ;; exn:fail:filesystem:missing-module : string? continuation-mark-set? module-path? -> exn:fail:filesystem:missing-module
+         ;; exn:fail:filesystem:missing-module : string? continuation-mark-set? any/c -> exn:fail:filesystem:missing-module
          (func $exn:fail:filesystem:missing-module (type $Prim3)
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:missing-module) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:filesystem:missing-module) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:missing-module/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:filesystem:missing-module) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
                                (local.get $path))))
 
-         ;; make-exn:fail:filesystem:missing-module : string? continuation-mark-set? module-path? -> exn:fail:filesystem:missing-module
+         ;; make-exn:fail:filesystem:missing-module : string? continuation-mark-set? any/c -> exn:fail:filesystem:missing-module
          (func $make-exn:fail:filesystem:missing-module (type $Prim3)
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:missing-module) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:filesystem:missing-module) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:filesystem:missing-module/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:filesystem:missing-module) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
                                (local.get $path))))
 
@@ -3378,7 +3422,7 @@
                         (else (global.get $false))))
                    (else (global.get $false))))
 
-         ;; exn:fail:filesystem:missing-module-path : exn:fail:filesystem:missing-module -> module-path?
+         ;; exn:fail:filesystem:missing-module-path : exn:fail:filesystem:missing-module -> any/c
          (func $exn:fail:filesystem:missing-module-path (type $Prim1)
                (param $v (ref eq)) ; any/c
                (result (ref eq))
@@ -3453,9 +3497,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:network) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:network) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:network/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:network) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:network : string? continuation-mark-set? -> exn:fail:network
@@ -3464,9 +3512,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:network) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:network) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:network/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:network) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:network? : any/c -> boolean?
@@ -3593,13 +3645,19 @@
                (param $errno   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:network:errno) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:network:errno) (local.get $marks)))
+               (local.set $errno
+                          (call $exn:fail:filesystem:errno-ensure-errno
+                                (global.get $symbol:exn:fail:network:errno)
+                                (local.get $errno)))
                (ref.cast (ref eq)
                          (call $exn:fail:network:errno/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:network:errno) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:filesystem:errno-ensure-errno
-                                     (global.get $symbol:exn:fail:network:errno)
-                                     (local.get $errno)))))
+                               (local.get $errno))))
 
          ;; make-exn:fail:network:errno : string? continuation-mark-set? (cons/c exact-integer? (or/c 'posix 'windows 'gai)) -> exn:fail:network:errno
          (func $make-exn:fail:network:errno (type $Prim3)
@@ -3608,13 +3666,19 @@
                (param $errno   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:network:errno) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:network:errno) (local.get $marks)))
+               (local.set $errno
+                          (call $exn:fail:filesystem:errno-ensure-errno
+                                (global.get $symbol:make-exn:fail:network:errno)
+                                (local.get $errno)))
                (ref.cast (ref eq)
                          (call $exn:fail:network:errno/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:network:errno) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:filesystem:errno-ensure-errno
-                                     (global.get $symbol:make-exn:fail:network:errno)
-                                     (local.get $errno)))))
+                               (local.get $errno))))
 
          ;; exn:fail:network:errno? : any/c -> boolean?
          (func $exn:fail:network:errno? (type $Prim1)
@@ -3714,9 +3778,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:out-of-memory) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:out-of-memory) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:out-of-memory/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:out-of-memory) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:out-of-memory : string? continuation-mark-set? -> exn:fail:out-of-memory
@@ -3725,9 +3793,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:out-of-memory) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:out-of-memory) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:out-of-memory/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:out-of-memory) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:out-of-memory? : any/c -> boolean?
@@ -3813,9 +3885,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:unsupported) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:unsupported) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:unsupported/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:unsupported) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:unsupported : string? continuation-mark-set? -> exn:fail:unsupported
@@ -3824,9 +3900,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:unsupported) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:unsupported) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:unsupported/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:unsupported) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:unsupported? : any/c -> boolean?
@@ -3912,9 +3992,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:user) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:user) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:user/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:user) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:user : string? continuation-mark-set? -> exn:fail:user
@@ -3923,9 +4007,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:user) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:user) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:user/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:user) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:user? : any/c -> boolean?
@@ -4184,7 +4272,7 @@
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
                (param $exprs   (ref eq)) ; (listof syntax?)
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref $Struct))
 
                (local $std    (ref $StructType))
@@ -4238,13 +4326,19 @@
                (param $exprs   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:syntax) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:syntax) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:exn:fail:syntax)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:syntax) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:exn:fail:syntax)
-                                     (local.get $exprs)))))
+                               (local.get $exprs))))
 
          ;; make-exn:fail:syntax : string? continuation-mark-set? (listof syntax?) -> exn:fail:syntax
          (func $make-exn:fail:syntax (type $Prim3)
@@ -4253,13 +4347,19 @@
                (param $exprs   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:syntax) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:make-exn:fail:syntax)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:make-exn:fail:syntax)
-                                     (local.get $exprs)))))
+                               (local.get $exprs))))
 
          ;; exn:fail:syntax? : any/c -> boolean?
          (func $exn:fail:syntax? (type $Prim1)
@@ -4299,38 +4399,50 @@
                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
-         ;; exn:fail:syntax:missing-module : string? continuation-mark-set? (listof syntax?) module-path? -> exn:fail:syntax:missing-module
+         ;; exn:fail:syntax:missing-module : string? continuation-mark-set? (listof syntax?) any/c -> exn:fail:syntax:missing-module
          (func $exn:fail:syntax:missing-module (type $Prim4)
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
                (param $exprs   (ref eq)) ; any/c
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:syntax:missing-module) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:syntax:missing-module) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:exn:fail:syntax:missing-module)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax:missing-module/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:syntax:missing-module) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:exn:fail:syntax:missing-module)
-                                     (local.get $exprs))
+                               (local.get $exprs)
                                (local.get $path))))
 
-         ;; make-exn:fail:syntax:missing-module : string? continuation-mark-set? (listof syntax?) module-path? -> exn:fail:syntax:missing-module
+         ;; make-exn:fail:syntax:missing-module : string? continuation-mark-set? (listof syntax?) any/c -> exn:fail:syntax:missing-module
          (func $make-exn:fail:syntax:missing-module (type $Prim4)
                (param $message (ref eq)) ; string
                (param $marks   (ref eq)) ; continuation-mark-set?
                (param $exprs   (ref eq)) ; any/c
-               (param $path    (ref eq)) ; module-path?
+               (param $path    (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax:missing-module) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:syntax:missing-module) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:make-exn:fail:syntax:missing-module)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax:missing-module/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax:missing-module) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:make-exn:fail:syntax:missing-module)
-                                     (local.get $exprs))
+                               (local.get $exprs)
                                (local.get $path))))
 
          ;; exn:fail:syntax:missing-module? : any/c -> boolean?
@@ -4356,7 +4468,7 @@
                         (else (global.get $false))))
                    (else (global.get $false))))
 
-         ;; exn:fail:syntax:missing-module-path : exn:fail:syntax:missing-module -> module-path?
+         ;; exn:fail:syntax:missing-module-path : exn:fail:syntax:missing-module -> any/c
          (func $exn:fail:syntax:missing-module-path (type $Prim1)
                (param $v (ref eq)) ; any/c
                (result (ref eq))
@@ -4378,13 +4490,19 @@
                (param $exprs   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:syntax:unbound) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:syntax:unbound) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:exn:fail:syntax:unbound)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax:unbound/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:syntax:unbound) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:exn:fail:syntax:unbound)
-                                     (local.get $exprs)))))
+                               (local.get $exprs))))
 
          ;; make-exn:fail:syntax:unbound : string? continuation-mark-set? (listof syntax?) -> exn:fail:syntax:unbound
          (func $make-exn:fail:syntax:unbound (type $Prim3)
@@ -4393,13 +4511,19 @@
                (param $exprs   (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax:unbound) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:syntax:unbound) (local.get $marks)))
+               (local.set $exprs
+                          (call $exn:fail:syntax-ensure-exprs
+                                (global.get $symbol:make-exn:fail:syntax:unbound)
+                                (local.get $exprs)))
                (ref.cast (ref eq)
                          (call $exn:fail:syntax:unbound/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:syntax:unbound) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:syntax-ensure-exprs
-                                     (global.get $symbol:make-exn:fail:syntax:unbound)
-                                     (local.get $exprs)))))
+                               (local.get $exprs))))
 
          ;; exn:fail:syntax:unbound? : any/c -> boolean?
          (func $exn:fail:syntax:unbound? (type $Prim1)

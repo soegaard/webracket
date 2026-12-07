@@ -2757,6 +2757,9 @@
   make-exn:fail:filesystem:errno
   exn:fail:filesystem:errno-errno
   exn:fail:filesystem:missing-module
+  exn:fail:filesystem:missing-module?
+  make-exn:fail:filesystem:missing-module
+  exn:fail:filesystem:missing-module-path
   exn:fail:network
   exn:fail:network?
   make-exn:fail:network

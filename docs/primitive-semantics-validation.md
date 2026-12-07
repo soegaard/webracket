@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 555 argument arities, 541 single-result proofs, 157
+The compiler uses 599 argument arities, 585 single-result proofs, 170
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1771,9 +1771,61 @@ zero compilation work. All eight combined-fixture runs, including the
 ordinary and separate builds with source available, produced identical
 output.
 
+## Filesystem, network, syntax, and other failure exceptions
+
+The baseline at `a90b51aa6b` used Racket 9.3.0.2. None of the 100
+constructor observations that could run matched native Racket in
+any of the four Wasm configurations. The working constructor names
+accepted invalid continuation marks and kept the caller's mutable
+message. In module-free builds all three missing filesystem bindings
+raised unbound-variable exceptions. Ordinary modules could call the
+constructor alias, while the predicate and accessor raised the same
+exception. The compiler's primitive registry omitted all three names.
+
+The runtime and registration fixes matched all 107 focused results in
+each configuration before adopting metadata. The 44 arities agree with
+legacy reflection and the Wasm entry-point types. Nine single-result
+proofs agree with legacy answers and 35 refine unknown answers. Thirteen
+boolean-result proofs refine unknown answers. The three adoption stages
+cover out-of-memory, unsupported, and user exceptions first, then
+filesystem and network exceptions, then syntax exceptions. They matched
+24, 59, and 27 focused results, respectively, in each configuration.
+Legacy, comparison, and metadata modes produced identical output.
+
+The repros exercise direct and first-class calls through both constructor
+names, the previously missing bindings, and renamed imports. The syntax
+tests use `datum->syntax` to supply runtime syntax values because the
+ordinary module probe `(syntax? (quote-syntax subject))` returned `#f`.
+They check the four-argument calling convention and preserve supplied
+syntax objects in the exception fields. Other cases cover bad errno pairs
+and malformed syntax lists. The missing-module tests preserve the payload
+even when it is an integer. The basics fixture also uses captured
+continuation marks for its syntax-exception constructors.
+
+The full matrix passed 81,322 observations, 26,935 first-class arity
+queries, and 1,891 named exception contexts across native Racket and
+eight Wasm configurations. All 556 observations for this batch matched
+native Racket in every Wasm configuration. Metadata validation reported
+zero failures. Basics chunks four through six returned 528 true results
+and zero false results. The filesystem, file-permissions, and syntax
+helper fixtures returned 93 true results and zero false results.
+
+Each of the six edits to compiler inputs caused an ordinary cache miss,
+three separate Wasm compilations, and one link. The focused cache shards
+checked 40 Node outputs. The combined fixture checked eight more. All
+15 warm separate builds reported zero work.
+
+The artifact-only consumer caught reader, filesystem, and syntax
+exceptions from the published library with its source removed. It
+observed immutable messages, valid marks, and the expected subtype
+fields. The first artifact-only build compiled just the consumer.
+Removing the library Wasm recovered the library from its published
+expansion artifact and compiled both the library and consumer. All of
+these runs matched the output of the corresponding source builds.
+
 ## Before further adoption
 
-All 555 argument arities, 541 single-result proofs, 157 boolean-result proofs,
+All 599 argument arities, 585 single-result proofs, 170 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

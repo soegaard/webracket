@@ -11088,7 +11088,7 @@
                      (equal? (exn-message made) "made-user"))))
 
         (list "exn:fail:syntax structures"
-              (let* ([marks          '()]
+              (let* ([marks          (current-continuation-marks)]
                      [expr           (datum->syntax #f 'expr)]
                      [exprs          (list expr)]
                      [syntax-exn     (exn:fail:syntax "syntax" marks exprs)]

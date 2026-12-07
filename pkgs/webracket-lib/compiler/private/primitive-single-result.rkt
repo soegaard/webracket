@@ -107,6 +107,22 @@
     exn:fail:read make-exn:fail:read exn:fail:read?
     exn:fail:read:eof make-exn:fail:read:eof exn:fail:read:eof?
     exn:fail:read:non-char make-exn:fail:read:non-char exn:fail:read:non-char? exn:fail:read-srclocs
+    exn:fail:out-of-memory make-exn:fail:out-of-memory exn:fail:out-of-memory?
+    exn:fail:unsupported make-exn:fail:unsupported exn:fail:unsupported?
+    exn:fail:user make-exn:fail:user exn:fail:user?
+    exn:fail:filesystem make-exn:fail:filesystem exn:fail:filesystem?
+    exn:fail:filesystem:exists make-exn:fail:filesystem:exists exn:fail:filesystem:exists?
+    exn:fail:filesystem:version make-exn:fail:filesystem:version exn:fail:filesystem:version?
+    exn:fail:filesystem:errno make-exn:fail:filesystem:errno exn:fail:filesystem:errno?
+    exn:fail:filesystem:missing-module make-exn:fail:filesystem:missing-module
+    exn:fail:filesystem:missing-module?
+    exn:fail:network make-exn:fail:network exn:fail:network?
+    exn:fail:network:errno make-exn:fail:network:errno exn:fail:network:errno?
+    exn:fail:filesystem:errno-errno exn:fail:filesystem:missing-module-path exn:fail:network:errno-errno
+    exn:fail:syntax make-exn:fail:syntax exn:fail:syntax?
+    exn:fail:syntax:missing-module make-exn:fail:syntax:missing-module exn:fail:syntax:missing-module?
+    exn:fail:syntax:unbound make-exn:fail:syntax:unbound exn:fail:syntax:unbound?
+    exn:fail:syntax-exprs exn:fail:syntax:missing-module-path
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -223,7 +239,24 @@
                           (core exn:fail:read) (core make-exn:fail:read)
                           (core exn:fail:read:eof) (core make-exn:fail:read:eof)
                           (core exn:fail:read:non-char) (core make-exn:fail:read:non-char)
-                          (core exn:fail:read-srclocs)))
+                          (core exn:fail:read-srclocs)
+                          (core exn:fail:out-of-memory) (core make-exn:fail:out-of-memory)
+                          (core exn:fail:unsupported) (core make-exn:fail:unsupported)
+                          (core exn:fail:user) (core make-exn:fail:user)
+                          (core exn:fail:filesystem) (core make-exn:fail:filesystem)
+                          (core exn:fail:filesystem:exists) (core make-exn:fail:filesystem:exists)
+                          (core exn:fail:filesystem:version) (core make-exn:fail:filesystem:version)
+                          (core exn:fail:filesystem:errno) (core make-exn:fail:filesystem:errno)
+                          (core exn:fail:filesystem:missing-module) (core make-exn:fail:filesystem:missing-module)
+                          (core exn:fail:network) (core make-exn:fail:network)
+                          (core exn:fail:network:errno) (core make-exn:fail:network:errno)
+                          (core exn:fail:filesystem:errno-errno) (core exn:fail:filesystem:missing-module-path)
+                          (core exn:fail:network:errno-errno) (core exn:fail:filesystem:missing-module?)
+                          (core exn:fail:syntax) (core make-exn:fail:syntax)
+                          (core exn:fail:syntax:missing-module) (core make-exn:fail:syntax:missing-module)
+                          (core exn:fail:syntax:unbound) (core make-exn:fail:syntax:unbound)
+                          (core exn:fail:syntax-exprs) (core exn:fail:syntax:missing-module-path)
+                          (core exn:fail:syntax?) (core exn:fail:syntax:missing-module?) (core exn:fail:syntax:unbound?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

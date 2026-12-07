@@ -25,6 +25,10 @@
     exn? exn:fail? exn:fail:contract? exn:fail:contract:arity? exn:fail:contract:continuation?
     exn:fail:contract:divide-by-zero? exn:fail:contract:non-fixnum-result? exn:fail:contract:variable?
     exn:fail:read? exn:fail:read:eof? exn:fail:read:non-char?
+    exn:fail:out-of-memory? exn:fail:unsupported? exn:fail:user?
+    exn:fail:filesystem? exn:fail:filesystem:exists? exn:fail:filesystem:version? exn:fail:filesystem:errno?
+    exn:fail:filesystem:missing-module? exn:fail:network? exn:fail:network:errno?
+    exn:fail:syntax? exn:fail:syntax:missing-module? exn:fail:syntax:unbound?
     char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     complex? flonum? double-flonum? single-flonum? single-flonum-available?

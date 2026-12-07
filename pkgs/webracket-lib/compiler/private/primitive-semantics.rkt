@@ -281,7 +281,34 @@
                                  (exn:fail:read . 3) (make-exn:fail:read . 3) (exn:fail:read? . 1)
                                  (exn:fail:read:eof . 3) (make-exn:fail:read:eof . 3) (exn:fail:read:eof? . 1)
                                  (exn:fail:read:non-char . 3) (make-exn:fail:read:non-char . 3)
-                                 (exn:fail:read:non-char? . 1) (exn:fail:read-srclocs . 1)))])
+                                 (exn:fail:read:non-char? . 1) (exn:fail:read-srclocs . 1)
+                                 (exn:fail:out-of-memory . 2) (make-exn:fail:out-of-memory . 2)
+                                 (exn:fail:out-of-memory? . 1)
+                                 (exn:fail:unsupported . 2) (make-exn:fail:unsupported . 2)
+                                 (exn:fail:unsupported? . 1)
+                                 (exn:fail:user . 2) (make-exn:fail:user . 2) (exn:fail:user? . 1)
+                                 (exn:fail:filesystem . 2) (make-exn:fail:filesystem . 2)
+                                 (exn:fail:filesystem? . 1)
+                                 (exn:fail:filesystem:exists . 2) (make-exn:fail:filesystem:exists . 2)
+                                 (exn:fail:filesystem:exists? . 1)
+                                 (exn:fail:filesystem:version . 2) (make-exn:fail:filesystem:version . 2)
+                                 (exn:fail:filesystem:version? . 1)
+                                 (exn:fail:filesystem:errno . 3) (make-exn:fail:filesystem:errno . 3)
+                                 (exn:fail:filesystem:errno? . 1)
+                                 (exn:fail:filesystem:missing-module . 3)
+                                 (make-exn:fail:filesystem:missing-module . 3)
+                                 (exn:fail:filesystem:missing-module? . 1)
+                                 (exn:fail:network . 2) (make-exn:fail:network . 2) (exn:fail:network? . 1)
+                                 (exn:fail:network:errno . 3) (make-exn:fail:network:errno . 3)
+                                 (exn:fail:network:errno? . 1)
+                                 (exn:fail:filesystem:errno-errno . 1) (exn:fail:filesystem:missing-module-path . 1)
+                                 (exn:fail:network:errno-errno . 1)
+                                 (exn:fail:syntax . 3) (make-exn:fail:syntax . 3) (exn:fail:syntax? . 1)
+                                 (exn:fail:syntax:missing-module . 4) (make-exn:fail:syntax:missing-module . 4)
+                                 (exn:fail:syntax:missing-module? . 1)
+                                 (exn:fail:syntax:unbound . 3) (make-exn:fail:syntax:unbound . 3)
+                                 (exn:fail:syntax:unbound? . 1)
+                                 (exn:fail:syntax-exprs . 1) (exn:fail:syntax:missing-module-path . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1562,6 +1589,35 @@
 (define-exception-family-semantics exn:fail:read:non-char
   make-exn:fail:read:non-char exn:fail:read:non-char? [locations list])
 
+(define-exception-family-semantics exn:fail:out-of-memory
+  make-exn:fail:out-of-memory exn:fail:out-of-memory?)
+(define-exception-family-semantics exn:fail:unsupported
+  make-exn:fail:unsupported exn:fail:unsupported?)
+(define-exception-family-semantics exn:fail:user
+  make-exn:fail:user exn:fail:user?)
+
+(define-exception-family-semantics exn:fail:filesystem
+  make-exn:fail:filesystem exn:fail:filesystem?)
+(define-exception-family-semantics exn:fail:filesystem:exists
+  make-exn:fail:filesystem:exists exn:fail:filesystem:exists?)
+(define-exception-family-semantics exn:fail:filesystem:version
+  make-exn:fail:filesystem:version exn:fail:filesystem:version?)
+(define-exception-family-semantics exn:fail:filesystem:errno
+  make-exn:fail:filesystem:errno exn:fail:filesystem:errno? [errno pair])
+(define-exception-family-semantics exn:fail:filesystem:missing-module
+  make-exn:fail:filesystem:missing-module exn:fail:filesystem:missing-module? [path any])
+(define-exception-family-semantics exn:fail:network
+  make-exn:fail:network exn:fail:network?)
+(define-exception-family-semantics exn:fail:network:errno
+  make-exn:fail:network:errno exn:fail:network:errno? [errno pair])
+
+(define-exception-family-semantics exn:fail:syntax
+  make-exn:fail:syntax exn:fail:syntax? [exprs list])
+(define-exception-family-semantics exn:fail:syntax:missing-module
+  make-exn:fail:syntax:missing-module exn:fail:syntax:missing-module? [exprs list] [path any])
+(define-exception-family-semantics exn:fail:syntax:unbound
+  make-exn:fail:syntax:unbound exn:fail:syntax:unbound? [exprs list])
+
 (define-syntax-rule (define-exception-accessor-semantics name)
   (define-primitive-semantics name
     [binding (core name)]
@@ -1572,6 +1628,13 @@
 (define-exception-accessor-semantics exn-continuation-marks)
 (define-exception-accessor-semantics exn:fail:contract:variable-id)
 (define-exception-accessor-semantics exn:fail:read-srclocs)
+
+(define-exception-accessor-semantics exn:fail:filesystem:errno-errno)
+(define-exception-accessor-semantics exn:fail:filesystem:missing-module-path)
+(define-exception-accessor-semantics exn:fail:network:errno-errno)
+
+(define-exception-accessor-semantics exn:fail:syntax-exprs)
+(define-exception-accessor-semantics exn:fail:syntax:missing-module-path)
 
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
@@ -2418,6 +2481,28 @@
         exn:fail:read:eof:semantics make-exn:fail:read:eof:semantics exn:fail:read:eof?:semantics
         exn:fail:read:non-char:semantics make-exn:fail:read:non-char:semantics
         exn:fail:read:non-char?:semantics exn:fail:read-srclocs:semantics
+        exn:fail:out-of-memory:semantics make-exn:fail:out-of-memory:semantics exn:fail:out-of-memory?:semantics
+        exn:fail:unsupported:semantics make-exn:fail:unsupported:semantics exn:fail:unsupported?:semantics
+        exn:fail:user:semantics make-exn:fail:user:semantics exn:fail:user?:semantics
+        exn:fail:filesystem:semantics make-exn:fail:filesystem:semantics exn:fail:filesystem?:semantics
+        exn:fail:filesystem:exists:semantics make-exn:fail:filesystem:exists:semantics
+        exn:fail:filesystem:exists?:semantics
+        exn:fail:filesystem:version:semantics make-exn:fail:filesystem:version:semantics
+        exn:fail:filesystem:version?:semantics
+        exn:fail:filesystem:errno:semantics make-exn:fail:filesystem:errno:semantics
+        exn:fail:filesystem:errno?:semantics
+        exn:fail:filesystem:missing-module:semantics make-exn:fail:filesystem:missing-module:semantics
+        exn:fail:filesystem:missing-module?:semantics
+        exn:fail:network:semantics make-exn:fail:network:semantics exn:fail:network?:semantics
+        exn:fail:network:errno:semantics make-exn:fail:network:errno:semantics exn:fail:network:errno?:semantics
+        exn:fail:filesystem:errno-errno:semantics exn:fail:filesystem:missing-module-path:semantics
+        exn:fail:network:errno-errno:semantics
+        exn:fail:syntax:semantics make-exn:fail:syntax:semantics exn:fail:syntax?:semantics
+        exn:fail:syntax:missing-module:semantics make-exn:fail:syntax:missing-module:semantics
+        exn:fail:syntax:missing-module?:semantics
+        exn:fail:syntax:unbound:semantics make-exn:fail:syntax:unbound:semantics
+        exn:fail:syntax:unbound?:semantics
+        exn:fail:syntax-exprs:semantics exn:fail:syntax:missing-module-path:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

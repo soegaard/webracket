@@ -20,7 +20,8 @@
          (only-in "support/primitive-exception-cases.rkt" exception-boolean-primitives)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-empty? renamed-treelist-empty?] [hash-keys-subset? renamed-hash-keys-subset?]
-                  [exn:fail:read? renamed-read-exception?])
+                  [exn:fail:read? renamed-read-exception?]
+                  [exn:fail:filesystem:missing-module? renamed-filesystem-missing?])
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -66,6 +67,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
+  (check-equal? (hash-count projection) 170)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
@@ -168,8 +170,9 @@
 (test-case "renaming preserves ownership while lexical, foreign and unbound names stay unknown"
   (parameterize ([current-primitive-boolean-result-mode 'metadata])
     (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-path? #'renamed-treelist-empty?
-                    #'renamed-hash-keys-subset? #'renamed-read-exception?)]
-          [name '(not fixnum? path? treelist-empty? hash-keys-subset? exn:fail:read?)])
+                    #'renamed-hash-keys-subset? #'renamed-read-exception? #'renamed-filesystem-missing?)]
+          [name '(not fixnum? path? treelist-empty? hash-keys-subset? exn:fail:read?
+                       exn:fail:filesystem:missing-module?)])
       (check-equal? (primitive-boolean-result-binding-key id simplify-primitive-identifier) (list 'core name))
       (check-true (boolean-valued-primitive? id))
       (check-true (boolean-valued-primitive? (variable id))))
