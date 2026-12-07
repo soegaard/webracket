@@ -43,7 +43,7 @@
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void eof exn continuation-mark-set srcloc syntax struct-type struct-type-property
+         procedure void eof exn continuation-mark-set srcloc syntax struct-type struct-type-property date date*
          port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
@@ -338,7 +338,16 @@
                                  (apply . ,(arity-at-least 2))
                                  (compose . ,(arity-at-least 0)) (compose1 . ,(arity-at-least 0))
                                  (procedure-rename . (2 3)) (procedure-realm . 1)
-                                 (procedure-specialize . 1) (identity . 1)))])
+                                 (procedure-specialize . 1) (identity . 1)
+                                 (date . 10) (make-date . 10) (date* . 12) (make-date* . 12)
+                                 (date? . 1) (date*? . 1)
+                                 (date-second . 1) (date-minute . 1) (date-hour . 1)
+                                 (date-day . 1) (date-month . 1) (date-year . 1)
+                                 (date-week-day . 1) (date-year-day . 1) (date-dst? . 1)
+                                 (date-time-zone-offset . 1) (date*-nanosecond . 1) (date*-time-zone-name . 1)
+                                 (current-seconds . 0) (current-inexact-milliseconds . 0) (current-milliseconds . 0)
+                                 (current-process-milliseconds . (0 1)) (current-gc-milliseconds . 0)
+                                 (seconds->date . (1 2)) (current-date . 0)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1879,6 +1888,69 @@
   [signatures [([value any]) -> (values any)]]
   [lowering identity])
 
+(define-syntax-rule (define-date-constructor-semantics name result-type extra-field ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures
+     [([second exact-nonnegative-integer] [minute exact-nonnegative-integer] [hour exact-nonnegative-integer]
+       [day exact-nonnegative-integer] [month exact-nonnegative-integer] [year exact-integer]
+       [week-day exact-nonnegative-integer] [year-day exact-nonnegative-integer] [dst boolean]
+       [offset exact-integer] extra-field ...) -> (values result-type)]]
+    [lowering name]))
+
+(define-date-constructor-semantics date date)
+(define-date-constructor-semantics make-date date)
+(define-date-constructor-semantics date* date* [nanosecond exact-nonnegative-integer] [zone-name string])
+(define-date-constructor-semantics make-date* date* [nanosecond exact-nonnegative-integer] [zone-name string])
+(define-typed-unary-predicate-semantics date? any)
+(define-typed-unary-predicate-semantics date*? any)
+
+(define-syntax-rule (define-date-field-semantics name record-type result-type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([record record-type]) -> (values result-type)]]
+    [lowering name]))
+
+(define-date-field-semantics date-second date exact-nonnegative-integer)
+(define-date-field-semantics date-minute date exact-nonnegative-integer)
+(define-date-field-semantics date-hour date exact-nonnegative-integer)
+(define-date-field-semantics date-day date exact-nonnegative-integer)
+(define-date-field-semantics date-month date exact-nonnegative-integer)
+(define-date-field-semantics date-year date exact-integer)
+(define-date-field-semantics date-week-day date exact-nonnegative-integer)
+(define-date-field-semantics date-year-day date exact-nonnegative-integer)
+(define-date-field-semantics date-dst? date boolean)
+(define-date-field-semantics date-time-zone-offset date exact-integer)
+(define-date-field-semantics date*-nanosecond date* exact-nonnegative-integer)
+(define-date-field-semantics date*-time-zone-name date* immutable-string)
+
+(define-syntax-rule (define-nullary-clock-semantics name result-type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [() -> (values result-type)]]
+    [effects (read external)]
+    [lowering name]))
+
+(define-nullary-clock-semantics current-seconds exact-integer)
+(define-nullary-clock-semantics current-inexact-milliseconds flonum)
+(define-nullary-clock-semantics current-milliseconds exact-integer)
+(define-nullary-clock-semantics current-gc-milliseconds exact-integer)
+(define-nullary-clock-semantics current-date date*)
+
+(define-primitive-semantics current-process-milliseconds
+  [binding (core current-process-milliseconds)]
+  [signatures [() -> (values exact-integer)]
+              [([scope any]) -> (values exact-integer)]]
+  [effects (read external)]
+  [lowering current-process-milliseconds])
+
+(define-primitive-semantics seconds->date
+  [binding (core seconds->date)]
+  [signatures [([seconds real]) -> (values date*)]
+              [([seconds real] [local-time any]) -> (values date*)]]
+  [effects (read external)]
+  [lowering seconds->date])
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2767,6 +2839,12 @@
         procedure-reduce-arity:semantics procedure-reduce-arity-mask:semantics
         apply:semantics compose:semantics compose1:semantics procedure-rename:semantics
         procedure-realm:semantics procedure-specialize:semantics identity:semantics
+        date:semantics make-date:semantics date*:semantics make-date*:semantics date?:semantics date*?:semantics
+        date-second:semantics date-minute:semantics date-hour:semantics date-day:semantics date-month:semantics date-year:semantics
+        date-week-day:semantics date-year-day:semantics date-dst?:semantics date-time-zone-offset:semantics
+        date*-nanosecond:semantics date*-time-zone-name:semantics
+        current-seconds:semantics current-inexact-milliseconds:semantics current-milliseconds:semantics
+        current-process-milliseconds:semantics current-gc-milliseconds:semantics seconds->date:semantics current-date:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

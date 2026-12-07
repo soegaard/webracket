@@ -2018,3 +2018,30 @@ method's implicit receiver is excluded from the caller's arity.
 These declarations supply positional arity, normal-result counts, and
 boolean results. They leave allocating behavior conservative and record
 that `apply` invokes its procedure argument.
+
+## Dates and clocks
+
+The batch adopts 53 decisions across 25 core bindings.
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Date constructors, predicates, and fields | 18 | 18 | 3 |
+| Clocks | 5 | 5 | 0 |
+| `seconds->date` and `current-date` | 2 | 2 | 0 |
+
+`date` and `make-date` accept exactly ten arguments. Their `date*`
+counterparts accept exactly twelve. The Wasm entries receive an argument
+array in both direct and first-class calls. The date field accessors accept
+both date record types. The two extended accessors require a `date*`.
+
+`current-seconds` returns a full exact Unix timestamp, including when it
+exceeds the target fixnum range. `seconds->date` divides its input into
+whole seconds and a fractional nanosecond field before consulting the host
+calendar. The local year-day counts calendar days across daylight-saving
+transitions. The host still supplies the local timezone offset and DST flag.
+
+The clock and conversion declarations retain an external read effect.
+WebRacket's process clock continues to approximate elapsed time using the
+wall clock, and the GC clock returns zero. The normal-result proofs permit
+removing a redundant single-value check while preserving the original call
+and its argument checks.

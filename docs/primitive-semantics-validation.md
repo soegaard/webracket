@@ -1973,9 +1973,51 @@ preserved the exported procedure's name, realm, sparse mask, and call
 result. The witness was
 `(published-arity library-realm -4294967292 2 32 (left right))`.
 
+## Dates and clocks
+
+Racket 9.3.0.2 supplied the native control. Across both Wasm runtimes and
+both source forms, the baseline reported `0+` for the four constructor
+arities, returned `-447483648` for a clock fixed at `1700000000750`
+milliseconds, and lost the fractional part of positive and negative
+timestamps. With `TZ=America/New_York`, the July 1, 2024 date had year-day
+181. The corrected legacy path reported arities `10, 10, 12, 12`, epoch
+`1700000000`, fraction pairs `(0 750000000)` and `(59 999999000)`, and
+year-day 182.
+
+The three stages adopt 39 date record decisions, 10 clock decisions,
+and four conversion decisions. All 25 arities agree with the corrected
+legacy table and entry points. Eighteen normal-result proofs and three
+boolean-result proofs refine unknown legacy answers. The focused checks
+test exact constructor widths, first-class dispatch, operand effects on
+arity errors, inherited record fields, fractional rounding, and Gregorian
+leap-year boundaries. The full matrix also checks the fixed clock in all
+eight Wasm configurations. The native control and those configurations
+passed 92,944 observations, 30,850 first-class arity checks, and 133 named
+date and clock checks, with zero metadata failures.
+
+The browser fixture checks the epoch, fractional conversions, and reflected
+arities with the combined runtime, split runtime, and separate modules. It
+also samples the first epoch second outside the signed 32-bit range and a
+negative fractional second. Chromium passed these three checks and the
+existing host-intrinsic boundary check with the expected console output and
+Wasm responses.
+
+With the library source removed, an artifact-only build compiled one consumer.
+Deleting the library Wasm exercised recovery from the published expansion
+artifact and compiled the library and consumer. Both returned the same date
+fields as the source build, including the `750000000` nanosecond field. Their
+warm builds performed zero expansions, compilations, assemblies, and links.
+
+In two date-focused cache runs, ten isolated edits to compiler inputs each
+caused an ordinary cache miss and rebuilt two separate Wasm modules. The
+edits covered the compiler, primitive database and reflection, metadata and
+adapters, constructor dispatch, time runtime, and JavaScript host bridge.
+All 16 warm separate builds did zero compiler work, and all 56 Node runs
+returned identical output.
+
 ## Before further adoption
 
-All 661 argument arities, 644 single-result proofs, 191 boolean-result proofs,
+All 686 argument arities, 669 single-result proofs, 194 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

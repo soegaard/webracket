@@ -137,6 +137,12 @@
     procedure? procedure-arity? primitive? primitive-closure?
     procedure-arity procedure-arity-mask procedure-arity-includes? procedure-reduce-arity procedure-reduce-arity-mask
     compose compose1 procedure-rename procedure-realm procedure-specialize identity
+    date make-date date* make-date* date? date*?
+    date-second date-minute date-hour date-day date-month date-year date-week-day date-year-day
+    date-dst? date-time-zone-offset date*-nanosecond date*-time-zone-name
+    current-seconds current-inexact-milliseconds current-milliseconds
+    current-process-milliseconds current-gc-milliseconds
+    seconds->date current-date
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -283,7 +289,12 @@
                           (core procedure-struct-type?) (core arity-at-least-value)
                           (core procedure-arity) (core procedure-arity-mask)
                           (core procedure-reduce-arity) (core procedure-reduce-arity-mask)
-                          (core compose) (core compose1) (core procedure-rename) (core procedure-realm) (core identity)))
+                          (core compose) (core compose1) (core procedure-rename) (core procedure-realm) (core identity)
+                          (core date) (core make-date) (core date*) (core make-date*)
+                          (core date-second) (core date-minute) (core date-hour) (core date-day) (core date-month)
+                          (core date-year) (core date-week-day) (core date-year-day) (core date-dst?)
+                          (core date-time-zone-offset) (core date*-nanosecond) (core date*-time-zone-name)
+                          (core current-process-milliseconds) (core current-date)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

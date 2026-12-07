@@ -24,17 +24,11 @@ const hostImportUint8ArraySet = hostImportUint8ArrayPrototype && hostImportUint8
 const hostMathTrunc = typeof hostMath.trunc === 'function'
   ? hostMath.trunc.bind(hostMath)
   : null;
-const hostMathFloor = typeof hostMath.floor === 'function'
-  ? hostMath.floor.bind(hostMath)
-  : null;
 const hostMathMax = typeof hostMath.max === 'function'
   ? hostMath.max.bind(hostMath)
   : null;
 const hostDateNow = typeof hostDate.now === 'function'
   ? hostDate.now.bind(hostDate)
-  : null;
-const hostDateUTC = typeof hostDate.UTC === 'function'
-  ? hostDate.UTC.bind(hostDate)
   : null;
 const hostDatePrototype = hostDate.prototype;
 const hostDateGetFullYear = hostDatePrototype && hostDatePrototype.getFullYear;
@@ -52,7 +46,6 @@ const hostDateGetUTCHours = hostDatePrototype && hostDatePrototype.getUTCHours;
 const hostDateGetUTCMinutes = hostDatePrototype && hostDatePrototype.getUTCMinutes;
 const hostDateGetUTCSeconds = hostDatePrototype && hostDatePrototype.getUTCSeconds;
 const hostDateGetUTCDay = hostDatePrototype && hostDatePrototype.getUTCDay;
-const hostDateGetTime = hostDatePrototype && hostDatePrototype.getTime;
 const hostStringPrototype = hostString.prototype;
 const hostStringValueOf = hostStringPrototype.valueOf;
 const hostStringToUpperCase = hostStringPrototype.toUpperCase;
@@ -100,10 +93,10 @@ if (typeof hostImportUint8ArraySlice !== 'function' ||
     typeof hostImportUint8ArraySet !== 'function') {
   throw new hostError('Uint8Array slice/set not available in this environment');
 }
-if (!hostMathTrunc || !hostMathFloor || !hostMathMax) {
-  throw new hostError('Math.trunc/floor/max not available in this environment');
+if (!hostMathTrunc || !hostMathMax) {
+  throw new hostError('Math.trunc/max not available in this environment');
 }
-if (!hostDateNow || !hostDateUTC ||
+if (!hostDateNow ||
     typeof hostDateGetFullYear !== 'function' ||
     typeof hostDateGetMonth !== 'function' ||
     typeof hostDateGetDate !== 'function' ||
@@ -118,8 +111,7 @@ if (!hostDateNow || !hostDateUTC ||
     typeof hostDateGetUTCHours !== 'function' ||
     typeof hostDateGetUTCMinutes !== 'function' ||
     typeof hostDateGetUTCSeconds !== 'function' ||
-    typeof hostDateGetUTCDay !== 'function' ||
-    typeof hostDateGetTime !== 'function') {
+    typeof hostDateGetUTCDay !== 'function') {
   throw new hostError('Date runtime methods not available in this environment');
 }
 if (!hostStringFromCodePoint) {
@@ -1361,15 +1353,12 @@ var imports = {
           offset: () => 0
         };
         const yearDay = (() => {
-          const start = local
-            ? new hostDate(get.year(), 0, 1)
-            : new hostDate(hostDateUTC(get.year(), 0, 1));
-          const now = local
-            ? new hostDate(get.year(), hostDateGetMonth.call(d), hostDateGetDate.call(d))
-            : new hostDate(hostDateUTC(get.year(),
-                                       hostDateGetUTCMonth.call(d),
-                                       hostDateGetUTCDate.call(d)));
-          return hostMathFloor((hostDateGetTime.call(now) - hostDateGetTime.call(start)) / 86400000);
+          // Use calendar fields so daylight-saving transitions do not shorten a day.
+          const monthStarts = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+          const year = get.year();
+          const month = get.month();
+          const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+          return monthStarts[month - 1] + get.day() - 1 + (leap && month > 2 ? 1 : 0);
         });
         const dst = (() => {
           if (!local) return 0;
@@ -1377,10 +1366,6 @@ var imports = {
           const jul = hostDateGetTimezoneOffset.call(new hostDate(get.year(), 6, 1));
           return hostDateGetTimezoneOffset.call(d) < hostMathMax(jan, jul) ? 1 : 0;
         });
-        // WebRacket currently represents exact integers as small fixnums, while
-        // Racket's date* nanosecond range extends to 999,999,999. Preserve a
-        // safe exact value until larger exact integers are available.
-        const nanos = (() => 0);
         switch (field) {
           case 0: return get.second();
           case 1: return get.minute();
@@ -1392,7 +1377,6 @@ var imports = {
           case 7: return yearDay();
           case 8: return dst();
           case 9: return get.offset();
-          case 10: return nanos();
           default: return 0;
         }
       }),

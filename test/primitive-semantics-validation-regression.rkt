@@ -52,12 +52,15 @@
          "support/primitive-source-location-cases.rkt"
          "support/primitive-structure-cases.rkt"
          "support/primitive-procedure-cases.rkt"
+         "support/primitive-date-time-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
 (define-runtime-path repo "..")
 (define work (make-temporary-file "primitive-semantics-validation-~a" 'directory (build-path repo "local")))
 (define runtime-cache (build-path work "runtime-cache"))
+(define frozen-clock (build-path work "frozen-clock.cjs"))
+(display-to-file (format "Date.now = () => ~a;\n" date-time-clock-milliseconds) frozen-clock)
 (define probes (make-semantic-probes primitive-semantics-entries))
 (define operations '())
 (define validations '())
@@ -125,6 +128,7 @@
     (parameterize ([current-directory repo] [current-output-port out] [current-error-port err]
                    [current-environment-variables (environment-variables-copy (current-environment-variables))])
       (putenv "WEBRACKET_COMPILE_SERVER" "0")
+      (putenv "TZ" "America/New_York")
       (apply system*/exit-code executable (map ~a args))))
   (define stdout (get-output-string out))
   (define stderr (get-output-string err))
@@ -202,6 +206,17 @@
 ;;   Add renamed hash operations to the runtime cases shared with the cache suite.
 (define (hash-cases-for module?)
   (append hash-operation-cases (if module? module-hash-operation-cases '())))
+
+;; date-time-cases-for : boolean? -> list?
+;;   Share the calendar probe with native Racket and check the fixed Wasm clock.
+(define (date-time-cases-for native?)
+  (append date-time-cases (list (cadddr date-time-repros))
+          (if native?
+              '()
+              (list (cadr date-time-repros)
+                    '(current-date-retains-the-clock-fraction
+                      (date*-nanosecond (current-date))
+                      (returned 750000000))))))
 
 ;; write-source! : path? boolean? boolean? -> void?
 ;;   Emit identical observations; only native fixnum classification uses an oracle.
@@ -335,6 +350,9 @@
       (define procedure-results-expression
         `(list ,@(for/list ([row (in-list (procedure-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define date-time-results-expression
+        `(list ,@(for/list ([row (in-list (date-time-cases-for native?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -364,6 +382,7 @@
          (if module? structure-imports '())
          (cond [native? native-procedure-imports] [module? procedure-imports]
                [else '((define core-apply apply) (define core-compose compose) (define core-compose1 compose1))])
+         (cond [native? native-date-time-imports] [module? date-time-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -404,7 +423,7 @@
                        ,treelist-results-expression ,vector-operation-results-expression
                        ,hash-traversal-results-expression ,exception-results-expression
                        ,source-location-results-expression ,structure-results-expression
-                       ,procedure-results-expression)))))
+                       ,procedure-results-expression ,date-time-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -438,7 +457,7 @@
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
-          structure-results procedure-results)
+          structure-results procedure-results date-time-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -592,6 +611,9 @@
   (check-equal? procedure-results
                 (map (lambda (row) (list (car row) (caddr row))) (procedure-cases-for module?)) label)
   (printf "~a procedure and arity contexts: ~s\n" label procedure-results)
+  (check-equal? date-time-results
+                (map (lambda (row) (list (car row) (caddr row))) (date-time-cases-for native?)) label)
+  (printf "~a date and time contexts: ~s\n" label date-time-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -621,7 +643,8 @@
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
                         vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks
-                        source-location-arity-checks structure-arity-checks procedure-arity-checks) label)
+                        source-location-arity-checks structure-arity-checks procedure-arity-checks
+                        date-time-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -667,6 +690,7 @@
                                 'sourceLocationChecks (length source-location-results)
                                 'structureChecks (length structure-results)
                                 'procedureChecks (length procedure-results)
+                                'dateTimeChecks (length date-time-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
@@ -962,7 +986,8 @@
                                "--dest" dest)
                          (if simplify? '("--enable-simplify") '()) (list source)))
         (define output (invoke! label (find-executable-path "node")
-                                (list (build-path dest (if module? "module.js" "bootstrap.js")))))
+                                (list "--require" frozen-clock
+                                      (build-path dest (if module? "module.js" "bootstrap.js")))))
         (validate-output! label output #f module?))
       (lambda () (when (directory-exists? dest) (delete-directory/files dest))))))
 

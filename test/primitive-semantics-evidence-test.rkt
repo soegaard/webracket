@@ -46,6 +46,8 @@
                   structure-multiple-results)
          (only-in "support/primitive-procedure-cases.rkt"
                   procedure-arities procedure-primitives procedure-boolean-primitives procedure-single-refinements)
+         (only-in "support/primitive-date-time-cases.rkt"
+                  date-time-arities date-time-primitives date-time-boolean-primitives date-time-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -98,7 +100,7 @@
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
                                     path-primitives treelist-primitives vector-operation-primitives
                                     hash-traversal-primitives exception-primitives source-location-primitives
-                                    structure-primitives procedure-primitives))])
+                                    structure-primitives procedure-primitives date-time-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -273,6 +275,7 @@
                                  [(memq name source-location-primitives) '(arity normal-result)]
                                  [(memq name structure-primitives) '(structure-call-shape normal-result)]
                                  [(memq name procedure-primitives) '(procedure-call-shape normal-result)]
+                                 [(memq name date-time-primitives) '(date-time-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -318,7 +321,7 @@
           (check-equal? (primitive-signature-result-arity signature argc) 1 (~a name)))))
     (check-equal? (hash-ref row 'oldFoldable)
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol? procedure? identity
-                                               vector? box? number? real? rational? integer? + - * /
+                                               date? date*? vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
                                                complex? flonum? positive? negative? exact? inexact? treelist?
                                                string<? string<=? string>? string>=? eq? eqv? equal?)) #t) (~a name))
@@ -899,6 +902,39 @@
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior (if (eq? name 'apply) '((invoke proc)) 'unknown)
                                         'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "date and time declarations match public arities and Wasm call shapes"
+  (for ([spec (in-list date-time-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (define-values (expected-type expected-shape)
+      (case name
+        [(date make-date date* make-date*) (values '$Prim>=0 10)]
+        [(current-process-milliseconds) (values '$Prim01 16)]
+        [(seconds->date) (values '$Prim12 18)]
+        [else (if (zero? arity) (values '$Prim0 0) (values '$Prim1 1))]))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (primitive-arity->shape name arity) expected-shape label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (not (memq name date-time-single-refinements)) label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-signature-result-arity signature (length (primitive-signature-arguments signature))) 1 label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name date-time-boolean-primitives) #t) label)
+      (define effects
+        (if (memq name '(current-seconds current-inexact-milliseconds current-milliseconds
+                         current-process-milliseconds current-gc-milliseconds seconds->date current-date))
+            '((read external))
+            'unknown))
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior effects 'unknown 'unknown 'unknown 'never) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

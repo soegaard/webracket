@@ -1872,7 +1872,7 @@
     [(optional variadic variadic-args)
      (when default
        (error who "~a spec for ~a cannot have a default" kind name))
-     (when (and (memq kind '(variadic variadic-args)) max)
+     (when (and (eq? kind 'variadic) max)
        (error who "~a spec for ~a cannot have a finite max" kind name))]
     [(optional/default)
      (unless default
@@ -2021,7 +2021,8 @@
         [(+ * unsafe-fx+ unsafe-fx* compose compose1 cartesian-product string-append-immutable gcd lcm hash hasheq hasheqv hashalw) 0]
         [(fprintf) 2]
         [else 1])))
-   (make-inline-specs '(date make-date date* make-date*) 'variadic-args 0 #f 0)
+   (make-inline-specs '(date make-date) 'variadic-args 10 10 0)
+   (make-inline-specs '(date* make-date*) 'variadic-args 12 12 0)
    (make-inline-specs '(print-values) 'variadic-args 0 #f 0)
    (make-inline-specs '(= < > <= >=) 'variadic-args 1 #f 1)
    (make-inline-specs '(build-path/convention-type) 'variadic 2 #f 2)
@@ -20874,7 +20875,12 @@
                                                            (inline-prim-default default))]
          [(optional-rest)    (inline-prim/optional-rest sym ae1 min max rest-start)]
          [(variadic)         (inline-prim/variadic sym ae1 min rest-start)]
-         [(variadic-args)    (inline-prim/variadic-args sym ae1 min rest-start)]
+         [(variadic-args)
+          (if (and max (not (primitive-arity-accepts? sym (length ae1))))
+              (begin
+                (record-used-primitive! sym)
+                (primapp-arity-error sym (AExpr* ae1)))
+              (inline-prim/variadic-args sym ae1 min rest-start))]
          [else
           (error 'inline-prim/spec "unknown primitive spec kind: ~a" kind)]))
 

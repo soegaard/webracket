@@ -35,6 +35,7 @@
          (only-in "primitive-source-location-cases.rkt" source-location-primitives source-location-arguments)
          (only-in "primitive-structure-cases.rkt" structure-primitives structure-arguments)
          (only-in "primitive-procedure-cases.rkt" procedure-primitives procedure-arguments)
+         (only-in "primitive-date-time-cases.rkt" date-time-primitives date-time-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -219,6 +220,7 @@
        [(memq name source-location-primitives) (source-location-arguments name)]
        [(memq name structure-primitives) (structure-arguments name)]
        [(memq name procedure-primitives) (procedure-arguments name)]
+       [(memq name date-time-primitives) (date-time-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -284,6 +286,8 @@
                 (if (exn? value) '(exn) '())
                 (if (continuation-mark-set? value) '(continuation-mark-set) '())
                 (if (srcloc? value) '(srcloc) '())
+                (if (date? value) '(date) '())
+                (if (date*? value) '(date*) '())
                 (if (syntax? value) '(syntax) '())
                 (if (struct-type? value) '(struct-type) '())
                 (if (struct-type-property? value) '(struct-type-property) '())
@@ -381,6 +385,13 @@
                         ;; Generated names vary, but their type and identity are observable.
                         [(and (eq? primitive 'gensym) (symbol? value))
                          (list (car description) 'generated-symbol)]
+                        ;; Live clocks vary between hosts and between calls.
+                        [(and (exact-integer? value)
+                              (memq primitive '(current-seconds current-milliseconds
+                                                current-process-milliseconds current-gc-milliseconds)))
+                         '((any number real exact-integer) clock-sample)]
+                        [(and (eq? primitive 'current-inexact-milliseconds) (flonum? value))
+                         (list (car description) 'clock-sample)]
                         ;; The initial stdout is an output port in either runtime.
                         ;; WebRacket backs it with a string port.
                         [(and (eq? primitive 'current-output-port) (null? args))
@@ -533,7 +544,8 @@
                     [(apply) 'core-apply]
                     [(compose) 'core-compose]
                     [(compose1) 'core-compose1]
-                    [else name])))))
+                    [else name]))
+              ,@date-time-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

@@ -135,6 +135,12 @@
     procedure? procedure-arity? primitive? primitive-closure?
     procedure-arity procedure-arity-mask procedure-arity-includes? procedure-reduce-arity procedure-reduce-arity-mask
     apply compose compose1 procedure-rename procedure-realm procedure-specialize identity
+    date make-date date* make-date* date? date*?
+    date-second date-minute date-hour date-day date-month date-year date-week-day date-year-day
+    date-dst? date-time-zone-offset date*-nanosecond date*-time-zone-name
+    current-seconds current-inexact-milliseconds current-milliseconds
+    current-process-milliseconds current-gc-milliseconds
+    seconds->date current-date
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

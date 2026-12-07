@@ -346,33 +346,17 @@
     (func $date*-nanosecond      (type $Prim1) (param $v (ref eq)) (result (ref eq)) (struct.get $DateStar $nanosecond   (call $ensure-date* (global.get $symbol:date*-nanosecond)     (local.get $v))))
     (func $date*-time-zone-name  (type $Prim1) (param $v (ref eq)) (result (ref eq)) (struct.get $DateStar $time-zone-name (call $ensure-date* (global.get $symbol:date*-time-zone-name) (local.get $v))))
 
-    ;; real->f64/date : symbol? real? -> f64
-    ;;   Convert a date/time real argument to a host double.
-    (func $real->f64/date
+    ;; real->exact/date : symbol? any/c -> exact-rational?
+    ;;   Validate a seconds argument and retain its exact fraction.
+    (func $real->exact/date
           (param $who (ref eq))
           (param $v   (ref eq))
-          (result     f64)
-          (local $f64  f64)
+          (result     (ref eq))
+
           (if (ref.test (ref $Flonum) (local.get $v))
-              (then
-               (local.set $f64
-                          (struct.get $Flonum $v
-                                      (ref.cast (ref $Flonum) (local.get $v))))
-               (if (f64.ne (local.get $f64) (local.get $f64))
-                   (then (call $raise-inexact->exact:no-exact-representation
-                               (local.get $v))
-                         (unreachable)))
-               (if (f64.eq (local.get $f64) (f64.const +inf))
-                   (then (call $raise-inexact->exact:no-exact-representation
-                               (local.get $v))
-                         (unreachable)))
-               (if (f64.eq (local.get $f64) (f64.const -inf))
-                   (then (call $raise-inexact->exact:no-exact-representation
-                               (local.get $v))
-                         (unreachable)))
-               (return (local.get $f64))))
+              (then (return_call $inexact->exact (local.get $v))))
           (if (call $exact-rational?/i32 (local.get $v))
-              (then (return (call $exact-rational->f64 (local.get $v)))))
+              (then (return (local.get $v))))
           (call $raise-expected-real (local.get $who) (local.get $v))
           (unreachable))
 
@@ -395,12 +379,11 @@
     ;;   Return whole seconds since the Unix epoch.
     (func $current-seconds (type $Prim0)
           (result (ref eq))
-          (ref.i31
-           (i32.shl
-            (i32.trunc_f64_s
-             (f64.div (call $js-current-inexact-milliseconds)
-                      (f64.const 1000)))
-            (i32.const 1))))
+          (call $integer-from-i64
+                (i64.trunc_f64_s
+                 (f64.floor
+                  (f64.div (call $js-current-inexact-milliseconds)
+                           (f64.const 1000))))))
 
     ;; current-process-milliseconds : [(or/c #f thread? 'subprocesses)] -> exact-integer?
     ;;   Browser JavaScript does not expose Racket-style process CPU time;
@@ -438,12 +421,26 @@
           (param $secs        (ref eq)) ;; real?
           (param $local-time? (ref eq)) ;; optional any/c; default #t
           (result             (ref eq))
-          (local $secs-f64 f64)
-          (local $local    i32)
-          (local.set $secs-f64
-                     (call $real->f64/date
-                           (global.get $symbol:seconds->date)
-                           (local.get $secs)))
+          (local $exact-secs (ref eq))
+          (local $whole-secs (ref eq))
+          (local $nanos      (ref eq))
+          (local $secs-f64   f64)
+          (local $local      i32)
+
+          (local.set $exact-secs
+                     (call $real->exact/date (global.get $symbol:seconds->date) (local.get $secs)))
+          (local.set $whole-secs (local.get $exact-secs))
+          (local.set $nanos (global.get $zero))
+          (if (ref.eq (call $exact-integer? (local.get $exact-secs)) (global.get $false))
+              (then
+               (local.set $whole-secs (call $exact-floor (local.get $exact-secs)))
+               ;; Preserve the fraction before Date clips its input to milliseconds.
+               (local.set $nanos
+                          (call $exact-floor
+                                (call $exact-rational-mul/2
+                                      (call $exact-rational-sub/2 (local.get $exact-secs) (local.get $whole-secs))
+                                      (call $integer-from-i64 (i64.const 1000000000)))))))
+          (local.set $secs-f64 (call $exact-rational->f64 (local.get $whole-secs)))
           (local.set $local
                      (if (result i32)
                          (ref.eq (local.get $local-time?) (global.get $false))
@@ -467,7 +464,7 @@
                               (then (global.get $false))
                               (else (global.get $true)))))
                 (ref.i31 (i32.shl (call $js-date-field (local.get $secs-f64) (local.get $local) (i32.const 9)) (i32.const 1)))
-                (ref.i31 (i32.shl (call $js-date-field (local.get $secs-f64) (local.get $local) (i32.const 10)) (i32.const 1)))
+                (local.get $nanos)
                 (if (result (ref eq))
                     (i32.eqz (local.get $local))
                     (then (global.get $string:UTC))

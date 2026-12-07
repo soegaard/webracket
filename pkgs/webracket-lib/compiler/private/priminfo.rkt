@@ -97,11 +97,7 @@
 ;; reflected procedure arities aligned with the implemented Wasm entry points
 ;; until the demodularized regexp provider supplies full Racket behavior.
 (define arity-overrides
-  (hash 'date (arity-at-least 0)
-        'date* (arity-at-least 0)
-        'make-date (arity-at-least 0)
-        'make-date* (arity-at-least 0)
-        'byte-pregexp 1
+  (hash 'byte-pregexp 1
         'byte-regexp 1
         'current-code-inspector 0
         'current-inspector 0

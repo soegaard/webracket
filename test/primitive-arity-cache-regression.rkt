@@ -53,6 +53,9 @@
          (only-in "support/primitive-procedure-cases.rkt"
                   procedure-cases-for procedure-imports procedure-library-definition
                   procedure-consumer-check procedure-consumer-expected)
+         (only-in "support/primitive-date-time-cases.rkt"
+                  date-time-cases date-time-imports date-time-library-definition
+                  date-time-consumer-check date-time-consumer-expected)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -98,13 +101,13 @@
         (exception-cases-for #t)
         (source-location-cases-for #t)
         (structure-cases-for #t)
-        (procedure-cases-for #t)))
+        (procedure-cases-for #t) date-time-cases))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
             (map (lambda (row) (list (car row) (caddr row))) cases))
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
-                procedure-consumer-expected)))
+                procedure-consumer-expected date-time-consumer-expected)))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -125,7 +128,7 @@
                     numeric-operation-results elementary-math-results fixnum-results flonum-results text-results
                     port-results bulk-port-results path-results treelist-results
                     vector-operation-results hash-traversal-results exception-results source-location-results
-                    structure-results procedure-results)]
+                    structure-results procedure-results date-time-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -133,8 +136,9 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s ~s)))\n")
-          exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check))
+                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s)))\n")
+          exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check
+          date-time-consumer-check))
 (define library-text
   (string-append
    "#lang webracket/base\n"
@@ -166,8 +170,10 @@
    (format "~s\n" (car source-location-imports))
    (format "~s\n" (car structure-imports))
    (format "~s\n" (car procedure-imports))
-   "(provide answer raise-library-exception published-located-syntax published-arity-procedure)\n"
+   (format "~s\n" (car date-time-imports))
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export)\n"
    (format "~s\n" procedure-library-definition)
+   (format "~s\n" date-time-library-definition)
    (format "~s\n" (cons 'provide structure-library-exports))
    (format "~s\n" exception-library-raise)
    (format "~s\n" source-location-library-definition)
@@ -248,7 +254,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results) (hash-traversal-results) (exception-results) (source-location-results) (structure-results) (procedure-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results) (hash-traversal-results) (exception-results) (source-location-results) (structure-results) (procedure-results) (date-time-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -363,7 +369,9 @@
 (define (change-implementation! name)
   (define path (build-path installation "pkgs/webracket-lib/compiler" name))
   (define old-time (file-or-directory-modify-seconds path))
-  (call-with-output-file path (lambda (out) (displayln ";; Isolated arity cache invalidation probe." out)) #:exists 'append)
+  (define comment (if (equal? (path-get-extension path) #".js") "//" ";;"))
+  (call-with-output-file path (lambda (out) (fprintf out "\n~a Isolated arity cache invalidation probe.\n" comment))
+    #:exists 'append)
   (file-or-directory-modify-seconds path (max (add1 old-time) (current-seconds))))
 
 ;; remove-scratch! : path? -> void?
@@ -393,6 +401,7 @@
       (separate! "separate-primitive-facade-warm" 'warm)
       (for ([edit '(["compiler.rkt" "compiler"]
                     ["private/primitives-db.rkt" "primitive-database"]
+                    ["private/priminfo.rkt" "primitive-reflection"]
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
@@ -423,6 +432,8 @@
                     ["runtime-wasm/core/syntax.rkt" "syntax-runtime"]
                     ["runtime-wasm/core/structs.rkt" "structure-runtime"]
                     ["runtime-wasm/core/procedures.rkt" "procedure-invoker-runtime"]
+                    ["runtime-wasm/core/time.rkt" "date-time-runtime"]
+                    ["runtime-js/imports.js" "host-date-bridge"]
                     ["runtime-wasm/core/formatter-error-closure.rkt" "procedure-formatting-closure"]
                     ["runtime-wasm/core/formatting.rkt" "procedure-formatting-runtime"]
                     ["runtime-wasm/shared-types.rkt" "wasm-shared-types"]

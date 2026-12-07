@@ -32,6 +32,7 @@
          (only-in "support/primitive-source-location-cases.rkt" source-location-arities source-location-primitives)
          (only-in "support/primitive-structure-cases.rkt" structure-arities structure-primitives)
          (only-in "support/primitive-procedure-cases.rkt" procedure-arities procedure-primitives)
+         (only-in "support/primitive-date-time-cases.rkt" date-time-arities date-time-primitives)
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -51,6 +52,7 @@
          (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values])
          (only-in "../pkgs/webracket/primitives.rkt"
                   [apply renamed-apply] [identity renamed-identity]
+                  [make-date* renamed-make-date*] [seconds->date renamed-seconds->date]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
                   [make-exn:fail:read:eof renamed-make-read-eof] [exn-message renamed-exn-message]
                   [make-exn:fail:filesystem:missing-module renamed-make-filesystem-missing]
@@ -83,8 +85,8 @@
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
-            procedure-primitives))
-  (check-equal? (hash-count arities) 661)
+            procedure-primitives date-time-primitives))
+  (check-equal? (hash-count arities) 686)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -187,6 +189,14 @@
       (check-equal? (compiler:primitive-arity #'renamed-identity) 1)
       (check-false (compiler:primitive-arity #'provider-identity))
       (check-false (compiler:primitive-arity #'provider-compose)))))
+
+(test-case "date and time arities match the calling convention through renamed imports"
+  (for ([spec (in-list date-time-arities)])
+    (check-equal? (hash-ref arities (list 'core (car spec))) (cdr spec) (~a (car spec))))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-make-date*) 12)
+      (check-equal? (compiler:primitive-arity #'renamed-seconds->date) '(1 2)))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

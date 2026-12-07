@@ -274,10 +274,6 @@
 ; The list  convention by `apply`, `map` and others.
 (define primitive-variadic-args
   '(bytes
-    date
-    date*
-    make-date
-    make-date*
     string
     vector
     treelist
@@ -328,6 +324,10 @@
 ;;   Select the primitive invoker shape for a primitive name and arity.
 (define (primitive-arity->shape pr arity)
   (or (primitive-finite-rest-list-shape pr arity)
+      ;; The date entry points receive one Args array and check its exact width.
+      (and (or (and (memq pr '(date make-date)) (equal? arity 10))
+               (and (memq pr '(date* make-date*)) (equal? arity 12)))
+           10)
       ;; Some primitives with these ranges use rest arguments instead of padding.
       (and (eq? pr 'make-struct-type) (arity-range? arity 4 11) 36)
       (and (memq pr '(make-struct-type-property unsafe-make-struct-type-property/guard-calls-no-arguments))
