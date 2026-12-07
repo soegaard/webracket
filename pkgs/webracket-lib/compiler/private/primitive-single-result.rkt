@@ -128,6 +128,11 @@
     syntax? identifier? datum->syntax syntax-e syntax->datum syntax->list
     syntax-source syntax-line syntax-column syntax-position syntax-span syntax-srcloc syntax-srclocs
     exn:srclocs? exn:srclocs-accessor
+    make-prefab-struct prefab-key? prefab-struct-key prefab-struct-type-key+field-count
+    make-struct-field-accessor make-struct-field-mutator
+    struct-type? struct-type-authentic? procedure-struct-type?
+    struct-constructor-procedure? struct-predicate-procedure? struct-accessor-procedure? struct-mutator-procedure?
+    struct-type-property? struct-type-property-accessor-procedure? struct-type-property-predicate-procedure?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -268,7 +273,10 @@
                           (core syntax->datum) (core syntax->list)
                           (core syntax-source) (core syntax-line) (core syntax-column) (core syntax-position)
                           (core syntax-span) (core syntax-srcloc) (core syntax-srclocs)
-                          (core exn:srclocs-accessor)))
+                          (core exn:srclocs-accessor)
+                          (core make-prefab-struct) (core prefab-key?)
+                          (core prefab-struct-key) (core prefab-struct-type-key+field-count)
+                          (core procedure-struct-type?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

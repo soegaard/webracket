@@ -322,12 +322,17 @@
 ;; primitive-shapes : (listof exact-nonnegative-integer?)
 ;;   Enumerate primitive invoker shapes emitted by the runtime.
 (define primitive-shapes
-  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35))
+  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37))
 
 ;; primitive-arity->shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Select the primitive invoker shape for a primitive name and arity.
 (define (primitive-arity->shape pr arity)
   (or (primitive-finite-rest-list-shape pr arity)
+      ;; Some primitives with these ranges use rest arguments instead of padding.
+      (and (eq? pr 'make-struct-type) (arity-range? arity 4 11) 36)
+      (and (memq pr '(make-struct-type-property unsafe-make-struct-type-property/guard-calls-no-arguments))
+           (arity-range? arity 1 7)
+           37)
       (let ([base (arity->shape arity)])
         (and base
              (cond
@@ -377,6 +382,8 @@
     [33 'primitive-invoke:shape-33]
     [34 'primitive-invoke:shape-34]
     [35 'primitive-invoke:shape-35]
+    [36 'primitive-invoke:shape-36]
+    [37 'primitive-invoke:shape-37]
     [_  'primitive-invoke]))
 
 ;; procedure-primitive-global-forms : (listof symbol?) -> (listof datum?)
@@ -435,6 +442,26 @@
                   (ref.func ,($ (shape->invoker shape)))
                   (ref.func ,(ffi-wrapper-name pr))
                   ,(Imm #f)))))
+
+;; padded-optional-primitive-tail : exact-nonnegative-integer? exact-nonnegative-integer? symbol? -> (listof datum?)
+;;   Pass the supplied arguments and pad omitted ones after checking the public arity.
+(define (padded-optional-primitive-tail minimum maximum type)
+  (define arguments
+    (for/list ([index (in-range maximum)])
+      (define argument `(array.get $Args (local.get $args) (i32.const ,index)))
+      (if (< index minimum)
+          argument
+          `(if (result (ref eq)) (i32.gt_u (local.get $argc) (i32.const ,index))
+               (then ,argument)
+               (else (global.get $missing))))))
+  `((if (i32.or (i32.lt_u (local.get $argc) (i32.const ,minimum))
+                (i32.gt_u (local.get $argc) (i32.const ,maximum)))
+        (then (return (call $primitive-invoke:raise-arity-error
+                            (local.get $pproc) (local.get $argc)))))
+    (if (ref.test (ref ,type) (local.get $code))
+        (then (return_call_ref ,type ,@arguments (ref.cast (ref ,type) (local.get $code))))
+        (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
+    (unreachable)))
 
 ;; primitive-invoker-tail : exact-nonnegative-integer? -> (listof datum?)
 ;;   Generate the shape-specific primitive invocation tail.
@@ -1081,6 +1108,8 @@
                                   (ref.cast (ref $Prim>=1) (local.get $code))))
            (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
        (unreachable))]
+    [36 (padded-optional-primitive-tail 4 11 '$Prim4-11)]
+    [37 (padded-optional-primitive-tail 1 7 '$Prim17)]
     [_ (error 'primitive-invoker-tail "unknown shape: ~a" shape)]))
 
 ;; primitive-invoker : exact-nonnegative-integer? -> datum?

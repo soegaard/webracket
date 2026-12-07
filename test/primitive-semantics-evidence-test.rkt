@@ -41,6 +41,9 @@
          (only-in "support/primitive-source-location-cases.rkt"
                   source-location-arities source-location-primitives
                   source-location-boolean-primitives source-location-single-refinements)
+         (only-in "support/primitive-structure-cases.rkt"
+                  structure-arities structure-primitives structure-boolean-primitives structure-single-refinements
+                  structure-multiple-results)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -51,6 +54,7 @@
          "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt" primitive-arity->shape)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-debug-allocations? current-debug-procedures?)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -91,7 +95,8 @@
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
                                     path-primitives treelist-primitives vector-operation-primitives
-                                    hash-traversal-primitives exception-primitives source-location-primitives))])
+                                    hash-traversal-primitives exception-primitives source-location-primitives
+                                    structure-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -264,6 +269,7 @@
                                  [(memq name hash-traversal-primitives) '(hash-traversal-call-shape normal-result)]
                                  [(memq name exception-primitives) '(exception-call-shape normal-result)]
                                  [(memq name source-location-primitives) '(arity normal-result)]
+                                 [(memq name structure-primitives) '(structure-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -824,6 +830,38 @@
       (check-equal? (primitive-signature-result-arity signature (length (primitive-signature-arguments signature))) 1 label)
       (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
                     (and (memq name source-location-boolean-primitives) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "structure declarations match the direct Wasm types and first-class invokers"
+  (for ([spec (in-list structure-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (define multi (assq name structure-multiple-results))
+    (define count (if multi (cdr multi) 1))
+    (define-values (expected-type expected-shape)
+      (case name
+        [(make-prefab-struct) (values '$Prim>=1 7)]
+        [(make-struct-type) (values '$Prim4-11 36)]
+        [(make-struct-type-property) (values '$Prim17 37)]
+        [(make-struct-field-accessor make-struct-field-mutator) (values '$Prim25 23)]
+        [(struct-type-property-predicate-procedure?) (values '$Prim12 18)]
+        [else (values '$Prim1 1)]))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (primitive-arity->shape name arity) expected-shape label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (not (or multi (memq name structure-single-refinements))) label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-signature-result-arity signature (length (primitive-signature-arguments signature))) count label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name structure-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
 

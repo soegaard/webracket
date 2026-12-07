@@ -1961,3 +1961,32 @@ proofs. For example, `syntax->list` and `srcloc->string` can return `#f`
 as their single result. Boolean-result proofs apply only to the four
 predicates. The descriptors keep effects, allocation, and exceptional
 behavior conservative.
+
+## Structure types, properties, and prefab operations
+
+The batch adopts 45 decisions across 18 core bindings.
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Prefab construction and key queries | 4 | 4 | 1 |
+| Structure-type and field factories, descriptor and procedure predicates | 10 | 9 | 7 |
+| Structure-type property factory and predicates | 4 | 3 | 3 |
+
+The declarations describe every accepted positional width. A normal call to
+`make-struct-type` returns a descriptor and four procedures. A normal call to
+`make-struct-type-property` returns a descriptor, a predicate, and an accessor.
+The single-result adapter uses only the 16 one-valued calls. A property's
+accessor can invoke its optional fallback, which can return multiple values.
+
+First-class factory calls use Wasm entry points that check the public arity
+and fill omitted slots. `make-struct-type` defaults its property list to the
+empty list. `make-struct-type-property` defaults its super-property list to the
+empty list and its realm to `'racket`. These arguments reject an explicit `#f`.
+The one-argument property procedure predicate uses its optional descriptor's
+`#f` behavior. Generated constructors, predicates, and specialized field
+accessors carry their procedure types so the corresponding predicates recognize
+them.
+
+The metadata gives the simplifier result-count and boolean proofs for verified
+core bindings. Allocation, property guards, and exceptional behavior use
+conservative descriptions.

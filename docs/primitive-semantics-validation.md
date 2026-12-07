@@ -1869,9 +1869,61 @@ consumer. Deleting the library Wasm forced recovery from the published
 expansion artifact and compiled both the library and the consumer. Those
 runs produced the same output as the corresponding source builds.
 
+## Structure types, properties, and prefab operations
+
+The baseline at `e0fb0b7e0c` used Racket 9.3.0.2. The eight calling and
+contract repros differed from native Racket in every combination of module
+and module-free builds with split and combined runtimes. The two wide
+factories trapped on the generic Wasm invoker's cast of a list of arities.
+The field factories and the first-class property predicate reached Wasm
+functions with the wrong types. The structure property list, super-property
+list, and property realm each accepted an explicit `#f` as an omission.
+The repaired calls passed all eight observations on the legacy path before
+adoption.
+
+The field factory check also exercised the specialized accessor's procedure
+type. The full matrix found the same classification gap on the constructor
+and predicate returned by `make-struct-type`. The three procedures now use
+their corresponding existing runtime types. The matrix checks the predicates
+through direct and first-class calls.
+
+The three stages cover prefab operations, type and field factories, and
+property operations. All 18 arities agree with legacy reflection and the
+runtime entry points. Eleven single-result proofs agree with legacy answers
+and five refine unknown answers. Eleven boolean-result proofs refine unknown
+answers. The type and property factories describe five and three values,
+respectively. Legacy, comparison, and metadata modes agreed on the observed
+return values and exceptions at each stage.
+
+The full matrix passed 88,405 observations, 28,825 first-class arity checks,
+and 212 named structure checks, with zero metadata failures. All 252 new
+observations matched the native result in each of the eight Wasm configurations.
+Basics chunks four through six and the focused structure, procedure, and
+prefab fixtures returned 603 true results and zero false.
+
+The focused cache checks edited eight copied inputs covering the compiler,
+the metadata and its three adapters, the procedure and structure helpers,
+and the shared Wasm types. Each edit caused an ordinary cache miss, three
+separate compilations and one link. All 16 warm separate builds did zero
+work. The two shards checked 56 Node runs with byte-identical output per
+fixture. The combined fixture checked 12 more runs and four zero-work warm
+builds, including its source-free and recovery builds.
+
+After the library source was removed, the consumer read the published
+structure property and used the exported field procedures. The artifact-only
+build compiled one consumer. With the library Wasm deleted, recovery from
+the published expansion artifact rebuilt the library and consumer. Both
+outputs matched the source build, including the witness
+`(#t #t #t #t 41 changed published-pair)`.
+
+The matrix uses a split-runtime cache in its own temporary directory. A
+shared cache hit during verification yielded a sidecar with the previous
+closure types. Regenerating the sidecar yielded the expected classification
+on both cold and warm runs.
+
 ## Before further adoption
 
-All 623 argument arities, 609 single-result proofs, 174 boolean-result proofs,
+All 641 argument arities, 625 single-result proofs, 185 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

@@ -30,6 +30,7 @@
          (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-arities hash-traversal-primitives)
          (only-in "support/primitive-exception-cases.rkt" exception-arities exception-primitives)
          (only-in "support/primitive-source-location-cases.rkt" source-location-arities source-location-primitives)
+         (only-in "support/primitive-structure-cases.rkt" structure-arities structure-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -78,8 +79,8 @@
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
-            hash-traversal-primitives exception-primitives source-location-primitives))
-  (check-equal? (hash-count arities) 623)
+            hash-traversal-primitives exception-primitives source-location-primitives structure-primitives))
+  (check-equal? (hash-count arities) 641)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -159,6 +160,19 @@
       (check-equal? (compiler:primitive-arity #'renamed-syntax-srclocs) 1)
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'datum->syntax)])
         (check-false (compiler:primitive-arity #'renamed-datum-to-syntax))))))
+
+(test-case "structure factory arities follow the canonical binding"
+  (for ([spec (in-list structure-arities)])
+    (define name (car spec))
+    (check-true (compiler:compiler-primitive? name) (~a name))
+    (check-equal? (hash-ref arities (list 'core name)) (cdr spec) (~a name)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'typed:make-struct-type) '(4 5 6 7 8 9 10 11))
+      (check-equal? (compiler:primitive-arity #'typed:make-struct-type-property) '(1 2 3 4 5 6 7))
+      (check-equal? (compiler:primitive-arity #'typed:make-struct-field-accessor) '(2 3 4 5))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-struct-type)])
+        (check-false (compiler:primitive-arity #'typed:make-struct-type))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

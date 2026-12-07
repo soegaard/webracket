@@ -11,7 +11,7 @@
 ;; reviewed adapters can connect them to executable handlers or optimizations.
 
 (require racket/list racket/match
-         (for-syntax racket/base racket/syntax))
+         (for-syntax racket/base racket/syntax (only-in racket/list take)))
 
 (provide define-primitive-semantics
          parse-primitive-semantics
@@ -43,7 +43,8 @@
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void eof exn continuation-mark-set srcloc syntax port input-port output-port output-string-port
+         procedure void eof exn continuation-mark-set srcloc syntax struct-type struct-type-property
+         port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
          path path-for-some-system path-element treelist)
@@ -316,7 +317,17 @@
                                  (syntax->datum . 1) (syntax->list . 1)
                                  (syntax-source . 1) (syntax-line . 1) (syntax-column . 1)
                                  (syntax-position . 1) (syntax-span . 1) (syntax-srcloc . 1)
-                                 (syntax-srclocs . 1) (exn:srclocs? . 1) (exn:srclocs-accessor . 1)))])
+                                 (syntax-srclocs . 1) (exn:srclocs? . 1) (exn:srclocs-accessor . 1)
+                                 (make-prefab-struct . ,(arity-at-least 1)) (prefab-key? . 1)
+                                 (prefab-struct-key . 1) (prefab-struct-type-key+field-count . 1)
+                                 (make-struct-type . (4 5 6 7 8 9 10 11))
+                                 (make-struct-field-accessor . (2 3 4 5)) (make-struct-field-mutator . (2 3 4 5))
+                                 (struct-type? . 1) (struct-type-authentic? . 1) (procedure-struct-type? . 1)
+                                 (struct-constructor-procedure? . 1) (struct-predicate-procedure? . 1)
+                                 (struct-accessor-procedure? . 1) (struct-mutator-procedure? . 1)
+                                 (make-struct-type-property . (1 2 3 4 5 6 7))
+                                 (struct-type-property? . 1) (struct-type-property-accessor-procedure? . 1)
+                                 (struct-type-property-predicate-procedure? . (1 2))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1691,6 +1702,84 @@
 (define-typed-unary-predicate-semantics exn:srclocs? any)
 (define-source-query-semantics exn:srclocs-accessor any)
 
+(define-primitive-semantics make-prefab-struct
+  [binding (core make-prefab-struct)]
+  [signatures [([key (or symbol list)] #:rest [fields any]) -> (values any)]]
+  [lowering make-prefab-struct]
+  [notes "Key validation and the required field count depend on the prefab shape."])
+
+(define-typed-unary-predicate-semantics prefab-key? any)
+
+(define-primitive-semantics prefab-struct-key
+  [binding (core prefab-struct-key)]
+  [signatures [([value any]) -> (values (or false symbol list))]]
+  [lowering prefab-struct-key])
+
+(define-primitive-semantics prefab-struct-type-key+field-count
+  [binding (core prefab-struct-type-key+field-count)]
+  [signatures [([type struct-type]) -> (values (or false pair))]]
+  [lowering prefab-struct-type-key+field-count])
+
+;; Each optional prefix of a factory has the same normal result tuple.
+(define-syntax (define-structure-factory-semantics stx)
+  (syntax-case stx ()
+    [(_ name (required ...) (optional ...) (result ...) note)
+     (let ()
+       (define required-arguments (syntax->list #'(required ...)))
+       (define optional-arguments (syntax->list #'(optional ...)))
+       (define signatures
+         (for/list ([count (in-range (add1 (length optional-arguments)))])
+           #`[(#,@required-arguments #,@(take optional-arguments count)) -> (values result ...)]))
+       #`(define-primitive-semantics name
+           [binding (core name)]
+           [signatures #,@signatures]
+           [lowering name]
+           [notes note]))]))
+
+(define-structure-factory-semantics make-struct-type
+  ([name symbol] [super (or false struct-type)] [fields exact-nonnegative-integer]
+   [auto-fields exact-nonnegative-integer])
+  ([auto-value any] [properties list] [inspector any] [procedure-spec (or false procedure exact-nonnegative-integer)]
+   [immutables list] [guard (or false procedure)] [constructor-name (or false symbol)])
+  (struct-type procedure procedure procedure procedure)
+  "Property guards can run when attaching properties to the new type.")
+
+(define-structure-factory-semantics make-struct-field-accessor
+  ([accessor procedure] [index exact-nonnegative-integer])
+  ([name (or false symbol)] [contract-name (or false string symbol)] [realm symbol])
+  (procedure)
+  "The generic accessor must accept a field index belonging to its structure type.")
+
+(define-structure-factory-semantics make-struct-field-mutator
+  ([mutator procedure] [index exact-nonnegative-integer])
+  ([name (or false symbol)] [contract-name (or false string symbol)] [realm symbol])
+  (procedure)
+  "The generic mutator must accept a field index belonging to its structure type.")
+
+(define-typed-unary-predicate-semantics struct-type? any)
+(define-typed-unary-predicate-semantics struct-type-authentic? struct-type)
+(define-typed-unary-predicate-semantics procedure-struct-type? struct-type)
+(define-typed-unary-predicate-semantics struct-constructor-procedure? any)
+(define-typed-unary-predicate-semantics struct-predicate-procedure? any)
+(define-typed-unary-predicate-semantics struct-accessor-procedure? any)
+(define-typed-unary-predicate-semantics struct-mutator-procedure? any)
+
+(define-structure-factory-semantics make-struct-type-property
+  ([name symbol])
+  ([guard (or false symbol procedure)] [supers list] [can-impersonate any]
+   [accessor-name (or false symbol)] [contract-name (or false string symbol)] [realm symbol])
+  (struct-type-property procedure procedure)
+  "The result tuple contains a descriptor, a predicate, and an accessor with optional fallback behavior.")
+
+(define-typed-unary-predicate-semantics struct-type-property? any)
+(define-typed-unary-predicate-semantics struct-type-property-accessor-procedure? any)
+
+(define-primitive-semantics struct-type-property-predicate-procedure?
+  [binding (core struct-type-property-predicate-procedure?)]
+  [signatures [([value any]) -> (values boolean)]
+              [([value any] [property (or false struct-type-property)]) -> (values boolean)]]
+  [lowering struct-type-property-predicate-procedure?])
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2565,6 +2654,14 @@
         syntax-source:semantics syntax-line:semantics syntax-column:semantics syntax-position:semantics
         syntax-span:semantics syntax-srcloc:semantics syntax-srclocs:semantics exn:srclocs?:semantics
         exn:srclocs-accessor:semantics
+        make-prefab-struct:semantics prefab-key?:semantics prefab-struct-key:semantics
+        prefab-struct-type-key+field-count:semantics
+        make-struct-type:semantics make-struct-field-accessor:semantics make-struct-field-mutator:semantics
+        struct-type?:semantics struct-type-authentic?:semantics procedure-struct-type?:semantics
+        struct-constructor-procedure?:semantics struct-predicate-procedure?:semantics
+        struct-accessor-procedure?:semantics struct-mutator-procedure?:semantics
+        make-struct-type-property:semantics struct-type-property?:semantics
+        struct-type-property-accessor-procedure?:semantics struct-type-property-predicate-procedure?:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

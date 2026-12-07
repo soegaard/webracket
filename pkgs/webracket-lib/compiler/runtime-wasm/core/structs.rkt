@@ -4326,7 +4326,7 @@
                        (global.get $true)))
            (unreachable))
 
-     (func $make-struct-type
+     (func $make-struct-type (type $Prim4-11)
            ;; Parameters
            (param $name             (ref eq))  ;; (ref $Symbol)
            (param $super            (ref eq))  ;; (ref $StructType) or #f
@@ -4334,7 +4334,7 @@
            (param $auto-count       (ref eq))  ;; fixnum
            ; optional:
            (param $auto-val         (ref eq))  ;; default value for auto fields
-           (param $props            (ref eq))  ;; hash table or #f
+           (param $props            (ref eq))  ;; property list (default '()) or an internal mutable hasheq
            (param $inspector        (ref eq))  ;; inspector object or #f
            (param $proc-spec        (ref eq))  ;; procedure, exact nonnegative integer, or #f
            (param $immutables       (ref eq))  ;; immutable mask or #f
@@ -4583,7 +4583,8 @@
            (if (ref.eq (local.get $props-spec) (global.get $missing))
                (then (local.set $props-spec (global.get $null))))
            (if (ref.eq (local.get $props-spec) (global.get $false))
-               (then (local.set $props-spec (global.get $null))))
+               (then (call $raise-make-struct-type:props (local.get $props-spec))
+                     (unreachable)))
            (local.set $props-list (local.get $props-spec))
            (if (ref.test (ref $HashEqMutable) (local.get $props-list))
                (then (local.set $props-list
@@ -5144,7 +5145,7 @@
 
            ;; Construct closure
            (call $debug-allocation-tick (i32.const 4))
-           (struct.new $Closure
+           (struct.new $StructConstructorProcedure
                        (i32.const 0)               ; hash
                        (local.get $closure-name)   ; name:  #f or $Symbol
                        (ref.i31 (i32.shl (local.get $arity) (i32.const 1))) ; arity
@@ -5549,7 +5550,7 @@
                  (local.get $bad))
            (unreachable))
 
-     (func $make-struct-field-mutator  ; Racket primitive
+     (func $make-struct-field-mutator (type $Prim25)
            ; Note: This functions uses the internal representation of
            ;       a mutator procedure closure.
            (param $mutator-proc      (ref eq)) ;; closure
@@ -5765,7 +5766,7 @@
            (local.set $free
                       (array.new_fixed $Free 1 (local.get $std)))
 
-           (struct.new $Closure
+           (struct.new $StructPredicateProcedure
                        (i32.const 0)               ; hash
                        (global.get $false)         ; name:  #f or $String
                        (ref.i31 (i32.const 2))     ; arity: 1
@@ -5874,7 +5875,7 @@
                  (local.get $bad))
            (unreachable))
 
-     (func $make-struct-field-accessor ; primitive, section 5.2, returns specialized accessor
+     (func $make-struct-field-accessor (type $Prim25)
            ;; Parameters
            (param $accessor-proc  (ref eq))   ;; closure produced by make-struct-accessor
            (param $field-index-raw (ref eq))  ;; exact-nonnegative-integer?
@@ -6011,7 +6012,7 @@
                                              (local.get $field-index-fx)
                                              (local.get $expected-contract)))
            ;; --- Return closure ---
-           (struct.new $Closure
+           (struct.new $StructAccessorProcedure
                        (i32.const 0)                     ; hash
                        (local.get $field-accessor-name)  ; name:  #f or $Symbol
                        (ref.i31 (i32.const 2))           ; arity: 1
@@ -6663,7 +6664,7 @@
     '$struct-type-property-predicate-procedure?
     "$struct-type-property-predicate-procedure?"
     (lambda ()
-      `(func $struct-type-property-predicate-procedure? (type $Prim02)
+      `(func $struct-type-property-predicate-procedure? (type $Prim12)
              (param $v          (ref eq))  ;; procedure?
              (param $prop-info  (ref eq))  ;; optional struct-type-property? (#f default)
              (result            (ref eq))
@@ -6673,9 +6674,9 @@
              (local $expected (ref eq))
 
              (local.set $expected (global.get $false))
-             (if (ref.eq (local.get $prop-info) (global.get $false))
-                 (then)
-                 (else
+             (if (i32.and (i32.eqz (ref.eq (local.get $prop-info) (global.get $missing)))
+                          (i32.eqz (ref.eq (local.get $prop-info) (global.get $false))))
+                 (then
                   (if (i32.eqz (ref.test (ref $StructTypeProperty) (local.get $prop-info)))
                       (then (call $raise-argument-error1
                                   (global.get $symbol:struct-type-property-predicate-procedure?)
@@ -7450,15 +7451,15 @@
                  (local.get $bad))
            (unreachable))
 
-     (func $make-struct-type-property
+     (func $make-struct-type-property (type $Prim17)
            (param $name               (ref eq))  ;; symbol
            ;; optional parameters (defaults in parentheses):
            (param $guard-info         (ref eq))  ;; guard/#f ('#f)
-           (param $supers-spec        (ref eq))  ;; list of (cons prop proc)/#f ('())
+           (param $supers-spec        (ref eq))  ;; list of (cons prop proc) ('())
            (param $can-impersonate?   (ref eq))  ;; any/c (#f)
            (param $accessor-name-info (ref eq))  ;; symbol/#f (#f)
            (param $contract-info      (ref eq))  ;; string/symbol/#f (#f)
-           (param $realm-info         (ref eq))  ;; symbol/#f ('racket)
+           (param $realm-info         (ref eq))  ;; symbol ('racket)
            (result                    (ref eq))
 
            (local $name-sym         (ref $Symbol))
@@ -7538,63 +7539,58 @@
                           (local.set $guard (local.get $guard-info))))))))
 
            ;; Supers: expect a list of (cons prop proc) pairs.
-           (if (ref.eq (local.get $supers-spec) (global.get $missing))
-               (then)
-               (else
-                (if (ref.eq (local.get $supers-spec) (global.get $false))
-                    (then)
-                    (else
-                     (local.set $supers        (local.get $supers-spec))
-                     (local.set $supers-cursor (local.get $supers))
-                     (block $done
-                            (loop $walk
-                                  (br_if $done (ref.eq (local.get $supers-cursor)
-                                                       (global.get $null)))
-                                  (if (i32.eqz (ref.test (ref $Pair)
-                                                         (local.get $supers-cursor)))
-                                      (then (call $raise-make-struct-type-property:supers
-                                                  (local.get $supers-spec))
-                                            (unreachable)))
-                                  (local.set $supers-cell
-                                             (ref.cast (ref $Pair)
-                                                       (local.get $supers-cursor)))
-                                  (local.set $supers-entry-raw
-                                             (struct.get $Pair $a (local.get $supers-cell)))
-                                  (if (i32.eqz (ref.test (ref $Pair) (local.get $supers-entry-raw)))
-                                      (then (call $raise-make-struct-type-property:supers
-                                                  (local.get $supers-spec))
-                                            (unreachable)))
-                                  (local.set $supers-entry
-                                             (ref.cast (ref $Pair) (local.get $supers-entry-raw)))
-                                  (local.set $super-prop-raw
-                                             (struct.get $Pair $a (local.get $supers-entry)))
-                                  (if (i32.eqz (ref.test (ref $StructTypeProperty)
-                                                         (local.get $super-prop-raw)))
-                                      (then (call $raise-make-struct-type-property:supers
-                                                  (local.get $supers-spec))
-                                            (unreachable)))
-                                  (local.set $super-prop
-                                             (ref.cast (ref $StructTypeProperty)
-                                                       (local.get $super-prop-raw)))
-                                  (local.set $super-proc-raw
-                                             (struct.get $Pair $d (local.get $supers-entry)))
-                                  (if (ref.eq (call $procedure? (local.get $super-proc-raw))
-                                              (global.get $false))
-                                      (then (call $raise-make-struct-type-property:supers
-                                                  (local.get $supers-spec))
-                                            (unreachable)))
-                                  (local.set $super-proc
-                                             (ref.cast (ref $Procedure) (local.get $super-proc-raw)))
-                                  (if (i32.eqz
-                                       (call $procedure-arity-includes?/checked/i32
-                                             (local.get $super-proc)
-                                             (i32.const 1)))
-                                      (then (call $raise-make-struct-type-property:supers
-                                                  (local.get $supers-spec))
-                                            (unreachable)))
-                                  (local.set $supers-cursor
-                                             (struct.get $Pair $d (local.get $supers-cell)))
-                                  (br $walk)))))))
+           (if (i32.eqz (ref.eq (local.get $supers-spec) (global.get $missing)))
+               (then (local.set $supers (local.get $supers-spec))))
+           (local.set $supers-cursor (local.get $supers))
+           (block $done
+                  (loop $walk
+                        (br_if $done (ref.eq (local.get $supers-cursor)
+                                             (global.get $null)))
+                        (if (i32.eqz (ref.test (ref $Pair)
+                                               (local.get $supers-cursor)))
+                            (then (call $raise-make-struct-type-property:supers
+                                        (local.get $supers-spec))
+                                  (unreachable)))
+                        (local.set $supers-cell
+                                   (ref.cast (ref $Pair)
+                                             (local.get $supers-cursor)))
+                        (local.set $supers-entry-raw
+                                   (struct.get $Pair $a (local.get $supers-cell)))
+                        (if (i32.eqz (ref.test (ref $Pair) (local.get $supers-entry-raw)))
+                            (then (call $raise-make-struct-type-property:supers
+                                        (local.get $supers-spec))
+                                  (unreachable)))
+                        (local.set $supers-entry
+                                   (ref.cast (ref $Pair) (local.get $supers-entry-raw)))
+                        (local.set $super-prop-raw
+                                   (struct.get $Pair $a (local.get $supers-entry)))
+                        (if (i32.eqz (ref.test (ref $StructTypeProperty)
+                                               (local.get $super-prop-raw)))
+                            (then (call $raise-make-struct-type-property:supers
+                                        (local.get $supers-spec))
+                                  (unreachable)))
+                        (local.set $super-prop
+                                   (ref.cast (ref $StructTypeProperty)
+                                             (local.get $super-prop-raw)))
+                        (local.set $super-proc-raw
+                                   (struct.get $Pair $d (local.get $supers-entry)))
+                        (if (ref.eq (call $procedure? (local.get $super-proc-raw))
+                                    (global.get $false))
+                            (then (call $raise-make-struct-type-property:supers
+                                        (local.get $supers-spec))
+                                  (unreachable)))
+                        (local.set $super-proc
+                                   (ref.cast (ref $Procedure) (local.get $super-proc-raw)))
+                        (if (i32.eqz
+                             (call $procedure-arity-includes?/checked/i32
+                                   (local.get $super-proc)
+                                   (i32.const 1)))
+                            (then (call $raise-make-struct-type-property:supers
+                                        (local.get $supers-spec))
+                                  (unreachable)))
+                        (local.set $supers-cursor
+                                   (struct.get $Pair $d (local.get $supers-cell)))
+                        (br $walk)))
 
            ;; can-impersonate? treats any non-#f as true.
            (if (ref.eq (local.get $can-impersonate?) (global.get $missing))
@@ -7649,17 +7645,12 @@
                                     (unreachable)))))))))
 
            ;; Realm defaults to 'racket unless a symbol is supplied.
-           (if (ref.eq (local.get $realm-info) (global.get $missing))
-               (then)
-               (else
-                (if (ref.eq (local.get $realm-info) (global.get $false))
-                    (then)
-                    (else
-                     (if (i32.eqz (ref.test (ref $Symbol) (local.get $realm-info)))
-                         (then (call $raise-make-struct-type-property:realm
-                                     (local.get $realm-info))
-                               (unreachable)))
-                     (local.set $realm (local.get $realm-info))))))
+           (if (i32.eqz (ref.eq (local.get $realm-info) (global.get $missing)))
+               (then
+                (if (i32.eqz (ref.test (ref $Symbol) (local.get $realm-info)))
+                    (then (call $raise-make-struct-type-property:realm (local.get $realm-info))
+                          (unreachable)))
+                (local.set $realm (local.get $realm-info))))
 
            ;; Construct descriptor and cached procedures.
            (local.set $prop
@@ -7721,14 +7712,14 @@
      ;;   compile-time knowledge for optimizers; WebRacket delegates to the
      ;;   same runtime implementation as the safe constructor.
      (func $unsafe-make-struct-type-property/guard-calls-no-arguments
-           (type $Prim67)
+           (type $Prim17)
            (param $name               (ref eq)) ;; symbol?
            (param $guard-info         (ref eq)) ;; optional guard/#f, default = #f
-           (param $supers-spec        (ref eq)) ;; optional list/#f, default = '()
+           (param $supers-spec        (ref eq)) ;; optional list, default = '()
            (param $can-impersonate?   (ref eq)) ;; optional any/c, default = #f
            (param $accessor-name-info (ref eq)) ;; optional symbol/#f, default = #f
            (param $contract-info      (ref eq)) ;; optional string/symbol/#f, default = #f
-           (param $realm-info         (ref eq)) ;; optional symbol/#f, default = 'racket
+           (param $realm-info         (ref eq)) ;; optional symbol, default = 'racket
            (result                    (ref eq))
            (call $make-struct-type-property
                  (local.get $name)

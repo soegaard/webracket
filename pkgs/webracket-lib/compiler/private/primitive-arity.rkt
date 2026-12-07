@@ -125,6 +125,12 @@
     syntax? identifier? datum->syntax syntax-e syntax->datum syntax->list
     syntax-source syntax-line syntax-column syntax-position syntax-span syntax-srcloc syntax-srclocs
     exn:srclocs? exn:srclocs-accessor
+    make-prefab-struct prefab-key? prefab-struct-key prefab-struct-type-key+field-count
+    make-struct-type make-struct-field-accessor make-struct-field-mutator
+    struct-type? struct-type-authentic? procedure-struct-type?
+    struct-constructor-procedure? struct-predicate-procedure? struct-accessor-procedure? struct-mutator-procedure?
+    make-struct-type-property struct-type-property?
+    struct-type-property-accessor-procedure? struct-type-property-predicate-procedure?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

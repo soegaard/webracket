@@ -19,6 +19,7 @@
          (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-boolean-primitives)
          (only-in "support/primitive-exception-cases.rkt" exception-boolean-primitives)
          (only-in "support/primitive-source-location-cases.rkt" source-location-boolean-primitives)
+         (only-in "support/primitive-structure-cases.rkt" structure-boolean-primitives)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-empty? renamed-treelist-empty?] [hash-keys-subset? renamed-hash-keys-subset?]
                   [exn:fail:read? renamed-read-exception?]
@@ -69,7 +70,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 174)
+  (check-equal? (hash-count projection) 185)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
@@ -85,6 +86,7 @@
                                                  hash-traversal-boolean-primitives
                                                  exception-boolean-primitives
                                                  source-location-boolean-primitives
+                                                 structure-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -143,6 +145,7 @@
                               hash-traversal-boolean-primitives
                               exception-boolean-primitives
                               source-location-boolean-primitives
+                              structure-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])

@@ -36,6 +36,8 @@
                   exception-arities exception-primitives exception-single-refinements)
          (only-in "support/primitive-source-location-cases.rkt"
                   source-location-primitives source-location-single-refinements)
+         (only-in "support/primitive-structure-cases.rkt"
+                  structure-primitives structure-single-refinements structure-multiple-results)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
@@ -102,8 +104,9 @@
             (remq 'split-path path-primitives) treelist-single-refinements
             (remove* vector-operation-multiple-results vector-operation-primitives)
             (remq 'hash-iterate-key+value hash-traversal-primitives)
-            exception-primitives source-location-primitives))
-  (check-equal? (hash-count results) 609)
+            exception-primitives source-location-primitives
+            (remove* (map car structure-multiple-results) structure-primitives)))
+  (check-equal? (hash-count results) 625)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -127,7 +130,7 @@
                                     port-single-refinements bulk-port-single-refinements path-single-refinements
                                     treelist-single-refinements vector-operation-single-refinements
                                     hash-traversal-single-refinements exception-single-refinements
-                                    source-location-single-refinements)))
+                                    source-location-single-refinements structure-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -379,6 +382,22 @@
     (check-true (compiler:single-valued-primitive? #'renamed-datum-to-syntax))
     (parameterize ([current-provider-owned-primitive-aliases (seteq 'datum->syntax)])
       (check-false (compiler:single-valued-primitive? #'renamed-datum-to-syntax)))))
+
+(test-case "structure simplification retains calls and their value counts"
+  (for ([name (in-list structure-single-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata) (~a name)))))
+  (for* ([name (in-list (map car structure-multiple-results))] [mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-false (compiler:single-valued-primitive? name) (~a name))))
+  (for ([name '(prefab-key? prefab-struct-key procedure-struct-type?)])
+    (define source (datum->syntax #f `(lambda (x) (let ([result (,name x)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) (~a name))
+    (check-equal? (typed-result-ir source 'compare) previous (~a name))
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ (x) (,name x))) (~a name))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)
