@@ -25,6 +25,7 @@
          (only-in "support/primitive-text-cases.rkt" text-primitives text-single-refinements)
          (only-in "support/primitive-port-cases.rkt" port-primitives port-single-refinements)
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-single-refinements)
+         (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-single-refinements)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -40,15 +41,18 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (module foreign-provider racket/base
-  (provide not-id symbol-id)
+  (provide not-id symbol-id path-id)
   (define (not x) (values x x))
   (define (string->symbol x) (values x x))
+  (define (path->string x) (values x x))
   (define not-id #'not)
-  (define symbol-id #'string->symbol))
+  (define symbol-id #'string->symbol)
+  (define path-id #'path->string))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
                   [make-vector renamed-make-vector] [box renamed-box]
-                  [current-output-port renamed-port] [vector-ref renamed-vector-ref]))
+                  [current-output-port renamed-port] [vector-ref renamed-vector-ref]
+                  [path->string renamed-path->string] [split-path renamed-split-path]))
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
 (define exact-typed-results (remq 'string->symbol typed-count-primitives))
@@ -74,8 +78,9 @@
             (remq 'char-grapheme-step unicode-primitives) numeric-predicate-primitives
             (remove* numeric-operation-multiple-results numeric-operation-primitives)
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
-            (remq 'port-next-location port-primitives) bulk-port-primitives))
-  (check-equal? (hash-count results) 394)
+            (remq 'port-next-location port-primitives) bulk-port-primitives
+            (remq 'split-path path-primitives)))
+  (check-equal? (hash-count results) 422)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -96,7 +101,7 @@
                                     hash-single-result-refinements numeric-predicate-refinements
                                     numeric-operation-single-refinements elementary-math-single-refinements
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
-                                    port-single-refinements bulk-port-single-refinements)))
+                                    port-single-refinements bulk-port-single-refinements path-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -200,6 +205,33 @@
     (compiler:reset-counter!)
     (define expr (compiler:parse (compiler:unexpand (topexpand source))))
     (compiler:unparse-all (compiler:unparse-LFE (compiler:simplify-LFE expr)))))
+
+(test-case "path result proofs forward the call and retain multiple-value and binding checks"
+  (check-equal? (length path-single-refinements) 14)
+  (for ([name (in-list path-single-refinements)])
+    (define arity (cdr (assq name path-arities)))
+    (define args  (take '(p q) (if (list? arity) (car arity) arity)))
+    (define label (~a name))
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) label)
+    (check-equal? (typed-result-ir source 'compare) previous label)
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) label)
+    (check-false (compiler:single-valued-primitive?/legacy name) label)
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-true (primitive-single-result-ref (list 'core name)
+                    (lambda () (error 'legacy "unexpected reflection"))) label)))
+  (define multi #'(lambda (p) (let ([part (split-path p)]) part)))
+  (define previous (typed-result-ir multi 'legacy))
+  (check-not-false (memq 'let-values (flatten previous)))
+  (for ([mode '(legacy compare metadata)])
+    (check-equal? (typed-result-ir multi mode) previous)
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-false (compiler:single-valued-primitive? #'renamed-split-path))
+      (check-false (compiler:single-valued-primitive? path-id))
+      (check-equal? (compiler:single-valued-primitive? #'renamed-path->string) (eq? mode 'metadata))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'path->string)])
+        (check-false (compiler:single-valued-primitive? #'renamed-path->string))))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

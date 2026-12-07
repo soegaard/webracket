@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 402 argument arities, 394 single-result proofs, 130
+The compiler uses 431 argument arities, 422 single-result proofs, 138
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1554,9 +1554,41 @@ separate builds perform zero work. With dependency source removed, the build
 compiles only the consumer. Removing the library Wasm triggers one recovery
 and two compilations. All 28 Node executions produce identical output.
 
+## Lexical path operations
+
+The path batch compares 29 argument arities and 14 existing single-result
+proofs with the legacy lookups. Fourteen single-result proofs and eight
+boolean proofs refine unknown answers. The comparison path keeps the legacy
+answers for those refinements. The declaration for `split-path` records three
+normal results, and only its argument arity crosses an adapter.
+
+The committed compiler differed from native Racket on 65 of 381 observations
+in each Wasm runtime. The regressions cover mutable conversion results,
+first-class optional arguments to `bytes->path-element`, conventional Windows
+roots, path-element encoding, trailing separators, and extension lookup.
+They also check replacement characters in decoded paths and the identity of
+an already clean path. The expanded focused replay matches all 427 native
+observations in each runtime in legacy, comparison, and metadata modes.
+
+The ordinary module bridge uses the compiled binding owner to route
+`path-string?`, `path-replace-extension`, and `path-add-extension` to the core.
+A mixed group retains the private provider for its other bindings. The
+compiled host import metadata continues to identify the native owner.
+
+Native Racket and eight Wasm configurations pass 61,252 observations,
+224 path contexts, and 19,375 first-class arity queries with zero metadata
+failures.
+
+The focused cache run edits the metadata, the three adapters, the path
+runtime, and the module extractor in turn. Each edit causes an ordinary
+cache miss and a separate rebuild. Nine warm separate builds perform zero
+work. The source-free consumer compiles once, and removing the published
+Wasm adds one recovery and brings recompilations to two. All 32 Node
+executions produce byte-identical output.
+
 ## Before further adoption
 
-All 402 argument arities, 394 single-result proofs, 130 boolean-result proofs,
+All 431 argument arities, 422 single-result proofs, 138 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

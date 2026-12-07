@@ -34,6 +34,8 @@
     port? input-port? output-port? string-port? port-closed? port-counts-lines? byte-ready? char-ready?
     progress-evt? port-provides-progress-evts? port-writes-atomic? port-writes-special?
     file-stream-port? terminal-port?
+    path? path-for-some-system? path-string? path-element?
+    absolute-path? relative-path? complete-path? path-has-extension?
     bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

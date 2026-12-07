@@ -27,6 +27,7 @@
          (only-in "support/primitive-port-cases.rkt" port-arities port-primitives port-boolean-primitives)
          (only-in "support/primitive-bulk-port-cases.rkt"
                   bulk-port-arities bulk-port-primitives bulk-port-boolean-primitives)
+         (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -72,7 +73,8 @@
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
-                                    flonum-primitives text-primitives port-primitives bulk-port-primitives))])
+                                    flonum-primitives text-primitives port-primitives bulk-port-primitives
+                                    path-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -239,6 +241,7 @@
                                  [(memq name text-primitives) '(text-call-shape normal-result)]
                                  [(memq name port-primitives) '(port-call-shape normal-result)]
                                  [(memq name bulk-port-primitives) '(bulk-port-call-shape normal-result)]
+                                 [(memq name path-primitives) '(path-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -621,6 +624,37 @@
     (when (eq? name 'port-next-location)
       (check-equal? (map (lambda (form) (take form 3)) (instructions form '(array.new_fixed)))
                     '((array.new_fixed $Values 3)) label))))
+
+(test-case "path declarations match legacy arities and Wasm call shapes"
+  (for ([spec (in-list path-arities)])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (define expected-type
+      (string->symbol
+       (cond [(arity-at-least? arity) (format "$Prim>=~a" (arity-at-least-value arity))]
+             [(list? arity) (format "$Prim~a~a" (car arity) (last arity))]
+             [else (format "$Prim~a" arity)])))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (define shape (primitive-signature-arity signature))
+      (define argc  (if (arity-at-least? shape) (arity-at-least-value shape) shape))
+      (check-equal? (primitive-signature-result-arity signature argc)
+                    (if (eq? name 'split-path) 3 1) label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name path-boolean-primitives) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))
+    (when (eq? name 'split-path)
+      (check-equal? (map (lambda (packing) (take packing 3)) (instructions form '(array.new_fixed)))
+                    '((array.new_fixed $Values 3) (array.new_fixed $Values 3) (array.new_fixed $Values 3))
+                    label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

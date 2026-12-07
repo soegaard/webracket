@@ -72,6 +72,12 @@
     read-line read-bytes-line write-bytes write-string newline flush-output
     progress-evt? port-provides-progress-evts? port-writes-atomic? port-writes-special?
     file-stream-port? terminal-port?
+    path? path-for-some-system? path-string? path-element?
+    absolute-path? relative-path? complete-path? path-has-extension?
+    string->path bytes->path path->string path->bytes string->path-element bytes->path-element
+    path-element->string path-element->bytes path-convention-type
+    build-path build-path/convention-type split-path explode-path path->directory-path cleanse-path path-only
+    path-replace-extension path-add-extension path-get-extension path-replace-suffix path-add-suffix
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

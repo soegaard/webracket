@@ -45,7 +45,8 @@
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
          procedure void eof port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
-         bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list)
+         bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
+         path path-for-some-system path-element)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
            'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1
@@ -220,7 +221,17 @@
                                  (newline . (0 1)) (flush-output . (0 1))
                                  (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
                                  (port-writes-atomic? . 1) (port-writes-special? . 1)
-                                 (file-stream-port? . 1) (terminal-port? . 1)))])
+                                 (file-stream-port? . 1) (terminal-port? . 1)
+                                 (path? . 1) (path-for-some-system? . 1) (path-string? . 1) (path-element? . 1)
+                                 (absolute-path? . 1) (relative-path? . 1) (complete-path? . 1)
+                                 (path-has-extension? . 2)
+                                 (string->path . 1) (bytes->path . (1 2)) (path->string . 1) (path->bytes . 1)
+                                 (string->path-element . (1 2)) (bytes->path-element . (1 2 3))
+                                 (path-element->string . 1) (path-element->bytes . 1) (path-convention-type . 1)
+                                 (build-path . ,(arity-at-least 1)) (build-path/convention-type . ,(arity-at-least 2))
+                                 (split-path . 1) (explode-path . 1) (path->directory-path . 1) (cleanse-path . 1)
+                                 (path-only . 1) (path-replace-extension . 2) (path-add-extension . (2 3))
+                                 (path-get-extension . 1) (path-replace-suffix . 2) (path-add-suffix . 2)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1960,6 +1971,83 @@
 (define-port-semantics file-stream-port? [signatures [([v any]) -> (values boolean)]])
 (define-port-semantics terminal-port?    [signatures [([v any]) -> (values boolean)]])
 
+;; Path signatures supply normal results and retain conservative behavior defaults.
+(define-syntax-rule (define-path-semantics name signatures extra ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    signatures
+    [lowering name]
+    extra ...))
+
+(define-path-semantics path?                 [signatures [([v any]) -> (values boolean)]])
+(define-path-semantics path-for-some-system? [signatures [([v any]) -> (values boolean)]])
+(define-path-semantics path-string?          [signatures [([v any]) -> (values boolean)]])
+(define-path-semantics path-element?         [signatures [([v any]) -> (values boolean)]])
+(define-path-semantics absolute-path?
+  [signatures [([p (or string path-for-some-system)]) -> (values boolean)]])
+(define-path-semantics relative-path?
+  [signatures [([p (or string path-for-some-system)]) -> (values boolean)]])
+(define-path-semantics complete-path?
+  [signatures [([p (or string path-for-some-system)]) -> (values boolean)]])
+(define-path-semantics path-has-extension?
+  [signatures [([p (or string path)] [extension (or string bytes)]) -> (values boolean)]])
+
+(define-path-semantics string->path [signatures [([s string]) -> (values path)]])
+(define-path-semantics bytes->path
+  [signatures [([b bytes]) -> (values path)]
+              [([b bytes] [convention (or (literal unix) (literal windows))]) -> (values path-for-some-system)]])
+(define-path-semantics path->string [signatures [([p path]) -> (values mutable-string)]])
+(define-path-semantics path->bytes
+  [signatures [([p path-for-some-system]) -> (values mutable-bytes)]]
+  [notes "The returned byte string is a mutable snapshot."])
+(define-path-semantics string->path-element
+  [signatures [([s string]) -> (values path-element)]
+              [([s string] [false-on-non-element any]) -> (values (or path-element false))]])
+(define-path-semantics bytes->path-element
+  [signatures [([b bytes]) -> (values path-element)]
+              [([b bytes] [convention (or (literal unix) (literal windows))]) -> (values path-element)]
+              [([b bytes] [convention (or (literal unix) (literal windows))] [false-on-non-element any])
+               -> (values (or path-element false))]])
+(define-path-semantics path-element->string [signatures [([p path-element]) -> (values mutable-string)]])
+(define-path-semantics path-element->bytes  [signatures [([p path-element]) -> (values mutable-bytes)]])
+(define-path-semantics path-convention-type
+  [signatures [([p path-for-some-system]) -> (values (or (literal unix) (literal windows)))]])
+
+(define-path-semantics build-path
+  [signatures [([first (or string path-for-some-system (literal same) (literal up))]
+                #:rest [parts (or string path-for-some-system (literal same) (literal up))])
+               -> (values path-for-some-system)]])
+(define-path-semantics build-path/convention-type
+  [signatures [([convention (or (literal unix) (literal windows))]
+                [first (or string path-for-some-system (literal same) (literal up))]
+                #:rest [parts (or string path-for-some-system (literal same) (literal up))])
+               -> (values path-for-some-system)]])
+(define-path-semantics split-path
+  [signatures [([p (or string path-for-some-system)])
+               -> (values (or path-for-some-system (literal relative) false)
+                          (or path-for-some-system (literal same) (literal up)) boolean)]])
+(define-path-semantics explode-path
+  [signatures [([p (or string path-for-some-system)]) -> (values list)]])
+(define-path-semantics path->directory-path
+  [signatures [([p (or string path-for-some-system)]) -> (values path-for-some-system)]])
+(define-path-semantics cleanse-path
+  [signatures [([p (or string path-for-some-system)]) -> (values path-for-some-system)]])
+(define-path-semantics path-only
+  [signatures [([p (or string path-for-some-system)]) -> (values (or path-for-some-system false))]])
+
+(define-path-semantics path-replace-extension
+  [signatures [([p (or string path-for-some-system)] [extension (or string bytes)]) -> (values path-for-some-system)]])
+(define-path-semantics path-add-extension
+  [signatures [([p (or string path-for-some-system)] [extension (or string bytes)]) -> (values path-for-some-system)]
+              [([p (or string path-for-some-system)] [extension (or string bytes)] [separator (or string bytes)])
+               -> (values path-for-some-system)]])
+(define-path-semantics path-get-extension
+  [signatures [([p (or string path-for-some-system)]) -> (values (or bytes false))]])
+(define-path-semantics path-replace-suffix
+  [signatures [([p (or string path-for-some-system)] [suffix (or string bytes)]) -> (values path-for-some-system)]])
+(define-path-semantics path-add-suffix
+  [signatures [([p (or string path-for-some-system)] [suffix (or string bytes)]) -> (values path-for-some-system)]])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -2067,5 +2155,14 @@
         read-line:semantics read-bytes-line:semantics write-bytes:semantics write-string:semantics
         newline:semantics flush-output:semantics progress-evt?:semantics
         port-provides-progress-evts?:semantics port-writes-atomic?:semantics port-writes-special?:semantics
-        file-stream-port?:semantics terminal-port?:semantics))
+        file-stream-port?:semantics terminal-port?:semantics
+        path?:semantics path-for-some-system?:semantics path-string?:semantics path-element?:semantics
+        absolute-path?:semantics relative-path?:semantics complete-path?:semantics path-has-extension?:semantics
+        string->path:semantics bytes->path:semantics path->string:semantics path->bytes:semantics
+        string->path-element:semantics bytes->path-element:semantics
+        path-element->string:semantics path-element->bytes:semantics path-convention-type:semantics
+        build-path:semantics build-path/convention-type:semantics split-path:semantics explode-path:semantics
+        path->directory-path:semantics cleanse-path:semantics path-only:semantics
+        path-replace-extension:semantics path-add-extension:semantics path-get-extension:semantics
+        path-replace-suffix:semantics path-add-suffix:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

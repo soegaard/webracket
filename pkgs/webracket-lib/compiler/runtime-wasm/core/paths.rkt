@@ -81,6 +81,7 @@
   '((non-empty                 #"_")
     (slash                     #"/")
     (backslash                 #"\\")
+    (windows-relative-element-prefix #"\\\\?\\REL\\\\")
     (dot                       #".")
     (dot-dot                   #"..")
     (app-dir                   #"/app/")
@@ -181,6 +182,7 @@
     $unix-or-windows
     $non-empty-bytes-without-nuls
     $non-empty-string-without-nuls
+    $path-bytes->string
     $path->string
     $raise-bytes->path:nul
     $raise-string->path:nul
@@ -193,6 +195,10 @@
     $string->path
     $path-string->path/checked
     $path-bytes-absolute?
+    $windows-path-drive-end
+    $windows-relative-element-start
+    $path-root-end
+    $path-kind
     $absolute-path?
     $path-join-bytes
     $path-part->path/convention
@@ -210,6 +216,7 @@
     $non-empty-string-without-nuls
     $path-string?
     $path->bytes
+    $path-bytes->string
     $path->string
     $path->bytes/current/checked
     $path<?
@@ -231,6 +238,10 @@
     $string->some-system-path
     $path-string->path/checked
     $path-bytes-absolute?
+    $windows-path-drive-end
+    $windows-relative-element-start
+    $path-root-end
+    $path-kind
     $absolute-path?
     $relative-path?
     $complete-path?
@@ -264,6 +275,7 @@
     $path-suffix-start
     $path-final-element-start
     $path-byte-separator?
+    $path-trim-trailing-separators
     $path-final-element-start/convention
     $path-syntactic-directory?
     $explode-path
@@ -294,6 +306,7 @@
     $path-suffix-start
     $path-final-element-start
     $path-byte-separator?
+    $path-trim-trailing-separators
     $path-final-element-start/convention
     $path-syntactic-directory?
     $path-replace-extension
@@ -438,6 +451,8 @@
           (call $non-empty-string-without-nuls (local.get $str)))
 
 
+    ;; path->bytes : path-for-some-system? -> bytes?
+    ;;   Return a mutable snapshot of the path's bytes.
     (func $path->bytes (type $Prim1)
           (param $path-raw (ref eq)) ;; path-for-some-system?
           (result (ref eq))          ;; bytes?
@@ -452,8 +467,25 @@
                     (unreachable)))
 
           (local.set $path (ref.cast (ref $Path) (local.get $path-raw)))
-          (struct.get $Path $bytes (local.get $path)))
+          (call $bytes-copy (struct.get $Path $bytes (local.get $path))))
 
+    ;; path-bytes->string : Bytes i32 -> String
+    ;;   Decode a mutable path string, replacing invalid UTF-8 bytes.
+    (func $path-bytes->string
+          (param $bytes       (ref $Bytes))
+          (param $replacement i32)
+          (result             (ref $String))
+
+          (call $bytes->string/utf-8:work
+                (local.get $bytes)
+                (i32.const 1) ;; use the replacement code point
+                (local.get $replacement)
+                (i32.const 0) ;; start
+                (array.len (struct.get $Bytes $bs (local.get $bytes)))
+                (i32.const 0))) ;; mutable result
+
+    ;; path->string : path? -> string?
+    ;;   Return a mutable representation of a path for the active convention.
     (func $path->string (type $Prim1)
           (param $path-raw (ref eq)) ;; path?
           (result (ref eq))          ;; string?
@@ -479,7 +511,7 @@
                     (unreachable)))
 
           (local.set $bytes (struct.get $Path $bytes (local.get $path)))
-          (call $bytes->string/utf-8/checked (local.get $bytes)))
+          (call $path-bytes->string (local.get $bytes) (i32.const 65533)))
 
     (func $path->bytes/current/checked
           (param $who      (ref eq)) ;; symbol?
@@ -873,7 +905,7 @@
 
     ;; bytes->path-element : bytes? [(or/c 'unix 'windows)] [any/c] -> (or/c path-element? #f)
     ;;   Convert bytes to a path element; optional type defaults to the system convention, and false-on-non-element? defaults to #f.
-    (func $bytes->path-element (type $Prim3)
+    (func $bytes->path-element (type $Prim13)
           (param $bstr-raw              (ref eq)) ;; bytes?
           (param $type-raw              (ref eq)) ;; (or/c 'unix 'windows), optional default system
           (param $false-on-non-element? (ref eq)) ;; any/c, optional default #f
@@ -881,6 +913,7 @@
 
           (local $bytes (ref $Bytes))
           (local $path  (ref eq))
+          (local $arr   (ref $I8Array))
 
           (if (i32.eqz (ref.test (ref $Bytes) (local.get $bstr-raw)))
               (then (call $raise-check-bytes/who
@@ -912,8 +945,20 @@
                                (local.get $type-raw))
                          (unreachable)))))
           (local.set $path (call $bytes->path (local.get $bstr-raw) (local.get $type-raw)))
-          (if (ref.eq (call $path-element? (local.get $path)) (global.get $true))
+          (local.set $arr (struct.get $Bytes $bs (local.get $bytes)))
+          (if (i32.and (ref.eq (call $path-element? (local.get $path)) (global.get $true))
+                       (i32.eqz (call $windows-relative-element-start (local.get $arr) (local.get $type-raw))))
               (then (return (local.get $path))))
+          (if (ref.eq (local.get $type-raw) (global.get $symbol:windows))
+              (then
+               (local.set $path
+                          (call $bytes->path
+                                (call $bytes-append/2
+                                      (global.get $bytes:windows-relative-element-prefix)
+                                      (local.get $bstr-raw))
+                                (local.get $type-raw)))
+               (if (ref.eq (call $path-element? (local.get $path)) (global.get $true))
+                   (then (return (local.get $path))))))
           (if (result (ref eq))
               (ref.eq (local.get $false-on-non-element?) (global.get $false))
               (then (call $raise-argument-error1
@@ -1009,62 +1054,187 @@
           (i32.eq (array.get_u $I8Array (local.get $arr) (i32.const 0))
                   (i32.const 47)))
 
-    (func $absolute-path? (type $Prim1)
-          (param $path-raw (ref eq)) ;; path? string? or path-for-some-system?
-          (result          (ref eq))
+    ;; windows-path-drive-end : I8Array -> i32
+    ;;   Find the end of a drive-letter or UNC root, including its first following separator.
+    (func $windows-path-drive-end
+          (param $arr (ref $I8Array))
+          (result     i32)
 
-          (local $path  (ref null $Path))
-          (local $bytes (ref $Bytes))
-          (local $str   (ref $String))
+          (local $len       i32)
+          (local $first     i32)
+          (local $i         i32)
+          (local $start     i32)
+          (local $remaining i32)
 
-          (if (ref.test (ref $Path) (local.get $path-raw))
+          (local.set $len (array.len (local.get $arr)))
+          (if (i32.lt_u (local.get $len) (i32.const 2))
+              (then (return (i32.const 0))))
+          (local.set $first (array.get_u $I8Array (local.get $arr) (i32.const 0)))
+          (if (i32.and (i32.lt_u (i32.sub (i32.or (local.get $first) (i32.const 32)) (i32.const 97))
+                                 (i32.const 26))
+                       (i32.eq (array.get_u $I8Array (local.get $arr) (i32.const 1)) (i32.const 58)))
               (then
-               (local.set $path (ref.cast (ref $Path) (local.get $path-raw)))
-               (local.set $bytes (struct.get $Path $bytes (local.get $path)))
-               (return (if (result (ref eq))
-                           (call $path-bytes-absolute? (local.get $bytes))
-                           (then (global.get $true))
-                           (else (global.get $false))))))
-          (if (i32.eqz (ref.test (ref $String) (local.get $path-raw)))
-              (then (return (global.get $false))))
-          (local.set $str (ref.cast (ref $String) (local.get $path-raw)))
-          (if (i32.eqz (ref.eq (call $non-empty-string-without-nuls (local.get $str))
-                               (global.get $true)))
-              (then (return (global.get $false))))
-          (local.set $bytes
-                     (ref.cast (ref $Bytes)
-                               (call $string->bytes/utf-8
-                                     (local.get $str)
-                                     (global.get $missing)
-                                     (global.get $missing)
-                                     (global.get $missing))))
+               (if (i32.gt_u (local.get $len) (i32.const 2))
+                   (then
+                    (if (call $path-byte-separator?
+                              (array.get_u $I8Array (local.get $arr) (i32.const 2))
+                              (global.get $symbol:windows))
+                        (then (return (i32.const 3))))))
+               (return (i32.const 2))))
+          (if (i32.eqz (i32.and (call $path-byte-separator? (local.get $first) (global.get $symbol:windows))
+                                (call $path-byte-separator?
+                                      (array.get_u $I8Array (local.get $arr) (i32.const 1))
+                                      (global.get $symbol:windows))))
+              (then (return (i32.const 0))))
+          ;; A UNC root needs a nonempty server and a nonempty share.
+          (local.set $start (i32.const 2))
+          (local.set $i (i32.const 2))
+          (local.set $remaining (i32.const 2))
+          (block $done
+                 (loop $scan
+                       (br_if $done (i32.ge_u (local.get $i) (local.get $len)))
+                       (if (call $path-byte-separator?
+                                 (array.get_u $I8Array (local.get $arr) (local.get $i))
+                                 (global.get $symbol:windows))
+                           (then
+                            (if (i32.eq (local.get $i) (local.get $start))
+                                (then (return (i32.const 0))))
+                            (local.set $remaining (i32.sub (local.get $remaining) (i32.const 1)))
+                            (if (i32.eqz (local.get $remaining))
+                                (then (return (i32.add (local.get $i) (i32.const 1)))))
+                            (local.set $start (i32.add (local.get $i) (i32.const 1)))))
+                       (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                       (br $scan)))
+          (if (result i32) (i32.and (i32.eq (local.get $remaining) (i32.const 1))
+                                    (i32.gt_u (local.get $len) (local.get $start)))
+              (then (local.get $len))
+              (else (i32.const 0))))
+
+    ;; windows-relative-element-start : I8Array symbol? -> i32
+    ;;   Return the payload offset of an encoded single Windows element, or zero.
+    (func $windows-relative-element-start
+          (param $arr  (ref $I8Array))
+          (param $conv (ref eq))
+          (result      i32)
+          (local $prefix (ref $I8Array))
+          (local $start  i32)
+          (local $len    i32)
+          (local $i      i32)
+
+          (if (i32.eqz (ref.eq (local.get $conv) (global.get $symbol:windows)))
+              (then (return (i32.const 0))))
+          (local.set $prefix
+                     (struct.get $Bytes $bs
+                                 (ref.cast (ref $Bytes) (global.get $bytes:windows-relative-element-prefix))))
+          (local.set $start (array.len (local.get $prefix)))
+          (local.set $len (array.len (local.get $arr)))
+          (if (i32.le_u (local.get $len) (local.get $start))
+              (then (return (i32.const 0))))
+          (block $prefix-done
+                 (loop $prefix-loop
+                       (br_if $prefix-done (i32.eq (local.get $i) (local.get $start)))
+                       (if (i32.ne (array.get_u $I8Array (local.get $arr) (local.get $i))
+                                   (array.get_u $I8Array (local.get $prefix) (local.get $i)))
+                           (then (return (i32.const 0))))
+                       (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                       (br $prefix-loop)))
+          (block $done
+                 (loop $scan
+                       (br_if $done (i32.eq (local.get $i) (local.get $len)))
+                       (if (i32.eq (array.get_u $I8Array (local.get $arr) (local.get $i)) (i32.const 92))
+                           (then (return (i32.const 0))))
+                       (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                       (br $scan)))
+          (local.get $start))
+
+    ;; path-root-end : I8Array symbol? -> i32
+    ;;   Return the length of the syntactic root of a nonempty path, or zero for a relative path.
+    (func $path-root-end
+          (param $arr  (ref $I8Array))
+          (param $conv (ref eq))
+          (result      i32)
+          (local $drive-end i32)
+
+          (if (ref.eq (local.get $conv) (global.get $symbol:windows))
+              (then (if (call $windows-relative-element-start (local.get $arr) (local.get $conv))
+                        (then (return (i32.const 0))))
+                    (local.set $drive-end (call $windows-path-drive-end (local.get $arr)))
+                    (if (local.get $drive-end)
+                        (then (return (local.get $drive-end))))))
+          (call $path-byte-separator?
+                (array.get_u $I8Array (local.get $arr) (i32.const 0))
+                (local.get $conv)))
+
+    ;; path-kind : symbol? any/c -> i32
+    ;;   Classify a path as invalid string (0), relative (1), absolute (2), or complete (3).
+    (func $path-kind
+          (param $who      (ref eq))
+          (param $path-raw (ref eq))
+          (result          i32)
+          (local $path (ref $Path))
+          (local $conv (ref eq))
+          (local $root-end i32)
+
+          (local.set $path
+                     (if (result (ref $Path)) (ref.test (ref $Path) (local.get $path-raw))
+                         (then (ref.cast (ref $Path) (local.get $path-raw)))
+                         (else
+                          (if (i32.eqz (ref.test (ref $String) (local.get $path-raw)))
+                              (then (call $raise-path-argument-error1/write
+                                          (local.get $who)
+                                          (global.get $string:path-string-or-some-system)
+                                          (local.get $path-raw))
+                                    (unreachable)))
+                          (if (ref.eq (call $non-empty-string-without-nuls
+                                            (ref.cast (ref $String) (local.get $path-raw)))
+                                      (global.get $false))
+                              (then (return (i32.const 0))))
+                          (ref.cast (ref $Path) (call $string->path (local.get $path-raw))))))
+          (local.set $conv (struct.get $Path $convention (local.get $path)))
+          (local.set $root-end
+                     (call $path-root-end
+                           (struct.get $Bytes $bs (struct.get $Path $bytes (local.get $path)))
+                           (local.get $conv)))
+          (if (i32.eqz (local.get $root-end))
+              (then (return (i32.const 1))))
+          (if (result i32)
+              (i32.and (i32.eq (local.get $root-end) (i32.const 1))
+                       (ref.eq (local.get $conv) (global.get $symbol:windows)))
+              (then (i32.const 2))
+              (else (i32.const 3))))
+
+    ;; absolute-path? : (or/c string? path-for-some-system?) -> boolean?
+    ;;   Check for a root, including Windows paths rooted on the current drive.
+    (func $absolute-path? (type $Prim1)
+          (param $path-raw (ref eq))
+          (result          (ref eq))
           (if (result (ref eq))
-              (call $path-bytes-absolute? (local.get $bytes))
+              (i32.ge_u (call $path-kind (global.get $symbol:absolute-path?) (local.get $path-raw))
+                        (i32.const 2))
               (then (global.get $true))
               (else (global.get $false))))
 
+    ;; relative-path? : (or/c string? path-for-some-system?) -> boolean?
+    ;;   Check for a valid path without a root.
     (func $relative-path? (type $Prim1)
           (param $path-raw (ref eq))
           (result          (ref eq))
-
-          (local $abs? (ref eq))
-
-          (local.set $abs? (call $absolute-path? (local.get $path-raw)))
           (if (result (ref eq))
-              (ref.eq (local.get $abs?) (global.get $true))
-              (then (global.get $false))
-              (else
-               (if (result (ref eq))
-                   (ref.eq (call $path-string? (local.get $path-raw)) (global.get $true))
-                   (then (global.get $true))
-                   (else (global.get $false))))))
+              (i32.eq (call $path-kind (global.get $symbol:relative-path?) (local.get $path-raw))
+                      (i32.const 1))
+              (then (global.get $true))
+              (else (global.get $false))))
 
+    ;; complete-path? : (or/c string? path-for-some-system?) -> boolean?
+    ;;   Check for a path that needs neither a directory nor a drive to resolve.
     (func $complete-path? (type $Prim1)
           (param $path-raw (ref eq))
           (result          (ref eq))
-          ;; In the initial browser/Unix path model, complete and
-          ;; absolute paths are the same.
-          (call $absolute-path? (local.get $path-raw)))
+          (if (result (ref eq))
+              (i32.eq (call $path-kind (global.get $symbol:complete-path?) (local.get $path-raw))
+                      (i32.const 3))
+              (then (global.get $true))
+              (else (global.get $false))))
 
     (func $path-join-bytes
           (param $base-raw (ref eq)) ;; path-string?
@@ -1531,6 +1701,8 @@
           (local $out       (ref $GrowableBytes))
           (local $conv      (ref eq))
           (local $len       i32)
+          (local $root-end  i32)
+          (local $add-drive-separator? i32)
           (local $i         i32)
           (local $b         i32)
           (local $prev-sep? i32)
@@ -1548,6 +1720,10 @@
           (local.set $conv (struct.get $Path $convention (local.get $path)))
           (local.set $bytes (struct.get $Path $bytes (local.get $path)))
           (local.set $arr (struct.get $Bytes $bs (local.get $bytes)))
+          (if (call $windows-relative-element-start (local.get $arr) (local.get $conv))
+              (then (return (local.get $path))))
+          (local.set $root-end (call $path-root-end (local.get $arr) (local.get $conv)))
+          (local.set $add-drive-separator? (i32.eq (local.get $root-end) (i32.const 2)))
           (local.set $len (array.len (local.get $arr)))
           (local.set $out (call $make-growable-bytes (local.get $len)))
           (local.set $i (i32.const 0))
@@ -1560,14 +1736,20 @@
                                   (call $path-byte-separator?
                                         (local.get $b)
                                         (local.get $conv)))
-                       (if (i32.and (local.get $sep?) (local.get $prev-sep?))
+                       (if (i32.and (i32.and (local.get $sep?) (local.get $prev-sep?))
+                                    (i32.ge_u (local.get $i) (local.get $root-end)))
                            (then
                             (local.set $i (i32.add (local.get $i) (i32.const 1)))
                             (br $loop)))
                        (call $growable-bytes-add! (local.get $out) (local.get $b))
+                       (if (i32.and (local.get $add-drive-separator?) (i32.eq (local.get $i) (i32.const 1)))
+                           (then (call $growable-bytes-add! (local.get $out) (i32.const 92))))
                        (local.set $prev-sep? (local.get $sep?))
                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
                        (br $loop)))
+          (if (i32.and (i32.eqz (local.get $add-drive-separator?))
+                       (i32.eq (struct.get $GrowableBytes $i (local.get $out)) (local.get $len)))
+              (then (return (local.get $path))))
           (call $bytes->path
                 (call $growable-bytes->bytes (local.get $out))
                 (local.get $conv)))
@@ -2431,6 +2613,28 @@
                    (then (return (i32.const 1))))))
           (i32.const 0))
 
+    ;; path-trim-trailing-separators : I8Array symbol? i32 -> i32
+    ;;   Find the end of the last element, retaining the root prefix.
+    (func $path-trim-trailing-separators
+          (param $arr      (ref $I8Array))
+          (param $conv     (ref eq))
+          (param $root-end i32)
+          (result          i32)
+          (local $end i32)
+          (local $i   i32)
+
+          (local.set $end (array.len (local.get $arr)))
+          (block $done
+                 (loop $trim
+                       (br_if $done (i32.le_u (local.get $end) (local.get $root-end)))
+                       (local.set $i (i32.sub (local.get $end) (i32.const 1)))
+                       (br_if $done (i32.eqz (call $path-byte-separator?
+                                                  (array.get_u $I8Array (local.get $arr) (local.get $i))
+                                                  (local.get $conv))))
+                       (local.set $end (local.get $i))
+                       (br $trim)))
+          (local.get $end))
+
     (func $path-final-element-start/convention
           (param $path-bs (ref $Bytes))
           (param $conv    (ref eq))
@@ -2675,27 +2879,35 @@
                       (local.get $ext-bs))
                 (global.get $missing)))
 
-    ;; path-get-extension : path-string? -> (or/c bytes? #f)
+    ;; path-get-extension : (or/c path-string? path-for-some-system?) -> (or/c bytes? #f)
     ;;   Return the final path-element extension including the dot, or #f.
     (func $path-get-extension (type $Prim1)
-          (param $path-raw (ref eq)) ;; path-string?
+          (param $path-raw (ref eq)) ;; path-string? or path-for-some-system?
           (result          (ref eq))
 
-          (local $path     (ref $Path))
+          (local $path     (ref eq))
+          (local $parts    (ref $Values))
+          (local $name     (ref eq))
           (local $path-bs  (ref $Bytes))
           (local $boundary i32)
           (local $len      i32)
 
           (local.set $path
-                     (call $path-string->path/checked
-                           (global.get $symbol:path-get-extension)
-                           (local.get $path-raw)))
-          (local.set $path-bs (struct.get $Path $bytes (local.get $path)))
+                     (if (result (ref eq)) (ref.test (ref $Path) (local.get $path-raw))
+                         (then (local.get $path-raw))
+                         (else (call $path-string->path/checked
+                                     (global.get $symbol:path-get-extension)
+                                     (local.get $path-raw)))))
+          (local.set $parts (ref.cast (ref $Values) (call $split-path (local.get $path))))
+          (local.set $name (array.get $Values (local.get $parts) (i32.const 1)))
+          (if (i32.eqz (ref.test (ref $Path) (local.get $name)))
+              (then (return (global.get $false))))
+          (local.set $path-bs (struct.get $Path $bytes (ref.cast (ref $Path) (local.get $name))))
           (local.set $len
                      (array.len
                       (struct.get $Bytes $bs (local.get $path-bs))))
           (local.set $boundary (call $path-extension-start (local.get $path-bs)))
-          (if (i32.eq (local.get $boundary) (local.get $len))
+          (if (i32.ge_u (i32.add (local.get $boundary) (i32.const 1)) (local.get $len))
               (then (return (global.get $false))))
           (call $bytes-slice/unchecked
                 (local.get $path-bs)
@@ -2737,14 +2949,14 @@
           (result          (ref eq))
 
           (local $path       (ref $Path))
+          (local $parts      (ref $Values))
+          (local $name       (ref eq))
           (local $path-bs    (ref $Bytes))
           (local $ext-bs     (ref $Bytes))
           (local $path-arr   (ref $I8Array))
           (local $ext-arr    (ref $I8Array))
           (local $path-len   i32)
           (local $ext-len    i32)
-          (local $elem-start i32)
-          (local $elem-len   i32)
           (local $offset     i32)
           (local $i          i32)
 
@@ -2752,27 +2964,21 @@
                      (call $path-string->path/checked
                            (global.get $symbol:path-has-extension?)
                            (local.get $path-raw)))
-          (local.set $path-bs (struct.get $Path $bytes (local.get $path)))
           (local.set $ext-bs
                      (call $string-or-bytes->bytes/checked
                            (global.get $symbol:path-has-extension?)
                            (local.get $ext-raw)))
+          (local.set $parts (ref.cast (ref $Values) (call $split-path (local.get $path))))
+          (local.set $name (array.get $Values (local.get $parts) (i32.const 1)))
+          (if (i32.or (ref.eq (array.get $Values (local.get $parts) (i32.const 0)) (global.get $false))
+                      (i32.eqz (ref.test (ref $Path) (local.get $name))))
+              (then (return (global.get $false))))
+          (local.set $path-bs (struct.get $Path $bytes (ref.cast (ref $Path) (local.get $name))))
           (local.set $path-arr (struct.get $Bytes $bs (local.get $path-bs)))
           (local.set $ext-arr (struct.get $Bytes $bs (local.get $ext-bs)))
           (local.set $path-len (array.len (local.get $path-arr)))
           (local.set $ext-len (array.len (local.get $ext-arr)))
-          (if (i32.eqz (local.get $ext-len))
-              (then (return (global.get $false))))
-          (if (local.get $path-len)
-              (then
-               (if (i32.eq (array.get_u $I8Array
-                                        (local.get $path-arr)
-                                        (i32.sub (local.get $path-len) (i32.const 1)))
-                           (i32.const 47))
-                   (then (return (global.get $false))))))
-          (local.set $elem-start (call $path-final-element-start (local.get $path-bs)))
-          (local.set $elem-len (i32.sub (local.get $path-len) (local.get $elem-start)))
-          (if (i32.ge_u (local.get $ext-len) (local.get $elem-len))
+          (if (i32.ge_u (local.get $ext-len) (local.get $path-len))
               (then (return (global.get $false))))
           (local.set $offset (i32.sub (local.get $path-len) (local.get $ext-len)))
           (local.set $i (i32.const 0))
@@ -2855,7 +3061,7 @@
           (local $base       (ref eq))
           (local $name       (ref eq))
           (local $dir?       (ref eq))
-          (local $len        i32)
+          (local $root-end   i32)
           (local $end        i32)
           (local $elem-start i32)
           (local $elem-len   i32)
@@ -2874,36 +3080,31 @@
           (local.set $conv (struct.get $Path $convention (local.get $path)))
           (local.set $path-bs (struct.get $Path $bytes (local.get $path)))
           (local.set $arr (struct.get $Bytes $bs (local.get $path-bs)))
-          (local.set $len (array.len (local.get $arr)))
-          (local.set $end (local.get $len))
+          (if (call $windows-relative-element-start (local.get $arr) (local.get $conv))
+              (then (return (array.new_fixed $Values 3
+                                              (global.get $symbol:relative)
+                                              (call $bytes->path (local.get $path-bs) (local.get $conv))
+                                              (global.get $false)))))
+          (local.set $root-end (call $path-root-end (local.get $arr) (local.get $conv)))
+          (local.set $end (call $path-trim-trailing-separators
+                                (local.get $arr) (local.get $conv) (local.get $root-end)))
           (local.set $dir? (global.get $false))
           (if (call $path-syntactic-directory? (local.get $path-bs) (local.get $conv))
               (then (local.set $dir? (global.get $true))))
-          ;; Simple root path: base is #f and name is the root path.
-          (if (i32.eq (local.get $len) (i32.const 1))
+          (if (i32.eq (local.get $end) (local.get $root-end))
               (then
-               (if (call $path-byte-separator?
-                         (array.get_u $I8Array (local.get $arr) (i32.const 0))
-                         (local.get $conv))
-                   (then
-                    (return (array.new_fixed $Values 3
-                                              (global.get $false)
-                                              (local.get $path)
-                                              (global.get $true)))))))
-          ;; Ignore one trailing separator when selecting the final element.
-          (if (local.get $len)
-              (then
-               (if (call $path-byte-separator?
-                         (array.get_u $I8Array
-                                      (local.get $arr)
-                                      (i32.sub (local.get $len) (i32.const 1)))
-                         (local.get $conv))
-                   (then (local.set $end (i32.sub (local.get $len) (i32.const 1)))))))
-          (local.set $elem-start (i32.const 0))
+               (return (array.new_fixed $Values 3
+                                         (global.get $false)
+                                         (call $bytes->path
+                                               (call $bytes-slice/unchecked (local.get $path-bs)
+                                                     (i32.const 0) (local.get $root-end))
+                                               (local.get $conv))
+                                         (global.get $true)))))
+          (local.set $elem-start (local.get $root-end))
           (local.set $i (local.get $end))
           (block $done
                  (loop $loop
-                       (br_if $done (i32.eqz (local.get $i)))
+                       (br_if $done (i32.le_u (local.get $i) (local.get $root-end)))
                        (local.set $idx (i32.sub (local.get $i) (i32.const 1)))
                        (if (call $path-byte-separator?
                                  (array.get_u $I8Array (local.get $arr) (local.get $idx))
@@ -2955,8 +3156,6 @@
                            (local.get $name)
                            (local.get $dir?)))
 
-    ;; path-element? : any/c -> boolean?
-    ;;   Recognize single-element path values for any represented path convention.
     ;; explode-path : (or/c path-string? path-for-some-system?) -> (listof (or/c path-for-some-system? 'up 'same))
     ;;   Return the non-empty syntactic path elements as a list.
     (func $explode-path (type $Prim1)
@@ -2988,27 +3187,21 @@
           (local.set $conv (struct.get $Path $convention (local.get $path)))
           (local.set $path-bs (struct.get $Path $bytes (local.get $path)))
           (local.set $arr (struct.get $Bytes $bs (local.get $path-bs)))
+          (if (call $windows-relative-element-start (local.get $arr) (local.get $conv))
+              (then (return (struct.new $Pair (i32.const 0) (local.get $path) (global.get $null)))))
           (local.set $len (array.len (local.get $arr)))
-          (local.set $start (i32.const 0))
-          (local.set $i (i32.const 0))
-          (if (local.get $len)
+          (local.set $start (call $path-root-end (local.get $arr) (local.get $conv)))
+          (local.set $i (local.get $start))
+          (if (local.get $start)
               (then
-               (if (call $path-byte-separator?
-                         (array.get_u $I8Array (local.get $arr) (i32.const 0))
-                         (local.get $conv))
-                   (then
-                    (local.set $acc
-                               (struct.new $Pair
-                                           (i32.const 0)
-                                           (call $bytes->path
-                                                 (call $bytes-slice/unchecked
-                                                       (local.get $path-bs)
-                                                       (i32.const 0)
-                                                       (i32.const 1))
-                                                 (local.get $conv))
-                                           (local.get $acc)))
-                    (local.set $start (i32.const 1))
-                    (local.set $i (i32.const 1))))))
+               (local.set $acc
+                          (struct.new $Pair
+                                      (i32.const 0)
+                                      (call $bytes->path
+                                            (call $bytes-slice/unchecked (local.get $path-bs)
+                                                  (i32.const 0) (local.get $start))
+                                            (local.get $conv))
+                                      (local.get $acc)))))
           (block $done
                  (loop $loop
                        (if (i32.lt_u (local.get $i) (local.get $len))
@@ -3059,6 +3252,8 @@
                        (br $loop)))
           (call $reverse (local.get $acc)))
 
+    ;; path-element? : any/c -> boolean?
+    ;;   Recognize single-element path values for any represented path convention.
     (func $path-element? (type $Prim1)
           (param $v (ref eq)) ;; any/c
           (result   (ref eq))
@@ -3067,7 +3262,6 @@
           (local $path-bs   (ref $Bytes))
           (local $arr       (ref $I8Array))
           (local $conv      (ref eq))
-          (local $len       i32)
           (local $elem-len  i32)
           (local $i         i32)
           (local $b         i32)
@@ -3078,21 +3272,12 @@
           (local.set $path-bs (struct.get $Path $bytes (local.get $path)))
           (local.set $arr (struct.get $Bytes $bs (local.get $path-bs)))
           (local.set $conv (struct.get $Path $convention (local.get $path)))
-          (local.set $len (array.len (local.get $arr)))
-          (local.set $elem-len (local.get $len))
-          (if (i32.eqz (local.get $elem-len))
+          (if (call $windows-relative-element-start (local.get $arr) (local.get $conv))
+              (then (return (global.get $true))))
+          (if (call $path-root-end (local.get $arr) (local.get $conv))
               (then (return (global.get $false))))
-          (if (call $path-byte-separator?
-                    (array.get_u $I8Array (local.get $arr) (i32.const 0))
-                    (local.get $conv))
-              (then (return (global.get $false))))
-          (if (call $path-byte-separator?
-                    (array.get_u $I8Array
-                                 (local.get $arr)
-                                 (i32.sub (local.get $elem-len) (i32.const 1)))
-                    (local.get $conv))
-              (then (local.set $elem-len
-                               (i32.sub (local.get $elem-len) (i32.const 1)))))
+          (local.set $elem-len (call $path-trim-trailing-separators
+                                    (local.get $arr) (local.get $conv) (i32.const 0)))
           (if (i32.eqz (local.get $elem-len))
               (then (return (global.get $false))))
           (local.set $i (i32.const 0))
@@ -3119,6 +3304,8 @@
                    (then (return (global.get $false))))))
           (global.get $true))
 
+    ;; path-element-trimmed-bytes/checked : symbol? path-element? -> Bytes
+    ;;   Copy the element bytes, removing a Windows encoding prefix or trailing separators.
     (func $path-element-trimmed-bytes/checked
           (param $who      (ref eq)) ;; symbol?
           (param $path-raw (ref eq)) ;; path-element?
@@ -3128,7 +3315,7 @@
           (local $bytes   (ref $Bytes))
           (local $arr     (ref $I8Array))
           (local $conv    (ref eq))
-          (local $len     i32)
+          (local $start   i32)
           (local $end     i32)
 
           (if (i32.eqz (ref.test (ref $Path) (local.get $path-raw)))
@@ -3148,17 +3335,15 @@
           (local.set $bytes (struct.get $Path $bytes (local.get $path)))
           (local.set $arr (struct.get $Bytes $bs (local.get $bytes)))
           (local.set $conv (struct.get $Path $convention (local.get $path)))
-          (local.set $len (array.len (local.get $arr)))
-          (local.set $end (local.get $len))
-          (if (call $path-byte-separator?
-                    (array.get_u $I8Array
-                                 (local.get $arr)
-                                 (i32.sub (local.get $len) (i32.const 1)))
-                    (local.get $conv))
-              (then (local.set $end (i32.sub (local.get $len) (i32.const 1)))))
+          (local.set $start (call $windows-relative-element-start (local.get $arr) (local.get $conv)))
+          (local.set $end
+                     (if (result i32) (local.get $start)
+                         (then (array.len (local.get $arr)))
+                         (else (call $path-trim-trailing-separators
+                                     (local.get $arr) (local.get $conv) (i32.const 0)))))
           (call $bytes-slice/unchecked
                 (local.get $bytes)
-                (i32.const 0)
+                (local.get $start)
                 (local.get $end)))
 
     ;; path-element->bytes : path-element? -> bytes?
@@ -3172,15 +3357,16 @@
                 (local.get $path-raw)))
 
     ;; path-element->string : path-element? -> string?
-    ;;   Convert a path element to a UTF-8 string, without a trailing separator.
+    ;;   Decode a mutable element name and replace unconvertible bytes with question marks.
     (func $path-element->string (type $Prim1)
           (param $path-raw (ref eq)) ;; path-element?
           (result          (ref eq)) ;; string?
 
-          (call $bytes->string/utf-8/checked
+          (call $path-bytes->string
                 (call $path-element-trimmed-bytes/checked
                       (global.get $symbol:path-element->string)
-                      (local.get $path-raw))))
+                      (local.get $path-raw))
+                (i32.const 63)))
 
     ;; path-only : path-string? -> (or/c path? #f)
     ;;   Return a path without its final element, or #f for single non-directory elements.

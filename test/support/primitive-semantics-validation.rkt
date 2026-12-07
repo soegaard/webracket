@@ -27,6 +27,7 @@
          (only-in "primitive-text-cases.rkt" text-primitives text-arguments)
          (only-in "primitive-port-cases.rkt" port-primitives port-arguments)
          (only-in "primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-arguments)
+         (only-in "primitive-path-cases.rkt" path-primitives path-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -203,6 +204,7 @@
        [(memq name text-primitives) (text-arguments name)]
        [(memq name port-primitives) (port-arguments name)]
        [(memq name bulk-port-primitives) (bulk-port-arguments name)]
+       [(memq name path-primitives) (path-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -278,6 +280,9 @@
                 (if (bytes? value) '(bytes) '())
                 (if (and (bytes? value) (not (immutable? value))) '(mutable-bytes) '())
                 (if (and (bytes? value) (immutable? value)) '(immutable-bytes) '())
+                (if (path-for-some-system? value) '(path-for-some-system) '())
+                (if (path? value) '(path) '())
+                (if (path-element? value) '(path-element) '())
                 (cond [(not (hash? value)) '()]
                       [(immutable? value) '(hash immutable-hash)]
                       [else '(hash mutable-hash)])))
@@ -292,6 +297,8 @@
               [(char? value) (list 'char (char->integer value))]
               [(string? value) (cons 'string (map char->integer (string->list value)))]
               [(bytes? value) (cons 'bytes (bytes->list value))]
+              [(path-for-some-system? value)
+               (cons (path-convention-type value) (bytes->list (path->bytes value)))]
               [(vector? value) (list 'vector (immutable? value) (map describe (vector->list value)))]
               [(box? value) (list 'box (immutable? value) (describe (unbox value)))]
               [(pair? value) (list 'pair (describe (car value)) (describe (cdr value)))]
@@ -463,7 +470,8 @@
               ,@flonum-primitives
               ,@text-primitives
               ,@port-primitives
-              ,@bulk-port-primitives)))
+              ,@bulk-port-primitives
+              ,@path-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

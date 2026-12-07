@@ -14,6 +14,7 @@
          (only-in "support/primitive-text-cases.rkt" text-boolean-primitives)
          (only-in "support/primitive-port-cases.rkt" port-boolean-primitives)
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-boolean-primitives)
+         (only-in "support/primitive-path-cases.rkt" path-boolean-primitives)
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -36,7 +37,7 @@
   (define (pair? x) (values x x))
   (define pair-id #'pair?))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?])
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [path? renamed-path?])
          (prefix-in unary: racket/base))
 
 ;; simplify-datum : syntax? [symbol?] [boolean?] -> datum?
@@ -69,6 +70,7 @@
                                                  text-boolean-primitives
                                                  port-boolean-primitives
                                                  bulk-port-boolean-primitives
+                                                 path-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -122,6 +124,7 @@
                               text-boolean-primitives
                               port-boolean-primitives
                               bulk-port-boolean-primitives
+                              path-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
@@ -152,7 +155,7 @@
 
 (test-case "renaming preserves ownership while lexical, foreign and unbound names stay unknown"
   (parameterize ([current-primitive-boolean-result-mode 'metadata])
-    (for ([id (list #'renamed-not #'renamed-fixnum?)] [name '(not fixnum?)])
+    (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-path?)] [name '(not fixnum? path?)])
       (check-equal? (primitive-boolean-result-binding-key id simplify-primitive-identifier) (list 'core name))
       (check-true (boolean-valued-primitive? id))
       (check-true (boolean-valued-primitive? (variable id))))
@@ -166,7 +169,7 @@
 
 (test-case "provider and FFI exclusions precede cached proofs; parse resets restore core proofs"
   (parameterize ([current-primitive-boolean-result-mode 'metadata])
-    (for ([name '(not fixnum? pair?)] [id (list #'renamed-not #'renamed-fixnum? #'unary:pair?)])
+    (for ([name '(not fixnum? pair? path?)] [id (list #'renamed-not #'renamed-fixnum? #'unary:pair? #'renamed-path?)])
       (check-true (boolean-valued-primitive? name))
       (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
         (check-false (boolean-valued-primitive? name))

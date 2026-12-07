@@ -2323,6 +2323,13 @@
            (list local provider external))))
       '()))
 
+;; core-path-import? : (or/c symbol? #f) symbol? -> boolean?
+;;   Recognize exact host path bindings that WebRacket supplies in its runtime.
+(define (core-path-import? provider external)
+  (and (eq? provider 'racket/private/path)
+       (memq external '(path-string? path-replace-extension path-add-extension))
+       #t))
+
 ;; webify-module-extractor-spike-required-provider-names : report -> (listof symbol?)
 ;;   Return phase-0 provider module names decoded from the report's require metadata.
 (define (webify-module-extractor-spike-required-provider-names report)
@@ -2351,7 +2358,12 @@
     ;; Prefer the actual link table, preserving the conservative fallback for
     ;; older or synthetic reports without complete compiled metadata.
     (if precise-links?
-        (filter (lambda (name) (and name (not (eq? name self-name)))) linked-providers)
+        (for/list ([name (in-list linked-providers)]
+                   [group (in-list (webify-module-import-map-unresolved-import-groups import-map))]
+                   #:when (and name (not (eq? name self-name)))
+                   #:unless (and (pair? group)
+                                 (andmap (lambda (binding) (core-path-import? name (cadr binding))) group)))
+          name)
         (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
                                         import-map))]
                    #:when (= 0 (car candidate))
@@ -3692,6 +3704,14 @@
              [(list local _dependency _export) local]
              [(list _importer local _dependency _export) local])))
        (define explicit-locals (map car dependencies))
+       (define core-path-hints
+         (for/list ([row (in-list linked-imports)]
+                    #:do [(match-define (list local provider external) row)]
+                    #:when (and (core-path-import? provider external)
+                                (assq local module-bindings))
+                    #:unless (or (memq local explicit-locals)
+                                 (memq local reflection-hint-locals)))
+           (list local '#%kernel external)))
        (define racket-list-generated-sort-locals
          (cond
            [(eq? module-name 'racket/list)
@@ -3709,7 +3729,7 @@
        (define known-aliases
          (append import-aliases resolved-require-rename-aliases))
        (define known-locals
-         (append explicit-locals reflection-hint-locals (map car known-aliases)))
+         (append explicit-locals reflection-hint-locals (map car core-path-hints) (map car known-aliases)))
        (define phase-link-aliases
          (import-groups->phase-link-aliases
           unresolved-groups
@@ -4413,7 +4433,7 @@
         dependency-exports
         #:module-name module-name
         #:dependencies (append dependencies inferred-dependencies)
-        #:reflection-hints reflection-hints
+        #:reflection-hints (append reflection-hints core-path-hints)
         #:import-aliases
         (append ordered-aliases
                 alias-complement-aliases
@@ -5469,6 +5489,39 @@
 (module+ test
   (require rackunit
            (only-in compiler/zo-parse linkl-bundle))
+
+  (test-case "the bridge supplies only the verified core path imports"
+    (define report
+      (webify-compile-module-extractor-spike
+       '(module core-path-consumer racket/base
+          (provide answer)
+          (define (answer p)
+            (list (path-string? p)
+                  (path-replace-extension p #".rkt")
+                  (path-add-extension p #".md"))))))
+    (define path-names '(path-string? path-replace-extension path-add-extension))
+    (define raw (webify-module-extractor-spike-linked-imports report))
+    (define input
+      (webify-module-extractor-spike->resolved-linklet-input
+       report #:module-protocol-dependency 'module-protocol))
+    (for ([name (in-list path-names)])
+      (check-not-false (findf (lambda (row) (equal? (cdr row) (list 'racket/private/path name))) raw))
+      (check-not-false (findf (lambda (row) (equal? (cdr row) (list '#%kernel name)))
+                             (webify-module-linklet-input-imports input))))
+    (check-false (memq 'racket/private/path (webify-module-extractor-spike-required-provider-names report)))
+    (define mixed
+      (webify-compile-module-extractor-spike
+       '(module mixed-path-consumer racket/base
+          (provide answer)
+          (define (answer p) (and (path-string? p) (normal-case-path p))))))
+    (check-not-false (memq 'racket/private/path (webify-module-extractor-spike-required-provider-names mixed)))
+    (define mixed-input
+      (webify-module-extractor-spike->resolved-linklet-input
+       mixed #:dependency-exports '((racket/private/path (normal-case-path)))
+       #:module-protocol-dependency 'module-protocol))
+    (check-not-false (findf (lambda (row) (equal? (cdr row) '(racket/private/path normal-case-path)))
+                           (webify-module-linklet-input-imports mixed-input)))
+    (check-false (core-path-import? 'some-user-module 'path-string?)))
 
   (test-case "cached extractor names preserve their own normalization rules"
     (call-with-module-analysis-cache

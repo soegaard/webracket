@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 402 argument arities, 394 single-result proofs,
-130 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 431 argument arities, 422 single-result proofs,
+138 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 402 entries. Its validation checks declarations against
+The pilot contains 431 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -252,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 402 entries, captures observations independently
+suite generates calls for all 431 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -274,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 402 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 431 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -292,8 +292,8 @@ queries by reusing already compiled output. The migration was exercised in
 comparison mode before enabling the metadata default.
 
 The migration suite checks ownership, fallback, FFI resets, optional-argument
-padding, and an intentionally incorrect arity. The runtime matrix additionally
-checks 830 first-class arity queries per configuration. Removing all non-arity
+padding, and an intentionally incorrect arity. The runtime matrix also queries
+first-class arity at five argument counts per available primitive. Removing all non-arity
 facts leaves the adapter's answers unchanged. The evidence report still reads
 the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
@@ -1804,3 +1804,29 @@ The signature of `write-bytes` records one successful result. Its in-memory
 path returns a byte count and a custom writer supplies one checked value.
 The capability predicates supply boolean results while retaining their
 current port and event behavior.
+
+## Lexical path operations
+
+The path batch adopts 65 decisions across 29 core bindings.
+
+| Group | Adopted facts |
+| --- | --- |
+| Path predicates, including `path-has-extension?` | Eight arities, eight single results, eight boolean results |
+| Path and path-element conversions, including `path-convention-type` | Nine arities and nine single results |
+| Path composition and decomposition, including `path-only` | Seven arities and six single results |
+| Extension and suffix accessors and constructors | Five arities and five single results |
+
+`split-path` takes one argument and returns three values. Its arity is used by
+the compiler, and a single-value binding still raises an arity exception.
+`path->bytes` supplies a fresh mutable copy, which keeps the path independent
+of mutations to that copy. The string conversions also return mutable strings,
+using the path or element replacement character on invalid UTF-8.
+First-class `bytes->path-element` uses the same
+one-through-three argument range and defaults as a direct call.
+
+The runtime uses lexical roots to distinguish absolute and complete paths under
+the Windows convention. Splitting and exploding a path retain its drive or UNC
+root. Extension queries inspect the last component when the path ends in a
+separator. `cleanse-path` reuses a path when cleansing leaves its bytes intact.
+The declarations supply result facts for these calls while retaining runtime
+validation and allocation.
