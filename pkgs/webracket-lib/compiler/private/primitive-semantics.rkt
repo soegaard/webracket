@@ -244,7 +244,15 @@
                                  (vector->treelist . 1) (treelist->vector . 1) (list->treelist . 1) (treelist->list . 1)
                                  (treelist-sort . 2) (treelist-map . 2) (treelist-for-each . 2)
                                  (treelist-filter . 2) (treelist-find . 2)
-                                 (treelist-member? . (2 3)) (treelist-index-of . (2 3))))])
+                                 (treelist-member? . (2 3)) (treelist-index-of . (2 3))
+                                 (vector*-length . 1) (vector*-ref . 2) (vector*-set! . 3)
+                                 (vector->list . 1) (list->vector . 1) (vector->values . (1 2 3))
+                                 (vector-append . ,(arity-at-least 0)) (vector-extend . (2 3)) (vector-set/copy . 3)
+                                 (vector-take . 2) (vector-take-right . 2) (vector-drop . 2) (vector-drop-right . 2)
+                                 (vector-split-at . 2) (vector-split-at-right . 2) (vector-memq . 2) (vector-memv . 2)
+                                 (build-vector . 2) (vector-map . ,(arity-at-least 2)) (vector-map! . ,(arity-at-least 2))
+                                 (vector-count . ,(arity-at-least 2)) (vector-argmin . 2) (vector-argmax . 2)
+                                 (vector-filter . 2) (vector-filter-not . 2) (vector-member . (2 3))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -2128,6 +2136,67 @@
   [signatures [([tl treelist] [element any]) -> (values (or exact-nonnegative-integer false))]
               [([tl treelist] [element any] [equal? procedure]) -> (values (or exact-nonnegative-integer false))]])
 
+;; Vector signatures describe normal returns with conservative behavior defaults.
+(define-syntax-rule (define-vector-operation-semantics name signatures)
+  (define-primitive-semantics name
+    [binding (core name)]
+    signatures
+    [lowering name]))
+
+(define-vector-operation-semantics vector*-length [signatures [([v vector]) -> (values exact-nonnegative-integer)]])
+(define-vector-operation-semantics vector*-ref
+  [signatures [([v vector] [index exact-nonnegative-integer]) -> (values any)]])
+(define-vector-operation-semantics vector*-set!
+  [signatures [([v mutable-vector] [index exact-nonnegative-integer] [value any]) -> (values void)]])
+(define-vector-operation-semantics vector->list [signatures [([v vector]) -> (values list)]])
+(define-vector-operation-semantics list->vector [signatures [([xs list]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector->values
+  [signatures [([v vector]) -> (values #:rest any)]
+              [([v vector] [start exact-nonnegative-integer]) -> (values #:rest any)]
+              [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values #:rest any)]])
+(define-vector-operation-semantics vector-append [signatures [(#:rest [parts vector]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-extend
+  [signatures [([v vector] [size exact-nonnegative-integer]) -> (values mutable-vector)]
+              [([v vector] [size exact-nonnegative-integer] [fill any]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-set/copy
+  [signatures [([v vector] [index exact-nonnegative-integer] [value any]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-take
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-take-right
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-drop
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-drop-right
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-split-at
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector mutable-vector)]])
+(define-vector-operation-semantics vector-split-at-right
+  [signatures [([v vector] [count exact-nonnegative-integer]) -> (values mutable-vector mutable-vector)]])
+(define-vector-operation-semantics vector-memq
+  [signatures [([needle any] [v vector]) -> (values (or exact-nonnegative-integer false))]])
+(define-vector-operation-semantics vector-memv
+  [signatures [([needle any] [v vector]) -> (values (or exact-nonnegative-integer false))]])
+
+(define-vector-operation-semantics build-vector
+  [signatures [([size exact-nonnegative-integer] [proc procedure]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-map
+  [signatures [([proc procedure] [first vector] #:rest [others vector]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-map!
+  [signatures [([proc procedure] [first mutable-vector] #:rest [others vector]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-count
+  [signatures [([proc procedure] [first vector] #:rest [others vector]) -> (values exact-nonnegative-integer)]])
+(define-vector-operation-semantics vector-argmin
+  [signatures [([proc procedure] [v vector]) -> (values any)]])
+(define-vector-operation-semantics vector-argmax
+  [signatures [([proc procedure] [v vector]) -> (values any)]])
+(define-vector-operation-semantics vector-filter
+  [signatures [([proc procedure] [v vector]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-filter-not
+  [signatures [([proc procedure] [v vector]) -> (values mutable-vector)]])
+(define-vector-operation-semantics vector-member
+  [signatures [([needle any] [v vector]) -> (values (or exact-nonnegative-integer false))]
+              [([needle any] [v vector] [equal? procedure]) -> (values (or exact-nonnegative-integer false))]])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -2254,5 +2323,13 @@
         treelist-reverse:semantics treelist-rest:semantics treelist-append*:semantics treelist-flatten:semantics
         vector->treelist:semantics treelist->vector:semantics list->treelist:semantics treelist->list:semantics
         treelist-sort:semantics treelist-map:semantics treelist-for-each:semantics treelist-filter:semantics
-        treelist-find:semantics treelist-member?:semantics treelist-index-of:semantics))
+        treelist-find:semantics treelist-member?:semantics treelist-index-of:semantics
+        vector*-length:semantics vector*-ref:semantics vector*-set!:semantics
+        vector->list:semantics list->vector:semantics vector->values:semantics
+        vector-append:semantics vector-extend:semantics vector-set/copy:semantics
+        vector-take:semantics vector-take-right:semantics vector-drop:semantics vector-drop-right:semantics
+        vector-split-at:semantics vector-split-at-right:semantics vector-memq:semantics vector-memv:semantics
+        build-vector:semantics vector-map:semantics vector-map!:semantics vector-count:semantics
+        vector-argmin:semantics vector-argmax:semantics vector-filter:semantics vector-filter-not:semantics
+        vector-member:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

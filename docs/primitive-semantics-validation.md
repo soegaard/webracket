@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 466 argument arities, 456 single-result proofs, 141
+The compiler uses 492 argument arities, 479 single-result proofs, 141
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1623,9 +1623,42 @@ did zero work. With its dependency source removed, the consumer built and
 ran after one compilation. Removing the library Wasm caused one recovery
 and two compilations. All 32 Node runs produced identical output.
 
+## Ordinary vector operations
+
+The baseline at `9893e52c74` used Racket 9.3.0.2. Each module-free Wasm runtime
+matched 293 of 324 observations. Twenty-four mismatches came from skipped
+callback arity checks, unchecked callback result counts, stale vector reads,
+and `vector-member`'s handling of truthy comparator results. The module
+probes matched 273 of 326 observations, including every callback case.
+The native vector-slice provider raised an `unsafe-vector-copy` error.
+The module-free probes also found that
+`vector-split-at-right` returned the two vectors in reverse order.
+
+All 26 declared arities agree with the independent legacy lookup and the
+Wasm entry-point types. Four single-result proofs agree with legacy answers
+and 19 refine unknown answers. The three multi-value operations contribute
+argument arities. The comparison path uses the legacy result proof when
+checking each refinement.
+
+After the four callback fixes, each module-free runtime matched 317 of
+324 observations. Both migration stages produced identical output in legacy,
+comparison, and metadata modes. The full matrix reported eight failing
+Wasm configurations because of the two slice bugs. Rechecking the saved
+outputs isolated those mismatches and verified the remaining comparisons
+across 68,749 observations and 22,120 first-class arity queries, with zero
+metadata failures. The identity checks account for Racket CS sharing empty
+mutable vectors on `vector-map` results and still check the destination
+identity returned by `vector-map!`.
+
+The focused cache run covered the callback, extension, and conversion cases. Its six edits
+invalidated both caches, and all nine warm separate builds did zero work.
+With the library source removed, the consumer built and ran after one
+compilation. Deleting the library Wasm caused one recovery and two
+compilations. All 32 Node runs produced identical output.
+
 ## Before further adoption
 
-All 466 argument arities, 456 single-result proofs, 141 boolean-result proofs,
+All 492 argument arities, 479 single-result proofs, 141 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

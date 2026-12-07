@@ -57,6 +57,9 @@
     (vector-unary-any-procedure "(any/c . -> . any/c)")
     (vector-unary-real-procedure "(any/c . -> . real?)")
     (vector-binary-any-procedure "(any/c any/c . -> . any/c)")
+    (vector-callback-arity-mismatch "mismatch between procedure arity and argument count")
+    (vector-callback-procedure "procedure")
+    (vector-callback-expected-arity "expected arity")
     (non-empty-vector           "(and/c vector? (lambda (v) (positive? (vector-length v))))")
     (all-vectors-same-size      ": all vectors must have same size")))
 
@@ -877,10 +880,11 @@
                                       (ref.i31 (i32.shl (local.get $i) (i32.const 1))))
                            ;; Call procedure and store result
                            (local.set $res
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $args)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $args)
+                                                      (local.get $finv))))
                            (array.set $Array (local.get $arr) (local.get $i) (local.get $res))
                            (local.set $i (i32.add (local.get $i) (i32.const 1)))
                            (br $loop)))
@@ -1994,47 +1998,38 @@
 ;;   Enumerate vector map and count helpers used by the monolithic runtime.
 (define vector-map-count-runtime-only-forms
   '(
+        ;; vector-check-callback-arity : symbol? (ref $Procedure) i32 -> void
+        ;;   Check a validated callback's positional arity before iteration.
+        (func $vector-check-callback-arity
+              (param $who   (ref eq))
+              (param $f     (ref $Procedure))
+              (param $arity i32)
+              (if (i32.eqz (call $procedure-arity-includes?/checked/i32
+                                 (local.get $f) (local.get $arity)))
+                  (then
+                   (drop
+                    (call $raise-arguments-error
+                          (local.get $who)
+                          (global.get $string:vector-callback-arity-mismatch)
+                          (array.new_fixed $Args 4
+                                           (global.get $string:vector-callback-procedure)
+                                           (local.get $f)
+                                           (global.get $string:vector-callback-expected-arity)
+                                           (ref.i31 (i32.shl (local.get $arity) (i32.const 1))))))
+                   (unreachable))))
+
         (func $vector-map (type $Prim>=2)
               (param $proc (ref eq))
               (param $v0   (ref eq))
               (param $rest (ref eq))
               (result      (ref eq))
 
-              (local $vec0 (ref $Vector))
-              (local $copy (ref $Vector))
-
-              (local.set $vec0 (global.get $dummy-vector))
-
-              ;; Validate procedure first, matching Racket's argument order.
-              (if (ref.eq (call $procedure? (local.get $proc))
-                          (global.get $false))
-                  (then (call $raise-vector-argument-error/who
-                              (global.get $symbol:vector-map)
-                              (global.get $string:procedure?)
-                              (local.get $proc))
-                        (unreachable)))
-
-              ;; Validate and copy the first vector under vector-map's name.
-              (if (ref.test (ref $Vector) (local.get $v0))
-                  (then (local.set $vec0 (ref.cast (ref $Vector) (local.get $v0))))
-                  (else (call $raise-check-vector/who
-                              (global.get $symbol:vector-map)
-                              (local.get $v0))
-                        (unreachable)))
-              (local.set $copy
-                         (struct.new $Vector
-                                     (i32.const 0)
-                                     (i32.const 0)
-                                     (call $array-copy
-                                           (struct.get $Vector $arr (local.get $vec0))
-                                           (i32.const 0)
-                                           (array.len (struct.get $Vector $arr (local.get $vec0))))))
-
-              (call $vector-map!/who
+              (call $vector-map/who
                     (global.get $symbol:vector-map)
                     (local.get $proc)
-                    (local.get $copy)
-                    (local.get $rest)))
+                    (local.get $v0)
+                    (local.get $rest)
+                    (i32.const 0)))
 
         (func $vector-map! (type $Prim>=2)
               (param $proc (ref eq))
@@ -2042,22 +2037,27 @@
               (param $rest (ref eq))
               (result      (ref eq))
 
-              (call $vector-map!/who
+              (call $vector-map/who
                     (global.get $symbol:vector-map!)
                     (local.get $proc)
                     (local.get $v0)
-                    (local.get $rest)))
+                    (local.get $rest)
+                    (i32.const 1)))
 
-        (func $vector-map!/who
-              (param $who  (ref eq))
-              (param $proc (ref eq))
-              (param $v0   (ref eq))
-              (param $rest (ref eq))
+        ;; vector-map/who : symbol? any/c any/c list? i32 -> vector?
+        ;;   Map over the original inputs and write into the selected destination.
+        (func $vector-map/who
+              (param $who       (ref eq))
+              (param $proc      (ref eq))
+              (param $v0        (ref eq))
+              (param $rest      (ref eq))
+              (param $in-place? i32)
               (result      (ref eq))
 
               (local $f       (ref $Procedure))
               (local $finv    (ref $ProcedureInvoker))
               (local $vec0    (ref $Vector))
+              (local $dest    (ref $Vector))
               (local $cur     (ref eq))
               (local $pair    (ref $Pair))
               (local $vec     (ref $Vector))
@@ -2086,11 +2086,11 @@
               (local.set $vec0 (global.get $dummy-vector))
               (if (ref.test (ref $Vector) (local.get $v0))
                   (then (local.set $vec0 (ref.cast (ref $Vector) (local.get $v0))))
-                  (else (call $raise-immutable-vector/who
-                              (local.get $who)
-                              (local.get $v0))
+                  (else (if (local.get $in-place?)
+                            (then (call $raise-immutable-vector/who (local.get $who) (local.get $v0)))
+                            (else (call $raise-check-vector/who (local.get $who) (local.get $v0))))
                         (unreachable)))
-              (if (i32.ne (struct.get $Vector $immutable (local.get $vec0)) (i32.const 0))
+              (if (i32.and (local.get $in-place?) (struct.get $Vector $immutable (local.get $vec0)))
                   (then (call $raise-immutable-vector/who
                               (local.get $who)
                               (local.get $v0))
@@ -2128,7 +2128,15 @@
                            (local.set $cur (struct.get $Pair $d (local.get $pair)))
                            (br $count)))
 
-              ;; 4) Allocate arrays and seed
+              ;; 4) Check arity before iteration and choose the destination.
+              (call $vector-check-callback-arity (local.get $who) (local.get $f) (local.get $nvecs))
+              (local.set $dest (local.get $vec0))
+              (if (i32.eqz (local.get $in-place?))
+                  (then (local.set $dest
+                                   (struct.new $Vector
+                                               (i32.const 0)
+                                               (i32.const 0)
+                                               (call $make-array (local.get $len) (global.get $false))))))
               (local.set $vectors (array.new $Args (global.get $null) (local.get $nvecs)))
               (local.set $call    (array.new $Args (global.get $null) (local.get $nvecs)))
               (array.set $Args    (local.get $vectors) (i32.const 0) (local.get $vec0))
@@ -2146,7 +2154,7 @@
                            (local.set $i (i32.add (local.get $i) (i32.const 1)))
                            (br $seed)))
 
-              ;; 5) Iterate and mutate first vector
+              ;; 5) Read each index from the input vectors before invoking the callback.
               (local.set $j (i32.const 0))
               (block $done
                      (loop $loop
@@ -2169,18 +2177,19 @@
                                         (br $args)))
 
                            (local.set $r
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $call)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $call)
+                                                      (local.get $finv))))
                            (array.set $Array
-                                      (struct.get $Vector $arr (local.get $vec0))
+                                      (struct.get $Vector $arr (local.get $dest))
                                       (local.get $j)
                                       (local.get $r))
                            (local.set $j (i32.add (local.get $j) (i32.const 1)))
                            (br $loop)))
 
-              (local.get $vec0))
+              (local.get $dest))
 
 
         (func $vector-count (type $Prim>=2)
@@ -2258,7 +2267,9 @@
                            (local.set $cur (struct.get $Pair $d (local.get $pair)))
                            (br $count)))
 
-              ;; 4) Allocate arrays and seed
+              ;; 4) Check arity before iteration and prepare the callback arguments.
+              (call $vector-check-callback-arity
+                    (global.get $symbol:vector-count) (local.get $f) (local.get $nvecs))
               (local.set $vectors (array.new $Args (global.get $null) (local.get $nvecs)))
               (local.set $call    (array.new $Args (global.get $null) (local.get $nvecs)))
               (array.set $Args (local.get $vectors) (i32.const 0) (local.get $vec0))
@@ -2300,10 +2311,11 @@
                                         (br $args)))
 
                            (local.set $r
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $call)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $call)
+                                                      (local.get $finv))))
 
                            (if (i32.eqz (ref.eq (local.get $r) (global.get $false)))
                                (then (local.set $cnt (i32.add (local.get $cnt) (i32.const 1))))
@@ -2396,10 +2408,11 @@
                       ;; Seed with first element
                       (local.set $best (array.get $Array (struct.get $Vector $arr (local.get $vector)) (i32.const 0)))
                       (array.set $Args (local.get $args) (i32.const 0) (local.get $best))
-                      (local.set $bestv (call_ref $ProcedureInvoker
-                                                  (local.get $f)
-                                                  (local.get $args)
-                                                  (local.get $finv)))
+                      (local.set $bestv (call $expect-one-value
+                                              (call_ref $ProcedureInvoker
+                                                        (local.get $f)
+                                                        (local.get $args)
+                                                        (local.get $finv))))
                       (if (ref.eq (call $real? (local.get $bestv))
                                   (global.get $false))
                           (then (call $raise-result-error
@@ -2416,10 +2429,11 @@
                                                                (struct.get $Vector $arr (local.get $vector))
                                                                (local.get $i)))
                                    (array.set $Args (local.get $args) (i32.const 0) (local.get $elem))
-                                   (local.set $val (call_ref $ProcedureInvoker
-                                                             (local.get $f)
-                                                             (local.get $args)
-                                                             (local.get $finv)))
+                                   (local.set $val (call $expect-one-value
+                                                        (call_ref $ProcedureInvoker
+                                                                  (local.get $f)
+                                                                  (local.get $args)
+                                                                  (local.get $finv))))
                                    (if (ref.eq (call $real? (local.get $val))
                                                (global.get $false))
                                        (then (call $raise-result-error
@@ -2513,10 +2527,11 @@
                                                  (local.get $i)))
                            (array.set $Args (local.get $call) (i32.const 0) (local.get $elem))
                            (local.set $r
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $call)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $call)
+                                                      (local.get $finv))))
                            (if (i32.eqz (local.get $not?))
                                (then (if (ref.eq (local.get $r) (global.get $false))
                                          (then (nop))
@@ -2622,6 +2637,8 @@
                   (result       (ref eq))
 
                   (local $vecv (ref $Vector))
+                  (local $f    (ref $Procedure))
+                  (local $finv (ref $ProcedureInvoker))
                   (local $len  i32)
                   (local $i    i32)
                   (local $elem (ref eq))
@@ -2645,6 +2662,9 @@
                                   (global.get $string:procedure?)
                                   (local.get $same?))
                             (unreachable)))
+                  (local.set $f (ref.cast (ref $Procedure) (local.get $same?)))
+                  (call $vector-check-callback-arity (global.get $symbol:vector-member) (local.get $f) (i32.const 2))
+                  (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
 
                   (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
                   (local.set $len  (array.len (struct.get $Vector $arr (local.get $vecv))))
@@ -2659,12 +2679,12 @@
                         (array.set $Args (local.get $args) (i32.const 0) (local.get $v))
                         (array.set $Args (local.get $args) (i32.const 1) (local.get $elem))
                         (local.set $res
-                                   (call_ref $ProcedureInvoker
-                                             (ref.cast (ref $Procedure) (local.get $same?))
-                                             (local.get $args)
-                                             (struct.get $Procedure $invoke
-                                                         (ref.cast (ref $Procedure) (local.get $same?)))))
-                        (if (ref.eq (local.get $res) (global.get $true))
+                                   (call $expect-one-value
+                                         (call_ref $ProcedureInvoker
+                                                   (local.get $f)
+                                                   (local.get $args)
+                                                   (local.get $finv))))
+                        (if (i32.eqz (ref.eq (local.get $res) (global.get $false)))
                             (then (return (ref.i31 (i32.shl (local.get $i) (i32.const 1))))))
                         (local.set $i (i32.add (local.get $i) (i32.const 1)))
                         (br $loop))

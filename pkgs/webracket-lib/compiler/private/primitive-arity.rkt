@@ -84,6 +84,11 @@
     treelist-reverse treelist-rest treelist-append* treelist-flatten
     vector->treelist treelist->vector list->treelist treelist->list
     treelist-sort treelist-map treelist-for-each treelist-filter treelist-find treelist-member? treelist-index-of
+    vector*-length vector*-ref vector*-set! vector->list list->vector vector->values
+    vector-append vector-extend vector-set/copy vector-take vector-take-right vector-drop vector-drop-right
+    vector-split-at vector-split-at-right vector-memq vector-memv
+    build-vector vector-map vector-map! vector-count vector-argmin vector-argmax vector-filter vector-filter-not
+    vector-member
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

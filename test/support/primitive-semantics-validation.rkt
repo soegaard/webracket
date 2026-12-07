@@ -29,6 +29,7 @@
          (only-in "primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-arguments)
          (only-in "primitive-path-cases.rkt" path-primitives path-arguments)
          (only-in "primitive-treelist-cases.rkt" treelist-primitives treelist-arguments)
+         (only-in "primitive-vector-operation-cases.rkt" vector-operation-primitives vector-operation-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -207,6 +208,7 @@
        [(memq name bulk-port-primitives) (bulk-port-arguments name)]
        [(memq name path-primitives) (path-arguments name)]
        [(memq name treelist-primitives) (treelist-arguments name)]
+       [(memq name vector-operation-primitives) (vector-operation-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -317,9 +319,14 @@
       ;; Numeric/character eq? is not a portable identity oracle. Payloads
       ;; still check values; boxes, vectors, procedures and ports check identity.
       ;; hash-clear may reuse an empty hash. Separate probes check its contents.
+      ;; Racket CS can share empty mutable vectors even across vector-map calls.
+      ;; Check vector-map identity on nonempty results and vector-map! at every size.
       (if (or (and (number? result) (number? arg))
               (and (char? result) (char? arg))
-              (and (eq? primitive 'hash-clear) (hash? result) (hash? arg)))
+              (and (eq? primitive 'hash-clear) (hash? result) (hash? arg))
+              (and (eq? primitive 'vector-map)
+                   (vector? result) (vector? arg)
+                   (zero? (vector-length result)) (zero? (vector-length arg))))
           'unspecified
           (eq? result arg)))
     (define (observe id primitive style args thunk)
@@ -476,7 +483,8 @@
               ,@port-primitives
               ,@bulk-port-primitives
               ,@path-primitives
-              ,@treelist-primitives)))
+              ,@treelist-primitives
+              ,@vector-operation-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

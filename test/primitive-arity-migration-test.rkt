@@ -23,6 +23,7 @@
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-primitives)
          (only-in "support/primitive-path-cases.rkt" path-primitives)
          (only-in "support/primitive-treelist-cases.rkt" treelist-primitives)
+         (only-in "support/primitive-vector-operation-cases.rkt" vector-operation-primitives)
          (only-in "../pkgs/webracket/primitives.rkt" [make-treelist renamed-make-treelist])
          (only-in racket/treelist [make-treelist native-make-treelist])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
@@ -41,7 +42,7 @@
   (define (not x y) (list x y))
   (define not-id #'not))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [values renamed-values]))
+         (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values]))
 
 (define arities (make-primitive-arity-table primitive-semantics-table))
 
@@ -64,8 +65,8 @@
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
-            port-primitives bulk-port-primitives path-primitives treelist-primitives))
-  (check-equal? (hash-count arities) 466)
+            port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives))
+  (check-equal? (hash-count arities) 492)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -97,6 +98,13 @@
       (check-false (compiler:primitive-arity #'native-make-treelist))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-treelist)])
         (check-false (compiler:primitive-arity #'renamed-make-treelist))))))
+
+(test-case "renamed vector->values retains its optional positional arity"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-vector->values) '(1 2 3))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'vector->values)])
+        (check-false (compiler:primitive-arity #'renamed-vector->values))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

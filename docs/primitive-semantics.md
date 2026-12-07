@@ -1,7 +1,7 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 466 argument arities, 456 single-result proofs,
+table. **The compiler consumes 492 argument arities, 479 single-result proofs,
 141 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 466 entries. Its validation checks declarations against
+The pilot contains 492 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -252,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 466 entries, captures observations independently
+suite generates calls for all 492 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -274,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 466 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 492 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1851,3 +1851,25 @@ filtering, searching, and sorting check that each callback invocation returns
 one value. `treelist-for-each` ignores callback results and returns one void
 value. The metadata keeps effects, allocation, exceptions, and termination
 conservative. WebRacket's `treelist-sort` signature covers its positional form.
+
+## Ordinary vector operations
+
+The vector batch adopts 49 decisions across 26 core bindings.
+
+| Group | Adopted facts |
+| --- | --- |
+| Indexed operations, conversions, slices, copies, and fixed-comparator searches | 17 arities and 14 single-result proofs |
+| Construction, mapping, counting, filtering, scoring, and custom-comparator search | Nine arities and nine single-result proofs |
+
+`vector-split-at` and `vector-split-at-right` return two vectors.
+`vector->values` returns as many values as the selected slice contains.
+These three entries supply argument arities. Single-value bindings still
+check the number of values they receive.
+
+Mapping and counting require the callback to accept one argument per
+input vector, including when the vectors are empty. Value-consuming
+callbacks must return one value per invocation. `vector-map` reads the
+original vectors and writes a new vector. `vector-map!` returns the
+destination vector after mutation. `vector-member` stops at the first
+non-`#f` comparator result and returns the matching index. These result
+facts keep callback effects and exceptional behavior conservative.

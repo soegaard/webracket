@@ -30,6 +30,9 @@
          (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-boolean-primitives)
          (only-in "support/primitive-treelist-cases.rkt"
                   treelist-arities treelist-primitives treelist-boolean-primitives)
+         (only-in "support/primitive-vector-operation-cases.rkt"
+                  vector-operation-arities vector-operation-primitives vector-operation-multiple-results
+                  vector-operation-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
@@ -78,7 +81,7 @@
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
-                                    path-primitives treelist-primitives))])
+                                    path-primitives treelist-primitives vector-operation-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -247,6 +250,7 @@
                                  [(memq name bulk-port-primitives) '(bulk-port-call-shape normal-result)]
                                  [(memq name path-primitives) '(path-call-shape normal-result)]
                                  [(memq name treelist-primitives) '(treelist-call-shape normal-result)]
+                                 [(memq name vector-operation-primitives) '(vector-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -698,6 +702,39 @@
   (check-equal? (host-treelist->list (host-make-treelist 2)) '(#f #f))
   (check-equal? (host-treelist->list (apply host-make-treelist '(2 7))) '(7 7))
   (check-exn exn:fail:contract? (lambda () (host-make-treelist -1))))
+
+(test-case "vector operation declarations agree with legacy arities and Wasm call shapes"
+  (for ([spec (in-list vector-operation-arities)])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (define expected-type
+      (string->symbol
+       (cond [(arity-at-least? arity) (format "$Prim>=~a" (arity-at-least-value arity))]
+             [(list? arity) (format "$Prim~a~a" (car arity) (last arity))]
+             [else (format "$Prim~a" arity)])))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (define expected-results
+      (cond [(eq? name 'vector->values) (arity-at-least 0)]
+            [(memq name vector-operation-multiple-results) 2]
+            [else 1]))
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (and (equal? expected-results 1) (not (memq name vector-operation-single-refinements))) label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (define shape (primitive-signature-arity signature))
+      (define argc  (if (arity-at-least? shape) (arity-at-least-value shape) shape))
+      (check-equal? (primitive-signature-result-arity signature argc) expected-results label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))
+    (when (equal? expected-results 2)
+      (check-equal? (map (lambda (packing) (take packing 3)) (instructions form '(array.new_fixed)))
+                    '((array.new_fixed $Values 2)) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

@@ -87,6 +87,11 @@
     treelist-reverse treelist-rest treelist-append* treelist-flatten
     vector->treelist treelist->vector list->treelist treelist->list
     treelist-sort treelist-map treelist-for-each treelist-filter treelist-find treelist-member? treelist-index-of
+    vector*-length vector*-ref vector*-set! vector->list list->vector
+    vector-append vector-extend vector-set/copy vector-take vector-take-right vector-drop vector-drop-right
+    vector-memq vector-memv
+    build-vector vector-map vector-map! vector-count vector-argmin vector-argmax vector-filter vector-filter-not
+    vector-member
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -180,7 +185,13 @@
                           (core treelist-reverse) (core treelist-rest) (core treelist-append*) (core treelist-flatten)
                           (core vector->treelist) (core treelist->vector) (core list->treelist) (core treelist->list)
                           (core treelist-sort) (core treelist-map) (core treelist-for-each) (core treelist-filter)
-                          (core treelist-find) (core treelist-member?) (core treelist-index-of)))
+                          (core treelist-find) (core treelist-member?) (core treelist-index-of)
+                          (core vector*-ref) (core vector*-set!) (core vector-append) (core vector-extend)
+                          (core vector-take) (core vector-take-right) (core vector-drop) (core vector-drop-right)
+                          (core vector-memq) (core vector-memv)
+                          (core build-vector) (core vector-map) (core vector-map!) (core vector-count)
+                          (core vector-argmin) (core vector-argmax) (core vector-filter) (core vector-filter-not)
+                          (core vector-member)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

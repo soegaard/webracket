@@ -27,6 +27,9 @@
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-single-refinements)
          (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-single-refinements)
          (only-in "support/primitive-treelist-cases.rkt" treelist-arities treelist-primitives)
+         (only-in "support/primitive-vector-operation-cases.rkt"
+                  vector-operation-arities vector-operation-primitives vector-operation-multiple-results
+                  vector-operation-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
@@ -44,18 +47,21 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (module foreign-provider racket/base
-  (provide not-id symbol-id path-id)
+  (provide not-id symbol-id path-id vector-element-id)
   (define (not x) (values x x))
   (define (string->symbol x) (values x x))
   (define (path->string x) (values x x))
+  (define (vector*-ref v i) (values v i))
   (define not-id #'not)
   (define symbol-id #'string->symbol)
-  (define path-id #'path->string))
+  (define path-id #'path->string)
+  (define vector-element-id #'vector*-ref))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
                   [make-vector renamed-make-vector] [box renamed-box]
                   [current-output-port renamed-port] [vector-ref renamed-vector-ref]
-                  [path->string renamed-path->string] [split-path renamed-split-path]))
+                  [path->string renamed-path->string] [split-path renamed-split-path]
+                  [vector*-ref renamed-vector*-ref] [vector->values renamed-vector->values]))
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
 (define exact-typed-results (remq 'string->symbol typed-count-primitives))
@@ -83,8 +89,9 @@
             (remove* numeric-operation-multiple-results numeric-operation-primitives)
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             (remq 'port-next-location port-primitives) bulk-port-primitives
-            (remq 'split-path path-primitives) treelist-single-refinements))
-  (check-equal? (hash-count results) 456)
+            (remq 'split-path path-primitives) treelist-single-refinements
+            (remove* vector-operation-multiple-results vector-operation-primitives)))
+  (check-equal? (hash-count results) 479)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -106,7 +113,7 @@
                                     numeric-operation-single-refinements elementary-math-single-refinements
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
                                     port-single-refinements bulk-port-single-refinements path-single-refinements
-                                    treelist-single-refinements)))
+                                    treelist-single-refinements vector-operation-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -266,6 +273,35 @@
       (check-equal? (compiler:single-valued-primitive? #'renamed-treelist-ref) (eq? mode 'metadata))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'treelist-ref)])
         (check-false (compiler:single-valued-primitive? #'renamed-treelist-ref))))))
+
+(test-case "vector operation proofs preserve single-value checks for split and slice results"
+  (check-equal? (length vector-operation-single-refinements) 19)
+  (for ([name (in-list vector-operation-single-refinements)])
+    (define arity (cdr (assq name vector-operation-arities)))
+    (define argc
+      (cond [(arity-at-least? arity) (arity-at-least-value arity)]
+            [(list? arity) (car arity)]
+            [else arity]))
+    (define args (take '(v i x) argc))
+    (define label (~a name))
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) label)
+    (check-equal? (typed-result-ir source 'compare) previous label)
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) label))
+  (for ([name (in-list vector-operation-multiple-results)])
+    (define source (datum->syntax #f `(lambda (v i) (let ([result (,name v i)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) (~a name))
+    (for ([mode '(compare metadata)])
+      (check-equal? (typed-result-ir source mode) previous (~a name))))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-false (compiler:single-valued-primitive? #'renamed-vector->values))
+      (check-false (compiler:single-valued-primitive? vector-element-id))
+      (check-equal? (compiler:single-valued-primitive? #'renamed-vector*-ref) (eq? mode 'metadata))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'vector*-ref)])
+        (check-false (compiler:single-valued-primitive? #'renamed-vector*-ref))))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

@@ -46,6 +46,7 @@
          "support/primitive-bulk-port-cases.rkt"
          "support/primitive-path-cases.rkt"
          "support/primitive-treelist-cases.rkt"
+         "support/primitive-vector-operation-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -296,6 +297,9 @@
       (define treelist-results-expression
         `(list ,@(for/list ([row (in-list (treelist-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define vector-operation-results-expression
+        `(list ,@(for/list ([row (in-list (vector-operation-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -318,6 +322,7 @@
          (if module? bulk-port-imports '())
          (if module? path-imports '())
          (cond [native? treelist-native-imports] [module? treelist-imports] [else '()])
+         (cond [native? native-vector-operation-imports] [module? vector-operation-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -355,7 +360,7 @@
                        ,numeric-operation-results-expression ,elementary-math-results-expression
                        ,fixnum-results-expression ,flonum-results-expression ,text-results-expression
                        ,port-results-expression ,bulk-port-results-expression ,path-results-expression
-                       ,treelist-results-expression)))))
+                       ,treelist-results-expression ,vector-operation-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -380,7 +385,8 @@
           predicate-results box-predicate-results box-mutability-results box-kind-results immutable-box-results
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
-          fixnum-results flonum-results text-results port-results bulk-port-results path-results treelist-results)
+          fixnum-results flonum-results text-results port-results bulk-port-results path-results
+          treelist-results vector-operation-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -516,6 +522,9 @@
   (check-equal? treelist-results
                 (map (lambda (row) (list (car row) (caddr row))) (treelist-cases-for module?)) label)
   (printf "~a treelist contexts: ~s\n" label treelist-results)
+  (check-equal? vector-operation-results
+                (map (lambda (row) (list (car row) (caddr row))) (vector-operation-cases-for module?)) label)
+  (printf "~a vector operation contexts: ~s\n" label vector-operation-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -543,7 +552,8 @@
                         mutability-predicate-arity-checks hash-operation-arity-checks unicode-arity-checks
                         (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
-                        text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks) label)
+                        text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
+                        vector-operation-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -583,6 +593,7 @@
                                 'bulkPortChecks (length bulk-port-results)
                                 'pathChecks (length path-results)
                                 'treelistChecks (length treelist-results)
+                                'vectorOperationChecks (length vector-operation-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
