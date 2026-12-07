@@ -26,6 +26,9 @@
          (only-in "support/primitive-port-cases.rkt" port-primitives port-single-refinements)
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-single-refinements)
          (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-single-refinements)
+         (only-in "support/primitive-treelist-cases.rkt" treelist-arities treelist-primitives)
+         (only-in "../pkgs/webracket/primitives.rkt"
+                  [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -56,6 +59,7 @@
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
 (define exact-typed-results (remq 'string->symbol typed-count-primitives))
+(define treelist-single-refinements (remq 'treelist-split-at treelist-primitives))
 
 ;; without-behavior : primitive-semantics? -> primitive-semantics?
 ;;   Remove non-result facts to ensure they cannot grant permission in this adapter.
@@ -79,8 +83,8 @@
             (remove* numeric-operation-multiple-results numeric-operation-primitives)
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             (remq 'port-next-location port-primitives) bulk-port-primitives
-            (remq 'split-path path-primitives)))
-  (check-equal? (hash-count results) 422)
+            (remq 'split-path path-primitives) treelist-single-refinements))
+  (check-equal? (hash-count results) 456)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -101,7 +105,8 @@
                                     hash-single-result-refinements numeric-predicate-refinements
                                     numeric-operation-single-refinements elementary-math-single-refinements
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
-                                    port-single-refinements bulk-port-single-refinements path-single-refinements)))
+                                    port-single-refinements bulk-port-single-refinements path-single-refinements
+                                    treelist-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -232,6 +237,35 @@
       (check-equal? (compiler:single-valued-primitive? #'renamed-path->string) (eq? mode 'metadata))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'path->string)])
         (check-false (compiler:single-valued-primitive? #'renamed-path->string))))))
+
+(test-case "treelist proofs forward every one-result call and keep the split-at value check"
+  (check-equal? (length treelist-single-refinements) 34)
+  (for ([name (in-list treelist-single-refinements)])
+    (define arity (cdr (assq name treelist-arities)))
+    (define argc
+      (cond [(arity-at-least? arity) (arity-at-least-value arity)]
+            [(list? arity) (car arity)]
+            [else arity]))
+    (define args (take '(tl i x) argc))
+    (define label (~a name))
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) label)
+    (check-equal? (typed-result-ir source 'compare) previous label)
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) label)
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-true (primitive-single-result-ref (list 'core name)
+                    (lambda () (error 'legacy "unexpected reflection"))) label)))
+  (define multi (datum->syntax #f '(lambda (tl i) (let ([part (treelist-split-at tl i)]) part))))
+  (define previous (typed-result-ir multi 'legacy))
+  (check-not-false (memq 'let-values (flatten previous)))
+  (for ([mode '(legacy compare metadata)])
+    (check-equal? (typed-result-ir multi mode) previous)
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-false (compiler:single-valued-primitive? #'renamed-treelist-split-at))
+      (check-equal? (compiler:single-valued-primitive? #'renamed-treelist-ref) (eq? mode 'metadata))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'treelist-ref)])
+        (check-false (compiler:single-valued-primitive? #'renamed-treelist-ref))))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

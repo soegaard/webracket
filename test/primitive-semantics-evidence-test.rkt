@@ -28,6 +28,10 @@
          (only-in "support/primitive-bulk-port-cases.rkt"
                   bulk-port-arities bulk-port-primitives bulk-port-boolean-primitives)
          (only-in "support/primitive-path-cases.rkt" path-arities path-primitives path-boolean-primitives)
+         (only-in "support/primitive-treelist-cases.rkt"
+                  treelist-arities treelist-primitives treelist-boolean-primitives)
+         (only-in "../pkgs/webracket/primitives.rkt"
+                  [make-treelist host-make-treelist] [treelist->list host-treelist->list])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -74,7 +78,7 @@
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
-                                    path-primitives))])
+                                    path-primitives treelist-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -242,6 +246,7 @@
                                  [(memq name port-primitives) '(port-call-shape normal-result)]
                                  [(memq name bulk-port-primitives) '(bulk-port-call-shape normal-result)]
                                  [(memq name path-primitives) '(path-call-shape normal-result)]
+                                 [(memq name treelist-primitives) '(treelist-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -289,7 +294,7 @@
                   (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
                                                vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
-                                               complex? flonum? positive? negative? exact? inexact?
+                                               complex? flonum? positive? negative? exact? inexact? treelist?
                                                string<? string<=? string>? string>=?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
@@ -299,7 +304,8 @@
                                                boolean=? char=? string=? symbol=?
                                                immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
                                                mutable-string? immutable-string? mutable-bytes? immutable-bytes?
-                                               unbox vector-length vector-empty? string-length bytes-length bytes-ref)) #t)
+                                               unbox vector-length vector-empty? string-length bytes-length bytes-ref
+                                               treelist? treelist-length)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
@@ -655,6 +661,43 @@
       (check-equal? (map (lambda (packing) (take packing 3)) (instructions form '(array.new_fixed)))
                     '((array.new_fixed $Values 3) (array.new_fixed $Values 3) (array.new_fixed $Values 3))
                     label))))
+
+(test-case "treelist declarations match legacy arities and Wasm call shapes"
+  (for ([spec (in-list treelist-arities)])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (define expected-type
+      (string->symbol
+       (cond [(arity-at-least? arity) (format "$Prim>=~a" (arity-at-least-value arity))]
+             [(list? arity) (format "$Prim~a~a" (car arity) (last arity))]
+             [else (format "$Prim~a" arity)])))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-false (old:single-valued-primitive?/legacy name) label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (define shape (primitive-signature-arity signature))
+      (define argc  (if (arity-at-least? shape) (arity-at-least-value shape) shape))
+      (check-equal? (primitive-signature-result-arity signature argc)
+                    (if (eq? name 'treelist-split-at) 2 1) label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name treelist-boolean-primitives) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label)))
+  (check-equal? (map (lambda (packing) (take packing 3))
+                     (instructions (helper-form '$treelist-split-at/checked) '(array.new_fixed)))
+                (make-list 3 '(array.new_fixed $Values 2))))
+
+(test-case "the host WebRacket make-treelist facade supports the default fill"
+  (check-equal? (procedure-arity host-make-treelist) '(1 2))
+  (check-equal? (host-treelist->list (host-make-treelist 2)) '(#f #f))
+  (check-equal? (host-treelist->list (apply host-make-treelist '(2 7))) '(7 7))
+  (check-exn exn:fail:contract? (lambda () (host-make-treelist -1))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

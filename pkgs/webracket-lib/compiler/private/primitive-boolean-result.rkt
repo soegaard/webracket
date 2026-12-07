@@ -36,6 +36,7 @@
     file-stream-port? terminal-port?
     path? path-for-some-system? path-string? path-element?
     absolute-path? relative-path? complete-path? path-has-extension?
+    treelist? treelist-empty? treelist-member?
     bitwise-bit-set? vector-empty?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?

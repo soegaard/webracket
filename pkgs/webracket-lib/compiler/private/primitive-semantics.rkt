@@ -46,7 +46,7 @@
          procedure void eof port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
-         path path-for-some-system path-element)
+         path path-for-some-system path-element treelist)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
            'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1
@@ -231,7 +231,20 @@
                                  (build-path . ,(arity-at-least 1)) (build-path/convention-type . ,(arity-at-least 2))
                                  (split-path . 1) (explode-path . 1) (path->directory-path . 1) (cleanse-path . 1)
                                  (path-only . 1) (path-replace-extension . 2) (path-add-extension . (2 3))
-                                 (path-get-extension . 1) (path-replace-suffix . 2) (path-add-suffix . 2)))])
+                                 (path-get-extension . 1) (path-replace-suffix . 2) (path-add-suffix . 2)
+                                 (treelist? . 1) (treelist . ,(arity-at-least 0)) (make-treelist . (1 2))
+                                 (treelist-empty? . 1) (treelist-length . 1)
+                                 (treelist-ref . 2) (treelist-first . 1) (treelist-last . 1)
+                                 (treelist-add . 2) (treelist-set . 3) (treelist-take . 2) (treelist-drop . 2)
+                                 (treelist-split-at . 2) (treelist-append . ,(arity-at-least 0))
+                                 (treelist-cons . 2) (treelist-insert . 3) (treelist-delete . 2)
+                                 (treelist-take-right . 2) (treelist-drop-right . 2) (treelist-sublist . 3)
+                                 (treelist-reverse . 1) (treelist-rest . 1)
+                                 (treelist-append* . 1) (treelist-flatten . 1)
+                                 (vector->treelist . 1) (treelist->vector . 1) (list->treelist . 1) (treelist->list . 1)
+                                 (treelist-sort . 2) (treelist-map . 2) (treelist-for-each . 2)
+                                 (treelist-filter . 2) (treelist-find . 2)
+                                 (treelist-member? . (2 3)) (treelist-index-of . (2 3))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -2048,6 +2061,73 @@
 (define-path-semantics path-add-suffix
   [signatures [([p (or string path-for-some-system)] [suffix (or string bytes)]) -> (values path-for-some-system)]])
 
+;; Treelist signatures describe positional calls in WebRacket. Callback and
+;; allocation behavior remains conservative, including for empty treelists.
+(define-syntax-rule (define-treelist-semantics name signatures)
+  (define-primitive-semantics name
+    [binding (core name)]
+    signatures
+    [lowering name]))
+
+(define-treelist-semantics treelist?     [signatures [([v any]) -> (values boolean)]])
+(define-treelist-semantics treelist      [signatures [(#:rest [elements any]) -> (values treelist)]])
+(define-treelist-semantics make-treelist
+  [signatures [([size exact-nonnegative-integer]) -> (values treelist)]
+              [([size exact-nonnegative-integer] [fill any]) -> (values treelist)]])
+(define-treelist-semantics treelist-empty? [signatures [([tl treelist]) -> (values boolean)]])
+(define-treelist-semantics treelist-length [signatures [([tl treelist]) -> (values exact-nonnegative-integer)]])
+(define-treelist-semantics treelist-ref
+  [signatures [([tl treelist] [index exact-nonnegative-integer]) -> (values any)]])
+(define-treelist-semantics treelist-first [signatures [([tl treelist]) -> (values any)]])
+(define-treelist-semantics treelist-last  [signatures [([tl treelist]) -> (values any)]])
+(define-treelist-semantics treelist-add   [signatures [([tl treelist] [element any]) -> (values treelist)]])
+(define-treelist-semantics treelist-set
+  [signatures [([tl treelist] [index exact-nonnegative-integer] [element any]) -> (values treelist)]])
+(define-treelist-semantics treelist-take
+  [signatures [([tl treelist] [count exact-nonnegative-integer]) -> (values treelist)]])
+(define-treelist-semantics treelist-drop
+  [signatures [([tl treelist] [count exact-nonnegative-integer]) -> (values treelist)]])
+(define-treelist-semantics treelist-split-at
+  [signatures [([tl treelist] [index exact-nonnegative-integer]) -> (values treelist treelist)]])
+(define-treelist-semantics treelist-append [signatures [(#:rest [parts treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-cons   [signatures [([element any] [tl treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-insert
+  [signatures [([tl treelist] [index exact-nonnegative-integer] [element any]) -> (values treelist)]])
+(define-treelist-semantics treelist-delete
+  [signatures [([tl treelist] [index exact-nonnegative-integer]) -> (values treelist)]])
+(define-treelist-semantics treelist-take-right
+  [signatures [([tl treelist] [count exact-nonnegative-integer]) -> (values treelist)]])
+(define-treelist-semantics treelist-drop-right
+  [signatures [([tl treelist] [count exact-nonnegative-integer]) -> (values treelist)]])
+(define-treelist-semantics treelist-sublist
+  [signatures [([tl treelist] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+               -> (values treelist)]])
+(define-treelist-semantics treelist-reverse  [signatures [([tl treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-rest     [signatures [([tl treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-append*  [signatures [([parts treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-flatten  [signatures [([v any]) -> (values treelist)]])
+(define-treelist-semantics vector->treelist [signatures [([v vector]) -> (values treelist)]])
+(define-treelist-semantics treelist->vector [signatures [([tl treelist]) -> (values mutable-vector)]])
+(define-treelist-semantics list->treelist   [signatures [([xs list]) -> (values treelist)]])
+(define-treelist-semantics treelist->list   [signatures [([tl treelist]) -> (values list)]])
+
+(define-treelist-semantics treelist-sort
+  [signatures [([tl treelist] [less-than? procedure]) -> (values treelist)]])
+(define-treelist-semantics treelist-map
+  [signatures [([tl treelist] [proc procedure]) -> (values treelist)]])
+(define-treelist-semantics treelist-for-each
+  [signatures [([tl treelist] [proc procedure]) -> (values void)]])
+(define-treelist-semantics treelist-filter
+  [signatures [([keep? procedure] [tl treelist]) -> (values treelist)]])
+(define-treelist-semantics treelist-find
+  [signatures [([tl treelist] [match? procedure]) -> (values any)]])
+(define-treelist-semantics treelist-member?
+  [signatures [([tl treelist] [element any]) -> (values boolean)]
+              [([tl treelist] [element any] [equal? procedure]) -> (values boolean)]])
+(define-treelist-semantics treelist-index-of
+  [signatures [([tl treelist] [element any]) -> (values (or exact-nonnegative-integer false))]
+              [([tl treelist] [element any] [equal? procedure]) -> (values (or exact-nonnegative-integer false))]])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -2164,5 +2244,15 @@
         build-path:semantics build-path/convention-type:semantics split-path:semantics explode-path:semantics
         path->directory-path:semantics cleanse-path:semantics path-only:semantics
         path-replace-extension:semantics path-add-extension:semantics path-get-extension:semantics
-        path-replace-suffix:semantics path-add-suffix:semantics))
+        path-replace-suffix:semantics path-add-suffix:semantics
+        treelist?:semantics treelist:semantics make-treelist:semantics
+        treelist-empty?:semantics treelist-length:semantics treelist-ref:semantics
+        treelist-first:semantics treelist-last:semantics treelist-add:semantics treelist-set:semantics
+        treelist-take:semantics treelist-drop:semantics treelist-split-at:semantics treelist-append:semantics
+        treelist-cons:semantics treelist-insert:semantics treelist-delete:semantics
+        treelist-take-right:semantics treelist-drop-right:semantics treelist-sublist:semantics
+        treelist-reverse:semantics treelist-rest:semantics treelist-append*:semantics treelist-flatten:semantics
+        vector->treelist:semantics treelist->vector:semantics list->treelist:semantics treelist->list:semantics
+        treelist-sort:semantics treelist-map:semantics treelist-for-each:semantics treelist-filter:semantics
+        treelist-find:semantics treelist-member?:semantics treelist-index-of:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

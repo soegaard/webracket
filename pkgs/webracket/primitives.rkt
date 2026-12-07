@@ -2384,12 +2384,18 @@ current-parameterization    ; poor-man dynamic parameterization overlay
                 list->treelist
                 treelist->list)
   (if has-racket-treelist?
-      (let ([real-treelist-sort
+      (let ([real-make-treelist
+             (dynamic-require 'racket/treelist 'make-treelist)]
+            [real-treelist-sort
              (dynamic-require 'racket/treelist 'treelist-sort)]
             [real-treelist-take
              (dynamic-require 'racket/treelist 'treelist-take)]
             [real-treelist-drop
              (dynamic-require 'racket/treelist 'treelist-drop)])
+        ;; make-treelist : exact-nonnegative-integer? [any/c] -> treelist?
+        ;;   Match the WebRacket constructor, whose fill defaults to #f.
+        (define (make-treelist n [fill #f])
+          (real-make-treelist n fill))
         ;; Intentionally mirror compiled WebRacket: expose only the
         ;; positional two-argument treelist-sort form on the host side.
         (define (treelist-sort tl less-than?)
@@ -2404,7 +2410,7 @@ current-parameterization    ; poor-man dynamic parameterization overlay
         (values (dynamic-require 'racket/treelist 'empty-treelist)
                 (dynamic-require 'racket/treelist 'treelist?)
                 (dynamic-require 'racket/treelist 'treelist)
-                (dynamic-require 'racket/treelist 'make-treelist)
+                make-treelist
                 (dynamic-require 'racket/treelist 'treelist-empty?)
                 (dynamic-require 'racket/treelist 'treelist-length)
                 (dynamic-require 'racket/treelist 'treelist-ref)

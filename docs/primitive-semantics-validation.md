@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 431 argument arities, 422 single-result proofs, 138
+The compiler uses 466 argument arities, 456 single-result proofs, 141
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1586,9 +1586,46 @@ work. The source-free consumer compiles once, and removing the published
 Wasm adds one recovery and brings recompilations to two. All 32 Node
 executions produce byte-identical output.
 
+## Immutable treelist operations
+
+The baseline at `b4830d26ef` used Racket 9.3.0.2. Each Wasm configuration
+disagreed with Racket on 25 observations. Six operations skipped callback arity
+checks for empty inputs, and six used callback results without checking how
+many values were returned. The native WebRacket façade also rejected the
+one-argument form of `make-treelist`, which uses `#f` for the fill value.
+
+The suite keeps the minimal callback and constructor repros, exercises
+first-class optional and variadic calls, and checks left-to-right traversal
+and short-circuiting. It also checks treelist persistence at branch
+boundaries and verifies that a vector produced from a treelist is a
+mutable copy. `treelist-split-at` still returns two values, and a
+single-value binding raises an arity exception.
+
+The structural declarations supply 28 arities, 27 single-result proofs,
+and two boolean proofs. The callback declarations supply seven arities,
+seven single-result proofs, and one boolean proof. All 35 arities agree with
+the legacy tables and the Wasm entry-point types. All 34 single-result and
+three boolean-result proofs refine unknown legacy answers.
+
+At each migration stage, the focused replay produced identical output in
+legacy, comparison, and metadata modes. Each Wasm runtime matched the
+347 module-free and 349 module observations from Racket 9.3.0.2.
+The native reference uses explicit definitions for WebRacket's default fill
+and `treelist-split-at` alongside the `racket/treelist` exports.
+The full matrix passed 65,293 observations, 253 treelist contexts, and
+20,950 first-class arity queries across the native run and eight Wasm
+configurations, with zero metadata failures.
+
+The focused cache run edited the metadata, the three adapters, and the list
+and treelist runtime files in isolation. Each of the six edits caused an
+ordinary cache miss and a separate rebuild. All nine warm separate builds
+did zero work. With its dependency source removed, the consumer built and
+ran after one compilation. Removing the library Wasm caused one recovery
+and two compilations. All 32 Node runs produced identical output.
+
 ## Before further adoption
 
-All 431 argument arities, 422 single-result proofs, 138 boolean-result proofs,
+All 466 argument arities, 456 single-result proofs, 141 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

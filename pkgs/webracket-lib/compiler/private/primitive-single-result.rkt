@@ -81,6 +81,12 @@
     path-element->string path-element->bytes path-convention-type
     build-path build-path/convention-type explode-path path->directory-path cleanse-path path-only
     path-replace-extension path-add-extension path-get-extension path-replace-suffix path-add-suffix
+    treelist? treelist make-treelist treelist-empty? treelist-length treelist-ref treelist-first treelist-last
+    treelist-add treelist-set treelist-take treelist-drop treelist-append
+    treelist-cons treelist-insert treelist-delete treelist-take-right treelist-drop-right treelist-sublist
+    treelist-reverse treelist-rest treelist-append* treelist-flatten
+    vector->treelist treelist->vector list->treelist treelist->list
+    treelist-sort treelist-map treelist-for-each treelist-filter treelist-find treelist-member? treelist-index-of
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -165,7 +171,16 @@
                           (core path->string) (core string->path-element) (core bytes->path-element)
                           (core path-element->string) (core explode-path) (core path-only)
                           (core path-replace-extension) (core path-add-extension)
-                          (core path-get-extension) (core path-replace-suffix) (core path-add-suffix)))
+                          (core path-get-extension) (core path-replace-suffix) (core path-add-suffix)
+                          (core treelist?) (core treelist) (core make-treelist) (core treelist-empty?)
+                          (core treelist-length) (core treelist-ref) (core treelist-first) (core treelist-last)
+                          (core treelist-add) (core treelist-set) (core treelist-take) (core treelist-drop)
+                          (core treelist-append) (core treelist-cons) (core treelist-insert) (core treelist-delete)
+                          (core treelist-take-right) (core treelist-drop-right) (core treelist-sublist)
+                          (core treelist-reverse) (core treelist-rest) (core treelist-append*) (core treelist-flatten)
+                          (core vector->treelist) (core treelist->vector) (core list->treelist) (core treelist->list)
+                          (core treelist-sort) (core treelist-map) (core treelist-for-each) (core treelist-filter)
+                          (core treelist-find) (core treelist-member?) (core treelist-index-of)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

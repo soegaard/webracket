@@ -22,6 +22,9 @@
          (only-in "support/primitive-port-cases.rkt" port-primitives)
          (only-in "support/primitive-bulk-port-cases.rkt" bulk-port-primitives)
          (only-in "support/primitive-path-cases.rkt" path-primitives)
+         (only-in "support/primitive-treelist-cases.rkt" treelist-primitives)
+         (only-in "../pkgs/webracket/primitives.rkt" [make-treelist renamed-make-treelist])
+         (only-in racket/treelist [make-treelist native-make-treelist])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -61,8 +64,8 @@
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
-            port-primitives bulk-port-primitives path-primitives))
-  (check-equal? (hash-count arities) 431)
+            port-primitives bulk-port-primitives path-primitives treelist-primitives))
+  (check-equal? (hash-count arities) 466)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -86,6 +89,14 @@
     (parameterize ([current-primitive-arity-mode 'metadata])
       (check-equal? (primitive-arity-ref key (lambda () (error 'legacy "unexpected lookup"))) legacy))
     (printf "arity agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref arities key))))
+
+(test-case "WebRacket treelist arities follow the core binding through renaming"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-make-treelist) '(1 2))
+      (check-false (compiler:primitive-arity #'native-make-treelist))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-treelist)])
+        (check-false (compiler:primitive-arity #'renamed-make-treelist))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

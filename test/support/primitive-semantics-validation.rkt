@@ -28,6 +28,7 @@
          (only-in "primitive-port-cases.rkt" port-primitives port-arguments)
          (only-in "primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-arguments)
          (only-in "primitive-path-cases.rkt" path-primitives path-arguments)
+         (only-in "primitive-treelist-cases.rkt" treelist-primitives treelist-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -205,6 +206,7 @@
        [(memq name port-primitives) (port-arguments name)]
        [(memq name bulk-port-primitives) (bulk-port-arguments name)]
        [(memq name path-primitives) (path-arguments name)]
+       [(memq name treelist-primitives) (treelist-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -283,6 +285,7 @@
                 (if (path-for-some-system? value) '(path-for-some-system) '())
                 (if (path? value) '(path) '())
                 (if (path-element? value) '(path-element) '())
+                (if (treelist? value) '(treelist) '())
                 (cond [(not (hash? value)) '()]
                       [(immutable? value) '(hash immutable-hash)]
                       [else '(hash mutable-hash)])))
@@ -299,6 +302,7 @@
               [(bytes? value) (cons 'bytes (bytes->list value))]
               [(path-for-some-system? value)
                (cons (path-convention-type value) (bytes->list (path->bytes value)))]
+              [(treelist? value) (cons 'treelist (map describe (treelist->list value)))]
               [(vector? value) (list 'vector (immutable? value) (map describe (vector->list value)))]
               [(box? value) (list 'box (immutable? value) (describe (unbox value)))]
               [(pair? value) (list 'pair (describe (car value)) (describe (cdr value)))]
@@ -471,7 +475,8 @@
               ,@text-primitives
               ,@port-primitives
               ,@bulk-port-primitives
-              ,@path-primitives)))
+              ,@path-primitives
+              ,@treelist-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

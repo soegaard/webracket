@@ -4635,10 +4635,11 @@
 
              (array.set $Args  (local.get $call) (i32.const 0) (local.get $y))
              (array.set $Args  (local.get $call) (i32.const 1) (local.get $x))
-             (local.set $r     (call_ref $ProcedureInvoker
-                                         (local.get $f)
-                                         (local.get $call)
-                                         (local.get $finv)))
+             (local.set $r     (call $expect-one-value
+                                     (call_ref $ProcedureInvoker
+                                               (local.get $f)
+                                               (local.get $call)
+                                               (local.get $finv))))
              (if (result (ref eq))
                  (ref.eq (local.get $r) (global.get $false))
                  (then (call $cons (local.get $x)

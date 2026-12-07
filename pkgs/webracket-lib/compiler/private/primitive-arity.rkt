@@ -78,6 +78,12 @@
     path-element->string path-element->bytes path-convention-type
     build-path build-path/convention-type split-path explode-path path->directory-path cleanse-path path-only
     path-replace-extension path-add-extension path-get-extension path-replace-suffix path-add-suffix
+    treelist? treelist make-treelist treelist-empty? treelist-length treelist-ref treelist-first treelist-last
+    treelist-add treelist-set treelist-take treelist-drop treelist-split-at treelist-append
+    treelist-cons treelist-insert treelist-delete treelist-take-right treelist-drop-right treelist-sublist
+    treelist-reverse treelist-rest treelist-append* treelist-flatten
+    vector->treelist treelist->vector list->treelist treelist->list
+    treelist-sort treelist-map treelist-for-each treelist-filter treelist-find treelist-member? treelist-index-of
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

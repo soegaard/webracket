@@ -317,6 +317,7 @@
     $treelist-node-flatten-into!
     $treelist-flatten-into!
     $treelist-flatten
+    $treelist-check-callback
     $treelist-sort/checked
     $treelist-sort
     $treelist-node-map-into!
@@ -4017,22 +4018,53 @@
                    (call $growable-array->array (local.get $ga))))))
 
 
-   ;; treelist-sort/checked : (ref $Treelist) (ref eq) -> (ref $Treelist)
-   ;;   Sort a treelist using the existing two-argument list sort and rebuild densely.
+   ;; treelist-check-callback : symbol? string? any/c i32 -> (ref $Procedure)
+   ;;   Check positional arity before traversing a treelist, even when it is empty.
+   (core-runtime-helper
+    '$treelist-check-callback
+    "$treelist-check-callback"
+    (lambda ()
+      `(func $treelist-check-callback
+             (param $who      (ref eq))
+             (param $expected (ref eq))
+             (param $v        (ref eq))
+             (param $arity    i32)
+             (result (ref $Procedure))
+             (local $proc (ref $Procedure))
+             (if (ref.eq (call $procedure? (local.get $v)) (global.get $false))
+                 (then (call $raise-argument-error1
+                             (local.get $who) (local.get $expected) (local.get $v))
+                       (unreachable)))
+             (local.set $proc (ref.cast (ref $Procedure) (local.get $v)))
+             (if (i32.eqz (call $procedure-arity-includes?/checked/i32
+                                (local.get $proc) (local.get $arity)))
+                 (then (call $raise-argument-error1
+                             (local.get $who) (local.get $expected) (local.get $v))
+                       (unreachable)))
+             (local.get $proc))))
+
+
+   ;; treelist-sort/checked : (ref $Treelist) (ref $Procedure) -> (ref $Treelist)
+   ;;   Sort with the validated comparator using the positional merge sort.
    (core-runtime-helper
     '$treelist-sort/checked
     "$treelist-sort/checked"
     (lambda ()
       `(func $treelist-sort/checked
              (param $tl   (ref $Treelist))
-             (param $proc (ref eq))
+             (param $proc (ref $Procedure))
              (result (ref $Treelist))
              (local $xs (ref eq))
              (local $ys (ref eq))
              (local.set $xs
                         (call $vector->list/checked
                               (call $treelist->vector/checked (local.get $tl))))
-             (local.set $ys (call $sort (local.get $xs) (local.get $proc)))
+             (local.set $ys
+                        (call $sort:merge-sort
+                              (local.get $xs)
+                              (local.get $proc)
+                              (struct.get $Procedure $invoke (local.get $proc))
+                              (array.new $Args (global.get $null) (i32.const 2))))
              (call $array->treelist/checked
                    (call $list->array (local.get $ys))))))
 
@@ -4055,16 +4087,13 @@
                              (global.get $symbol:treelist-sort)
                              (local.get $v0))
                        (unreachable)))
-             (if (ref.eq (call $procedure? (local.get $v1))
-                         (global.get $false))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:treelist-sort)
-                             (global.get $string:treelist-binary-procedure)
-                             (local.get $v1))
-                       (unreachable)))
              (call $treelist-sort/checked
                    (local.get $tl)
-                   (local.get $v1)))))
+                   (call $treelist-check-callback
+                         (global.get $symbol:treelist-sort)
+                         (global.get $string:treelist-binary-procedure)
+                         (local.get $v1)
+                         (i32.const 2))))))
 
 
    ;; treelist-flatten-into! : (ref eq) (ref $GrowableArray) -> void
@@ -4148,10 +4177,11 @@
                                           (array.get $Array (local.get $children) (local.get $i)))
                                (array.set $Args (local.get $args) (i32.const 0) (local.get $elem))
                                (local.set $res
-                                          (call_ref $ProcedureInvoker
-                                                    (local.get $f)
-                                                    (local.get $args)
-                                                    (local.get $finv)))
+                                          (call $expect-one-value
+                                                (call_ref $ProcedureInvoker
+                                                          (local.get $f)
+                                                          (local.get $args)
+                                                          (local.get $finv))))
                                (array.set $Array (local.get $dst) (local.get $pos) (local.get $res))
                                (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
                                (local.set $i   (i32.add (local.get $i) (i32.const 1)))
@@ -4263,10 +4293,11 @@
                                           (array.get $Array (local.get $children) (local.get $i)))
                                (array.set $Args (local.get $args) (i32.const 0) (local.get $elem))
                                (local.set $res
-                                          (call_ref $ProcedureInvoker
-                                                    (local.get $f)
-                                                    (local.get $args)
-                                                    (local.get $finv)))
+                                          (call $expect-one-value
+                                                (call_ref $ProcedureInvoker
+                                                          (local.get $f)
+                                                          (local.get $args)
+                                                          (local.get $finv))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (nop))
                                    (else (call $growable-array-add! (local.get $ga) (local.get $elem))))
@@ -4322,10 +4353,11 @@
                                           (array.get $Array (local.get $children) (local.get $i)))
                                (array.set $Args (local.get $args) (i32.const 0) (local.get $elem))
                                (local.set $res
-                                          (call_ref $ProcedureInvoker
-                                                    (local.get $f)
-                                                    (local.get $args)
-                                                    (local.get $finv)))
+                                          (call $expect-one-value
+                                                (call_ref $ProcedureInvoker
+                                                          (local.get $f)
+                                                          (local.get $args)
+                                                          (local.get $finv))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (nop))
                                    (else (return (local.get $elem))))
@@ -4380,11 +4412,12 @@
                   (array.set $Args (local.get $args) (i32.const 0) (local.get $needle))
                   (array.set $Args (local.get $args) (i32.const 1) (local.get $elem))
                   (local.set $res
-                             (call_ref $ProcedureInvoker
-                                       (ref.cast (ref $Procedure) (local.get $same?))
-                                       (local.get $args)
-                                       (struct.get $Procedure $invoke
-                                                   (ref.cast (ref $Procedure) (local.get $same?)))))
+                             (call $expect-one-value
+                                   (call_ref $ProcedureInvoker
+                                             (ref.cast (ref $Procedure) (local.get $same?))
+                                             (local.get $args)
+                                             (struct.get $Procedure $invoke
+                                                         (ref.cast (ref $Procedure) (local.get $same?))))))
                   (if (result i32)
                       (ref.eq (local.get $res) (global.get $false))
                       (then (i32.const 0))
@@ -4561,14 +4594,12 @@
                              (global.get $symbol:treelist-map)
                              (local.get $v0))
                        (unreachable)))
-             (if (ref.eq (call $procedure? (local.get $v1))
-                         (global.get $false))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:treelist-map)
-                             (global.get $string:treelist-unary-procedure)
-                             (local.get $v1))
-                       (unreachable)))
-             (local.set $f    (ref.cast (ref $Procedure) (local.get $v1)))
+             (local.set $f
+                        (call $treelist-check-callback
+                              (global.get $symbol:treelist-map)
+                              (global.get $string:treelist-unary-procedure)
+                              (local.get $v1)
+                              (i32.const 1)))
              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
              (local.set $len  (struct.get $Treelist $size (local.get $tl)))
              (if (i32.eqz (local.get $len))
@@ -4608,14 +4639,12 @@
                              (global.get $symbol:treelist-for-each)
                              (local.get $v0))
                        (unreachable)))
-             (if (ref.eq (call $procedure? (local.get $v1))
-                         (global.get $false))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:treelist-for-each)
-                             (global.get $string:treelist-unary-procedure)
-                             (local.get $v1))
-                       (unreachable)))
-             (local.set $f    (ref.cast (ref $Procedure) (local.get $v1)))
+             (local.set $f
+                        (call $treelist-check-callback
+                              (global.get $symbol:treelist-for-each)
+                              (global.get $string:treelist-unary-procedure)
+                              (local.get $v1)
+                              (i32.const 1)))
              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
              (call $treelist-node-for-each
@@ -4643,14 +4672,12 @@
              (local $ga   (ref $GrowableArray))
              (local $args (ref $Args))
              (local $len  i32)
-             (if (ref.eq (call $procedure? (local.get $v0))
-                         (global.get $false))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:treelist-filter)
-                             (global.get $string:treelist-unary-procedure)
-                             (local.get $v0))
-                       (unreachable)))
-             (local.set $f    (ref.cast (ref $Procedure) (local.get $v0)))
+             (local.set $f
+                        (call $treelist-check-callback
+                              (global.get $symbol:treelist-filter)
+                              (global.get $string:treelist-unary-procedure)
+                              (local.get $v0)
+                              (i32.const 1)))
              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
              (local.set $tl (global.get $empty-treelist))
              (if (ref.test (ref $Treelist) (local.get $v1))
@@ -4695,14 +4722,12 @@
                              (global.get $symbol:treelist-find)
                              (local.get $v0))
                        (unreachable)))
-             (if (ref.eq (call $procedure? (local.get $v1))
-                         (global.get $false))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:treelist-find)
-                             (global.get $string:treelist-unary-procedure)
-                             (local.get $v1))
-                       (unreachable)))
-             (local.set $f    (ref.cast (ref $Procedure) (local.get $v1)))
+             (local.set $f
+                        (call $treelist-check-callback
+                              (global.get $symbol:treelist-find)
+                              (global.get $string:treelist-unary-procedure)
+                              (local.get $v1)
+                              (i32.const 1)))
              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
              (local.set $res
@@ -4732,17 +4757,6 @@
              (local $tl       (ref $Treelist))
              (local $args     (ref $Args))
              (local $use-proc i32)
-             (if (ref.eq (local.get $same?) (global.get $missing))
-                 (then (local.set $use-proc (i32.const 0)))
-                 (else
-                  (if (ref.eq (call $procedure? (local.get $same?))
-                              (global.get $false))
-                      (then (call $raise-argument-error1
-                                  (global.get $symbol:treelist-member?)
-                                  (global.get $string:treelist-binary-procedure)
-                                  (local.get $same?))
-                            (unreachable)))
-                  (local.set $use-proc (i32.const 1))))
              (local.set $tl (global.get $empty-treelist))
              (if (ref.test (ref $Treelist) (local.get $v0))
                  (then (local.set $tl (ref.cast (ref $Treelist) (local.get $v0))))
@@ -4750,6 +4764,13 @@
                              (global.get $symbol:treelist-member?)
                              (local.get $v0))
                        (unreachable)))
+             (local.set $use-proc (i32.eqz (ref.eq (local.get $same?) (global.get $missing))))
+             (if (local.get $use-proc)
+                 (then (drop (call $treelist-check-callback
+                                   (global.get $symbol:treelist-member?)
+                                   (global.get $string:treelist-binary-procedure)
+                                   (local.get $same?)
+                                   (i32.const 2)))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
              (call $treelist-node-member?/checked
                    (struct.get $Treelist $root (local.get $tl))
@@ -4775,17 +4796,6 @@
              (local $args     (ref $Args))
              (local $len      i32)
              (local $use-proc i32)
-             (if (ref.eq (local.get $same?) (global.get $missing))
-                 (then (local.set $use-proc (i32.const 0)))
-                 (else
-                  (if (ref.eq (call $procedure? (local.get $same?))
-                              (global.get $false))
-                      (then (call $raise-argument-error1
-                                  (global.get $symbol:treelist-index-of)
-                                  (global.get $string:treelist-binary-procedure)
-                                  (local.get $same?))
-                            (unreachable)))
-                  (local.set $use-proc (i32.const 1))))
              (local.set $tl (global.get $empty-treelist))
              (if (ref.test (ref $Treelist) (local.get $v0))
                  (then (local.set $tl (ref.cast (ref $Treelist) (local.get $v0))))
@@ -4793,6 +4803,13 @@
                              (global.get $symbol:treelist-index-of)
                              (local.get $v0))
                        (unreachable)))
+             (local.set $use-proc (i32.eqz (ref.eq (local.get $same?) (global.get $missing))))
+             (if (local.get $use-proc)
+                 (then (drop (call $treelist-check-callback
+                                   (global.get $symbol:treelist-index-of)
+                                   (global.get $string:treelist-binary-procedure)
+                                   (local.get $same?)
+                                   (i32.const 2)))))
              (local.set $len  (struct.get $Treelist $size (local.get $tl)))
              (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
              (call $treelist-node-index-of/checked
