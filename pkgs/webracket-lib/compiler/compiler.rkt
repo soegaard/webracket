@@ -1842,7 +1842,6 @@
          'unsafe-fxand
          'unsafe-fxior
          'unsafe-fxxor
-         'apply
          'peek-bytes
          'peek-string))
 
@@ -2003,9 +2002,9 @@
     ; - rest-start-proc
     (λ (name)
       (case name
-        [(error apply list* format) 1]
+        [(error list* format) 1]
         [(extend-parameterization) 1]
-        [(vector-count map andmap ormap append-map count for-each vector-map vector-map! filter-map
+        [(apply vector-count map andmap ormap append-map count for-each vector-map vector-map! filter-map
                        instance-variable-value) 2]
         [(sync) 0]
         [(sync/timeout) 1]

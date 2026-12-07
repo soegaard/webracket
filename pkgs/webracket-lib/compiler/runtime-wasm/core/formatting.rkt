@@ -2717,7 +2717,6 @@
                ;; Step 3: convert arity to string
                #;(local.set $arity-str (call $number->string (local.get $arity-fx) (global.get $false)))
                ;; Step 4: get mask and convert to string
-               ; (local.set $mask      (call $procedure-arity-mask/checked/i32 (local.get $p)))
                ; (local.set $mask-str  (call $i32->string                      (local.get $mask)))
                ;; Step 5: build output
                (local.set $ga (call $make-growable-array (i32.const 5)))
@@ -2755,7 +2754,6 @@
                (local $p          (ref $PrimitiveProcedure))
                (local $name       (ref eq))         ;; $false or $Symbol
                (local $arity-str  (ref $String))
-               (local $mask       i32)
                (local $mask-str   (ref $String))
                (local $ga         (ref $GrowableArray))
 
@@ -2769,8 +2767,9 @@
                ;; Step 3: convert arity to string
                (local.set $arity-str (call $procedure-arity->expected-string (local.get $p)))
                ;; Step 4: get mask and convert to string
-               (local.set $mask      (call $procedure-arity-mask/checked/i32 (local.get $p)))
-               (local.set $mask-str  (call $i32->string                      (local.get $mask)))
+               (local.set $mask-str
+                          (ref.cast (ref $String)
+                                    (call $format/display (call $procedure-arity-mask (local.get $p)))))
                ;; Step 5: build output
                (local.set $ga (call $make-growable-array (i32.const 5)))
                (call $growable-array-add! (local.get $ga)

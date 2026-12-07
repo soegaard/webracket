@@ -50,6 +50,9 @@
          (only-in "support/primitive-structure-cases.rkt"
                   structure-cases-for structure-imports structure-library-definitions structure-library-exports
                   structure-consumer-check structure-consumer-expected)
+         (only-in "support/primitive-procedure-cases.rkt"
+                  procedure-cases-for procedure-imports procedure-library-definition
+                  procedure-consumer-check procedure-consumer-expected)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -94,12 +97,14 @@
         (hash-traversal-cases-for #t)
         (exception-cases-for #t)
         (source-location-cases-for #t)
-        (structure-cases-for #t)))
+        (structure-cases-for #t)
+        (procedure-cases-for #t)))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
             (map (lambda (row) (list (car row) (caddr row))) cases))
-          (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected)))
+          (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
+                procedure-consumer-expected)))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -120,7 +125,7 @@
                     numeric-operation-results elementary-math-results fixnum-results flonum-results text-results
                     port-results bulk-port-results path-results treelist-results
                     vector-operation-results hash-traversal-results exception-results source-location-results
-                    structure-results)]
+                    structure-results procedure-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -128,8 +133,8 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s)))\n")
-          exception-consumer-check source-location-consumer-check structure-consumer-check))
+                         "(displayln (append (answer) (list ~s ~s ~s ~s)))\n")
+          exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check))
 (define library-text
   (string-append
    "#lang webracket/base\n"
@@ -160,7 +165,9 @@
    (format "~s\n" (car exception-imports))
    (format "~s\n" (car source-location-imports))
    (format "~s\n" (car structure-imports))
-   "(provide answer raise-library-exception published-located-syntax)\n"
+   (format "~s\n" (car procedure-imports))
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure)\n"
+   (format "~s\n" procedure-library-definition)
    (format "~s\n" (cons 'provide structure-library-exports))
    (format "~s\n" exception-library-raise)
    (format "~s\n" source-location-library-definition)
@@ -241,7 +248,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results) (hash-traversal-results) (exception-results) (source-location-results) (structure-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results) (hash-traversal-results) (exception-results) (source-location-results) (structure-results) (procedure-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -416,6 +423,8 @@
                     ["runtime-wasm/core/syntax.rkt" "syntax-runtime"]
                     ["runtime-wasm/core/structs.rkt" "structure-runtime"]
                     ["runtime-wasm/core/procedures.rkt" "procedure-invoker-runtime"]
+                    ["runtime-wasm/core/formatter-error-closure.rkt" "procedure-formatting-closure"]
+                    ["runtime-wasm/core/formatting.rkt" "procedure-formatting-runtime"]
                     ["runtime-wasm/shared-types.rkt" "wasm-shared-types"]
                     ["legacy-stdlib/exceptions.rkt" "exception-stdlib"]
                     ["private/primitive-boolean-result.rkt" "boolean-adapter"]

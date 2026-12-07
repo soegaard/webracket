@@ -44,6 +44,8 @@
          (only-in "support/primitive-structure-cases.rkt"
                   structure-arities structure-primitives structure-boolean-primitives structure-single-refinements
                   structure-multiple-results)
+         (only-in "support/primitive-procedure-cases.rkt"
+                  procedure-arities procedure-primitives procedure-boolean-primitives procedure-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -96,7 +98,7 @@
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
                                     path-primitives treelist-primitives vector-operation-primitives
                                     hash-traversal-primitives exception-primitives source-location-primitives
-                                    structure-primitives))])
+                                    structure-primitives procedure-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -270,6 +272,7 @@
                                  [(memq name exception-primitives) '(exception-call-shape normal-result)]
                                  [(memq name source-location-primitives) '(arity normal-result)]
                                  [(memq name structure-primitives) '(structure-call-shape normal-result)]
+                                 [(memq name procedure-primitives) '(procedure-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -314,13 +317,13 @@
         (for ([argc (in-list counts)])
           (check-equal? (primitive-signature-result-arity signature argc) 1 (~a name)))))
     (check-equal? (hash-ref row 'oldFoldable)
-                  (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol?
+                  (and (memq name '(not fixnum? boolean? char? null? pair? string? bytes? symbol? procedure? identity
                                                vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
                                                complex? flonum? positive? negative? exact? inexact? treelist?
                                                string<? string<=? string>? string>=? eq? eqv? equal?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
+                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box? procedure?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
                                                list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
                                                append member memq memv assoc assq assv remove remq remv
@@ -864,6 +867,38 @@
                     (and (memq name structure-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "procedure declarations match the direct Wasm types and first-class invokers"
+  (for ([spec (in-list procedure-arities)])
+    (define name (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (define-values (expected-type expected-shape)
+      (case name
+        [(apply) (values '$Prim>=2 8)]
+        [(compose compose1) (values '$Prim>=0 6)]
+        [(procedure-arity-includes? procedure-rename) (values '$Prim23 14)]
+        [(procedure-reduce-arity procedure-reduce-arity-mask) (values '$Prim24 22)]
+        [else (values '$Prim1 1)]))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (primitive-arity->shape name arity) expected-shape label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (not (or (eq? name 'apply) (memq name procedure-single-refinements))) label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (define count (+ (length (primitive-signature-arguments signature))
+                       (if (primitive-signature-last signature) 1 0)))
+      (check-equal? (primitive-signature-result-arity signature count) (if (eq? name 'apply) #f 1) label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name procedure-boolean-primitives) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior (if (eq? name 'apply) '((invoke proc)) 'unknown)
+                                        'unknown 'unknown 'unknown 'never) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

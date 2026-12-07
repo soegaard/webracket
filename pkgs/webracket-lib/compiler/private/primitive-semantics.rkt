@@ -327,7 +327,18 @@
                                  (struct-accessor-procedure? . 1) (struct-mutator-procedure? . 1)
                                  (make-struct-type-property . (1 2 3 4 5 6 7))
                                  (struct-type-property? . 1) (struct-type-property-accessor-procedure? . 1)
-                                 (struct-type-property-predicate-procedure? . (1 2))))])
+                                 (struct-type-property-predicate-procedure? . (1 2))
+                                 (arity-at-least . 1) (make-arity-at-least . 1)
+                                 (arity-at-least? . 1) (arity-at-least-value . 1)
+                                 (procedure? . 1) (procedure-arity? . 1)
+                                 (primitive? . 1) (primitive-closure? . 1)
+                                 (procedure-arity . 1) (procedure-arity-mask . 1)
+                                 (procedure-arity-includes? . (2 3))
+                                 (procedure-reduce-arity . (2 3 4)) (procedure-reduce-arity-mask . (2 3 4))
+                                 (apply . ,(arity-at-least 2))
+                                 (compose . ,(arity-at-least 0)) (compose1 . ,(arity-at-least 0))
+                                 (procedure-rename . (2 3)) (procedure-realm . 1)
+                                 (procedure-specialize . 1) (identity . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1780,6 +1791,94 @@
               [([value any] [property (or false struct-type-property)]) -> (values boolean)]]
   [lowering struct-type-property-predicate-procedure?])
 
+(define-primitive-semantics arity-at-least
+  [binding (core arity-at-least)]
+  [signatures [([minimum exact-nonnegative-integer]) -> (values any)]]
+  [lowering arity-at-least])
+
+(define-primitive-semantics make-arity-at-least
+  [binding (core make-arity-at-least)]
+  [signatures [([minimum exact-nonnegative-integer]) -> (values any)]]
+  [lowering make-arity-at-least])
+
+(define-primitive-semantics arity-at-least-value
+  [binding (core arity-at-least-value)]
+  [signatures [([arity any]) -> (values exact-nonnegative-integer)]]
+  [lowering arity-at-least-value])
+
+(define-typed-unary-predicate-semantics arity-at-least? any)
+(define-typed-unary-predicate-semantics procedure? any)
+(define-typed-unary-predicate-semantics procedure-arity? any)
+(define-typed-unary-predicate-semantics primitive? any)
+(define-typed-unary-predicate-semantics primitive-closure? any)
+
+(define-primitive-semantics procedure-arity
+  [binding (core procedure-arity)]
+  [signatures [([proc any]) -> (values any)]]
+  [lowering procedure-arity])
+
+(define-primitive-semantics procedure-arity-mask
+  [binding (core procedure-arity-mask)]
+  [signatures [([proc any]) -> (values exact-integer)]]
+  [lowering procedure-arity-mask])
+
+(define-primitive-semantics procedure-arity-includes?
+  [binding (core procedure-arity-includes?)]
+  [signatures [([proc any] [count exact-nonnegative-integer]) -> (values boolean)]
+              [([proc any] [count exact-nonnegative-integer] [keywords-ok any]) -> (values boolean)]]
+  [lowering procedure-arity-includes?])
+
+(define-syntax-rule (define-arity-reducer-semantics name restriction-type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures
+     [([proc procedure] [restriction restriction-type]) -> (values procedure)]
+     [([proc procedure] [restriction restriction-type] [name-hint (or false symbol)]) -> (values procedure)]
+     [([proc procedure] [restriction restriction-type] [name-hint (or false symbol)] [realm symbol]) -> (values procedure)]]
+    [lowering name]
+    [notes "The requested arity must be a subset of the input procedure's arity."]))
+
+(define-arity-reducer-semantics procedure-reduce-arity any)
+(define-arity-reducer-semantics procedure-reduce-arity-mask exact-integer)
+
+(define-primitive-semantics apply
+  [binding (core apply)]
+  [signatures [([proc procedure] #:rest [args any] #:last [tail list]) -> unknown
+               [effects (invoke proc)]]]
+  [lowering apply]
+  [notes "The callee determines the number of results."])
+
+(define-primitive-semantics compose
+  [binding (core compose)]
+  [signatures [(#:rest [procs procedure]) -> (values procedure)]]
+  [lowering compose])
+
+(define-primitive-semantics compose1
+  [binding (core compose1)]
+  [signatures [(#:rest [procs procedure]) -> (values procedure)]]
+  [lowering compose1])
+
+(define-primitive-semantics procedure-rename
+  [binding (core procedure-rename)]
+  [signatures [([proc procedure] [name symbol]) -> (values procedure)]
+              [([proc procedure] [name symbol] [realm symbol]) -> (values procedure)]]
+  [lowering procedure-rename])
+
+(define-primitive-semantics procedure-realm
+  [binding (core procedure-realm)]
+  [signatures [([proc procedure]) -> (values symbol)]]
+  [lowering procedure-realm])
+
+(define-primitive-semantics procedure-specialize
+  [binding (core procedure-specialize)]
+  [signatures [([proc procedure]) -> (values procedure)]]
+  [lowering procedure-specialize])
+
+(define-primitive-semantics identity
+  [binding (core identity)]
+  [signatures [([value any]) -> (values any)]]
+  [lowering identity])
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2662,6 +2761,12 @@
         struct-accessor-procedure?:semantics struct-mutator-procedure?:semantics
         make-struct-type-property:semantics struct-type-property?:semantics
         struct-type-property-accessor-procedure?:semantics struct-type-property-predicate-procedure?:semantics
+        arity-at-least:semantics make-arity-at-least:semantics arity-at-least?:semantics arity-at-least-value:semantics
+        procedure?:semantics procedure-arity?:semantics primitive?:semantics primitive-closure?:semantics
+        procedure-arity:semantics procedure-arity-mask:semantics procedure-arity-includes?:semantics
+        procedure-reduce-arity:semantics procedure-reduce-arity-mask:semantics
+        apply:semantics compose:semantics compose1:semantics procedure-rename:semantics
+        procedure-realm:semantics procedure-specialize:semantics identity:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

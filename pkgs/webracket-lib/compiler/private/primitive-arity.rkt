@@ -131,6 +131,10 @@
     struct-constructor-procedure? struct-predicate-procedure? struct-accessor-procedure? struct-mutator-procedure?
     make-struct-type-property struct-type-property?
     struct-type-property-accessor-procedure? struct-type-property-predicate-procedure?
+    arity-at-least make-arity-at-least arity-at-least? arity-at-least-value
+    procedure? procedure-arity? primitive? primitive-closure?
+    procedure-arity procedure-arity-mask procedure-arity-includes? procedure-reduce-arity procedure-reduce-arity-mask
+    apply compose compose1 procedure-rename procedure-realm procedure-specialize identity
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

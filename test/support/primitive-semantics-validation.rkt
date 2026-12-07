@@ -34,6 +34,7 @@
          (only-in "primitive-exception-cases.rkt" exception-primitives exception-arguments)
          (only-in "primitive-source-location-cases.rkt" source-location-primitives source-location-arguments)
          (only-in "primitive-structure-cases.rkt" structure-primitives structure-arguments)
+         (only-in "primitive-procedure-cases.rkt" procedure-primitives procedure-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -217,6 +218,7 @@
        [(memq name exception-primitives) (exception-arguments name)]
        [(memq name source-location-primitives) (source-location-arguments name)]
        [(memq name structure-primitives) (structure-arguments name)]
+       [(memq name procedure-primitives) (procedure-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -410,6 +412,9 @@
   (define name (semantic-probe-name probe))
   (define operator
     (cond
+      [(eq? name 'apply) 'core-apply]
+      [(eq? name 'compose) 'core-compose]
+      [(eq? name 'compose1) 'core-compose1]
       [(not native?) name]
       [(eq? name 'fixnum?) 'target-fixnum-under-test]
       [(eq? name 'most-positive-fixnum) '(lambda () (sub1 (expt 2 29)))]
@@ -522,7 +527,13 @@
               ,@hash-traversal-primitives
               ,@exception-primitives
               ,@source-location-primitives
-              ,@structure-primitives)))
+              ,@structure-primitives
+              ,@(for/list ([name (in-list procedure-primitives)])
+                  (case name
+                    [(apply) 'core-apply]
+                    [(compose) 'core-compose]
+                    [(compose1) 'core-compose1]
+                    [else name])))))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

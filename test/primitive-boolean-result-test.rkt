@@ -20,6 +20,7 @@
          (only-in "support/primitive-exception-cases.rkt" exception-boolean-primitives)
          (only-in "support/primitive-source-location-cases.rkt" source-location-boolean-primitives)
          (only-in "support/primitive-structure-cases.rkt" structure-boolean-primitives)
+         (only-in "support/primitive-procedure-cases.rkt" procedure-boolean-primitives)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-empty? renamed-treelist-empty?] [hash-keys-subset? renamed-hash-keys-subset?]
                   [exn:fail:read? renamed-read-exception?]
@@ -47,7 +48,8 @@
   (define (pair? x) (values x x))
   (define pair-id #'pair?))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [path? renamed-path?])
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [path? renamed-path?]
+                  [procedure? renamed-procedure?])
          (prefix-in unary: racket/base))
 
 ;; simplify-datum : syntax? [symbol?] [boolean?] -> datum?
@@ -70,7 +72,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 185)
+  (check-equal? (hash-count projection) 191)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
@@ -87,6 +89,7 @@
                                                  exception-boolean-primitives
                                                  source-location-boolean-primitives
                                                  structure-boolean-primitives
+                                                 procedure-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -146,6 +149,7 @@
                               exception-boolean-primitives
                               source-location-boolean-primitives
                               structure-boolean-primitives
+                              procedure-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
@@ -178,9 +182,9 @@
   (parameterize ([current-primitive-boolean-result-mode 'metadata])
     (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-path? #'renamed-treelist-empty?
                     #'renamed-hash-keys-subset? #'renamed-read-exception? #'renamed-filesystem-missing?
-                    #'renamed-srcloc? #'renamed-identifier?)]
+                    #'renamed-srcloc? #'renamed-identifier? #'renamed-procedure?)]
           [name '(not fixnum? path? treelist-empty? hash-keys-subset? exn:fail:read?
-                       exn:fail:filesystem:missing-module? srcloc? identifier?)])
+                       exn:fail:filesystem:missing-module? srcloc? identifier? procedure?)])
       (check-equal? (primitive-boolean-result-binding-key id simplify-primitive-identifier) (list 'core name))
       (check-true (boolean-valued-primitive? id))
       (check-true (boolean-valued-primitive? (variable id))))
@@ -189,7 +193,7 @@
       (check-false (primitive-boolean-result-binding-key id simplify-primitive-identifier))
       (check-false (boolean-valued-primitive? id))
       (check-false (boolean-valued-primitive? (variable id))))
-    (for ([name '(box vector-ref values call-with-values procedure? #f)])
+    (for ([name '(box vector-ref values call-with-values procedure-result-arity #f)])
       (check-false (boolean-valued-primitive? name)))))
 
 (test-case "provider and FFI exclusions precede cached proofs; parse resets restore core proofs"

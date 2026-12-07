@@ -133,6 +133,10 @@
     struct-type? struct-type-authentic? procedure-struct-type?
     struct-constructor-procedure? struct-predicate-procedure? struct-accessor-procedure? struct-mutator-procedure?
     struct-type-property? struct-type-property-accessor-procedure? struct-type-property-predicate-procedure?
+    arity-at-least make-arity-at-least arity-at-least? arity-at-least-value
+    procedure? procedure-arity? primitive? primitive-closure?
+    procedure-arity procedure-arity-mask procedure-arity-includes? procedure-reduce-arity procedure-reduce-arity-mask
+    compose compose1 procedure-rename procedure-realm procedure-specialize identity
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -276,7 +280,10 @@
                           (core exn:srclocs-accessor)
                           (core make-prefab-struct) (core prefab-key?)
                           (core prefab-struct-key) (core prefab-struct-type-key+field-count)
-                          (core procedure-struct-type?)))
+                          (core procedure-struct-type?) (core arity-at-least-value)
+                          (core procedure-arity) (core procedure-arity-mask)
+                          (core procedure-reduce-arity) (core procedure-reduce-arity-mask)
+                          (core compose) (core compose1) (core procedure-rename) (core procedure-realm) (core identity)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

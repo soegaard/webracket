@@ -7894,15 +7894,12 @@
                             (local.get $sentinel)))
            (i32.eqz (ref.eq (local.get $prop-val) (local.get $sentinel))))
 
-     ;; struct-procedure-delegate : any/c -> (or/c procedure? #f)
-     ;;   Resolve a field-based prop:procedure struct to its delegate
-     ;;   procedure. This mirrors invoke-struct's field-index case so
-     ;;   reflection such as procedure-arity sees the real callable arity.
+     ;; struct-procedure-delegate : struct? -> (values (or/c procedure? #f) i32)
+     ;;   Find the callable target and whether invocation inserts the receiver.
      (func $struct-procedure-delegate
-           (param $v (ref eq))
-           (result   (ref eq))
+           (param $struct (ref $Struct))
+           (result (ref eq) i32)
 
-           (local $struct      (ref $Struct))
            (local $type        (ref $StructType))
            (local $sentinel    (ref eq))
            (local $prop-val    (ref eq))
@@ -7914,9 +7911,6 @@
            (local $fields      (ref $Array))
            (local $target      (ref eq))
 
-           (if (i32.eqz (ref.test (ref $Struct) (local.get $v)))
-               (then (return (global.get $false))))
-           (local.set $struct (ref.cast (ref $Struct) (local.get $v)))
            (local.set $type   (struct.get $Struct $type (local.get $struct)))
            (local.set $sentinel (call $cons (global.get $false) (global.get $false)))
            (local.set $prop-val
@@ -7926,9 +7920,12 @@
                                       (global.get $prop:procedure))
                             (local.get $sentinel)))
            (if (ref.eq (local.get $prop-val) (local.get $sentinel))
-               (then (return (global.get $false))))
+               (then (return (global.get $false) (i32.const 0))))
            (if (i32.eqz (ref.test (ref i31) (local.get $prop-val)))
-               (then (return (global.get $false))))
+               (then
+                (if (ref.eq (call $procedure? (local.get $prop-val)) (global.get $true))
+                    (then (return (local.get $prop-val) (i32.const 1))))
+                (return (global.get $false) (i32.const 0))))
            (local.set $idx (i32.shr_u
                             (i31.get_u (ref.cast (ref i31) (local.get $prop-val)))
                             (i32.const 1)))
@@ -7943,13 +7940,14 @@
            (local.set $fields (struct.get $Struct $fields (local.get $struct)))
            (local.set $abs-index (i32.add (local.get $super-count) (local.get $idx)))
            (if (i32.ge_u (local.get $abs-index) (array.len (local.get $fields)))
-               (then (return (global.get $false))))
+               (then (return (global.get $false) (i32.const 0))))
            (local.set $target (array.get $Array (local.get $fields) (local.get $abs-index)))
            (if (result (ref eq))
                (ref.eq (call $procedure? (local.get $target))
                        (global.get $true))
                (then (local.get $target))
-               (else (global.get $false))))
+               (else (global.get $false)))
+           (i32.const 0))
 
      ;; procedure-struct-type? : struct-type? -> boolean?
      ;;   Check whether instances of a structure type act as procedures.

@@ -51,6 +51,7 @@
          "support/primitive-exception-cases.rkt"
          "support/primitive-source-location-cases.rkt"
          "support/primitive-structure-cases.rkt"
+         "support/primitive-procedure-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -62,6 +63,16 @@
 (define validations '())
 (define native-observations #f)
 (define native-witnesses #f)
+
+;; observe-primitive? : symbol? boolean? -> boolean?
+;;   Scope the generic metadata probes to bindings supplied by the core runtime.
+(define (observe-primitive? name ordinary-module?)
+  (and (numeric-predicate-available? name ordinary-module?)
+       ;; The ordinary module graph can substitute the function provider for
+       ;; Racket's composition exports. The named module cases exercise those
+       ;; imports, while the bootstrap matrix checks the core contracts.
+       (not (and ordinary-module? (memq name '(compose compose1))))))
+
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
              'host-add + 'host-subtract - 'host-multiply * 'host-divide /
@@ -205,7 +216,7 @@
         (for/list ([chunk (in-slice 128 (in-list probes))] [index (in-naturals)])
           (cons (string->symbol (format "observe-primitives-~a" index))
                 (for/list ([probe (in-list chunk)]
-                           #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
+                           #:when (observe-primitive? (semantic-probe-name probe) ordinary-module?))
                   (probe-expression probe native?)))))
       (define single-results-expression
         `(list ,@(for/list ([row (in-list (single-result-cases-for module?))])
@@ -321,6 +332,9 @@
       (define structure-results-expression
         `(list ,@(for/list ([row (in-list (structure-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define procedure-results-expression
+        `(list ,@(for/list ([row (in-list (procedure-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -348,6 +362,8 @@
          (cond [native? native-exception-imports] [module? exception-imports] [else '()])
          (cond [native? native-source-location-imports] [module? source-location-imports] [else '()])
          (if module? structure-imports '())
+         (cond [native? native-procedure-imports] [module? procedure-imports]
+               [else '((define core-apply apply) (define core-compose compose) (define core-compose1 compose1))])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -387,7 +403,8 @@
                        ,port-results-expression ,bulk-port-results-expression ,path-results-expression
                        ,treelist-results-expression ,vector-operation-results-expression
                        ,hash-traversal-results-expression ,exception-results-expression
-                       ,source-location-results-expression ,structure-results-expression)))))
+                       ,source-location-results-expression ,structure-results-expression
+                       ,procedure-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -421,17 +438,17 @@
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
-          structure-results)
+          structure-results procedure-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
   (check-equal? (map cadr observations)
                 (for/list ([probe (in-list probes)]
-                           #:when (numeric-predicate-available? (semantic-probe-name probe) ordinary-module?))
+                           #:when (observe-primitive? (semantic-probe-name probe) ordinary-module?))
                   (semantic-probe-id probe)) label)
   (check-equal? (sort (remove-duplicates (map caddr observations)) symbol<?)
                 (sort (for/list ([entry (in-list primitive-semantics-entries)]
-                                 #:when (numeric-predicate-available? (primitive-semantics-name entry) ordinary-module?))
+                                 #:when (observe-primitive? (primitive-semantics-name entry) ordinary-module?))
                         (primitive-semantics-name entry)) symbol<?))
   (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
   (check-equal? lexical '(local-not local-fixnum (7 7) (#t shadow)))
@@ -572,6 +589,9 @@
   (check-equal? structure-results
                 (map (lambda (row) (list (car row) (caddr row))) (structure-cases-for module?)) label)
   (printf "~a structure contexts: ~s\n" label structure-results)
+  (check-equal? procedure-results
+                (map (lambda (row) (list (car row) (caddr row))) (procedure-cases-for module?)) label)
+  (printf "~a procedure and arity contexts: ~s\n" label procedure-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -579,7 +599,7 @@
      ;; Report individual counterexamples instead of obscuring one mismatch in
      ;; hundreds of otherwise equal records.
      (define expected-observations
-       (filter (lambda (row) (numeric-predicate-available? (caddr row) ordinary-module?)) native-observations))
+       (filter (lambda (row) (observe-primitive? (caddr row) ordinary-module?)) native-observations))
      (for ([actual (in-list observations)] [expected (in-list expected-observations)])
        (check-equal? (unicode-comparable-observation actual)
                      (unicode-comparable-observation (expected-wasm-observation expected))
@@ -601,7 +621,7 @@
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
                         vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks
-                        source-location-arity-checks structure-arity-checks) label)
+                        source-location-arity-checks structure-arity-checks procedure-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -646,6 +666,7 @@
                                 'exceptionChecks (length exception-results)
                                 'sourceLocationChecks (length source-location-results)
                                 'structureChecks (length structure-results)
+                                'procedureChecks (length procedure-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

@@ -302,7 +302,7 @@
     $arity-at-least/make
     $procedure-arity
     $procedure-arity/checked
-    $procedure-arity-mask/checked/i32
+    $procedure-arity-mask
     $raise-argument-error:primitive-procedure-expected/who
     $raise-argument-error:primitive-procedure-expected
     $raise-string-copy:string-expected

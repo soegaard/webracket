@@ -1990,3 +1990,31 @@ them.
 The metadata gives the simplifier result-count and boolean proofs for verified
 core bindings. Allocation, property guards, and exceptional behavior use
 conservative descriptions.
+
+## Procedures and positional arity
+
+The batch adopts 45 decisions across 20 core bindings.
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Arity objects and procedure-kind predicates | 8 | 8 | 5 |
+| Arity queries and reduction | 5 | 5 | 1 |
+| Application and wrappers | 7 | 6 | 0 |
+
+Core `apply` requires a procedure and a trailing list, with optional
+positional arguments between them. The callee determines how many values
+the application returns. Core `compose` and `compose1` each return one
+procedure. Calls to the returned procedure follow the composed procedures'
+arity and result-count rules. Core and provider bindings retain their
+individual identities.
+
+`procedure-arity-mask` uses exact integers, including negative masks for
+arities with an at-least suffix. Arity reduction compares the accepted
+counts and suffix bounds directly. Renaming and reducing a procedure use a
+wrapper that forwards calls and checks its exposed positional arity.
+Applicable structures derive that arity from their target procedure. A
+method's implicit receiver is excluded from the caller's arity.
+
+These declarations supply positional arity, normal-result counts, and
+boolean results. They leave allocating behavior conservative and record
+that `apply` invokes its procedure argument.

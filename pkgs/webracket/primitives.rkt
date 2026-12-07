@@ -1926,8 +1926,8 @@ current-parameterization    ; poor-man dynamic parameterization overlay
 ; This defines a plain apply as a procedure.
 ; (the machinery in `priminfo.rkt` expects a procedure)
 (require (prefix-in racket: racket/base))
-(define (apply proc . xss)
-  (racket:apply racket:apply proc xss))
+(define (apply proc arg . args)
+  (racket:apply racket:apply proc arg args))
 
 ; Added in Racket 8.15.
 (define (eleventh    xs) (list-ref xs 11))

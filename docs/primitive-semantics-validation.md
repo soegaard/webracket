@@ -1921,9 +1921,61 @@ shared cache hit during verification yielded a sidecar with the previous
 closure types. Regenerating the sidecar yielded the expected classification
 on both cold and warm runs.
 
+## Procedures and positional arity
+
+The baseline at `8a7ffd39dc` used Racket 9.3.0.2. Each of the four core
+Wasm configurations disagreed with native Racket on all 12 repros. Nine
+returned an incorrect arity or procedure classification, accepted an
+invalid argument, or rejected a valid call. Calling first-class
+`apply` with only a procedure trapped
+on its argument array. Decoding the positive and negative masks above
+the fixnum range trapped on a cast. The repaired core paths passed all
+12 original observations before metadata adoption.
+
+First-class `apply` now uses the two-or-more argument invoker.
+`procedure-arity-includes?` also uses the explicit optional-argument
+entry-point type. Large mask tests exercise fixed arities 29 through 32,
+sparse masks, and negative masks. Reduction probes check both finite
+subsets and coverage by an at-least suffix. Wrapper probes check the name
+and realm contracts and calls through case-lambda procedures and
+applicable structures.
+
+The three stages cover 21 arity-object and predicate decisions, 11
+arity-query and reduction decisions, and 13 application and wrapper
+decisions. All 20 arities match the corrected legacy descriptions and
+Wasm invokers. Nine legacy single-result proofs agree, ten refine an
+unknown result count, and six boolean proofs refine an unknown result
+type. The three stage checks compare actual results and exceptions
+across legacy, comparison, and metadata modes.
+
+The full matrix passed 90,784 observations, 29,725 first-class arity
+checks, and 279 named procedure checks across the native control and
+eight Wasm configurations. Metadata validation reported zero failures.
+
+The bootstrap matrix exercises the core composition calls, including
+nonprocedure arguments. The ordinary module graph can substitute
+`webracket/function`. Named module cases exercise the provider calls
+and renamed imports. The module probes for core `apply` import its
+verified kernel binding. A value reference to the language's `apply`
+binding still reaches the pre-existing `new-apply-proc` import failure.
+
+The focused cache runs edited 12 compiler and runtime inputs in isolated
+copies. Every edit missed the ordinary cache and rebuilt four separate
+Wasm modules. All 24 warm separate builds performed zero expansions,
+compilations, assemblies, and links. The three checks compared 84 Node
+outputs with their cold builds.
+
+After the library source was removed, the consumer compiled against its
+published artifacts. Removing the library Wasm then exercised recovery
+from the expansion artifact. The first build compiled one consumer and
+the second compiled the recovered library and the consumer. Both
+preserved the exported procedure's name, realm, sparse mask, and call
+result. The witness was
+`(published-arity library-realm -4294967292 2 32 (left right))`.
+
 ## Before further adoption
 
-All 641 argument arities, 625 single-result proofs, 185 boolean-result proofs,
+All 661 argument arities, 644 single-result proofs, 191 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

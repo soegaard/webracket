@@ -36,6 +36,7 @@
     struct-type? struct-type-authentic? procedure-struct-type?
     struct-constructor-procedure? struct-predicate-procedure? struct-accessor-procedure? struct-mutator-procedure?
     struct-type-property? struct-type-property-accessor-procedure? struct-type-property-predicate-procedure?
+    arity-at-least? procedure? procedure-arity? primitive? primitive-closure? procedure-arity-includes?
     char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     complex? flonum? double-flonum? single-flonum? single-flonum-available?

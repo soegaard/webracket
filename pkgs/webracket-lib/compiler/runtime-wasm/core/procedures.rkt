@@ -1499,6 +1499,8 @@
     $procedure-specialize
     $apply
     $procedure->method
+    $procedure-wrapper-realm
+    $make-procedure-wrapper
     $procedure-rename
     $procedure-realm
     $raise-argument-error:procedure-expected/who
@@ -1523,10 +1525,14 @@
   '($procedure-arity-entry->marker/i32
     $procedure-arity?
     $procedure-arity-value->field
+    $procedure-arity-without-receiver
+    $procedure-effective-arity-field
     $procedure-arity-field-includes?/i32
-    $procedure-arity-field-subset-of-mask?/i32
-    $procedure-arity-field->mask/i32
-    $procedure-arity-mask-value->field))
+    $procedure-arity-value-includes?/i32
+    $procedure-arity-tail
+    $procedure-arity-value-subset?/i32
+    $procedure-arity-value->mask
+    $procedure-arity-mask-value->arity))
 
 ;; procedure-composition-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for procedure composition helpers.
@@ -1539,7 +1545,8 @@
 ;; procedure-reduction-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for procedure arity reduction helpers.
 (define procedure-reduction-runtime-only-helper-names
-  '($procedure-reduce-arity
+  '($make-reduced-procedure
+    $procedure-reduce-arity
     $procedure-reduce-arity-mask))
 
 ;; procedure-arity-runtime-only-helper-names : (listof symbol?)
@@ -1557,9 +1564,7 @@
 ;;   Preserve the runtime emission order for procedure arity mask helpers.
 (define procedure-arity-mask-runtime-only-helper-names
   '($procedure-arity-mask
-    $procedure-arity-mask/checked/i32
     $raise-argument-error:fixnum-expected
-    $procedure-arity-mask-includes?/i32
     $procedure-arity-includes?
     $procedure-arity-includes?/checked/i32))
 
@@ -2984,102 +2989,58 @@
                      (unreachable)))
            (local.get $proc))
 
-     ; Notes: repacking of arguments are done in $invoke-closure,
-     ;        so no repacking is needed in $apply.
-
-     (func $apply (type $Prim>=1)
-           (param $proc      (ref eq)) ;; procedure to apply
-           (param $args-list (ref eq)) ;; list of arguments (direct args + final list)
-           (result           (ref eq))
+     ;; apply : procedure? any/c ... list? -> any
+     ;;   Append the final list to the positional arguments and invoke the procedure.
+     (func $apply (type $Prim>=2)
+           (param $proc  (ref eq)) ;; procedure?
+           (param $first (ref eq)) ;; first positional argument or final list
+           (param $rest  (ref eq)) ;; remaining arguments, packed by the caller
+           (result       (ref eq))
 
            (local $p             (ref $Procedure))
            (local $args-array    (ref $Array))
            (local $final-array   (ref $Array))
            (local $result-array  (ref $Array))
            (local $final-list    (ref eq))
-           (local $total-count   i32)
            (local $direct-count  i32)
            (local $final-count   i32)
-           (local $i             i32)
-           (local $val           (ref eq))
 
-           ;; Initialize non-defaultable locals.
-           (local.set $args-array   (call $make-array (i32.const 0) (global.get $null)))
-           (local.set $final-array  (call $make-array (i32.const 0) (global.get $null)))
-           (local.set $result-array (call $make-array (i32.const 0) (global.get $null)))
-           (local.set $final-list   (global.get $null))
-           (local.set $total-count  (i32.const 0))
-           (local.set $direct-count (i32.const 0))
-           (local.set $final-count  (i32.const 0))
-           (local.set $i            (i32.const 0))
-           (local.set $val          (global.get $null))
-
-           ;; Step 1: ensure $proc is a semantic procedure. Structs are
-           ;; represented under $Procedure for fast application, but only
-           ;; structs with prop:procedure are Racket procedures.
            (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
                (then (call $raise-application-not-procedure (local.get $proc))
                      (unreachable)))
            (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
 
-           ;; Step 2: convert arguments list into arrays for indexed access
-           (if (ref.eq (call $list? (local.get $args-list)) (global.get $false))
-               (then (call $raise-apply-final-arg-not-list (local.get $args-list))
-                     (unreachable)))
-           (local.set $args-array  (call $list->array (local.get $args-list)))
-           (local.set $total-count (array.len (local.get $args-array)))
-           ;; The final element of $args-array is the list of trailing arguments.
-           (local.set $final-list
-                      (array.get $Array
-                                 (local.get $args-array)
-                                 (i32.sub (local.get $total-count) (i32.const 1))))
+           ;; A nonempty rest list includes the final list and excludes $first.
+           ;; Its length is therefore the number of direct positional arguments.
+           (local.set $args-array   (call $list->array (local.get $rest)))
+           (local.set $direct-count (array.len (local.get $args-array)))
+           (local.set $final-list   (local.get $first))
+           (if (local.get $direct-count)
+               (then (local.set $final-list
+                                (array.get $Array
+                                           (local.get $args-array)
+                                           (i32.sub (local.get $direct-count) (i32.const 1))))))
            (if (ref.eq (call $list? (local.get $final-list)) (global.get $false))
                (then (call $raise-apply-final-arg-not-list (local.get $final-list))
                      (unreachable)))
            (local.set $final-array (call $list->array (local.get $final-list)))
            (local.set $final-count (array.len (local.get $final-array)))
-           (local.set $direct-count (i32.sub (local.get $total-count) (i32.const 1)))
 
-           ;; Step 3: allocate the combined argument array
            (local.set $result-array
                       (call $make-array
                             (i32.add (local.get $direct-count) (local.get $final-count))
                             (global.get $null)))
-
-
-           ;; Step 4: copy direct arguments
-           (local.set $i (i32.const 0))
-           (block $direct-done
-                  (loop $direct
-                        (if (i32.ge_u (local.get $i) (local.get $direct-count))
-                            (then (br $direct-done)))
-                        (local.set $val
-                                   (array.get $Array (local.get $args-array)
-                                              (local.get $i)))
-                        (call $array-set!
-                              (local.get $result-array)
-                              (local.get $i)
-                              (local.get $val))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $direct)))
-
-           ;; Step 5: append values from the final list
-           (local.set $i (i32.const 0))
-           (block $append-done
-                  (loop $append
-                        (if (i32.ge_u (local.get $i) (local.get $final-count))
-                            (then (br $append-done)))
-                        (local.set $val
-                                   (array.get $Array (local.get $final-array)
-                                              (local.get $i)))
-                        (call $array-set!
-                              (local.get $result-array)
-                              (i32.add (local.get $i) (local.get $direct-count))
-                              (local.get $val))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $append)))
-
-           ;; Step 6: apply via the procedure's invoke field
+           (if (local.get $direct-count)
+               (then
+                (array.set $Array (local.get $result-array) (i32.const 0) (local.get $first))
+                (array.copy $Array $Array
+                            (local.get $result-array) (i32.const 1)
+                            (local.get $args-array) (i32.const 0)
+                            (i32.sub (local.get $direct-count) (i32.const 1)))))
+           (array.copy $Array $Array
+                       (local.get $result-array) (local.get $direct-count)
+                       (local.get $final-array) (i32.const 0)
+                       (local.get $final-count))
            (return_call_ref $ProcedureInvoker
                             (local.get $p)
                             (local.get $result-array)
@@ -3102,81 +3063,73 @@
                      (unreachable)))
            (local.get $proc))
 
+     ;; procedure-wrapper-realm : symbol? any/c -> symbol?
+     ;;   Validate an explicitly supplied realm and default an omitted realm.
+     (func $procedure-wrapper-realm
+           (param $who   (ref eq)) ;; symbol?
+           (param $realm (ref eq)) ;; symbol? or $missing
+           (result       (ref eq))
+
+           (if (ref.eq (local.get $realm) (global.get $missing))
+               (then (return (global.get $symbol:racket))))
+           (if (i32.eqz (ref.test (ref $Symbol) (local.get $realm)))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:symbol?)
+                           (local.get $realm))
+                     (unreachable)))
+           (local.get $realm))
+
+     ;; make-procedure-wrapper : procedure? arity-field? any/c any/c -> procedure?
+     ;;   Wrap a callable with the arity, name, and realm used for reflection and errors.
+     (func $make-procedure-wrapper
+           (param $proc  (ref $Procedure)) ;; validated procedure
+           (param $arity (ref eq))         ;; internal arity field
+           (param $name  (ref eq))         ;; symbol? or #f
+           (param $realm (ref eq))         ;; symbol? or #f
+           (result       (ref eq))
+
+           (struct.new $Closure
+                       (i32.const 0)
+                       (local.get $name)
+                       (local.get $arity)
+                       (local.get $realm)
+                       (ref.func $invoke-reduced-procedure)
+                       (local.get $name)
+                       (ref.func $dummy-code)
+                       (array.new_fixed $Free 1 (local.get $proc))))
+
+     ;; procedure-rename : procedure? symbol? [symbol?] -> procedure?
+     ;;   Return a procedure with a new name and realm and the original positional behavior.
      (func $procedure-rename (type $Prim23)
-           (param $proc  (ref eq))   ;; any procedure
-           (param $name  (ref eq))   ;; symbol
-           (param $realm (ref eq))   ;; symbol or $missing
-           (result (ref eq))
+           (param $proc  (ref eq)) ;; procedure?
+           (param $name  (ref eq)) ;; symbol?
+           (param $realm (ref eq)) ;; symbol?, default 'racket
+           (result       (ref eq))
 
-           (local $arity      (ref eq))
-           (local $invoke     (ref $ProcedureInvoker))
-           (local $realm*     (ref eq))
-           (local $case-proc  (ref $CaseClosure))
+           (local $p      (ref $Procedure))
+           (local $realm* (ref eq))
 
-           ;; Step 1: If realm is #f, replace with 'racket
-           (local.set $realm*
-                      (if (result (ref eq))
-                          (ref.eq (local.get $realm) (global.get $missing))
-                          (then (global.get $symbol:racket))
-                          (else (local.get $realm))))
-           ;; Step 2: If $proc is a CaseClosure, preserve its arms and arity table
-           (if (ref.test (ref $CaseClosure) (local.get $proc))
-               (then
-                (local.set $case-proc (ref.cast (ref $CaseClosure) (local.get $proc)))
-                 (return
-                 (struct.new $CaseClosure
-                             (i32.const 0)                                 ;; hash
-                             (local.get $name)
-                             (struct.get $CaseClosure $arity   (local.get $case-proc))
-                             (local.get $realm*)
-                             (struct.get $CaseClosure $invoke  (local.get $case-proc))
-                             (struct.get $CaseClosure $debug-id (local.get $case-proc))
-                             (struct.get $CaseClosure $code    (local.get $case-proc))
-                             (struct.get $CaseClosure $free    (local.get $case-proc))
-                             (struct.get $CaseClosure $arities (local.get $case-proc))
-                             (struct.get $CaseClosure $arms    (local.get $case-proc))))))
-           ;; Step 3: If $proc is a Closure
-           (if (ref.test (ref $Closure) (local.get $proc))
-               (then
-                (return
-                (struct.new $Closure
-                            (i32.const 0)                                 ;; hash
-                            (local.get $name)
-                            (struct.get $Closure $arity  (ref.cast (ref $Closure) (local.get $proc)))
-                            (local.get $realm*)
-                            (struct.get $Closure $invoke (ref.cast (ref $Closure) (local.get $proc)))
-                            (struct.get $Closure $debug-id (ref.cast (ref $Closure) (local.get $proc)))
-                            (struct.get $Closure $code   (ref.cast (ref $Closure) (local.get $proc)))
-                            (struct.get $Closure $free   (ref.cast (ref $Closure) (local.get $proc)))))))
-           ;; Step 4: If $proc is a PrimitiveClosure
-           (if (ref.test (ref $PrimitiveClosure) (local.get $proc))
-               (then
-                (return
-                (struct.new $PrimitiveClosure
-                            (i32.const 0)
-                            (local.get $name)
-                            (struct.get $PrimitiveClosure $arity  (ref.cast (ref $PrimitiveClosure) (local.get $proc)))
-                            (local.get $realm*)
-                            (struct.get $PrimitiveClosure $invoke (ref.cast (ref $PrimitiveClosure) (local.get $proc)))
-                            (struct.get $PrimitiveClosure $code (ref.cast (ref $PrimitiveClosure) (local.get $proc)))
-                            (struct.get $PrimitiveClosure $result-arity
-                                        (ref.cast (ref $PrimitiveClosure) (local.get $proc)))))))
-           ;; Step 5: If $proc is a PrimitiveProcedure
-           (if (ref.test (ref $PrimitiveProcedure) (local.get $proc))
-               (then
-                (return
-                (struct.new $PrimitiveProcedure
-                            (i32.const 0)
-                            (local.get $name)
-                            (struct.get $PrimitiveProcedure $arity  (ref.cast (ref $PrimitiveProcedure) (local.get $proc)))
-                            (local.get $realm*)
-                            (struct.get $PrimitiveProcedure $invoke (ref.cast (ref $PrimitiveProcedure) (local.get $proc)))
-                            (struct.get $PrimitiveProcedure $code   (ref.cast (ref $PrimitiveProcedure) (local.get $proc)))
-                            (struct.get $PrimitiveProcedure $result-arity
-                                        (ref.cast (ref $PrimitiveProcedure) (local.get $proc)))))))
-           ;; Step 6: Not a supported procedure type
-           (call $raise-argument-error:procedure-expected (local.get $proc))
-           (unreachable))
+           (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
+               (then (call $raise-argument-error:procedure-expected/who
+                           (global.get $symbol:procedure-rename)
+                           (local.get $proc))
+                     (unreachable)))
+           (if (i32.eqz (ref.test (ref $Symbol) (local.get $name)))
+               (then (call $raise-argument-error1
+                           (global.get $symbol:procedure-rename)
+                           (global.get $string:symbol?)
+                           (local.get $name))
+                     (unreachable)))
+           (local.set $realm* (call $procedure-wrapper-realm
+                                    (global.get $symbol:procedure-rename)
+                                    (local.get $realm)))
+           (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
+           (return_call $make-procedure-wrapper
+                        (local.get $p)
+                        (call $procedure-effective-arity-field (local.get $p))
+                        (local.get $name)
+                        (local.get $realm*)))
 
      ;; procedure-realm : procedure? -> symbol?
      ;;   Return a procedure's realm, defaulting to 'racket when WebRacket
@@ -3476,7 +3429,7 @@
                     (then (return (local.get $arity))))
                 (local.set $marker (i32.sub (i32.const -1) (local.get $value-i32)))
                 (return (ref.i31 (i32.shl (local.get $marker) (i32.const 1))))))
-           (if (ref.eq (call $list? (local.get $arity)) (global.get $false))
+           (if (ref.eq (call $procedure-arity? (local.get $arity)) (global.get $false))
                (then
                 (call $raise-argument-error1
                       (local.get $who)
@@ -3567,6 +3520,71 @@
                         (br $fill)))
            (ref.cast (ref eq) (local.get $arr)))
 
+     ;; procedure-arity-without-receiver : procedure-arity? -> procedure-arity?
+     ;;   Subtract the implicit receiver from each accepted argument count.
+     (func $procedure-arity-without-receiver
+           (param $arity (ref eq))
+           (result (ref eq))
+
+           (local $reversed (ref eq))
+           (local $node     (ref eq))
+           (local $pair     (ref $Pair))
+           (local $entry    (ref eq))
+           (local $start    (ref eq))
+
+           (if (ref.test (ref $Struct) (local.get $arity))
+               (then
+                (local.set $start (call $arity-at-least-value (local.get $arity)))
+                (if (i32.eqz (call $integer-sign/i32 (local.get $start)))
+                    (then (return (local.get $arity))))
+                (return (call $arity-at-least/make/value
+                              (call $integer-sub/2 (local.get $start) (ref.i31 (i32.const 2)))))))
+           (if (ref.eq (call $exact-nonnegative-integer? (local.get $arity)) (global.get $true))
+               (then
+                (if (i32.eqz (call $integer-sign/i32 (local.get $arity)))
+                    (then (return (global.get $null))))
+                (return (call $integer-sub/2 (local.get $arity) (ref.i31 (i32.const 2))))))
+           (local.set $reversed (global.get $null))
+           (local.set $node (local.get $arity))
+           (block $done
+                  (loop $entries
+                        (br_if $done (ref.eq (local.get $node) (global.get $null)))
+                        (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
+                        (local.set $entry
+                                   (call $procedure-arity-without-receiver (struct.get $Pair $a (local.get $pair))))
+                        (if (i32.eqz (ref.eq (local.get $entry) (global.get $null)))
+                            (then (local.set $reversed (call $cons (local.get $entry) (local.get $reversed)))))
+                        (local.set $node (struct.get $Pair $d (local.get $pair)))
+                        (br $entries)))
+           (call $reverse (local.get $reversed)))
+
+     ;; procedure-effective-arity-field : procedure? -> arity-field?
+     ;;   Follow an applicable structure to the arity that callers see.
+     (func $procedure-effective-arity-field
+           (param $proc (ref $Procedure))
+           (result (ref eq))
+
+           (local $delegate (ref eq))
+           (local $receiver? i32)
+
+           (if (ref.test (ref $Struct) (local.get $proc))
+               (then
+                (call $struct-procedure-delegate (ref.cast (ref $Struct) (local.get $proc)))
+                (local.set $receiver?)
+                (local.set $delegate)
+                (if (ref.test (ref $Procedure) (local.get $delegate))
+                    (then
+                     (if (local.get $receiver?)
+                         (then
+                          (return_call $procedure-arity-value->field
+                                       (global.get $symbol:procedure-arity)
+                                       (call $procedure-arity-without-receiver
+                                             (call $procedure-arity/checked
+                                                   (ref.cast (ref $Procedure) (local.get $delegate)))))))
+                     (return_call $procedure-effective-arity-field
+                                  (ref.cast (ref $Procedure) (local.get $delegate)))))))
+           (struct.get $Procedure $arity (local.get $proc)))
+
      (func $procedure-arity-field-includes?/i32
            (param $a     (ref eq))
            (param $k-i32 i32)
@@ -3582,8 +3600,6 @@
            (local $fields (ref $Array))
            (local $value  (ref eq))
            (local $k      (ref eq))
-           (local $node   (ref eq))
-           (local $entry  (ref eq))
 
            (if (ref.test (ref i31) (local.get $a))
                (then
@@ -3623,25 +3639,7 @@
 
            (if (ref.test (ref $Pair) (local.get $a))
                (then
-                (local.set $node (local.get $a))
-                (block $list-done
-                       (loop $list-loop
-                             (br_if $list-done
-                                    (ref.eq (local.get $node)
-                                            (global.get $null)))
-                             (local.set $entry
-                                        (struct.get $Pair $a
-                                                    (ref.cast (ref $Pair)
-                                                              (local.get $node))))
-                             (if (call $procedure-arity-field-includes?/i32
-                                       (local.get $entry)
-                                       (local.get $k-i32))
-                                 (then (return (i32.const 1))))
-                             (local.set $node
-                                        (struct.get $Pair $d
-                                                    (ref.cast (ref $Pair)
-                                                              (local.get $node))))
-                             (br $list-loop)))))
+                (return_call $procedure-arity-value-includes?/i32 (local.get $a) (local.get $k))))
 
            (local.set $arr (ref.cast (ref $I32Array) (local.get $a)))
            (local.set $n   (array.len (local.get $arr)))
@@ -3663,257 +3661,211 @@
                         (br $loop)))
            (i32.const 0))
 
-     (func $procedure-arity-field-subset-of-mask?/i32
-           (param $a        (ref eq))
-           (param $old-mask i32)
-           (result          i32)
-
-           (local $arr       (ref $I32Array))
-           (local $i         i32)
-           (local $n         i32)
-           (local $m         i32)
-           (local $entry     (ref eq))
-           (local $node      (ref eq))
-           (local $start     i32)
-           (local $value     (ref eq))
-           (local $struct    (ref $Struct))
-           (local $fields    (ref $Array))
-           (local $value-i32 i32)
-           (local $new-mask  i32)
-
-           (if (ref.test (ref i31) (local.get $a))
-               (then
-                (local.set $new-mask
-                           (call $procedure-arity-field->mask/i32
-                                 (local.get $a)))
-                (return
-                 (i32.eqz
-                  (i32.and (local.get $new-mask)
-                           (i32.xor (local.get $old-mask)
-                                    (i32.const -1)))))))
-
-           (if (ref.eq (call $exact-nonnegative-integer? (local.get $a))
-                       (global.get $true))
-               (then
-                (local.set $value-i32
-                           (call $exact-nonnegative-integer->i32/saturating
-                                 (local.get $a)))
-                (return
-                 (call $procedure-arity-mask-includes?/i32
-                       (local.get $old-mask)
-                       (local.get $value-i32)))))
-
-           (if (ref.eq (call $arity-at-least? (local.get $a)) (global.get $true))
-               (then
-                (local.set $struct (call $arity-at-least-unwrap
-                                         (global.get $symbol:procedure-reduce-arity)
-                                         (local.get $a)))
-                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
-                (local.set $value  (array.get $Array (local.get $fields) (i32.const 0)))
-                (local.set $value-i32
-                           (call $exact-nonnegative-integer->i32/saturating
-                                 (local.get $value)))
-                (return
-                 (call $procedure-arity-mask-includes?/i32
-                       (local.get $old-mask)
-                       (local.get $value-i32)))))
-
-           (if (ref.test (ref $Pair) (local.get $a))
-               (then
-                (local.set $node (local.get $a))
-                (block $list-done
-                       (loop $list-loop
-                             (br_if $list-done
-                                    (ref.eq (local.get $node)
-                                            (global.get $null)))
-                             (local.set $entry
-                                        (struct.get $Pair $a
-                                                    (ref.cast (ref $Pair)
-                                                              (local.get $node))))
-                             (if (i32.eqz
-                                  (call $procedure-arity-field-subset-of-mask?/i32
-                                        (local.get $entry)
-                                        (local.get $old-mask)))
-                                 (then (return (i32.const 0))))
-                             (local.set $node
-                                        (struct.get $Pair $d
-                                                    (ref.cast (ref $Pair)
-                                                              (local.get $node))))
-                             (br $list-loop)))
-                (return (i32.const 1))))
-
-           (local.set $arr (ref.cast (ref $I32Array) (local.get $a)))
-           (local.set $n   (array.len (local.get $arr)))
-           (block $done
-                  (loop $loop
-                        (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
-                        (local.set $m
-                                   (array.get $I32Array (local.get $arr) (local.get $i)))
-                        (if (i32.ge_s (local.get $m) (i32.const 0))
-                            (then
-                             (if (i32.eqz
-                                  (call $procedure-arity-mask-includes?/i32
-                                        (local.get $old-mask)
-                                        (local.get $m)))
-                                 (then (return (i32.const 0)))))
-                            (else
-                             (local.set $start
-                                        (i32.sub (i32.const -1) (local.get $m)))
-                             (if (i32.eqz
-                                  (call $procedure-arity-mask-includes?/i32
-                                        (local.get $old-mask)
-                                        (local.get $start)))
-                                 (then (return (i32.const 0))))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $loop)))
-           (i32.const 1))
-
-     (func $procedure-arity-field->mask/i32
-           (param $a (ref eq))
+     ;; procedure-arity-value-includes?/i32 : procedure-arity? exact-nonnegative-integer? -> i32
+     ;;   Test membership in a validated public arity, including arbitrary exact integers.
+     (func $procedure-arity-value-includes?/i32
+           (param $arity (ref eq))
+           (param $count (ref eq))
            (result i32)
 
-           (local $arr   (ref $I32Array))
-           (local $i     i32)
-           (local $n     i32)
-           (local $m     i32)
-           (local $arity i32)
-           (local $mask  i32)
-           (local $start i32)
+           (local $node (ref eq))
+           (local $pair (ref $Pair))
 
-           (if (ref.test (ref i31) (local.get $a))
-               (then
-                (local.set $arity (i32.shr_s
-                                   (i31.get_s
-                                    (ref.cast (ref i31) (local.get $a)))
-                                   (i32.const 1)))
-                (return
-                 (if (result i32)
-                     (i32.ge_s (local.get $arity) (i32.const 0))
-                     (then (i32.shl (i32.const 1) (local.get $arity)))
-                     (else (i32.shl (i32.const -1)
-                                    (i32.sub (i32.const -1) (local.get $arity))))))))
-           (local.set $arr (ref.cast (ref $I32Array) (local.get $a)))
-           (local.set $n   (array.len (local.get $arr)))
-           (local.set $i   (i32.const 0))
-           (local.set $mask (i32.const 0))
-           (block $done
-                  (loop $loop
-                        (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
-                        (local.set $m
-                                   (array.get $I32Array (local.get $arr) (local.get $i)))
-                        (if (i32.ge_s (local.get $m) (i32.const 0))
-                            (then
-                             (local.set $mask
-                                        (i32.or
-                                         (local.get $mask)
-                                         (i32.shl (i32.const 1) (local.get $m)))))
-                            (else
-                             (local.set $start
-                                        (i32.sub (i32.const -1) (local.get $m)))
-                             (local.set $mask
-                                        (i32.or
-                                         (local.get $mask)
-                                         (i32.shl (i32.const -1) (local.get $start))))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $loop)))
-           (local.get $mask))
+           (if (ref.test (ref $Struct) (local.get $arity))
+               (then (return (i32.le_s (call $integer-compare/i32
+                                             (call $arity-at-least-value (local.get $arity))
+                                             (local.get $count))
+                                        (i32.const 0)))))
+           (if (ref.eq (call $exact-nonnegative-integer? (local.get $arity)) (global.get $true))
+               (then (return (i32.eqz (call $integer-compare/i32
+                                            (local.get $arity)
+                                            (local.get $count))))))
+           (local.set $node (local.get $arity))
+           (loop $entries
+                 (if (ref.eq (local.get $node) (global.get $null))
+                     (then (return (i32.const 0))))
+                 (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
+                 (if (call $procedure-arity-value-includes?/i32
+                           (struct.get $Pair $a (local.get $pair))
+                           (local.get $count))
+                     (then (return (i32.const 1))))
+                 (local.set $node (struct.get $Pair $d (local.get $pair)))
+                 (br $entries))
+           (unreachable))
 
-     (func $procedure-arity-mask-value->field
-           (param $who      (ref eq))
-           (param $mask-raw (ref eq)) ; exact-integer?
+     ;; procedure-arity-tail : procedure-arity? -> (or/c #f exact-nonnegative-integer?)
+     ;;   Find the lowest explicit at-least bound in a validated arity.
+     (func $procedure-arity-tail
+           (param $arity (ref eq))
            (result (ref eq))
 
-           (local $mask          i32)
-           (local $negative?     i32)
-           (local $at-least-from i32)
-           (local $limit         i32)
-           (local $i             i32)
-           (local $len           i32)
-           (local $out           i32)
-           (local $marker        i32)
-           (local $arr           (ref $I32Array))
+           (local $node  (ref eq))
+           (local $pair  (ref $Pair))
+           (local $entry (ref eq))
+           (local $start (ref eq))
+           (local $tail  (ref eq))
 
-           (if (ref.eq (call $exact-integer? (local.get $mask-raw)) (global.get $false))
+           (if (ref.test (ref $Struct) (local.get $arity))
+               (then (return (call $arity-at-least-value (local.get $arity)))))
+           (local.set $tail (global.get $false))
+           (local.set $node (local.get $arity))
+           (block $done
+                  (loop $entries
+                        (br_if $done (i32.eqz (ref.test (ref $Pair) (local.get $node))))
+                        (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
+                        (local.set $entry (struct.get $Pair $a (local.get $pair)))
+                        (if (ref.test (ref $Struct) (local.get $entry))
+                            (then
+                             (local.set $start (call $arity-at-least-value (local.get $entry)))
+                             (if (ref.eq (local.get $tail) (global.get $false))
+                                 (then (local.set $tail (local.get $start)))
+                                 (else
+                                  (if (i32.lt_s (call $integer-compare/i32
+                                                      (local.get $start) (local.get $tail))
+                                                (i32.const 0))
+                                      (then (local.set $tail (local.get $start))))))))
+                        (local.set $node (struct.get $Pair $d (local.get $pair)))
+                        (br $entries)))
+           (local.get $tail))
+
+     ;; procedure-arity-value-subset?/i32 : procedure-arity? procedure-arity? -> i32
+     ;;   Check a reduction using explicit arities and at-least bounds.
+     (func $procedure-arity-value-subset?/i32
+           (param $new (ref eq))
+           (param $old (ref eq))
+           (result i32)
+
+           (local $count (ref eq))
+           (local $tail  (ref eq))
+           (local $node  (ref eq))
+           (local $pair  (ref $Pair))
+
+           (if (ref.test (ref $Struct) (local.get $new))
                (then
-                (call $raise-argument-error1
-                      (local.get $who)
-                      (global.get $string:exact-integer?)
-                      (local.get $mask-raw))
+                (local.set $tail (call $procedure-arity-tail (local.get $old)))
+                (if (ref.eq (local.get $tail) (global.get $false))
+                    (then (return (i32.const 0))))
+                (local.set $count (call $arity-at-least-value (local.get $new)))
+                ;; Fixed arities may fill the gap before the old suffix.
+                ;; Each successful iteration accounts for a fixed entry.
+                (loop $gap
+                      (if (i32.ge_s (call $integer-compare/i32 (local.get $count) (local.get $tail))
+                                    (i32.const 0))
+                          (then (return (i32.const 1))))
+                      (if (i32.eqz (call $procedure-arity-value-includes?/i32
+                                         (local.get $old) (local.get $count)))
+                          (then (return (i32.const 0))))
+                      (local.set $count (call $integer-add/2 (local.get $count) (ref.i31 (i32.const 2))))
+                      (br $gap))
                 (unreachable)))
-           (local.set $mask
-                      (i32.shr_s
-                       (i31.get_s (ref.cast (ref i31) (local.get $mask-raw)))
-                       (i32.const 1)))
-           (local.set $negative? (i32.lt_s (local.get $mask) (i32.const 0)))
-           (local.set $at-least-from (i32.const 31))
-           (local.set $limit (i32.const 31))
-           (if (local.get $negative?)
-               (then
-                ;; Negative masks represent exact arities below the first
-                ;; all-ones suffix plus an arity-at-least marker.
-                (local.set $at-least-from (i32.const 0))
-                (block $found
-                       (loop $find
-                             (if (i32.eq (i32.shr_s
-                                          (local.get $mask)
-                                          (local.get $at-least-from))
-                                         (i32.const -1))
-                                 (then (br $found)))
-                             (local.set $at-least-from
-                                        (i32.add (local.get $at-least-from)
-                                                 (i32.const 1)))
-                             (br $find)))
-                (local.set $limit (local.get $at-least-from))))
+           (if (ref.eq (call $exact-nonnegative-integer? (local.get $new)) (global.get $true))
+               (then (return (call $procedure-arity-value-includes?/i32
+                                   (local.get $old) (local.get $new)))))
+           (local.set $node (local.get $new))
+           (loop $entries
+                 (if (ref.eq (local.get $node) (global.get $null))
+                     (then (return (i32.const 1))))
+                 (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
+                 (if (i32.eqz (call $procedure-arity-value-subset?/i32
+                                    (struct.get $Pair $a (local.get $pair))
+                                    (local.get $old)))
+                     (then (return (i32.const 0))))
+                 (local.set $node (struct.get $Pair $d (local.get $pair)))
+                 (br $entries))
+           (unreachable))
 
-           (local.set $i (i32.const 0))
-           (block $count-done
-                  (loop $count
-                        (br_if $count-done (i32.ge_u (local.get $i) (local.get $limit)))
-                        (if (i32.ne (i32.and (local.get $mask)
-                                             (i32.shl (i32.const 1) (local.get $i)))
-                                    (i32.const 0))
-                            (then
-                             (local.set $marker (local.get $i))
-                             (local.set $len (i32.add (local.get $len) (i32.const 1)))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $count)))
-           (if (local.get $negative?)
-               (then
-                (local.set $marker
-                           (i32.sub (i32.const -1) (local.get $at-least-from)))
-                (local.set $len (i32.add (local.get $len) (i32.const 1)))))
-           (if (i32.eqz (local.get $len))
-               (then
-                (return (ref.cast (ref eq)
-                                  (array.new_fixed $I32Array 0)))))
-           (if (i32.eq (local.get $len) (i32.const 1))
-               (then
-                (return (ref.i31 (i32.shl (local.get $marker) (i32.const 1))))))
+     ;; procedure-arity-value->mask : procedure-arity? -> exact-integer?
+     ;;   Encode a single arity or the union of a list of arities as an exact integer.
+     (func $procedure-arity-value->mask
+           (param $arity (ref eq))
+           (result (ref eq))
 
-           (local.set $arr (call $i32array-make (local.get $len) (i32.const 0)))
-           (local.set $i (i32.const 0))
-           (local.set $out (i32.const 0))
-           (block $fill-done
-                  (loop $fill
-                        (br_if $fill-done (i32.ge_u (local.get $i) (local.get $limit)))
-                        (if (i32.ne (i32.and (local.get $mask)
-                                             (i32.shl (i32.const 1) (local.get $i)))
-                                    (i32.const 0))
-                            (then
-                             (call $i32array-set!
-                                   (local.get $arr)
-                                   (local.get $out)
-                                   (local.get $i))
-                             (local.set $out (i32.add (local.get $out) (i32.const 1)))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $fill)))
+           (local $mask  (ref eq))
+           (local $node  (ref eq))
+           (local $pair  (ref $Pair))
+           (local $start (ref eq))
+           (local $shift i32)
+           (local $tail? i32)
+
+           (if (ref.eq (local.get $arity) (global.get $null))
+               (then (return (ref.i31 (i32.const 0)))))
+           (if (ref.test (ref $Pair) (local.get $arity))
+               (then
+                (local.set $mask (ref.i31 (i32.const 0)))
+                (local.set $node (local.get $arity))
+                (loop $entries
+                      (if (ref.eq (local.get $node) (global.get $null))
+                          (then (return (local.get $mask))))
+                      (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
+                      (local.set $mask (call $integer-bitwise-ior/2
+                                             (local.get $mask)
+                                             (call $procedure-arity-value->mask
+                                                   (struct.get $Pair $a (local.get $pair)))))
+                      (local.set $node (struct.get $Pair $d (local.get $pair)))
+                      (br $entries))
+                (unreachable)))
+           (local.set $start (local.get $arity))
+           (local.set $tail? (ref.test (ref $Struct) (local.get $arity)))
+           (if (local.get $tail?)
+               (then (local.set $start (call $arity-at-least-value (local.get $arity)))))
+           (local.set $shift (call $exact-nonnegative-integer->i32/saturating (local.get $start)))
+           (if (i32.eq (local.get $shift) (i32.const 2147483647))
+               (then (call $raise-bignum-size-too-large) (unreachable)))
+           (if (i32.le_u (local.get $shift) (i32.const 28))
+               (then
+                (return (ref.i31 (i32.shl
+                                  (if (result i32) (local.get $tail?)
+                                      (then (i32.const -2))
+                                      (else (i32.const 2)))
+                                  (local.get $shift))))))
+           (local.set $mask (call $u64-shl->integer (i64.const 1) (local.get $shift)))
+           (if (local.get $tail?)
+               (then (return (call $integer-negate (local.get $mask)))))
+           (local.get $mask))
+
+     ;; procedure-arity-mask-value->arity : symbol? any/c -> procedure-arity?
+     ;;   Decode one bit per fixed arity and the sign-extended at-least suffix.
+     (func $procedure-arity-mask-value->arity
+           (param $who  (ref eq))
+           (param $mask (ref eq))
+           (result (ref eq))
+
+           (local $negative? i32)
+           (local $bits      (ref eq))
+           (local $index     i32)
+           (local $index/tag (ref eq))
+           (local $arities   (ref eq))
+
+           (if (ref.eq (call $exact-integer? (local.get $mask)) (global.get $false))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:exact-integer?)
+                           (local.get $mask))
+                     (unreachable)))
+           (local.set $arities   (global.get $null))
+           (local.set $negative? (i32.lt_s (call $integer-sign/i32 (local.get $mask)) (i32.const 0)))
+           (local.set $bits      (local.get $mask))
+           (if (local.get $negative?)
+               (then (local.set $bits (call $integer-bitwise-complement (local.get $mask)))))
+           (local.set $index (call $exact-integer-length/i32 (local.get $bits)))
            (if (local.get $negative?)
                (then
-                (call $i32array-set!
-                      (local.get $arr)
-                      (local.get $out)
-                      (i32.sub (i32.const -1) (local.get $at-least-from)))))
-           (ref.cast (ref eq) (local.get $arr)))
+                (local.set $arities
+                           (call $cons
+                                 (call $arity-at-least/make/value
+                                       (call $integer-from-i64 (i64.extend_i32_u (local.get $index))))
+                                 (local.get $arities)))))
+           (block $done
+                  (loop $positions
+                        (br_if $done (i32.eqz (local.get $index)))
+                        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+                        (local.set $index/tag (call $integer-from-i64 (i64.extend_i32_u (local.get $index))))
+                        (if (i32.ne (local.get $negative?)
+                                    (ref.eq (call $bitwise-bit-set? (local.get $bits) (local.get $index/tag))
+                                            (global.get $true)))
+                            (then (local.set $arities (call $cons (local.get $index/tag) (local.get $arities)))))
+                        (br $positions)))
+           (local.get $arities))
 
      ;; make-composed-procedure : list? boolean? symbol? -> procedure?
      ;;   Build the procedure returned by compose or compose1.
@@ -4017,101 +3969,86 @@
                      (unreachable)))
            (global.get $false))
 
+     ;; make-reduced-procedure : symbol? procedure? arity-field? any/c any/c -> procedure?
+     ;;   Validate naming arguments and retain the original name and realm when requested.
+     (func $make-reduced-procedure
+           (param $who   (ref eq))         ;; symbol?
+           (param $proc  (ref $Procedure)) ;; validated procedure
+           (param $arity (ref eq))         ;; validated internal arity
+           (param $name  (ref eq))         ;; symbol? or #f, default #f
+           (param $realm (ref eq))         ;; symbol?, default 'racket
+           (result       (ref eq))
+
+           (local $realm* (ref eq))
+
+           (if (ref.eq (local.get $name) (global.get $missing))
+               (then (local.set $name (global.get $false))))
+           (if (i32.and (i32.eqz (ref.eq (local.get $name) (global.get $false)))
+                        (i32.eqz (ref.test (ref $Symbol) (local.get $name))))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:symbol?)
+                           (local.get $name))
+                     (unreachable)))
+           (local.set $realm* (call $procedure-wrapper-realm (local.get $who) (local.get $realm)))
+           (if (ref.eq (local.get $name) (global.get $false))
+               (then (local.set $name   (struct.get $Procedure $name (local.get $proc)))
+                     (local.set $realm* (struct.get $Procedure $realm (local.get $proc)))))
+           (return_call $make-procedure-wrapper
+                        (local.get $proc)
+                        (local.get $arity)
+                        (local.get $name)
+                        (local.get $realm*)))
+
+     ;; procedure-reduce-arity : procedure? procedure-arity? [any/c] [symbol?] -> procedure?
+     ;;   Limit the accepted positional arguments to a subset of the original arity.
      (func $procedure-reduce-arity (type $Prim24)
-           (param $proc  (ref eq)) ; procedure?
-           (param $arity (ref eq)) ; procedure-arity?
-           (param $name  (ref eq)) ; (or/c symbol? #f), default #f
-           (param $realm (ref eq)) ; symbol?, default 'racket
-           (result (ref eq))
+           (param $proc  (ref eq)) ;; procedure?
+           (param $arity (ref eq)) ;; procedure-arity?
+           (param $name  (ref eq)) ;; symbol? or #f, default #f
+           (param $realm (ref eq)) ;; symbol?, default 'racket
+           (result       (ref eq))
 
-           (local $p          (ref $Procedure))
-           (local $new-arity  (ref eq))
-           (local $old-mask   i32)
-           (local $new-name   (ref eq))
-           (local $new-realm  (ref eq))
-           (local $free       (ref $Free))
+           (local $p         (ref $Procedure))
+           (local $new-arity (ref eq))
 
-           (local.set $new-arity (global.get $false))
-           (local.set $new-name  (global.get $false))
-           (local.set $new-realm (global.get $false))
            (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
                (then (call $raise-argument-error:procedure-expected/who
                            (global.get $symbol:procedure-reduce-arity)
                            (local.get $proc))
                      (unreachable)))
            (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
-           (local.set $new-arity (call $procedure-arity-value->field
-                                       (global.get $symbol:procedure-reduce-arity)
-                                       (local.get $arity)))
-           (local.set $old-mask (call $procedure-arity-mask/checked/i32 (local.get $p)))
-           (if (i32.eqz
-                (call $procedure-arity-field-subset-of-mask?/i32
-                      (local.get $new-arity)
-                      (local.get $old-mask)))
-               (then
-                (call $raise-argument-error1
-                      (global.get $symbol:procedure-reduce-arity)
-                      (global.get $string:procedure-arity?)
-                      (local.get $arity))
-                (unreachable)))
-
-           (if (ref.eq (local.get $name) (global.get $missing))
-               (then (local.set $name (global.get $false))))
-           (if (ref.eq (local.get $name) (global.get $false))
-               (then
-                (local.set $new-name  (struct.get $Procedure $name (local.get $p)))
-                (local.set $new-realm (struct.get $Procedure $realm (local.get $p))))
-               (else
-                (if (i32.eqz (ref.test (ref $Symbol) (local.get $name)))
-                    (then
-                     (call $raise-argument-error1
+           (local.set $new-arity
+                      (call $procedure-arity-value->field
+                            (global.get $symbol:procedure-reduce-arity)
+                            (local.get $arity)))
+           (if (i32.eqz (call $procedure-arity-value-subset?/i32
+                              (local.get $arity)
+                              (call $procedure-arity/checked (local.get $p))))
+               (then (call $raise-argument-error1
                            (global.get $symbol:procedure-reduce-arity)
-                           (global.get $string:symbol?)
-                           (local.get $name))
+                           (global.get $string:procedure-arity?)
+                           (local.get $arity))
                      (unreachable)))
-                (local.set $new-name (local.get $name))
-                (if (ref.eq (local.get $realm) (global.get $missing))
-                    (then (local.set $new-realm (global.get $symbol:racket)))
-                    (else
-                     (if (i32.eqz (ref.test (ref $Symbol) (local.get $realm)))
-                         (then
-                          (call $raise-argument-error1
-                                (global.get $symbol:procedure-reduce-arity)
-                                (global.get $string:symbol?)
-                                (local.get $realm))
-                          (unreachable)))
-                     (local.set $new-realm (local.get $realm))))))
+           (return_call $make-reduced-procedure
+                        (global.get $symbol:procedure-reduce-arity)
+                        (local.get $p)
+                        (local.get $new-arity)
+                        (local.get $name)
+                        (local.get $realm)))
 
-           ;; Keep the original procedure as payload. The reduced wrapper
-           ;; checks its new arity, then forwards the original user args.
-           (local.set $free (array.new_fixed $Free 1 (local.get $p)))
-           (struct.new $Closure
-                       (i32.const 0)
-                       (local.get $new-name)
-                       (local.get $new-arity)
-                       (local.get $new-realm)
-                       (ref.func $invoke-reduced-procedure)
-                       (local.get $new-name)
-                       (ref.func $dummy-code)
-                       (local.get $free)))
-
+     ;; procedure-reduce-arity-mask : procedure? exact-integer? [any/c] [symbol?] -> procedure?
+     ;;   Limit the accepted positional arguments to the supplied subset mask.
      (func $procedure-reduce-arity-mask (type $Prim24)
-           (param $proc  (ref eq)) ; procedure?
-           (param $mask  (ref eq)) ; exact-integer?
-           (param $name  (ref eq)) ; (or/c symbol? #f), default #f
-           (param $realm (ref eq)) ; symbol?, default 'racket
-           (result (ref eq))
+           (param $proc  (ref eq)) ;; procedure?
+           (param $mask  (ref eq)) ;; exact-integer?
+           (param $name  (ref eq)) ;; symbol? or #f, default #f
+           (param $realm (ref eq)) ;; symbol?, default 'racket
+           (result       (ref eq))
 
-           (local $p          (ref $Procedure))
-           (local $new-arity  (ref eq))
-           (local $old-mask   i32)
-           (local $new-name   (ref eq))
-           (local $new-realm  (ref eq))
-           (local $free       (ref $Free))
+           (local $p         (ref $Procedure))
+           (local $new-arity (ref eq))
 
-           (local.set $new-arity (global.get $false))
-           (local.set $new-name  (global.get $false))
-           (local.set $new-realm (global.get $false))
            (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
                (then (call $raise-argument-error:procedure-expected/who
                            (global.get $symbol:procedure-reduce-arity-mask)
@@ -4119,58 +4056,25 @@
                      (unreachable)))
            (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
            (local.set $new-arity
-                      (call $procedure-arity-mask-value->field
+                      (call $procedure-arity-mask-value->arity
                             (global.get $symbol:procedure-reduce-arity-mask)
                             (local.get $mask)))
-           (local.set $old-mask (call $procedure-arity-mask/checked/i32 (local.get $p)))
-           (if (i32.eqz
-                (call $procedure-arity-field-subset-of-mask?/i32
-                      (local.get $new-arity)
-                      (local.get $old-mask)))
-               (then
-                (call $raise-argument-error1
-                      (global.get $symbol:procedure-reduce-arity-mask)
-                      (global.get $string:exact-integer?)
-                      (local.get $mask))
-                (unreachable)))
-
-           (if (ref.eq (local.get $name) (global.get $missing))
-               (then (local.set $name (global.get $false))))
-           (if (ref.eq (local.get $name) (global.get $false))
-               (then
-                (local.set $new-name  (struct.get $Procedure $name (local.get $p)))
-                (local.set $new-realm (struct.get $Procedure $realm (local.get $p))))
-               (else
-                (if (i32.eqz (ref.test (ref $Symbol) (local.get $name)))
-                    (then
-                     (call $raise-argument-error1
+           (if (i32.eqz (call $procedure-arity-value-subset?/i32
+                              (local.get $new-arity)
+                              (call $procedure-arity/checked (local.get $p))))
+               (then (call $raise-argument-error1
                            (global.get $symbol:procedure-reduce-arity-mask)
-                           (global.get $string:symbol?)
-                           (local.get $name))
+                           (global.get $string:exact-integer?)
+                           (local.get $mask))
                      (unreachable)))
-                (local.set $new-name (local.get $name))
-                (if (ref.eq (local.get $realm) (global.get $missing))
-                    (then (local.set $new-realm (global.get $symbol:racket)))
-                    (else
-                     (if (i32.eqz (ref.test (ref $Symbol) (local.get $realm)))
-                         (then
-                          (call $raise-argument-error1
-                                (global.get $symbol:procedure-reduce-arity-mask)
-                                (global.get $string:symbol?)
-                                (local.get $realm))
-                          (unreachable)))
-                     (local.set $new-realm (local.get $realm))))))
-
-           (local.set $free (array.new_fixed $Free 1 (local.get $p)))
-           (struct.new $Closure
-                       (i32.const 0)
-                       (local.get $new-name)
-                       (local.get $new-arity)
-                       (local.get $new-realm)
-                       (ref.func $invoke-reduced-procedure)
-                       (local.get $new-name)
-                       (ref.func $dummy-code)
-                       (local.get $free)))
+           (return_call $make-reduced-procedure
+                        (global.get $symbol:procedure-reduce-arity-mask)
+                        (local.get $p)
+                        (call $procedure-arity-value->field
+                              (global.get $symbol:procedure-reduce-arity-mask)
+                              (local.get $new-arity))
+                        (local.get $name)
+                        (local.get $realm)))
 
      (func $procedure-arity (type $Prim1)
            ; Wrapper: accepts procedures and non-applicable structs, then delegates
@@ -4208,26 +4112,12 @@
            (local $elem      (ref eq))
            (local $arity-i32 i32)
            (local $value     i32)
-           (local $delegate  (ref eq))
 
            ;; Initialize non-defaultable locals
            (local.set $elem (global.get $false))
-           (local.set $delegate (global.get $false))
-
-           ;; Applicable structs should reflect the arity of their
-           ;; field-based prop:procedure delegate, not their wrapper
-           ;; struct's internal zero-arity application shell.
-           (if (ref.test (ref $Struct) (local.get $p))
-               (then
-                (local.set $delegate (call $struct-procedure-delegate
-                                           (local.get $p)))
-                (if (ref.test (ref $Procedure) (local.get $delegate))
-                    (then (return_call $procedure-arity/checked
-                                       (ref.cast (ref $Procedure)
-                                                 (local.get $delegate)))))))
 
            ;; 1. Extract arity field (either a fixnum (ref i31) or an $I32Array of markers)
-           (local.set $a (struct.get $Procedure $arity (local.get $p)))
+           (local.set $a (call $procedure-effective-arity-field (local.get $p)))
            ;; 2. If it’s a single-arity fixnum, normalize negatives to arity-at-least
            (if (ref.test (ref i31) (local.get $a))
                (then (local.set $fx       (ref.cast (ref i31) (local.get $a)))
@@ -4287,16 +4177,12 @@
                                        (local.get $proc))))))
            (global.get $false))
 
+     ;; procedure-arity-mask : procedure? -> exact-integer?
+     ;;   Return the exact-integer mask for the procedure's positional arity.
      (func $procedure-arity-mask (type $Prim1)
-           ; TODO: Only tested with closures.
-           ;       Also test with primitives and case-lambda
-           (param $proc (ref eq))
-           (result (ref eq))
+           (param $proc (ref eq)) ;; procedure or plain struct
+           (result      (ref eq))
 
-           (local $p     (ref null $Procedure))
-           (local $mask  i32)
-
-           ;; Plain structs have an empty arity mask in Racket.
            (if (ref.test (ref $Struct) (local.get $proc))
                (then
                 (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
@@ -4306,87 +4192,8 @@
                            (global.get $symbol:procedure-arity-mask)
                            (local.get $proc))
                      (unreachable)))
-           (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
-           ;; Step 2: compute mask in checked helper
-           (local.set $mask
-                      (call $procedure-arity-mask/checked/i32
-                            (ref.cast (ref $Procedure) (local.get $p))))
-           ;; Step 4: return as fixnum
-           (ref.i31 (i32.shl (local.get $mask) (i32.const 1))))
-
-     (func $procedure-arity-mask/checked/i32
-           ; TODO: Only tested with closures.
-           ;       Also test with primitives and case-lambda
-           (param $proc (ref $Procedure))
-           (result      i32)
-
-           (local $a     (ref eq))
-           (local $arr   (ref $I32Array))
-           (local $i     i32)
-           (local $n     i32)
-           (local $m     i32)
-           (local $arity i32)
-           (local $mask  i32)
-           (local $start i32)
-           (local $delegate (ref eq))
-
-           (local.set $delegate (global.get $false))
-           (if (ref.test (ref $Struct) (local.get $proc))
-               (then
-                (local.set $delegate (call $struct-procedure-delegate
-                                           (local.get $proc)))
-                (if (ref.test (ref $Procedure) (local.get $delegate))
-                    (then (return_call $procedure-arity-mask/checked/i32
-                                       (ref.cast (ref $Procedure)
-                                                 (local.get $delegate)))))))
-
-           ;; Step 1: inspect the procedure arity representation
-           (local.set $a (struct.get $Procedure $arity (local.get $proc)))
-
-           ;; Step 2: single arity marker stored as fixnum
-           (if (ref.test (ref i31) (local.get $a))
-               (then
-                (local.set $arity (i32.shr_s
-                                   (i31.get_s
-                                    (ref.cast (ref i31) (local.get $a)))
-                                   (i32.const 1)))
-                (local.set $mask
-                           (if (result i32)
-                               (i32.ge_s (local.get $arity) (i32.const 0))
-                               ;; If arity ≥ 0, mask = 1 << arity
-                               (then (i32.shl (i32.const 1) (local.get $arity)))
-                               ;; If arity < 0, mask = -1 << (-1 - arity)
-                               (else (i32.shl (i32.const -1)
-                                              (i32.sub (i32.const -1) (local.get $arity))))))
-                (return (local.get $mask))))
-
-           ;; Step 3: arity set stored as $I32Array of markers
-           (local.set $arr (ref.cast (ref $I32Array) (local.get $a)))
-           (local.set $n   (array.len (local.get $arr)))
-           (local.set $i   (i32.const 0))
-           (local.set $mask (i32.const 0))
-
-           (block $done
-                  (loop $loop
-                        (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
-                        (local.set $m
-                                   (array.get $I32Array (local.get $arr) (local.get $i)))
-                        (if (i32.ge_s (local.get $m) (i32.const 0))
-                            (then
-                             (local.set $mask
-                                        (i32.or
-                                         (local.get $mask)
-                                         (i32.shl (i32.const 1) (local.get $m)))))
-                            (else
-                             (local.set $start
-                                        (i32.sub (i32.const -1) (local.get $m)))
-                             (local.set $mask
-                                        (i32.or
-                                         (local.get $mask)
-                                         (i32.shl (i32.const -1) (local.get $start))))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $loop)))
-           (local.get $mask))
+           (return_call $procedure-arity-value->mask
+                        (call $procedure-arity/checked (ref.cast (ref $Procedure) (local.get $proc)))))
 
      (func $raise-argument-error:fixnum-expected
            (param $got (ref eq))
@@ -4396,25 +4203,13 @@
                  (global.get $string:exact-nonnegative-integer?)
                  (local.get $got)))
 
-     (func $procedure-arity-mask-includes?/i32
-           (param $mask  i32)
-           (param $k-i32 i32)
-           (result       i32)
-
-           ;; For k >= 31, the bit shift below would wrap. A negative mask
-           ;; still indicates an arity-at-least suffix that includes large k.
-           (if (i32.ge_u (local.get $k-i32) (i32.const 31))
-               (then (return (i32.lt_s (local.get $mask) (i32.const 0)))))
-           (i32.ne (i32.and (local.get $mask)
-                            (i32.shl (i32.const 1) (local.get $k-i32)))
-                   (i32.const 0)))
-
-     (func $procedure-arity-includes?
+     (func $procedure-arity-includes? (type $Prim23)
            (param $proc    (ref eq))    ;; procedure?
            (param $k       (ref eq))    ;; exact-nonnegative-integer?
            (param $kws-ok? (ref eq))    ;; optional any/c, default = #f
            (result         (ref eq))    ;; returns #true or #false
 
+           (local $p     (ref $Procedure))
            (local $k-i32 i32)
 
            ;; Step 1: validate proc with the public function's `who`. Plain
@@ -4434,10 +4229,13 @@
                      (unreachable)))
            (if (ref.eq (call $procedure? (local.get $proc)) (global.get $false))
                (then (return (global.get $false))))
-           ;; Step 3: check whether k is included in the effective arity.
-           (if (call $procedure-arity-includes?/checked/i32
-                     (ref.cast (ref $Procedure) (local.get $proc))
-                     (local.get $k-i32))
+           (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
+           ;; Check the exact input whenever the i32 conversion saturated.
+           (if (if (result i32) (i32.eq (local.get $k-i32) (i32.const 2147483647))
+                   (then (call $procedure-arity-value-includes?/i32
+                               (call $procedure-arity/checked (local.get $p))
+                               (local.get $k)))
+                   (else (call $procedure-arity-includes?/checked/i32 (local.get $p) (local.get $k-i32))))
                (then (return (global.get $true)))
                (else (return (global.get $false))))
            (unreachable))
@@ -4448,22 +4246,8 @@
            ; (param $kws-ok? (ref eq))          ;; we don't use this yet
            (result         i32)
 
-           (local $delegate (ref eq))
-
-           (local.set $delegate (global.get $false))
-           (if (ref.test (ref $Struct) (local.get $proc))
-               (then
-                (local.set $delegate (call $struct-procedure-delegate
-                                           (local.get $proc)))
-                (if (ref.test (ref $Procedure) (local.get $delegate))
-                    (then (return_call $procedure-arity-includes?/checked/i32
-                                       (ref.cast (ref $Procedure)
-                                                 (local.get $delegate))
-                                       (local.get $k-i32))))))
-
-           ;; Step 1: inspect the stored arity representation directly.
            (call $procedure-arity-field-includes?/i32
-                 (struct.get $Procedure $arity (local.get $proc))
+                 (call $procedure-effective-arity-field (local.get $proc))
                  (local.get $k-i32)))
 
      (func $raise-argument-error:primitive-procedure-expected/who
@@ -4529,11 +4313,10 @@
     $procedure-arity-entry->marker/i32
     $procedure-arity?
     $procedure-arity-value->field
-    $procedure-arity-mask-includes?/i32
+    $procedure-arity-without-receiver
+    $procedure-effective-arity-field
     $procedure-arity-field-includes?/i32
-    $procedure-arity-field-subset-of-mask?/i32
-    $procedure-arity-field->mask/i32
-    $procedure-arity-mask-value->field
+    $procedure-arity-value-includes?/i32
     $procedure-arity-includes?/checked/i32))
 
 ;; procedure-promoted-runtime-helpers : (listof core-runtime-helper?)
@@ -4679,7 +4462,7 @@
   (check-equal? (arity->shape '(0 1 2 3 4 5)) 29)
   (check-equal? (arity->shape (arity-at-least 4)) 30)
   (check-equal? (primitive-arity->shape 'values (arity-at-least 0)) 10)
-  (check-equal? (primitive-arity->shape 'apply (arity-at-least 0)) 6)
+  (check-equal? (primitive-arity->shape 'apply (arity-at-least 2)) 8)
   (check-equal? (primitive-arity->shape 'void (arity-at-least 4)) 31)
   (check-equal? (primitive-arity->shape 'bytes-convert '(2 3 4 5 6 7)) 32)
   (check-equal? (primitive-arity->shape 'peek-bytes-avail! '(2 3 4 5 6)) 33)
