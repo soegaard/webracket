@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 599 argument arities, 585 single-result proofs,
-170 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 623 argument arities, 609 single-result proofs,
+174 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 599 entries. Its validation checks declarations against
+The pilot contains 623 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -252,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 599 entries, captures observations independently
+suite generates calls for all 623 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -274,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 599 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 623 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1937,4 +1937,27 @@ filesystem missing-module alias, predicate, and accessor as core bindings.
 
 The adapters use these declarations for argument counts and normal
 result proofs. The declarations keep effects, allocation, and exceptional
+behavior conservative.
+
+## Source locations and runtime syntax objects
+
+The batch adopts 52 decisions across 24 core bindings.
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Source-location constructors, predicates, accessors, and formatting | 9 | 9 | 1 |
+| Runtime syntax construction, inspection, and conversion | 6 | 6 | 2 |
+| Syntax and exception source-location queries | 9 | 9 | 1 |
+
+`srcloc->string` returns `#f` when the source is missing. It formats a
+complete line and column when present and falls back to the position.
+`datum->syntax` takes lexical scopes from its context. Its optional
+source location and properties default independently, and mutable string
+and byte-string leaves are copied into immutable values. The result
+preserves proper list spines, dotted tails, and existing syntax values.
+
+The compiler uses the new declarations for arity and normal result
+proofs. For example, `syntax->list` and `srcloc->string` can return `#f`
+as their single result. Boolean-result proofs apply only to the four
+predicates. The descriptors keep effects, allocation, and exceptional
 behavior conservative.

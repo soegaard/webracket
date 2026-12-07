@@ -24,7 +24,6 @@
     (syntax-error-unknown-name  "?")
     (syntax-error-at            "\n  at: ")
     (syntax-error-in            "\n  in: ")
-    (syntax-error-position      "::")
     (syntax-error-separator     ": ")
     (datum->syntax-srcloc
      ,(string-append "(or/c #f syntax? srcloc? "
@@ -172,6 +171,7 @@
     $syntax-delta-introducer
     $make-syntax-introducer
     $make-syntax-delta-introducer
+    $datum->syntax/convert-pair
     $datum->syntax/convert
     $datum->syntax-srcloc-vector
     $datum->syntax
@@ -222,6 +222,7 @@
     $phase?/i32
     $syntax-local-phase-level
     $free-identifier=?
+    $datum->syntax/convert-pair
     $datum->syntax/convert
     $syntax->datum/convert))
 
@@ -2146,6 +2147,33 @@
                 (array.get $Array (local.get $arr) (i32.const 3))
                 (array.get $Array (local.get $arr) (i32.const 4))))
 
+    ;; datum->syntax/convert-pair : any/c any/c (or/c srcloc? #f) pair? -> pair?
+    ;;   Convert the elements of a pair spine and preserve its terminal tail shape.
+    (func $datum->syntax/convert-pair
+          (param $scopes  (ref eq))    ;; lexical scopes
+          (param $shifted (ref eq))    ;; shifted lexical scopes
+          (param $srcloc  (ref eq))    ;; source location or #f
+          (param $pair    (ref $Pair)) ;; pair to convert
+          (result (ref eq))
+
+          (local $head (ref eq))
+          (local $tail (ref eq))
+
+          (local.set $head
+                     (call $datum->syntax/convert (local.get $scopes) (local.get $shifted)
+                           (local.get $srcloc) (global.get $missing)
+                           (struct.get $Pair $a (local.get $pair))))
+          (local.set $tail (struct.get $Pair $d (local.get $pair)))
+          (call $cons (local.get $head)
+                (if (result (ref eq)) (ref.test (ref $Pair) (local.get $tail))
+                    (then (call $datum->syntax/convert-pair (local.get $scopes) (local.get $shifted)
+                                (local.get $srcloc) (ref.cast (ref $Pair) (local.get $tail))))
+                    (else
+                     (if (result (ref eq)) (ref.eq (local.get $tail) (global.get $null))
+                         (then (global.get $null))
+                         (else (call $datum->syntax/convert (local.get $scopes) (local.get $shifted)
+                                     (local.get $srcloc) (global.get $missing) (local.get $tail))))))))
+
     ;; NOTE: This implementation currently supports recursive conversion of
     ;; pairs, vectors, and boxes. Immutable hash tables and prefab
     ;; structures are not yet converted and will be wrapped as-is.
@@ -2158,11 +2186,6 @@
           (param $v       (ref eq))
           (result (ref eq))
 
-          (local $pair     (ref $Pair))
-          (local $car      (ref eq))
-          (local $cdr      (ref eq))
-          (local $car-stx  (ref eq))
-          (local $cdr-stx  (ref eq))
           (local $vec      (ref $Vector))
           (local $arr      (ref $Array))
           (local $new-arr  (ref $Array))
@@ -2181,27 +2204,9 @@
           ;; Convert pairs.
           (if (ref.test (ref $Pair) (local.get $v))
               (then
-               (local.set $pair (ref.cast (ref $Pair) (local.get $v)))
-               (local.set $car  (struct.get $Pair $a (local.get $pair)))
-               (local.set $cdr  (struct.get $Pair $d (local.get $pair)))
-               (local.set $car-stx
-                          (call $datum->syntax/convert
-                                (local.get $scopes)
-                                (local.get $shifted)
-                                (local.get $srcloc)
-                                (global.get $missing)
-                                (local.get $car)))
-               (local.set $cdr-stx
-                          (call $datum->syntax/convert
-                                (local.get $scopes)
-                                (local.get $shifted)
-                                (local.get $srcloc)
-                                (global.get $missing)
-                                (local.get $cdr)))
                (local.set $result
-                          (call $cons
-                                (local.get $car-stx)
-                                (local.get $cdr-stx)))
+                          (call $datum->syntax/convert-pair (local.get $scopes) (local.get $shifted)
+                                (local.get $srcloc) (ref.cast (ref $Pair) (local.get $v))))
                (return
                 (call $syntax-build
                       (global.get $symbol:datum->syntax)
@@ -2279,6 +2284,11 @@
                       (local.get $srcloc)
                       (local.get $props)))))
 
+          ;; Snapshot mutable string and byte-string leaves before wrapping them.
+          (if (ref.test (ref $String) (local.get $v))
+              (then (local.set $v (call $string->immutable-string (local.get $v)))))
+          (if (ref.test (ref $Bytes) (local.get $v))
+              (then (local.set $v (call $bytes->immutable-bytes (local.get $v)))))
           (call $syntax-build
                 (global.get $symbol:datum->syntax)
                 (local.get $v)
@@ -2297,8 +2307,6 @@
 
           (local $scopes         (ref eq))
           (local $shifted        (ref eq))
-          (local $default-srcloc (ref eq))
-          (local $default-props  (ref eq))
           (local $srcloc-checked (ref eq))
           (local $props-checked  (ref eq))
           (local $srcloc-val     (ref eq))
@@ -2308,8 +2316,6 @@
           ;; Initialize defaults.
           (local.set $scopes         (global.get $null))
           (local.set $shifted        (global.get $null))
-          (local.set $default-srcloc (global.get $false))
-          (local.set $default-props  (global.get $missing))
 
           ;; Extract lexical context from the context syntax when available.
           (if (ref.eq (local.get $ctxt) (global.get $false))
@@ -2318,9 +2324,7 @@
                (if (ref.eq (call $syntax? (local.get $ctxt)) (global.get $true))
                    (then
                     (local.set $scopes         (call $syntax-scopes (local.get $ctxt)))
-                    (local.set $shifted        (call $syntax-shifted-multi-scopes (local.get $ctxt)))
-                    (local.set $default-srcloc (call $syntax-srcloc (local.get $ctxt)))
-                    (local.set $default-props  (call $syntax-props (local.get $ctxt))))
+                    (local.set $shifted        (call $syntax-shifted-multi-scopes (local.get $ctxt))))
                    (else
                     (call $raise-argument-error1
                           (global.get $symbol:datum->syntax)
@@ -2332,9 +2336,8 @@
           (local.set $srcloc-checked (global.get $false))
           (local.set $srcloc-val (local.get $srcloc))
           (local.set $srcloc-original (local.get $srcloc-val))
-          (if (ref.eq (local.get $srcloc-val) (global.get $missing))
-              (then (local.set $srcloc-checked (local.get $default-srcloc)))
-              (else
+          (if (i32.eqz (ref.eq (local.get $srcloc-val) (global.get $missing)))
+              (then
                (block $srcloc-done
                       (if (ref.eq (local.get $srcloc-val) (global.get $false))
                           (then
@@ -2375,22 +2378,18 @@
           ;; Decode properties argument.
           (local.set $props-checked
                      (if (result (ref eq))
-                         (ref.eq (local.get $prop) (global.get $missing))
-                         (then (local.get $default-props))
+                         (i32.or (ref.eq (local.get $prop) (global.get $missing))
+                                 (ref.eq (local.get $prop) (global.get $false)))
+                         (then (global.get $missing))
                          (else
-                          (if (result (ref eq))
-                              (ref.eq (local.get $prop) (global.get $false))
-                              (then (global.get $missing))
+                          (if (result (ref eq)) (ref.eq (call $syntax? (local.get $prop)) (global.get $true))
+                              (then (call $syntax-props (local.get $prop)))
                               (else
-                               (if (result (ref eq))
-                                   (ref.eq (call $syntax? (local.get $prop)) (global.get $true))
-                                   (then (call $syntax-props (local.get $prop)))
-                                   (else
-                                    (call $raise-argument-error1
-                                          (global.get $symbol:datum->syntax)
-                                          (global.get $string:syntax-or-false)
-                                          (local.get $prop))
-                                    (unreachable))))))))
+                               (call $raise-argument-error1
+                                     (global.get $symbol:datum->syntax)
+                                     (global.get $string:syntax-or-false)
+                                     (local.get $prop))
+                               (unreachable))))))
 
           (call $datum->syntax/convert
                 (local.get $scopes)
@@ -2758,14 +2757,6 @@
                          (local.set $prefix (ref.cast (ref $String)
                                                      (call $srcloc->string (call $syntax-srcloc (local.get $location)))))
                          (call $i32growable-array-add-string! (local.get $out) (local.get $prefix))
-                         (if (i32.and (ref.eq (call $syntax-line (local.get $location)) (global.get $false))
-                                      (i32.eqz (ref.eq (call $syntax-position (local.get $location)) (global.get $false))))
-                             (then (call $i32growable-array-add-string! (local.get $out)
-                                         (ref.cast (ref $String) (global.get $string:syntax-error-position)))
-                                   (call $i32growable-array-add-string! (local.get $out)
-                                         (ref.cast (ref $String)
-                                                   (call $number->string (call $syntax-position (local.get $location))
-                                                         (global.get $missing))))))
                          (call $i32growable-array-add-string! (local.get $out)
                                (ref.cast (ref $String) (global.get $string:syntax-error-separator)))))))))
           (call $i32growable-array-add-string! (local.get $out)

@@ -49,6 +49,7 @@
          "support/primitive-vector-operation-cases.rkt"
          "support/primitive-hash-traversal-cases.rkt"
          "support/primitive-exception-cases.rkt"
+         "support/primitive-source-location-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -312,6 +313,9 @@
       (define exception-results-expression
         `(list ,@(for/list ([row (in-list (exception-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define source-location-results-expression
+        `(list ,@(for/list ([row (in-list (source-location-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -337,6 +341,7 @@
          (cond [native? native-vector-operation-imports] [module? vector-operation-imports] [else '()])
          (cond [native? native-hash-traversal-imports] [module? hash-traversal-imports] [else '()])
          (cond [native? native-exception-imports] [module? exception-imports] [else '()])
+         (cond [native? native-source-location-imports] [module? source-location-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -375,7 +380,8 @@
                        ,fixnum-results-expression ,flonum-results-expression ,text-results-expression
                        ,port-results-expression ,bulk-port-results-expression ,path-results-expression
                        ,treelist-results-expression ,vector-operation-results-expression
-                       ,hash-traversal-results-expression ,exception-results-expression)))))
+                       ,hash-traversal-results-expression ,exception-results-expression
+                       ,source-location-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -408,7 +414,7 @@
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
-          treelist-results vector-operation-results hash-traversal-results exception-results)
+          treelist-results vector-operation-results hash-traversal-results exception-results source-location-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -553,6 +559,9 @@
   (check-equal? exception-results
                 (map (lambda (row) (list (car row) (caddr row))) (exception-cases-for module?)) label)
   (printf "~a exception contexts: ~s\n" label exception-results)
+  (check-equal? source-location-results
+                (map (lambda (row) (list (car row) (caddr row))) (source-location-cases-for module?)) label)
+  (printf "~a source location and syntax contexts: ~s\n" label source-location-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -581,7 +590,8 @@
                         (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
-                        vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks) label)
+                        vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks
+                        source-location-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -624,6 +634,7 @@
                                 'vectorOperationChecks (length vector-operation-results)
                                 'hashTraversalChecks (length hash-traversal-results)
                                 'exceptionChecks (length exception-results)
+                                'sourceLocationChecks (length source-location-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

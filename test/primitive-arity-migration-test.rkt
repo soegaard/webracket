@@ -29,6 +29,7 @@
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-arities hash-traversal-primitives)
          (only-in "support/primitive-exception-cases.rkt" exception-arities exception-primitives)
+         (only-in "support/primitive-source-location-cases.rkt" source-location-arities source-location-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -51,7 +52,9 @@
                   [make-exn:fail:filesystem:missing-module renamed-make-filesystem-missing]
                   [exn:fail:filesystem:missing-module? renamed-filesystem-missing?]
                   [exn:fail:filesystem:missing-module-path renamed-filesystem-missing-path]
-                  [make-exn:fail:syntax:missing-module renamed-make-syntax-missing]))
+                  [make-exn:fail:syntax:missing-module renamed-make-syntax-missing]
+                  [make-srcloc renamed-make-srcloc] [datum->syntax renamed-datum-to-syntax]
+                  [syntax-srclocs renamed-syntax-srclocs]))
 
 (define arities (make-primitive-arity-table primitive-semantics-table))
 
@@ -75,8 +78,8 @@
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
-            hash-traversal-primitives exception-primitives))
-  (check-equal? (hash-count arities) 599)
+            hash-traversal-primitives exception-primitives source-location-primitives))
+  (check-equal? (hash-count arities) 623)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -143,6 +146,19 @@
                       (seteq 'make-exn:fail:read:eof 'make-exn:fail:syntax:missing-module)])
         (check-false (compiler:primitive-arity #'renamed-make-read-eof))
         (check-false (compiler:primitive-arity #'renamed-make-syntax-missing))))))
+
+(test-case "source-location and syntax arities follow core binding identity"
+  (for ([spec (in-list source-location-arities)])
+    (define name (car spec))
+    (check-true (compiler:compiler-primitive? name) (~a name))
+    (check-equal? (hash-ref arities (list 'core name)) (cdr spec) (~a name)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-make-srcloc) 5)
+      (check-equal? (compiler:primitive-arity #'renamed-datum-to-syntax) '(2 3 4 5))
+      (check-equal? (compiler:primitive-arity #'renamed-syntax-srclocs) 1)
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'datum->syntax)])
+        (check-false (compiler:primitive-arity #'renamed-datum-to-syntax))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

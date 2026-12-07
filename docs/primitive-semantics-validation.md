@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 599 argument arities, 585 single-result proofs, 170
+The compiler uses 623 argument arities, 609 single-result proofs, 174
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1823,9 +1823,55 @@ Removing the library Wasm recovered the library from its published
 expansion artifact and compiled both the library and consumer. All of
 these runs matched the output of the corresponding source builds.
 
+## Source locations and runtime syntax objects
+
+The baseline at `c0e4dd837d` used Racket 9.3.0.2. All five focused
+observations differed from native Racket in every Wasm configuration.
+The location formatter returned `"2:0"` for a location without a source
+and `"subject:1"` when native Racket returned `"subject::4"`.
+`datum->syntax` inherited omitted fields from its lexical context,
+retained mutable strings and byte strings, and wrapped proper list tails
+as syntax objects. The runtime fixes matched all five observations in
+each configuration before the metadata was adopted. The syntax-error
+helper uses the shared location formatter for position suffixes.
+
+The three stages cover source locations, basic syntax operations, and
+the location queries on syntax and exceptions. All 24 arities agree with
+legacy reflection and the Wasm entry-point types. Two single-result
+proofs agree with legacy answers and 22 refine unknown answers. Four
+boolean-result declarations refine unknown answers. Every stage matched
+13 named results in each module-free configuration and 14 in each
+module configuration. Legacy, comparison, and metadata modes gave the
+same output.
+
+The named cases reuse the baseline repros. They also exercise the
+four accepted arities for first-class `datum->syntax`, a syntax-valued
+tail, custom exception location properties, renamed imports, and invalid
+arguments that must survive simplification. Basics chunks four through
+six returned 528 true results and zero false. The syntax-error fixture
+returned 31 true results and zero false, including position-only messages
+and messages with no source.
+
+The full matrix passed 86,137 observations, 28,015 first-class arity checks,
+and 122 named source-location and syntax checks, with zero metadata failures.
+All 535 new observations matched the native result in each of the eight
+Wasm configurations.
+
+Each of the six edits to compiler inputs caused an ordinary cache miss,
+two separate Wasm compilations, and one link. The focused cache shards
+checked 40 Node outputs. The combined fixture checked eight more. All
+15 warm separate builds reported zero work.
+
+With the library source removed, the consumer observed the syntax datum
+`(published form)` and the location `published-source::34` from the
+published library. The first artifact-only build compiled just the
+consumer. Deleting the library Wasm forced recovery from the published
+expansion artifact and compiled both the library and the consumer. Those
+runs produced the same output as the corresponding source builds.
+
 ## Before further adoption
 
-All 599 argument arities, 585 single-result proofs, 170 boolean-result proofs,
+All 623 argument arities, 609 single-result proofs, 174 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

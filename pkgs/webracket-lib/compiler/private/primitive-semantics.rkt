@@ -43,7 +43,7 @@
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void eof exn continuation-mark-set port input-port output-port output-string-port
+         procedure void eof exn continuation-mark-set srcloc syntax port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
          path path-for-some-system path-element treelist)
@@ -308,7 +308,15 @@
                                  (exn:fail:syntax:missing-module? . 1)
                                  (exn:fail:syntax:unbound . 3) (make-exn:fail:syntax:unbound . 3)
                                  (exn:fail:syntax:unbound? . 1)
-                                 (exn:fail:syntax-exprs . 1) (exn:fail:syntax:missing-module-path . 1)))])
+                                 (exn:fail:syntax-exprs . 1) (exn:fail:syntax:missing-module-path . 1)
+                                 (srcloc . 5) (make-srcloc . 5) (srcloc? . 1) (srcloc-source . 1)
+                                 (srcloc-line . 1) (srcloc-column . 1) (srcloc-position . 1) (srcloc-span . 1)
+                                 (srcloc->string . 1)
+                                 (syntax? . 1) (identifier? . 1) (datum->syntax . (2 3 4 5)) (syntax-e . 1)
+                                 (syntax->datum . 1) (syntax->list . 1)
+                                 (syntax-source . 1) (syntax-line . 1) (syntax-column . 1)
+                                 (syntax-position . 1) (syntax-span . 1) (syntax-srcloc . 1)
+                                 (syntax-srclocs . 1) (exn:srclocs? . 1) (exn:srclocs-accessor . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1636,6 +1644,53 @@
 (define-exception-accessor-semantics exn:fail:syntax-exprs)
 (define-exception-accessor-semantics exn:fail:syntax:missing-module-path)
 
+(define-syntax-rule (define-srcloc-constructor-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([source any] [line any] [column any] [position any] [span any]) -> (values srcloc)]]
+    [lowering name]))
+
+(define-syntax-rule (define-source-query-semantics name receiver)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([value receiver]) -> (values any)]]
+    [lowering name]))
+
+(define-srcloc-constructor-semantics srcloc)
+(define-srcloc-constructor-semantics make-srcloc)
+(define-typed-unary-predicate-semantics srcloc? any)
+(define-source-query-semantics srcloc-source srcloc)
+(define-source-query-semantics srcloc-line srcloc)
+(define-source-query-semantics srcloc-column srcloc)
+(define-source-query-semantics srcloc-position srcloc)
+(define-source-query-semantics srcloc-span srcloc)
+(define-source-query-semantics srcloc->string srcloc)
+
+(define-typed-unary-predicate-semantics syntax? any)
+(define-typed-unary-predicate-semantics identifier? any)
+
+(define-primitive-semantics datum->syntax
+  [binding (core datum->syntax)]
+  [signatures [([context any] [datum any]) -> (values syntax)]
+              [([context any] [datum any] [location any]) -> (values syntax)]
+              [([context any] [datum any] [location any] [props any]) -> (values syntax)]
+              [([context any] [datum any] [location any] [props any] [ignored any]) -> (values syntax)]]
+  [lowering datum->syntax])
+
+(define-source-query-semantics syntax-e syntax)
+(define-source-query-semantics syntax->datum syntax)
+(define-source-query-semantics syntax->list syntax)
+
+(define-source-query-semantics syntax-source syntax)
+(define-source-query-semantics syntax-line syntax)
+(define-source-query-semantics syntax-column syntax)
+(define-source-query-semantics syntax-position syntax)
+(define-source-query-semantics syntax-span syntax)
+(define-source-query-semantics syntax-srcloc syntax)
+(define-source-query-semantics syntax-srclocs syntax)
+(define-typed-unary-predicate-semantics exn:srclocs? any)
+(define-source-query-semantics exn:srclocs-accessor any)
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2503,6 +2558,13 @@
         exn:fail:syntax:unbound:semantics make-exn:fail:syntax:unbound:semantics
         exn:fail:syntax:unbound?:semantics
         exn:fail:syntax-exprs:semantics exn:fail:syntax:missing-module-path:semantics
+        srcloc:semantics make-srcloc:semantics srcloc?:semantics srcloc-source:semantics srcloc-line:semantics
+        srcloc-column:semantics srcloc-position:semantics srcloc-span:semantics srcloc->string:semantics
+        syntax?:semantics identifier?:semantics datum->syntax:semantics syntax-e:semantics
+        syntax->datum:semantics syntax->list:semantics
+        syntax-source:semantics syntax-line:semantics syntax-column:semantics syntax-position:semantics
+        syntax-span:semantics syntax-srcloc:semantics syntax-srclocs:semantics exn:srclocs?:semantics
+        exn:srclocs-accessor:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

@@ -120,6 +120,11 @@
     exn:fail:syntax:missing-module make-exn:fail:syntax:missing-module exn:fail:syntax:missing-module?
     exn:fail:syntax:unbound make-exn:fail:syntax:unbound exn:fail:syntax:unbound?
     exn:fail:syntax-exprs exn:fail:syntax:missing-module-path
+    srcloc make-srcloc srcloc? srcloc-source srcloc-line srcloc-column srcloc-position srcloc-span
+    srcloc->string
+    syntax? identifier? datum->syntax syntax-e syntax->datum syntax->list
+    syntax-source syntax-line syntax-column syntax-position syntax-span syntax-srcloc syntax-srclocs
+    exn:srclocs? exn:srclocs-accessor
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

@@ -123,6 +123,11 @@
     exn:fail:syntax:missing-module make-exn:fail:syntax:missing-module exn:fail:syntax:missing-module?
     exn:fail:syntax:unbound make-exn:fail:syntax:unbound exn:fail:syntax:unbound?
     exn:fail:syntax-exprs exn:fail:syntax:missing-module-path
+    srcloc make-srcloc srcloc? srcloc-source srcloc-line srcloc-column srcloc-position srcloc-span
+    srcloc->string
+    syntax? identifier? datum->syntax syntax-e syntax->datum syntax->list
+    syntax-source syntax-line syntax-column syntax-position syntax-span syntax-srcloc syntax-srclocs
+    exn:srclocs? exn:srclocs-accessor
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -256,7 +261,14 @@
                           (core exn:fail:syntax:missing-module) (core make-exn:fail:syntax:missing-module)
                           (core exn:fail:syntax:unbound) (core make-exn:fail:syntax:unbound)
                           (core exn:fail:syntax-exprs) (core exn:fail:syntax:missing-module-path)
-                          (core exn:fail:syntax?) (core exn:fail:syntax:missing-module?) (core exn:fail:syntax:unbound?)))
+                          (core exn:fail:syntax?) (core exn:fail:syntax:missing-module?) (core exn:fail:syntax:unbound?)
+                          (core srcloc) (core make-srcloc) (core srcloc-source) (core srcloc-line)
+                          (core srcloc-column) (core srcloc-position) (core srcloc-span) (core srcloc->string)
+                          (core syntax?) (core identifier?) (core datum->syntax) (core syntax-e)
+                          (core syntax->datum) (core syntax->list)
+                          (core syntax-source) (core syntax-line) (core syntax-column) (core syntax-position)
+                          (core syntax-span) (core syntax-srcloc) (core syntax-srclocs)
+                          (core exn:srclocs-accessor)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

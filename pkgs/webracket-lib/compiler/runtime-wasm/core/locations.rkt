@@ -369,102 +369,71 @@
                            (local.get $loc)))
           (array.get $Array (local.get $fields) (i32.const 4)))
 
-    ; Formats an `srcloc` into a string suitable for use in an error message.
+    ;; srcloc->string : srcloc? -> (or/c string? #f)
+    ;;   Format the source with its line and column or its position.
     (func $srcloc->string (type $Prim1)
-          (param $loc (ref eq))
-          (result     (ref eq))
+          (param $loc (ref eq)) ;; srcloc?
+          (result (ref eq))
 
-          (local $fields    (ref $Array))
-          (local $source    (ref eq))
-          (local $line      (ref eq))
-          (local $column    (ref eq))
-          (local $position  (ref eq))
-          (local $span      (ref eq))
-          (local $parts     (ref eq))
-          (local $part      (ref eq))
-          (local $path      (ref $Path))
-          (local $relative  (ref eq))
+          (local $fields         (ref $Array))
+          (local $source         (ref eq))
+          (local $line           (ref eq))
+          (local $column         (ref eq))
+          (local $position       (ref eq))
+          (local $parts          (ref eq))
+          (local $source-text    (ref eq))
+          (local $relative       (ref eq))
           (local $relative-parts (ref eq))
-          (local $relative-node  (ref $Pair))
-          (local $reversed  (ref eq))
-          (local $with-seps (ref eq))
 
-          ;; Initialize non-defaultable locals
-          (local.set $part (global.get $string:empty))
-          (local.set $path (ref.cast (ref $Path)
-                                     (call $bytes->path
-                                           (global.get $bytes:non-empty) ; ignored
-                                           (global.get $missing))))
-          (local.set $relative (global.get $false))
-          (local.set $relative-parts (global.get $null))
-          (local.set $relative-node (ref.cast (ref $Pair)
-                                              (call $cons
-                                                    (global.get $false)
-                                                    (global.get $null))))
-          ;; Extract fields
           (local.set $fields (call $srcloc-unwrap
                                    (global.get $symbol:srcloc->string)
                                    (local.get $loc)))
           (local.set $source   (array.get $Array (local.get $fields) (i32.const 0)))
+          (if (ref.eq (local.get $source) (global.get $false))
+              (then (return (global.get $false))))
           (local.set $line     (array.get $Array (local.get $fields) (i32.const 1)))
           (local.set $column   (array.get $Array (local.get $fields) (i32.const 2)))
           (local.set $position (array.get $Array (local.get $fields) (i32.const 3)))
-          (local.set $span     (array.get $Array (local.get $fields) (i32.const 4)))
 
-          ;; Accumulate output in parts
-          (local.set $parts (global.get $null))
+          (local.set $source-text
+                     (if (result (ref eq)) (ref.test (ref $String) (local.get $source))
+                         (then (local.get $source))
+                         (else
+                          (if (result (ref eq)) (ref.test (ref $Path) (local.get $source))
+                              (then
+                               (local.set $relative
+                                          (call $find-relative-path
+                                                (global.get $current-directory-for-user-path)
+                                                (local.get $source)
+                                                (global.get $false)
+                                                (global.get $true)
+                                                (global.get $true)))
+                               (local.set $relative-parts (call $explode-path (local.get $relative)))
+                               (if (ref.test (ref $Pair) (local.get $relative-parts))
+                                   (then
+                                    (if (ref.eq (struct.get $Pair $a
+                                                            (ref.cast (ref $Pair) (local.get $relative-parts)))
+                                                (global.get $symbol:up))
+                                        (then (local.set $relative (local.get $source))))))
+                               (call $path->string (local.get $relative)))
+                              (else (call $format/display (local.get $source)))))))
+          (local.set $parts (call $cons (local.get $source-text) (global.get $null)))
 
-          (if (ref.eq (local.get $source) (global.get $false))
-              (then (nop))
+          (if (i32.or (ref.eq (local.get $line) (global.get $false))
+                      (ref.eq (local.get $column) (global.get $false)))
+              (then
+               (if (i32.eqz (ref.eq (local.get $position) (global.get $false)))
+                   (then (local.set $parts
+                                    (call $cons (call $number->string (local.get $position) (global.get $missing))
+                                          (call $cons (global.get $string:empty) (local.get $parts)))))))
               (else
-               (if (ref.test (ref $String) (local.get $source))
-                   (then (local.set $part (local.get $source)))
-                   (else
-                    (if (ref.test (ref $Path) (local.get $source))
-                        (then
-                         (local.set $path (ref.cast (ref $Path) (local.get $source)))
-                         (local.set $relative
-                                    (call $find-relative-path
-                                          (global.get $current-directory-for-user-path)
-                                          (local.get $path)
-                                          (global.get $false)
-                                          (global.get $true)
-                                          (global.get $true)))
-                         (local.set $relative-parts (call $explode-path (local.get $relative)))
-                         (if (i32.and
-                              (ref.test (ref $Pair) (local.get $relative-parts))
-                              (ref.eq (struct.get $Pair $a
-                                                  (ref.cast (ref $Pair)
-                                                            (local.get $relative-parts)))
-                                      (global.get $symbol:up)))
-                             (then (local.set $relative (local.get $path))))
-                         (local.set $part (call $path->string (local.get $relative))))
-                        (else
-                         (local.set $part (call $format/display (local.get $source)))))))
-               (local.set $parts (call $cons (local.get $part) (local.get $parts)))))
+               (local.set $parts
+                          (call $cons (call $number->string (local.get $column) (global.get $missing))
+                                (call $cons (call $number->string (local.get $line) (global.get $missing))
+                                      (local.get $parts))))))
 
-          (if (ref.eq (local.get $line) (global.get $false))
-              (then (nop))
-              (else
-               (local.set $part  (call $number->string (local.get $line) (global.get $missing)))
-               (local.set $parts (call $cons (local.get $part) (local.get $parts)))))
-
-          (if (ref.eq (local.get $column) (global.get $false))
-              (then (nop))
-              (else
-               (local.set $part (call $number->string (local.get $column) (global.get $missing)))
-               (local.set $parts (call $cons (local.get $part) (local.get $parts)))))
-
-          ;; Note: support for position/span depends on struct-type-property?
-          ;; which is not yet implemented, so skip them for now.
-          (drop (local.get $position))
-          (drop (local.get $span))
-
-          (local.set $reversed  (call $reverse (local.get $parts)))
-          (local.set $with-seps (call $add-between
-                                      (local.get $reversed)
-                                      (global.get $string:colon)))
-          (call $string-append* (local.get $with-seps) (global.get $null)))))
+          (call $string-append* (call $add-between (call $reverse (local.get $parts)) (global.get $string:colon))
+                (global.get $null)))))
 
 ;; location-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate reader and source-location helpers used by the monolithic runtime.

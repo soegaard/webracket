@@ -34,11 +34,14 @@
                   hash-traversal-arities hash-traversal-primitives hash-traversal-single-refinements)
          (only-in "support/primitive-exception-cases.rkt"
                   exception-arities exception-primitives exception-single-refinements)
+         (only-in "support/primitive-source-location-cases.rkt"
+                  source-location-primitives source-location-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
                   [make-exn:fail:read:eof renamed-make-read-eof]
-                  [make-exn:fail:syntax:missing-module renamed-make-syntax-missing])
+                  [make-exn:fail:syntax:missing-module renamed-make-syntax-missing]
+                  [datum->syntax renamed-datum-to-syntax])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -99,8 +102,8 @@
             (remq 'split-path path-primitives) treelist-single-refinements
             (remove* vector-operation-multiple-results vector-operation-primitives)
             (remq 'hash-iterate-key+value hash-traversal-primitives)
-            exception-primitives))
-  (check-equal? (hash-count results) 585)
+            exception-primitives source-location-primitives))
+  (check-equal? (hash-count results) 609)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -123,7 +126,8 @@
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
                                     port-single-refinements bulk-port-single-refinements path-single-refinements
                                     treelist-single-refinements vector-operation-single-refinements
-                                    hash-traversal-single-refinements exception-single-refinements)))
+                                    hash-traversal-single-refinements exception-single-refinements
+                                    source-location-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -357,6 +361,24 @@
                     (seteq 'make-exn:fail:read:eof 'make-exn:fail:syntax:missing-module)])
       (check-false (compiler:single-valued-primitive? #'renamed-make-read-eof))
       (check-false (compiler:single-valued-primitive? #'renamed-make-syntax-missing)))))
+
+(test-case "source-location and syntax result proofs retain the runtime calls"
+  (check-equal? (length source-location-single-refinements) 22)
+  (for ([name (in-list source-location-single-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata) (~a name)))))
+  (for ([name '(srcloc->string syntax-e datum->syntax)] [args '((loc) (stx) (context datum loc props ignored))])
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) (~a name))
+    (check-equal? (typed-result-ir source 'compare) previous (~a name))
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) (~a name)))
+  (parameterize ([current-primitive-single-result-mode 'metadata])
+    (check-true (compiler:single-valued-primitive? #'renamed-datum-to-syntax))
+    (parameterize ([current-provider-owned-primitive-aliases (seteq 'datum->syntax)])
+      (check-false (compiler:single-valued-primitive? #'renamed-datum-to-syntax)))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)
