@@ -21,6 +21,7 @@
     mutable-string? immutable-string? mutable-bytes? immutable-bytes?
     mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
     hash-empty? hash-has-key?
+    eq? eqv? equal? equal-always? hash-keys-subset?
     char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     complex? flonum? double-flonum? single-flonum? single-flonum-available?

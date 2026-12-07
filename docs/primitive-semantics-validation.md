@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 492 argument arities, 479 single-result proofs, 141
+The compiler uses 518 argument arities, 504 single-result proofs, 146
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1656,9 +1656,71 @@ With the library source removed, the consumer built and ran after one
 compilation. Deleting the library Wasm caused one recovery and two
 compilations. All 32 Node runs produced identical output.
 
+## Equality and hash traversal
+
+The baseline at `8accb833df` used Racket 9.3.0.2. Of 16 focused
+observations, three matched native Racket in each module-free runtime and
+nine matched in each module runtime. The repros cover reversed
+`vector-split-at-right` results, the missing `unsafe-vector-copy` used by
+the native vector provider, both first-class `hash->list` arities, and
+missing callback result-count checks before consuming or storing values.
+
+The matrix exposed two additional issues. Public hash iterators
+were lowered to helpers using private cursors in ordinary module builds.
+An immutable table then exposed a private cursor in a direct call, and a
+direct `hash-iterate-key+value` with an invalid position trapped in the
+private helper. Public calls now use their checked entry points. The
+`hash-keys-subset?` runtime and host façade now enforce matching key
+comparisons, including for empty tables.
+
+The first stage adopts 18 arities, 17 single-result proofs, and five
+boolean-result proofs. The second stage adopts eight arities and eight
+single-result proofs. All 26 arities agree with the independent lookup and
+Wasm entry-point types. Six single-result proofs agree with legacy answers
+and 19 refine unknown answers. The five boolean proofs refine unknown
+answers. `hash-iterate-key+value` contributes only an arity.
+
+The focused replay matched all 16 observations in every Wasm
+configuration after the fixes. Each adoption stage produced identical
+output in legacy, comparison, and metadata modes. The full matrix checked
+72,196 observations, 280 named hash traversal contexts, 290 named
+vector contexts, and 23,290 first-class arity queries across the native
+run and eight Wasm configurations. Metadata validation reported zero
+failures.
+
+The focused cache checks edited twelve inputs in isolated copies. Each
+of the eleven compiler and runtime edits caused an ordinary cache miss
+and sixteen separate Wasm compilations. The primitive façade comment
+edit caused an ordinary cache miss and five separate expansions. The
+separate build reused its Wasm and link output. All fifteen warm separate
+builds reported zero work, and all sixty Node outputs matched byte for byte.
+
+With the library source removed, the artifact-only build compiled and ran
+the new consumer in one compilation. Removing the library Wasm recovered
+the library and the `in-hash` checker from their published expansion
+artifacts. Recovery compiled those two modules and the consumer. Both
+warm source-free builds reported zero work, and their output matched the
+cold runs byte for byte.
+
+Hash codes and valid iterator positions are compared by their type and
+tested through consistency and lookup probes. Hash filters can share an
+unchanged immutable table. The matrix checks their contents, comparison
+mode, and mutability, including for mutable inputs. It records the
+existing `equal-always?` difference on two distinct immutable hashes as
+an explicit target observation, whose result still satisfies the
+boolean proof.
+
+WebRacket accepts the optional `try-order?` argument without sorting.
+The ordering diagnostic returned `(a b c m z)` in native Racket and
+a different order in each WebRacket configuration. In Racket 9.3.0.2,
+an ordered `hash-for-each` can also forward the last callback result.
+The shared probe for the optional argument uses a void-returning callback. Separate
+checks cover zero and multiple callback values and WebRacket's void
+result.
+
 ## Before further adoption
 
-All 492 argument arities, 479 single-result proofs, 141 boolean-result proofs,
+All 518 argument arities, 504 single-result proofs, 146 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

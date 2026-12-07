@@ -1447,6 +1447,7 @@
 (define-primitive unsafe-vector*-length                     1                   (ordered))
 (define-primitive unsafe-vector*-ref                        2                   (ordered))
 (define-primitive unsafe-vector*-set!                       3                   (ordered))
+(define-primitive unsafe-vector-copy                        [1 2 3]             (ordered))
 (define-primitive unsafe-vector-length                      1                   (pure))
 (define-primitive unsafe-vector-ref                         2                   (pure restricted))
 (define-primitive unsafe-vector-set!                        3                   (ordered))

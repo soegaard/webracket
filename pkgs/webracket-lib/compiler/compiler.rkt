@@ -2110,6 +2110,7 @@
        bytes->string/latin-1
        bytes-utf-8-length
        vector-copy
+       unsafe-vector-copy
        vector->values
        vector-extend
        procedure-rename
@@ -2221,7 +2222,7 @@
      (λ (name)
        (case name
          [(vector-copy! string-copy! bytes-copy!) 5]
-         [(substring string-grapheme-span subbytes vector-copy vector->values vector-extend
+         [(substring string-grapheme-span subbytes vector-copy unsafe-vector-copy vector->values vector-extend
                        procedure-rename hash-ref hash-ref-key) 3]
          [(string-utf-8-length) 3]
          [(bytes->string/utf-8 bytes->string/latin-1 bytes-utf-8-length) 4]
@@ -3867,6 +3868,7 @@
   unsafe-struct*-ref
   unsafe-struct*-set!
   unsafe-struct-ref
+  unsafe-vector-copy
   unsafe-vector-length
   unsafe-vector*-length
   unsafe-vector-ref

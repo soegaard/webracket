@@ -252,7 +252,18 @@
                                  (vector-split-at . 2) (vector-split-at-right . 2) (vector-memq . 2) (vector-memv . 2)
                                  (build-vector . 2) (vector-map . ,(arity-at-least 2)) (vector-map! . ,(arity-at-least 2))
                                  (vector-count . ,(arity-at-least 2)) (vector-argmin . 2) (vector-argmax . 2)
-                                 (vector-filter . 2) (vector-filter-not . 2) (vector-member . (2 3))))])
+                                 (vector-filter . 2) (vector-filter-not . 2) (vector-member . (2 3))
+                                 (eq? . 2) (eqv? . 2) (equal? . 2) (equal-always? . 2)
+                                 (eq-hash-code . 1) (eqv-hash-code . 1)
+                                 (equal-hash-code . 1) (equal-always-hash-code . 1)
+                                 (hash-iterate-first . 1) (hash-iterate-next . 2)
+                                 (hash-iterate-key . (2 3)) (hash-iterate-value . (2 3))
+                                 (hash-iterate-pair . (2 3)) (hash-iterate-key+value . (2 3))
+                                 (hash->list . (1 2)) (hash-keys . (1 2)) (hash-values . (1 2))
+                                 (hash-keys-subset? . 2)
+                                 (hash-ref! . 3) (hash-update . (3 4)) (hash-update! . (3 4))
+                                 (hash-for-each . (2 3)) (hash-map . (2 3))
+                                 (hash-filter . 2) (hash-filter-keys . 2) (hash-filter-values . 2)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1425,6 +1436,83 @@
 (define-hash-lookup-semantics hash-ref)
 (define-hash-lookup-semantics hash-ref-key)
 
+(define-syntax-rule (define-hash-traversal-semantics name signatures)
+  (define-primitive-semantics name
+    [binding (core name)]
+    signatures
+    [lowering name]))
+
+(define-syntax-rule (define-equality-semantics name)
+  (define-hash-traversal-semantics name
+    [signatures [([left any] [right any]) -> (values boolean)]]))
+
+(define-equality-semantics eq?)
+(define-equality-semantics eqv?)
+(define-equality-semantics equal?)
+(define-equality-semantics equal-always?)
+
+(define-syntax-rule (define-hash-code-semantics name)
+  (define-hash-traversal-semantics name
+    [signatures [([value any]) -> (values exact-integer)]]))
+
+(define-hash-code-semantics eq-hash-code)
+(define-hash-code-semantics eqv-hash-code)
+(define-hash-code-semantics equal-hash-code)
+(define-hash-code-semantics equal-always-hash-code)
+
+(define-hash-traversal-semantics hash-iterate-first
+  [signatures [([table hash]) -> (values (or exact-nonnegative-integer false))]])
+(define-hash-traversal-semantics hash-iterate-next
+  [signatures [([table hash] [position exact-nonnegative-integer]) -> (values (or exact-nonnegative-integer false))]])
+
+(define-syntax-rule (define-hash-iterator-accessor-semantics name results)
+  (define-hash-traversal-semantics name
+    [signatures [([table hash] [position exact-nonnegative-integer]) -> results]
+                [([table hash] [position exact-nonnegative-integer] [bad-position any]) -> results]]))
+
+(define-hash-iterator-accessor-semantics hash-iterate-key (values any))
+(define-hash-iterator-accessor-semantics hash-iterate-value (values any))
+(define-hash-iterator-accessor-semantics hash-iterate-pair (values pair))
+(define-hash-iterator-accessor-semantics hash-iterate-key+value (values any any))
+
+(define-syntax-rule (define-hash-list-semantics name)
+  (define-hash-traversal-semantics name
+    [signatures [([table hash]) -> (values list)]
+                [([table hash] [try-order? any]) -> (values list)]]))
+
+(define-hash-list-semantics hash->list)
+(define-hash-list-semantics hash-keys)
+(define-hash-list-semantics hash-values)
+(define-hash-traversal-semantics hash-keys-subset?
+  [signatures [([left hash] [right hash]) -> (values boolean)]])
+
+(define-hash-traversal-semantics hash-ref!
+  [signatures [([table mutable-hash] [key any] [fallback any]) -> (values any)]])
+
+(define-syntax-rule (define-hash-update-semantics name table-type result-type)
+  (define-hash-traversal-semantics name
+    [signatures [([table table-type] [key any] [updater procedure]) -> (values result-type)]
+                [([table table-type] [key any] [updater procedure] [fallback any]) -> (values result-type)]]))
+
+(define-hash-update-semantics hash-update immutable-hash immutable-hash)
+(define-hash-update-semantics hash-update! mutable-hash void)
+
+(define-syntax-rule (define-hash-walk-semantics name result-type)
+  (define-hash-traversal-semantics name
+    [signatures [([table hash] [proc procedure]) -> (values result-type)]
+                [([table hash] [proc procedure] [try-order? any]) -> (values result-type)]]))
+
+(define-hash-walk-semantics hash-for-each void)
+(define-hash-walk-semantics hash-map list)
+
+(define-syntax-rule (define-hash-filter-semantics name)
+  (define-hash-traversal-semantics name
+    [signatures [([table hash] [keep? procedure]) -> (values hash)]]))
+
+(define-hash-filter-semantics hash-filter)
+(define-hash-filter-semantics hash-filter-keys)
+(define-hash-filter-semantics hash-filter-values)
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2246,6 +2334,13 @@
         hash-count:semantics hash-copy:semantics hash-empty?:semantics hash-has-key?:semantics
         hash-set:semantics hash-set!:semantics hash-remove:semantics hash-remove!:semantics
         hash-clear:semantics hash-clear!:semantics hash-ref:semantics hash-ref-key:semantics
+        eq?:semantics eqv?:semantics equal?:semantics equal-always?:semantics
+        eq-hash-code:semantics eqv-hash-code:semantics equal-hash-code:semantics equal-always-hash-code:semantics
+        hash-iterate-first:semantics hash-iterate-next:semantics hash-iterate-key:semantics hash-iterate-value:semantics
+        hash-iterate-pair:semantics hash-iterate-key+value:semantics
+        hash->list:semantics hash-keys:semantics hash-values:semantics hash-keys-subset?:semantics
+        hash-ref!:semantics hash-update:semantics hash-update!:semantics
+        hash-for-each:semantics hash-map:semantics hash-filter:semantics hash-filter-keys:semantics hash-filter-values:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

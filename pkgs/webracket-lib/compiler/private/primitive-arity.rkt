@@ -89,6 +89,10 @@
     vector-split-at vector-split-at-right vector-memq vector-memv
     build-vector vector-map vector-map! vector-count vector-argmin vector-argmax vector-filter vector-filter-not
     vector-member
+    eq? eqv? equal? equal-always? eq-hash-code eqv-hash-code equal-hash-code equal-always-hash-code
+    hash-iterate-first hash-iterate-next hash-iterate-key hash-iterate-value hash-iterate-pair hash-iterate-key+value
+    hash->list hash-keys hash-values hash-keys-subset?
+    hash-ref! hash-update hash-update! hash-for-each hash-map hash-filter hash-filter-keys hash-filter-values
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

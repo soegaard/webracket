@@ -30,8 +30,11 @@
          (only-in "support/primitive-vector-operation-cases.rkt"
                   vector-operation-arities vector-operation-primitives vector-operation-multiple-results
                   vector-operation-single-refinements)
+         (only-in "support/primitive-hash-traversal-cases.rkt"
+                  hash-traversal-arities hash-traversal-primitives hash-traversal-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
-                  [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at])
+                  [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
+                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -90,8 +93,9 @@
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             (remq 'port-next-location port-primitives) bulk-port-primitives
             (remq 'split-path path-primitives) treelist-single-refinements
-            (remove* vector-operation-multiple-results vector-operation-primitives)))
-  (check-equal? (hash-count results) 479)
+            (remove* vector-operation-multiple-results vector-operation-primitives)
+            (remq 'hash-iterate-key+value hash-traversal-primitives)))
+  (check-equal? (hash-count results) 504)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -113,7 +117,8 @@
                                     numeric-operation-single-refinements elementary-math-single-refinements
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
                                     port-single-refinements bulk-port-single-refinements path-single-refinements
-                                    treelist-single-refinements vector-operation-single-refinements)))
+                                    treelist-single-refinements vector-operation-single-refinements
+                                    hash-traversal-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -302,6 +307,28 @@
       (check-equal? (compiler:single-valued-primitive? #'renamed-vector*-ref) (eq? mode 'metadata))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'vector*-ref)])
         (check-false (compiler:single-valued-primitive? #'renamed-vector*-ref))))))
+
+(test-case "hash traversal proofs only remove a single-value check for one-result calls"
+  (check-equal? (length hash-traversal-single-refinements) 19)
+  (for ([name (in-list hash-traversal-single-refinements)])
+    (define arity (cdr (assq name hash-traversal-arities)))
+    (define args (take '(table key proc fallback) (if (list? arity) (car arity) arity)))
+    (define label (~a name))
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) label)
+    (check-equal? (typed-result-ir source 'compare) previous label)
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) label))
+  (define multi #'(lambda (h p) (let ([v (hash-iterate-key+value h p)]) v)))
+  (define previous (typed-result-ir multi 'legacy))
+  (check-not-false (memq 'let-values (flatten previous)))
+  (for ([mode '(legacy compare metadata)])
+    (check-equal? (typed-result-ir multi mode) previous)
+    (parameterize ([current-primitive-single-result-mode mode])
+      (check-false (compiler:single-valued-primitive? #'renamed-hash-iterate-key+value))
+      (check-equal? (compiler:single-valued-primitive? #'renamed-hash->list) (eq? mode 'metadata))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'hash->list)])
+        (check-false (compiler:single-valued-primitive? #'renamed-hash->list))))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

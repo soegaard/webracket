@@ -27,6 +27,7 @@
          (only-in "../pkgs/webracket/primitives.rkt" [make-treelist renamed-make-treelist])
          (only-in racket/treelist [make-treelist native-make-treelist])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
+         (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-arities hash-traversal-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -42,7 +43,9 @@
   (define (not x y) (list x y))
   (define not-id #'not))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values]))
+         (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values])
+         (only-in "../pkgs/webracket/primitives.rkt"
+                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]))
 
 (define arities (make-primitive-arity-table primitive-semantics-table))
 
@@ -65,8 +68,9 @@
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
-            port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives))
-  (check-equal? (hash-count arities) 492)
+            port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
+            hash-traversal-primitives))
+  (check-equal? (hash-count arities) 518)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -105,6 +109,16 @@
       (check-equal? (compiler:primitive-arity #'renamed-vector->values) '(1 2 3))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'vector->values)])
         (check-false (compiler:primitive-arity #'renamed-vector->values))))))
+
+(test-case "hash traversal arities agree with the baseline and follow renamed bindings"
+  (for ([spec (in-list hash-traversal-arities)])
+    (check-equal? (hash-ref arities (list 'core (car spec))) (cdr spec) (~a (car spec))))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-hash->list) '(1 2))
+      (check-equal? (compiler:primitive-arity #'renamed-hash-iterate-key+value) '(2 3))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'hash->list)])
+        (check-false (compiler:primitive-arity #'renamed-hash->list))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

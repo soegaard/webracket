@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 492 argument arities, 479 single-result proofs,
-141 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 518 argument arities, 504 single-result proofs,
+146 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 492 entries. Its validation checks declarations against
+The pilot contains 518 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -252,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 492 entries, captures observations independently
+suite generates calls for all 518 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -274,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 492 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 518 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1862,6 +1862,8 @@ The vector batch adopts 49 decisions across 26 core bindings.
 | Construction, mapping, counting, filtering, scoring, and custom-comparator search | Nine arities and nine single-result proofs |
 
 `vector-split-at` and `vector-split-at-right` return two vectors.
+`vector-split-at-right` returns the prefix first and the requested suffix
+second. The native vector provider uses the runtime copy helper for slices.
 `vector->values` returns as many values as the selected slice contains.
 These three entries supply argument arities. Single-value bindings still
 check the number of values they receive.
@@ -1873,3 +1875,26 @@ original vectors and writes a new vector. `vector-map!` returns the
 destination vector after mutation. `vector-member` stops at the first
 non-`#f` comparator result and returns the matching index. These result
 facts keep callback effects and exceptional behavior conservative.
+
+## Equality and hash traversal
+
+This batch adopts 56 decisions across 26 core bindings.
+
+| Group | Adopted facts |
+| --- | --- |
+| Equality predicates, hash codes, iterators, and collection queries | 18 arities, 17 single-result proofs, five boolean-result proofs |
+| Hash lookup with insertion, updates, traversal, and filtering | Eight arities and eight single-result proofs |
+
+The compiler uses the arity of `hash-iterate-key+value` and keeps the
+result-count check at single-value bindings. The iterator returns two
+values for a valid position and two copies of the fallback for an
+invalid position with a fallback. `hash->list` accepts its optional
+second argument through both direct and first-class calls.
+
+`hash-map`, the three hash filters, hash updates, and insertion on a
+`hash-ref!` miss check callback results before using them or storing them
+in a table. `hash-for-each` ignores callback results. The boolean proof
+for `hash-keys-subset?` retains validation of both table arguments and
+requires the same key comparison. The compiler uses these declarations
+for argument counts and normal result proofs. Effects, constant folding,
+elimination, and repeatability keep their existing rules.

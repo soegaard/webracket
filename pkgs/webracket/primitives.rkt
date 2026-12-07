@@ -52,7 +52,7 @@
                   unsafe-root-continuation-prompt-tag)
 
          (only-in racket/format ~r)
-         (only-in racket/base format)
+         (only-in racket/base format [hash-keys-subset? native-hash-keys-subset?])
          (only-in "private/ffi.rkt" unsafe-ffi-primitive)
          "private/module-variable.rkt"
          
@@ -1609,7 +1609,7 @@ current-parameterization    ; poor-man dynamic parameterization overlay
  unsafe-make-struct-type-property/guard-calls-no-arguments
  unsafe-sealed-struct? unsafe-struct? unsafe-struct*-cas! unsafe-struct*-ref unsafe-struct*-set! unsafe-struct-ref unsafe-vector-length unsafe-vector-ref
  unsafe-vector*-length unsafe-vector*-set! unsafe-vector*-ref
- unsafe-vector-length unsafe-vector-set!
+ unsafe-vector-copy unsafe-vector-length unsafe-vector-set!
  unsafe-struct-set!
  unsafe-stencil-vector
  unsafe-stencil-vector-length
@@ -3299,17 +3299,7 @@ current-parameterization    ; poor-man dynamic parameterization overlay
        (raise-argument-error 'mutable-hash-iterate-key+value "mutable-hash?" ht))
      (hash-iterate-key+value ht pos bad-index-v)]))
 
-(define (hash-keys-subset? ht1 ht2)
-  (unless (hash? ht1)
-    (raise-argument-error 'hash-keys-subset? "hash?" ht1))
-  (unless (hash? ht2)
-    (raise-argument-error 'hash-keys-subset? "hash?" ht2))
-  (let loop ([pos (hash-iterate-first ht1)])
-    (cond
-      [(not pos) #t]
-      [(hash-has-key? ht2 (hash-iterate-key ht1 pos))
-       (loop (hash-iterate-next ht1 pos))]
-      [else #f])))
+(define hash-keys-subset? native-hash-keys-subset?)
 
 ;; Compatibility definitions for Racket versions where these unsafe
 ;; primitives are not available to the source-level `#lang webracket`

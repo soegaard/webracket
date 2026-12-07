@@ -4348,6 +4348,11 @@
                          (equal? (vector-copy '#(1 2 3 4) 0 0) '#())
                          (equal? (vector-copy '#(1 2 3 4) 1 4) '#(2 3 4))))
 
+              (list "unsafe-vector-copy"
+                    (and (equal? (unsafe-vector-copy '#(1 2 3)) '#(1 2 3))
+                         (equal? (unsafe-vector-copy '#(1 2 3) 1) '#(2 3))
+                         (equal? (apply unsafe-vector-copy (list '#(1 2 3) 1 2)) '#(2))))
+
               (list "vector-set/copy"
                     (let* ([v (vector 1 2 3)]
                            [w (vector-set/copy v 1 9)])
@@ -4669,11 +4674,11 @@
 
               (list "vector-split-at-right"
                     (and (let-values ([(v1 v2) (vector-split-at-right '#(a b c d) 2)])
-                           (and (equal? v1 '#(c d))
-                                (equal? v2 '#(a b))))
+                           (and (equal? v1 '#(a b))
+                                (equal? v2 '#(c d))))
                          (let-values ([(a b) (vector-split-at-right '#(1 2 3 4 5) 2)])
-                           (and (equal? a '#(4 5))
-                                (equal? b '#(1 2 3))))))
+                           (and (equal? a '#(1 2 3))
+                                (equal? b '#(4 5))))))
 
               (list "vector-map"
                     (and (equal? (vector-map + '#(1 2) '#(3 4))   '#(4 6))

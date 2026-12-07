@@ -77,6 +77,7 @@
     vector*-set!
     vector-fill!
     vector-copy
+    unsafe-vector-copy
     vector-copy!
     vector-take
     vector-drop
@@ -1358,6 +1359,19 @@
                      (local.get $start)
                      (local.get $end)))
 
+         ;; unsafe-vector-copy : vector? [exact-nonnegative-integer?] [exact-nonnegative-integer?] -> vector?
+         ;;   Support the kernel copy binding used by Racket's vector-slice helpers.
+         (func $unsafe-vector-copy (type $Prim13)
+               (param $v     (ref eq)) ;; vector
+               (param $start (ref eq)) ;; optional start, defaults to 0
+               (param $end   (ref eq)) ;; optional end, defaults to vector length
+               (result       (ref eq))
+               (return_call $vector-copy/who
+                            (global.get $symbol:unsafe-vector-copy)
+                            (local.get $v)
+                            (local.get $start)
+                            (local.get $end)))
+
          (func $vector->immutable-vector (type $Prim1)
                (param $v (ref eq))
                (result   (ref eq))
@@ -1863,17 +1877,17 @@
                                (local.get $vec) (local.get $ix) (local.get $len))
                          (unreachable)))
                ; 4. Split the vector from the right
-               (local.set $take (call $array-take-right (struct.get $Vector $arr (local.get $vec)) (local.get $ix)))
                (local.set $drop (call $array-drop-right (struct.get $Vector $arr (local.get $vec)) (local.get $ix)))
+               (local.set $take (call $array-take-right (struct.get $Vector $arr (local.get $vec)) (local.get $ix)))
                (array.new_fixed $Values 2
                                 (struct.new $Vector
                                             (i32.const 0) ; hash
                                             (i32.const 0) ; mutable
-                                            (local.get $take))
+                                            (local.get $drop))
                                 (struct.new $Vector
                                             (i32.const 0) ; hash
                                             (i32.const 0) ; mutable
-                                            (local.get $drop))))
+                                            (local.get $take))))
 
 
 

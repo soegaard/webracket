@@ -33,8 +33,12 @@
          (only-in "support/primitive-vector-operation-cases.rkt"
                   vector-operation-arities vector-operation-primitives vector-operation-multiple-results
                   vector-operation-single-refinements)
+         (only-in "support/primitive-hash-traversal-cases.rkt"
+                  hash-traversal-arities hash-traversal-primitives hash-traversal-boolean-primitives
+                  hash-traversal-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
-                  [make-treelist host-make-treelist] [treelist->list host-treelist->list])
+                  [make-treelist host-make-treelist] [treelist->list host-treelist->list]
+                  [hash-keys-subset? host-hash-keys-subset?])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -81,7 +85,8 @@
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
-                                    path-primitives treelist-primitives vector-operation-primitives))])
+                                    path-primitives treelist-primitives vector-operation-primitives
+                                    hash-traversal-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -251,6 +256,7 @@
                                  [(memq name path-primitives) '(path-call-shape normal-result)]
                                  [(memq name treelist-primitives) '(treelist-call-shape normal-result)]
                                  [(memq name vector-operation-primitives) '(vector-call-shape normal-result)]
+                                 [(memq name hash-traversal-primitives) '(hash-traversal-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -299,7 +305,7 @@
                                                vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
                                                complex? flonum? positive? negative? exact? inexact? treelist?
-                                               string<? string<=? string>? string>=?)) #t) (~a name))
+                                               string<? string<=? string>? string>=? eq? eqv? equal?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
@@ -309,7 +315,7 @@
                                                immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
                                                mutable-string? immutable-string? mutable-bytes? immutable-bytes?
                                                unbox vector-length vector-empty? string-length bytes-length bytes-ref
-                                               treelist? treelist-length)) #t)
+                                               treelist? treelist-length eq? eqv? equal? equal-always?)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
@@ -735,6 +741,38 @@
     (when (equal? expected-results 2)
       (check-equal? (map (lambda (packing) (take packing 3)) (instructions form '(array.new_fixed)))
                     '((array.new_fixed $Values 2)) label))))
+
+(test-case "the host hash subset facade requires matching key comparisons"
+  (check-true (host-hash-keys-subset? (make-hasheq '((a . 1))) (hasheq 'a 7 'b 8)))
+  (check-exn #rx"given hash tables do not use the same key comparison"
+             (lambda () (host-hash-keys-subset? (hasheq 'a 1) (hash 'a 1)))))
+
+(test-case "hash traversal declarations agree with legacy arities and Wasm call shapes"
+  (for ([spec (in-list hash-traversal-arities)])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (define expected-type
+      (string->symbol (if (list? arity)
+                          (format "$Prim~a~a" (car arity) (last arity))
+                          (format "$Prim~a" arity))))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type expected-type label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (define result-count (if (eq? name 'hash-iterate-key+value) 2 1))
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (and (= result-count 1) (not (memq name hash-traversal-single-refinements))) label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (define argc (primitive-signature-arity signature))
+      (check-equal? (primitive-signature-result-arity signature argc) result-count label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name hash-traversal-boolean-primitives) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

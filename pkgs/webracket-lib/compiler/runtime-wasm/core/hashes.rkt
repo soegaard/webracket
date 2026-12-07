@@ -35,6 +35,9 @@
     (hash-ref!:no-value-found-key "hash-ref!: no value found for key: ")
     (hash-update!:no-value-found-key "hash-update!: no value found for key: ")
     (hash-iterate:no-element-at-index ": no element at index\n  index: ")
+    (hash-keys-subset:different-key-comparison "given hash tables do not use the same key comparison")
+    (hash-keys-subset:first-table "first table")
+    (hash-keys-subset:second-table "second table")
     (hash-callback-arity-2 "(procedure-arity-includes/c 2)")
     (hash-update-procedure "(any/c . -> . any/c)")
     (hash-table-full "WebRacket hash table insertion failed")))
@@ -590,7 +593,7 @@
     '(
         ;; General hash->list
 
-        (func $hash->list (type $Prim2)
+        (func $hash->list (type $Prim12)
               (param $ht  (ref eq))   ;; hash table
               (param $try (ref eq))   ;; optional try-order? (default #f)
               (result     (ref eq))   ;; list of pairs
@@ -1206,10 +1209,11 @@
                             (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
                             (array.set $Args (local.get $args) (i32.const 1) (local.get $val))
                             (local.set $r
-                                       (call_ref $ProcedureInvoker
-                                                 (local.get $f)
-                                                 (local.get $args)
-                                                 (local.get $finv)))
+                                       (call $expect-one-value
+                                             (call_ref $ProcedureInvoker
+                                                       (local.get $f)
+                                                       (local.get $args)
+                                                       (local.get $finv))))
                             ;; Accumulate result
                             (local.set $acc (call $cons (local.get $r) (local.get $acc)))
 
@@ -1262,10 +1266,11 @@
                            (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
                            (array.set $Args (local.get $args) (i32.const 1) (local.get $val))
                            (local.set $r
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $args)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $args)
+                                                      (local.get $finv))))
                            (local.set $acc (call $cons (local.get $r) (local.get $acc)))
                            (local.set $pos
                                       (call $mutable-hash-iterate-next
@@ -1770,10 +1775,11 @@
                                          (then (array.set $Args (local.get $args) (i32.const 0) (local.get $key)))
                                          (else (array.set $Args (local.get $args) (i32.const 0) (local.get $val))))))
                            (local.set $res
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $args)
-                                                (local.get $finv)))
+                                      (call $expect-one-value
+                                            (call_ref $ProcedureInvoker
+                                                      (local.get $f)
+                                                      (local.get $args)
+                                                      (local.get $finv))))
                            (if (ref.eq (local.get $res) (global.get $false))
                                (then (nop))
                                (else (local.set $dst
@@ -1945,10 +1951,11 @@
 
                             ;; Invoke predicate
                             (local.set $res
-                                       (call_ref $ProcedureInvoker
-                                                 (local.get $f)
-                                                 (local.get $args)
-                                                 (local.get $finv)))
+                                       (call $expect-one-value
+                                             (call_ref $ProcedureInvoker
+                                                       (local.get $f)
+                                                       (local.get $args)
+                                                       (local.get $finv))))
 
                             ;; Insert when predicate result is not #f
                             (if (ref.eq (local.get $res) (global.get $false))

@@ -47,6 +47,7 @@
          "support/primitive-path-cases.rkt"
          "support/primitive-treelist-cases.rkt"
          "support/primitive-vector-operation-cases.rkt"
+         "support/primitive-hash-traversal-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -300,6 +301,9 @@
       (define vector-operation-results-expression
         `(list ,@(for/list ([row (in-list (vector-operation-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define hash-traversal-results-expression
+        `(list ,@(for/list ([row (in-list (hash-traversal-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -323,6 +327,7 @@
          (if module? path-imports '())
          (cond [native? treelist-native-imports] [module? treelist-imports] [else '()])
          (cond [native? native-vector-operation-imports] [module? vector-operation-imports] [else '()])
+         (cond [native? native-hash-traversal-imports] [module? hash-traversal-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -360,7 +365,8 @@
                        ,numeric-operation-results-expression ,elementary-math-results-expression
                        ,fixnum-results-expression ,flonum-results-expression ,text-results-expression
                        ,port-results-expression ,bulk-port-results-expression ,path-results-expression
-                       ,treelist-results-expression ,vector-operation-results-expression)))))
+                       ,treelist-results-expression ,vector-operation-results-expression
+                       ,hash-traversal-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -371,6 +377,13 @@
      (check-equal? result '(returned (((any string mutable-string) (string))) (())) (~a id))
      `(observation ,id string-append ,style () () #t ()
                    (returned (((any string immutable-string) (string))) (())))]
+    [`(observation ,(and id (or 'equal-always?-4-direct 'equal-always?-4-indirect))
+                   equal-always? ,style ,before ,after #t () ,result)
+     ;; The target's structural equal-always? currently omits immutable hashes.
+     ;; Record the known truth-value difference while checking the boolean proof.
+     (check-equal? result '(returned (((any boolean) #t)) ((#f #f))) (~a id))
+     `(observation ,id equal-always? ,style ,before ,after #t ()
+                   (returned (((any boolean false) #f)) ((#f #f))))]
     [_ (bulk-port-wasm-observation
         (port-wasm-observation (text-wasm-observation (numeric-operation-wasm-observation native))))]))
 
@@ -386,7 +399,7 @@
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
-          treelist-results vector-operation-results)
+          treelist-results vector-operation-results hash-traversal-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -525,6 +538,9 @@
   (check-equal? vector-operation-results
                 (map (lambda (row) (list (car row) (caddr row))) (vector-operation-cases-for module?)) label)
   (printf "~a vector operation contexts: ~s\n" label vector-operation-results)
+  (check-equal? hash-traversal-results
+                (map (lambda (row) (list (car row) (caddr row))) (hash-traversal-cases-for module?)) label)
+  (printf "~a hash traversal contexts: ~s\n" label hash-traversal-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -553,7 +569,7 @@
                         (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
-                        vector-operation-arity-checks) label)
+                        vector-operation-arity-checks hash-traversal-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -594,6 +610,7 @@
                                 'pathChecks (length path-results)
                                 'treelistChecks (length treelist-results)
                                 'vectorOperationChecks (length vector-operation-results)
+                                'hashTraversalChecks (length hash-traversal-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

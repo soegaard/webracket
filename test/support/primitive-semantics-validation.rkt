@@ -30,6 +30,7 @@
          (only-in "primitive-path-cases.rkt" path-primitives path-arguments)
          (only-in "primitive-treelist-cases.rkt" treelist-primitives treelist-arguments)
          (only-in "primitive-vector-operation-cases.rkt" vector-operation-primitives vector-operation-arguments)
+         (only-in "primitive-hash-traversal-cases.rkt" hash-traversal-primitives hash-traversal-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -209,6 +210,7 @@
        [(memq name path-primitives) (path-arguments name)]
        [(memq name treelist-primitives) (treelist-arguments name)]
        [(memq name vector-operation-primitives) (vector-operation-arguments name)]
+       [(memq name hash-traversal-primitives) (hash-traversal-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -319,19 +321,32 @@
       ;; Numeric/character eq? is not a portable identity oracle. Payloads
       ;; still check values; boxes, vectors, procedures and ports check identity.
       ;; hash-clear may reuse an empty hash. Separate probes check its contents.
+      ;; Hash filters may reuse an unchanged immutable table. Named probes check
+      ;; content, comparison mode, and mutability, including for mutable inputs.
       ;; Racket CS can share empty mutable vectors even across vector-map calls.
       ;; Check vector-map identity on nonempty results and vector-map! at every size.
       (if (or (and (number? result) (number? arg))
               (and (char? result) (char? arg))
               (and (eq? primitive 'hash-clear) (hash? result) (hash? arg))
+              (and (memq primitive '(hash-filter hash-filter-keys hash-filter-values))
+                   (hash? result) (immutable? result) (hash? arg) (immutable? arg))
               (and (eq? primitive 'vector-map)
                    (vector? result) (vector? arg)
                    (zero? (vector-length result)) (zero? (vector-length arg))))
           'unspecified
           (eq? result arg)))
     (define (observe id primitive style args thunk)
+      ;; Hash codes and iterator positions are runtime-specific integers.
+      ;; Check the type here and exercise the positions against their own table.
+      (define (describe-arguments)
+        (for/list ([arg (in-list args)] [i (in-naturals)])
+          (if (and (= i 1) (exact-nonnegative-integer? arg)
+                   (memq primitive '(hash-iterate-next hash-iterate-key hash-iterate-value
+                                      hash-iterate-pair hash-iterate-key+value)))
+              '((any number real exact-integer exact-nonnegative-integer) iteration-position)
+              (describe arg))))
       (define saved-port (current-output-port))
-      (define before (map describe args))
+      (define before (describe-arguments))
       (set! probe-events '())
       (define result
         (with-handlers ([exn:fail:contract:arity? (lambda (e) '(raised arity))]
@@ -343,6 +358,12 @@
                     (for/list ([value (in-list results)])
                       (define description (describe value))
                       (cond
+                        [(and (exact-integer? value)
+                              (memq primitive '(eq-hash-code eqv-hash-code equal-hash-code equal-always-hash-code)))
+                         '((any number real exact-integer) hash-code)]
+                        [(and (exact-nonnegative-integer? value)
+                              (memq primitive '(hash-iterate-first hash-iterate-next)))
+                         '((any number real exact-integer exact-nonnegative-integer) iteration-position)]
                         ;; Generated names vary, but their type and identity are observable.
                         [(and (eq? primitive 'gensym) (symbol? value))
                          (list (car description) 'generated-symbol)]
@@ -354,7 +375,7 @@
                     (map (lambda (result)
                            (map (lambda (arg) (identity-observation primitive result arg)) args))
                          results))))))
-      (define after (map describe args))
+      (define after (describe-arguments))
       (define same-port? (eq? saved-port (current-output-port)))
       (define events (reverse probe-events))
       (current-output-port saved-port)
@@ -385,7 +406,8 @@
   (define names (for/list ([arg (in-list (semantic-probe-arguments probe))] [i (in-naturals)])
                   (string->symbol (format "arg~a" i))))
   (define expression
-    `(let ,(map list names (semantic-probe-arguments probe))
+    ;; An iterator position argument can refer to the table bound before it.
+    `(let* ,(map list names (semantic-probe-arguments probe))
        (observe ',(semantic-probe-id probe) ',name ',(semantic-probe-style probe) (list ,@names)
                 (lambda () ,(if (eq? (semantic-probe-style probe) 'direct)
                                 `(,operator ,@names)
@@ -484,7 +506,8 @@
               ,@bulk-port-primitives
               ,@path-primitives
               ,@treelist-primitives
-              ,@vector-operation-primitives)))
+              ,@vector-operation-primitives
+              ,@hash-traversal-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

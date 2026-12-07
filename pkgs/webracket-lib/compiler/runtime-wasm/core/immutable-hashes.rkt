@@ -4293,18 +4293,20 @@
                          (unreachable)))
 
                (local.set $old-value
-                          (call $hash-ref
-                                (local.get $ht)
-                                (local.get $key)
-                                (local.get $fail)))
+                          (call $expect-one-value
+                                (call $hash-ref
+                                      (local.get $ht)
+                                      (local.get $key)
+                                      (local.get $fail))))
                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
                (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
                (array.set $Args (local.get $args) (i32.const 0) (local.get $old-value))
                (local.set $new-value
-                          (call_ref $ProcedureInvoker
-                                    (local.get $f)
-                                    (local.get $args)
-                                    (local.get $finv)))
+                          (call $expect-one-value
+                                (call_ref $ProcedureInvoker
+                                          (local.get $f)
+                                          (local.get $args)
+                                          (local.get $finv))))
                (call $hash-set
                      (local.get $ht)
                      (local.get $key)

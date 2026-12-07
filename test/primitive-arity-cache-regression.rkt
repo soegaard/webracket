@@ -40,6 +40,7 @@
          (only-in "support/primitive-path-cases.rkt" path-cases-for path-imports)
          (only-in "support/primitive-treelist-cases.rkt" treelist-cases-for treelist-imports)
          (only-in "support/primitive-vector-operation-cases.rkt" vector-operation-cases-for vector-operation-imports)
+         (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-cases-for hash-traversal-imports)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -80,7 +81,8 @@
         (bulk-port-cases-for #t)
         (path-cases-for #t)
         (treelist-cases-for #t)
-        (vector-operation-cases-for #t)))
+        (vector-operation-cases-for #t)
+        (hash-traversal-cases-for #t)))
 (define expected
   (append (read (open-input-string base-expected))
           (for/list ([cases (in-list reused-case-groups)])
@@ -103,7 +105,8 @@
                     pair-list-results accessor-results list-call-results collection-results pair-selector-results
                     hash-operation-results unicode-results numeric-predicate-results
                     numeric-operation-results elementary-math-results fixnum-results flonum-results text-results
-                    port-results bulk-port-results path-results treelist-results vector-operation-results)]
+                    port-results bulk-port-results path-results treelist-results
+                    vector-operation-results hash-traversal-results)]
             [cases (in-list reused-case-groups)])
         (write `(define (,name)
                   (list ,@(for/list ([row (in-list cases)])
@@ -136,6 +139,7 @@
    (format "~s\n" (car path-imports))
    (format "~s\n" (car treelist-imports))
    (format "~s\n" (car vector-operation-imports))
+   (format "~s\n" (car hash-traversal-imports))
    "(provide answer)\n"
    "(define (predicate x) (let ([result (not x)]) result))\n"
    "(define (integer-test x) (let ([result (fixnum? x)]) result))\n"
@@ -213,7 +217,7 @@
    "(define (boxed-kind-identity) (define a (box 7)) (define b (box 7)) (set-box! a 8) (list (mutable-box? a) (immutable-box? a) (eq? a b) (unbox a) (unbox b)))\n"
    "(define (boxed-kind-results) (list (boxed-kind-mutable-results) (boxed-kind-immutable-results) (boxed-kind-identity)))\n"
    reused-library-text
-   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results)))\n"))
+   "(define (answer) (list (predicate #f) (integer-test 7) (read-element (allocate-vector 1) 0) (unbox (allocate-box 9)) (call-with-values (lambda () (values 3 4)) list) (output-port? (port)) (read-across-mutation) (with-handlers ([exn:fail:contract? (lambda (e) 'contract)]) (read-element (vector) 0)) (boolean-results #f) (boolean-effects) (boolean-shadow) (folded-results) (discarded-results) (discarded-fixnum-results) (counted-results) (forward-results) (repeat-results) (repeat-fixnum-results) (mutability-results) (vector-predicate-results) (boxed-predicate-results) (boxed-mutability-results) (boxed-kind-results) (immutable-box-results) (vector-results) (constructor-predicate-results) (constructor-call-results) (unary-predicate-results) (unary-fold-results) (unary-repeatability-results) (unary-comparison-results) (typed-comparison-results) (typed-count-results) (predicate-count-results) (arithmetic-results) (pair-list-results) (accessor-results) (list-call-results) (collection-results) (pair-selector-results) (hash-operation-results) (unicode-results) (numeric-predicate-results) (numeric-operation-results) (elementary-math-results) (fixnum-results) (flonum-results) (text-results) (port-results) (bulk-port-results) (path-results) (treelist-results) (vector-operation-results) (hash-traversal-results)))\n"))
 
 ;; put! : path? string? -> void?
 ;;   Write owned fixture files below local/.
@@ -294,9 +298,9 @@
   (unless hit? (check-true (regexp-match? #rx"compiled output cache write:" err) label))
   (check-run! label (build-path ordinary "main.js")))
 
-;; separate! : string? boolean? [path?] [path?] [list?] -> hash?
+;; separate! : string? (or/c 'warm 'expand 'compile) [path?] [path?] [list?] -> hash?
 ;;   Assert measured work on real separate builds and preserve their manifests.
-(define (separate! label no-op? [root (build-path source "main.rkt")] [dest separate] [extra '()])
+(define (separate! label work-kind [root (build-path source "main.rkt")] [dest separate] [extra '()])
   ;; Defaults: original source/destination, no extra artifact-only arguments.
   (define-values (out err)
     (compile! label (append (list "--node" "--separate-modules" "--enable-simplify" "--jobs" "1" "--prefix" "arity"
@@ -306,11 +310,17 @@
   (check-equal? err "" label)
   (define result (call-with-input-file (build-path dest "build.json") read-json))
   (put! (build-path work (string-append label ".build.json")) (jsexpr->string result))
-  (cond
-    [no-op? (for ([field '(expansions compilerInvocations compilations assemblies links)])
-              (check-equal? (hash-ref result field) 0 (format "~a ~a" label field)))]
-    [else (check-true (positive? (hash-ref result 'compilations)) label)
-          (check-true (positive? (hash-ref result 'assemblies)) label)])
+  (case work-kind
+    [(warm expand)
+     (for ([field '(compilerInvocations compilations assemblies links)])
+       (check-equal? (hash-ref result field) 0 (format "~a ~a" label field)))
+     (define expansions (hash-ref result 'expansions))
+     (if (eq? work-kind 'expand)
+         (check-true (positive? expansions) label)
+         (check-equal? expansions 0 label))]
+    [(compile)
+     (check-true (positive? (hash-ref result 'compilations)) label)
+     (check-true (positive? (hash-ref result 'assemblies)) label)])
   (printf "~a actual work: expansions ~a, compilations ~a, assemblies ~a, links ~a\n"
           label (hash-ref result 'expansions) (hash-ref result 'compilations)
           (hash-ref result 'assemblies) (hash-ref result 'links))
@@ -341,8 +351,15 @@
       (put! (build-path source "library.rkt") library-text)
       (ordinary! "ordinary-cold" #f)
       (ordinary! "ordinary-warm" #t)
-      (define first (separate! "separate-cold" #f))
-      (separate! "separate-warm" #t)
+      (define first (separate! "separate-cold" 'compile))
+      (separate! "separate-warm" 'warm)
+      ;; A façade edit invalidates expansion. A comment-only edit leaves the
+      ;; normalized program and the independently compiled Wasm reusable.
+      (change-implementation! "../../webracket/primitives.rkt")
+      (ordinary! "ordinary-primitive-facade-edit" #f)
+      (ordinary! "ordinary-primitive-facade-warm" #t)
+      (separate! "separate-primitive-facade-edit" 'expand)
+      (separate! "separate-primitive-facade-warm" 'warm)
       (for ([edit '(["compiler.rkt" "compiler"]
                     ["private/primitives-db.rkt" "primitive-database"]
                     ["private/primitive-semantics.rkt" "metadata"]
@@ -363,9 +380,12 @@
                     ["runtime-wasm/core/treelists.rkt" "treelist-runtime"]
                     ["runtime-wasm/core/lists.rkt" "list-runtime"]
                     ["webify/module-extractor-spike.rkt" "module-extractor"]
+                    ["webify/lower.rkt" "module-lowering"]
                     ["runtime-wasm/core/symbols.rkt" "symbol-runtime"]
                     ["runtime-wasm/core/keywords.rkt" "keyword-runtime"]
                     ["runtime-wasm/core/vectors.rkt" "vector-runtime"]
+                    ["runtime-wasm/core/hashes.rkt" "generic-hash-runtime"]
+                    ["runtime-wasm/core/immutable-hashes.rkt" "immutable-hash-runtime"]
                     ["runtime-wasm/core/mutable-hashes.rkt" "hash-runtime"]
                     ["private/primitive-boolean-result.rkt" "boolean-adapter"]
                     ["private/primitive-fold.rkt" "fold-adapter"]
@@ -381,9 +401,9 @@
         (change-implementation! (car edit))
         (ordinary! (string-append "ordinary-" label "-edit") #f)
         (ordinary! (string-append "ordinary-" label "-warm") #t)
-        (define rebuilt (separate! (string-append "separate-" label "-edit") #f))
+        (define rebuilt (separate! (string-append "separate-" label "-edit") 'compile))
         (check-equal? (hash-ref rebuilt 'compilations) (hash-ref first 'compilations))
-        (separate! (string-append "separate-" label "-warm") #t))
+        (separate! (string-append "separate-" label "-warm") 'warm))
       ;; Publish the dependency, then remove its source. A new consumer may use
       ;; the interface/expansion artifacts, but cannot read library.rkt.
       (define package (build-path scratch "published"))
@@ -398,19 +418,33 @@
       (put! consumer main-text)
       (define extra (list "--artifact-only" "--artifact-index" index-path))
       (define dest (build-path scratch "source-free"))
-      (define source-free (separate! "source-free" #f consumer dest extra))
+      (define source-free (separate! "source-free" 'compile consumer dest extra))
       (check-equal? (hash-ref source-free 'compilations) 1)
-      (separate! "source-free-warm" #t consumer dest extra)
+      (separate! "source-free-warm" 'warm consumer dest extra)
       (define modules (hash-ref (read-build-index index-path) 'modules))
       (define interface (hash-ref (hash-ref modules 'arity/library) 'runtime))
       (define binary (artifact-binary-path interface (read-module-interface interface)))
       (delete-file binary)
       (define recovery-dest (build-path scratch "source-free-recovery"))
-      (define recovered (separate! "source-free-recovery" #f consumer recovery-dest extra))
-      (check-equal? (hash-ref recovered 'recoveries) 1)
-      (check-equal? (hash-ref recovered 'compilations) 2)
+      (define recovered (separate! "source-free-recovery" 'compile consumer recovery-dest extra))
+      (define events (hash-ref recovered 'events))
+      (define recovered-modules
+        (for/list ([event (in-list events)] #:when (equal? (hash-ref event 'stage) "recover"))
+          (hash-ref event 'module)))
+      ;; The in-hash case can also need its sequence checker from the published
+      ;; expansion graph when recovering the library.
+      (check-not-false (member "arity/library" recovered-modules))
+      (check-equal? (remove* '("arity/library" "webracket/private/for-hash-checks") recovered-modules) '())
+      (check-equal? (hash-ref recovered 'recoveries) (length (remove-duplicates recovered-modules)))
+      (define compiled-modules
+        (for/list ([event (in-list events)] #:when (equal? (hash-ref event 'stage) "compile"))
+          (hash-ref event 'module)))
+      (check-equal? (sort compiled-modules string<?) (sort (cons "arity/main" recovered-modules) string<?))
+      (check-equal? (hash-ref recovered 'compilations) (length compiled-modules))
+      (check-equal? (hash-ref recovered 'expansions) 1)
+      (check-false (file-exists? (build-path source "library.rkt")))
       (check-false (file-exists? binary))
-      (separate! "source-free-recovery-warm" #t consumer recovery-dest extra)
+      (separate! "source-free-recovery-warm" 'warm consumer recovery-dest extra)
       (void))
     (lambda () (remove-scratch! scratch))))
 

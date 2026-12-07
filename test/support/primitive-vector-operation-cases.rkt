@@ -65,7 +65,8 @@
 (define vector-operation-imports
   `((require (only-in webracket/primitives ,@vector-operation-primitives
                       [vector*-ref renamed-vector*-ref] [vector->values renamed-vector->values]
-                      [vector-map renamed-vector-map]))))
+                      [vector-map renamed-vector-map] [unsafe-vector-copy imported-unsafe-vector-copy])
+             (only-in racket/vector [vector-take provider-vector-take]))))
 
 (define native-vector-operation-imports
   '((require (only-in racket/base
@@ -74,7 +75,9 @@
                       vector-take vector-take-right vector-drop vector-drop-right
                       vector-split-at vector-split-at-right vector-memq vector-memv
                       vector-map vector-map! vector-count vector-argmin vector-argmax
-                      vector-filter vector-filter-not vector-member [vector-map renamed-vector-map]))))
+                      vector-filter vector-filter-not vector-member [vector-map renamed-vector-map]
+                      [vector-take provider-vector-take])
+             (only-in racket/unsafe/ops [unsafe-vector-copy imported-unsafe-vector-copy]))))
 
 (define vector-operation-cases
   '((vector-map-empty-callback-arity (vector-map (lambda () #t) #()) contract)
@@ -172,7 +175,13 @@
      arity)))
 
 (define module-vector-operation-cases
-  '((renamed-vector-operations
+  '((native-provider-vector-take (vector->list (provider-vector-take #(1 2 3) 1)) (returned (1)))
+    (imported-unsafe-vector-copy
+     (list (vector->list (imported-unsafe-vector-copy #(1 2 3)))
+           (vector->list (imported-unsafe-vector-copy #(1 2 3) 1))
+           (vector->list (runtime-apply imported-unsafe-vector-copy '(#(1 2 3) 1 2))))
+     (returned ((1 2 3) (2 3) (2))))
+    (renamed-vector-operations
      (list (let ([x (renamed-vector*-ref #(7 8) 1)]) x)
            (call-with-values (lambda () (renamed-vector->values #(1 2))) list)
            (vector->list (renamed-vector-map add1 #(6 7))))

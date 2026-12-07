@@ -10,7 +10,6 @@
          lower-trivial-continuation-prompts
          lower-trivial-continuation-marks
          lower-unsafe-undefined-checks
-         lower-hash-iteration-ops
          simplify-trivial-module-prompts
          lower-module-first-slice
          schemify-module-variable-free?
@@ -239,49 +238,6 @@
 
     (lower v)))
 
-;; lower-hash-iteration-ops : any/c -> any/c
-;;   Lower stdlib hash iteration names to runtime primitives for no-stdlib slices.
-(define (lower-hash-iteration-ops v)
-  (define (lower-rator rator)
-    (case (unwrap rator)
-      [(hash-iterate-first)     'mutable-hash-iterate-first]
-      [(hash-iterate-next)      'mutable-hash-iterate-next]
-      [(hash-iterate-key)       'mutable-hash-iterate-key]
-      [(hash-iterate-value)     'mutable-hash-iterate-value]
-      [(hash-iterate-pair)      'mutable-hash-iterate-pair]
-      [(hash-iterate-key+value) 'mutable-hash-iterate-key+value]
-      [else                     (lower rator)]))
-
-  (define (lower v)
-    (reannotate
-     v
-     (match v
-       [`(hash-iterate-key ,ht ,pos)
-        `(mutable-hash-iterate-key ,(lower ht) ,(lower pos) unsafe-undefined)]
-       [`(hash-iterate-value ,ht ,pos)
-        `(mutable-hash-iterate-value ,(lower ht) ,(lower pos) unsafe-undefined)]
-       [`(hash-iterate-pair ,ht ,pos)
-        `(mutable-hash-iterate-pair ,(lower ht) ,(lower pos) unsafe-undefined)]
-       [`(hash-iterate-key+value ,ht ,pos)
-        `(mutable-hash-iterate-key+value ,(lower ht) ,(lower pos) unsafe-undefined)]
-      [`(quote ,_)
-       v]
-       [`(,rator . ,args)
-        `(,(lower-rator rator) . ,(lower-list args))]
-       [`,_
-        v])))
-
-  ;; lower-list : list? -> list?
-  ;;   Lower each wrapped list element.
-  (define (lower-list l)
-    (cond
-      [(wrap-null? l) '()]
-      [(wrap-pair? l) (cons (lower (wrap-car l))
-                            (lower-list (wrap-cdr l)))]
-      [else (lower l)]))
-
-  (lower v))
-
 ;; lower-unsafe-undefined-checks : any/c -> any/c
 ;;   Lower Schemify unsafe-undefined guards to explicit runtime checks.
 (define (lower-unsafe-undefined-checks v)
@@ -389,11 +345,10 @@
      (lower-trivial-continuation-marks
       (simplify-trivial-module-prompts
        (lower-unsafe-undefined-checks
-        (lower-hash-iteration-ops
-         (lower-trivial-continuation-prompts
-          (lower-simple-parameters
-           (simplify-compatibility-apps
-            (lower-module-variable-ops v))))))))))))
+        (lower-trivial-continuation-prompts
+         (lower-simple-parameters
+          (simplify-compatibility-apps
+           (lower-module-variable-ops v)))))))))))
 
 ;; lower-trivial-continuation-marks : any/c -> any/c
 ;;   Erase continuation marks while preserving key/value effects and order.

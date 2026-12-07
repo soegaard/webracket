@@ -1242,7 +1242,7 @@
        `(func $hash-ref! (type $Prim3)
               (param $ht     (ref eq))  ;; hash table
               (param $key    (ref eq))  ;; lookup key
-              (param $to-set (ref eq))  ;; value to insert when missing (optional, default = raises error)
+              (param $to-set (ref eq))  ;; value or thunk to use when the key is missing
               (result        (ref eq))
 
               ;; Check type: must be (ref $Hash)
@@ -1437,10 +1437,11 @@
                                (local.set $proc   (ref.cast (ref $Procedure) (local.get $to-set)))
                                (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
                                (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
-                               (call_ref $ProcedureInvoker
-                                         (local.get $proc)
-                                         (local.get $noargs)
-                                         (local.get $inv)))
+                               (call $expect-one-value
+                                     (call_ref $ProcedureInvoker
+                                               (local.get $proc)
+                                               (local.get $noargs)
+                                               (local.get $inv))))
                               (else
                                (local.get $to-set))))
 
@@ -1682,10 +1683,11 @@
                                                        (i32.add (local.get $slot) (i32.const 1))))
                                  (array.set $Args (local.get $args) (i32.const 0) (local.get $old-value))
                                  (local.set $new-value
-                                            (call_ref $ProcedureInvoker
-                                                      (local.get $proc)
-                                                      (local.get $args)
-                                                      (local.get $finv)))
+                                            (call $expect-one-value
+                                                  (call_ref $ProcedureInvoker
+                                                            (local.get $proc)
+                                                            (local.get $args)
+                                                            (local.get $finv))))
                                  (array.set $Array
                                             (local.get $entries)
                                             (i32.add (local.get $slot) (i32.const 1))
@@ -1710,20 +1712,22 @@
                                (local.set $fail-proc (ref.cast (ref $Procedure) (local.get $fail)))
                                (local.set $fail-inv  (struct.get $Procedure $invoke (local.get $fail-proc)))
                                (local.set $noargs    (array.new $Args (global.get $null) (i32.const 0)))
-                               (call_ref $ProcedureInvoker
-                                         (local.get $fail-proc)
-                                         (local.get $noargs)
-                                         (local.get $fail-inv)))
+                               (call $expect-one-value
+                                     (call_ref $ProcedureInvoker
+                                               (local.get $fail-proc)
+                                               (local.get $noargs)
+                                               (local.get $fail-inv))))
                               (else
                                (local.get $fail))))
 
                ;; Apply updater to default and insert mapping
                (array.set $Args (local.get $args) (i32.const 0) (local.get $default))
                (local.set $new-value
-                          (call_ref $ProcedureInvoker
-                                    (local.get $proc)
-                                    (local.get $args)
-                                    (local.get $finv)))
+                          (call $expect-one-value
+                                (call_ref $ProcedureInvoker
+                                          (local.get $proc)
+                                          (local.get $args)
+                                          (local.get $finv))))
 
                (call ,set!/checked
                      (local.get $table)
@@ -2073,6 +2077,18 @@
                               (global.get $string:hash?)
                               (local.get $ht2))
                         (unreachable)))
+              (if (i32.ne (call $hash-kind/i32 (local.get $ht1))
+                          (call $hash-kind/i32 (local.get $ht2)))
+                  (then
+                   (call $raise-arguments-error
+                         (global.get $symbol:hash-keys-subset?)
+                         (global.get $string:hash-keys-subset:different-key-comparison)
+                         (array.new_fixed $Args 4
+                                          (global.get $string:hash-keys-subset:first-table)
+                                          (local.get $ht1)
+                                          (global.get $string:hash-keys-subset:second-table)
+                                          (local.get $ht2)))
+                   (unreachable)))
 
               (local.set $pos (call $mutable-hash-iterate-first (local.get $ht1)))
               (block $done
