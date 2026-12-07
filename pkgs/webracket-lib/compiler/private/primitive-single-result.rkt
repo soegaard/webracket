@@ -143,6 +143,15 @@
     current-seconds current-inexact-milliseconds current-milliseconds
     current-process-milliseconds current-gc-milliseconds
     seconds->date current-date
+    print-pair-curly-braces print-mpair-curly-braces print-unreadable print-graph
+    print-struct print-box print-vector-length print-hash-table
+    print-boolean-long-form print-reader-abbreviations print-as-expression
+    read-square-bracket-as-paren read-curly-brace-as-paren read-square-bracket-with-tag read-curly-brace-with-tag
+    read-accept-reader read-accept-lang read-accept-compiled read-accept-box
+    read-accept-bar-quote read-accept-graph read-syntax-accept-graph read-accept-dot
+    read-accept-infix-dot read-accept-quasiquote read-cdot read-single-flonum
+    read-decimal-as-inexact read-case-sensitive
+    error-print-source-location load-on-demand-enabled use-user-specific-search-paths
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -294,7 +303,17 @@
                           (core date-second) (core date-minute) (core date-hour) (core date-day) (core date-month)
                           (core date-year) (core date-week-day) (core date-year-day) (core date-dst?)
                           (core date-time-zone-offset) (core date*-nanosecond) (core date*-time-zone-name)
-                          (core current-process-milliseconds) (core current-date)))
+                          (core current-process-milliseconds) (core current-date)
+                          (core read-square-bracket-as-paren) (core read-curly-brace-as-paren)
+                          (core read-square-bracket-with-tag) (core read-curly-brace-with-tag)
+                          (core read-accept-reader) (core read-accept-lang)
+                          (core read-accept-compiled) (core read-accept-box)
+                          (core read-accept-bar-quote) (core read-accept-graph)
+                          (core read-syntax-accept-graph) (core read-accept-dot)
+                          (core read-accept-infix-dot) (core read-accept-quasiquote)
+                          (core read-cdot) (core read-single-flonum)
+                          (core read-decimal-as-inexact) (core read-case-sensitive)
+                          (core load-on-demand-enabled) (core use-user-specific-search-paths)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

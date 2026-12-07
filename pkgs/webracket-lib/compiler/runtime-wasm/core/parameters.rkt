@@ -103,136 +103,103 @@
     default-print
     current-environment-variables))
 
-;; reader-printer-policy-parameter-specs : (listof (list symbol? symbol? symbol? symbol?))
-;;   Describe the boolean reader/printing policy parameters with their
-;;   function, error-name symbol, global value cell, and primitive procedure.
+;; reader-printer-policy-parameter-specs : (listof (list symbol? symbol? symbol?))
+;;   Describe each boolean policy's function, value cell, and primitive procedure.
 (define reader-printer-policy-parameter-specs
   '(( $load-on-demand-enabled
-      $symbol:load-on-demand-enabled
       $load-on-demand-enabled-value
       $prim:load-on-demand-enabled)
     ( $use-user-specific-search-paths
-      $symbol:use-user-specific-search-paths
       $use-user-specific-search-paths-value
       $prim:use-user-specific-search-paths)
     ( $read-square-bracket-as-paren
-      $symbol:read-square-bracket-as-paren
       $read-square-bracket-as-paren-value
       $prim:read-square-bracket-as-paren)
     ( $read-curly-brace-as-paren
-      $symbol:read-curly-brace-as-paren
       $read-curly-brace-as-paren-value
       $prim:read-curly-brace-as-paren)
     ( $read-square-bracket-with-tag
-      $symbol:read-square-bracket-with-tag
       $read-square-bracket-with-tag-value
       $prim:read-square-bracket-with-tag)
     ( $read-curly-brace-with-tag
-      $symbol:read-curly-brace-with-tag
       $read-curly-brace-with-tag-value
       $prim:read-curly-brace-with-tag)
     ( $read-accept-reader
-      $symbol:read-accept-reader
       $read-accept-reader-value
       $prim:read-accept-reader)
     ( $read-accept-lang
-      $symbol:read-accept-lang
       $read-accept-lang-value
       $prim:read-accept-lang)
     ( $read-accept-compiled
-      $symbol:read-accept-compiled
       $read-accept-compiled-value
       $prim:read-accept-compiled)
     ( $read-accept-box
-      $symbol:read-accept-box
       $read-accept-box-value
       $prim:read-accept-box)
     ( $read-accept-bar-quote
-      $symbol:read-accept-bar-quote
       $read-accept-bar-quote-value
       $prim:read-accept-bar-quote)
     ( $read-accept-graph
-      $symbol:read-accept-graph
       $read-accept-graph-value
       $prim:read-accept-graph)
     ( $read-syntax-accept-graph
-      $symbol:read-syntax-accept-graph
       $read-syntax-accept-graph-value
       $prim:read-syntax-accept-graph)
     ( $read-accept-dot
-      $symbol:read-accept-dot
       $read-accept-dot-value
       $prim:read-accept-dot)
     ( $read-accept-infix-dot
-      $symbol:read-accept-infix-dot
       $read-accept-infix-dot-value
       $prim:read-accept-infix-dot)
     ( $read-accept-quasiquote
-      $symbol:read-accept-quasiquote
       $read-accept-quasiquote-value
       $prim:read-accept-quasiquote)
     ( $read-cdot
-      $symbol:read-cdot
       $read-cdot-value
       $prim:read-cdot)
     ( $read-single-flonum
-      $symbol:read-single-flonum
       $read-single-flonum-value
       $prim:read-single-flonum)
     ( $read-decimal-as-inexact
-      $symbol:read-decimal-as-inexact
       $read-decimal-as-inexact-value
       $prim:read-decimal-as-inexact)
     ( $read-case-sensitive
-      $symbol:read-case-sensitive
       $read-case-sensitive-value
       $prim:read-case-sensitive)
     ( $print-pair-curly-braces
-      $symbol:print-pair-curly-braces
       $print-pair-curly-braces-value
       $prim:print-pair-curly-braces)
     ( $print-mpair-curly-braces
-      $symbol:print-mpair-curly-braces
       $print-mpair-curly-braces-value
       $prim:print-mpair-curly-braces)
     ( $print-unreadable
-      $symbol:print-unreadable
       $print-unreadable-value
       $prim:print-unreadable)
     ( $print-graph
-      $symbol:print-graph
       $print-graph-value
       $prim:print-graph)
     ( $print-struct
-      $symbol:print-struct
       $print-struct-value
       $prim:print-struct)
     ( $print-box
-      $symbol:print-box
       $print-box-value
       $prim:print-box)
     ( $print-vector-length
-      $symbol:print-vector-length
       $print-vector-length-value
       $prim:print-vector-length)
     ( $print-hash-table
-      $symbol:print-hash-table
       $print-hash-table-value
       $prim:print-hash-table)
     ( $print-boolean-long-form
-      $symbol:print-boolean-long-form
       $print-boolean-long-form-value
       $prim:print-boolean-long-form)
     ( $print-reader-abbreviations
-      $symbol:print-reader-abbreviations
       $print-reader-abbreviations-value
       $prim:print-reader-abbreviations)
     ( $print-as-expression
-      $symbol:print-as-expression
       $print-as-expression-value
       $prim:print-as-expression)
     ( $error-print-source-location
-      $symbol:error-print-source-location
       $error-print-source-location-value
       $prim:error-print-source-location)))
 
@@ -408,7 +375,7 @@
 ;;   Declare primitive procedure globals used by reader/printer policy parameters.
 (define reader-printer-policy-parameter-primitive-global-forms
   (for/list ([spec (in-list reader-printer-policy-parameter-specs)])
-    (match-define (list _name _symbol _global primitive) spec)
+    (match-define (list _name _global primitive) spec)
     `(global ,primitive (mut (ref eq)) (global.get $undefined))))
 
 ;; reader-printer-policy-parameter-primitive-global-names : (listof symbol?)
@@ -420,7 +387,9 @@
 ;; reader-printer-policy-parameter-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for generated policy parameters.
 (define reader-printer-policy-parameter-helper-names
-  (map first reader-printer-policy-parameter-specs))
+  (list* '$reader-printer-policy-parameter?/i32
+         '$coerce-boolean-parameter-value
+         (map first reader-printer-policy-parameter-specs)))
 
 ;; compile-parameter-global-forms : (listof datum?)
 ;;   Declare globals backing compile metadata parameters.
@@ -858,23 +827,18 @@
 (define (reader-printer-policy-parameter-helper-forms helper-index)
   (parameter-helper-forms helper-index reader-printer-policy-parameter-helper-names))
 
-;; reader-printer-policy-parameter-form : symbol? symbol? symbol? symbol? -> datum?
+;; reader-printer-policy-parameter-form : symbol? symbol? symbol? -> datum?
 ;;   Generate one boolean reader/printing policy parameter function.
-(define (reader-printer-policy-parameter-form name symbol global primitive)
+(define (reader-printer-policy-parameter-form name global primitive)
   `(func ,name (type $Prim01)
-         (param $v (ref eq)) ;; optional boolean?
+         (param $v (ref eq)) ;; optional any/c; omitted for a read
          (result   (ref eq))
 
          (if (ref.eq (local.get $v) (global.get $missing))
              (then (return (call $parameter-value-or-global
                                  (global.get ,primitive)
                                  (global.get ,global)))))
-         (if (ref.eq (call $boolean? (local.get $v)) (global.get $false))
-             (then (call $raise-argument-error1
-                         (global.get ,symbol)
-                         (global.get $string:boolean?)
-                         (local.get $v))
-                   (unreachable)))
+         (local.set $v (call $coerce-boolean-parameter-value (local.get $v)))
          (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
                               (global.get $false)))
              (then (return (call $extend-current-parameterization!
@@ -886,8 +850,30 @@
 ;; reader-printer-policy-parameter-forms : (listof datum?)
 ;;   Generate the reader/printing policy parameter function forms.
 (define reader-printer-policy-parameter-forms
-  (for/list ([spec (in-list reader-printer-policy-parameter-specs)])
-    (apply reader-printer-policy-parameter-form spec)))
+  (append
+   (list
+    ;; reader-printer-policy-parameter?/i32 : any/c -> i32
+    ;;   Recognize the registered policy procedures by identity.
+    `(func $reader-printer-policy-parameter?/i32
+           (param $v (ref eq))
+           (result i32)
+           (if (i32.eqz (ref.test (ref $PrimitiveProcedure) (local.get $v)))
+               (then (return (i32.const 0))))
+           ,@(for/list ([primitive (in-list reader-printer-policy-parameter-primitive-global-names)])
+               `(if (ref.eq (local.get $v) (global.get ,primitive))
+                    (then (return (i32.const 1)))))
+           (i32.const 0))
+    ;; coerce-boolean-parameter-value : any/c -> boolean?
+    ;;   Store the Racket truth value on both direct and scoped assignments.
+    '(func $coerce-boolean-parameter-value
+           (param $v (ref eq))
+           (result (ref eq))
+           (if (result (ref eq))
+               (ref.eq (local.get $v) (global.get $false))
+               (then (global.get $false))
+               (else (global.get $true)))))
+   (for/list ([spec (in-list reader-printer-policy-parameter-specs)])
+     (apply reader-printer-policy-parameter-form spec))))
 
 ;; parameter-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate parameterization helpers shared by core and monolithic runtime.
@@ -949,55 +935,16 @@
                (then (return (global.get $true))))
            (if (ref.eq (local.get $v) (global.get $prim:error-print-width))
                (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:error-print-source-location))
-               (then (return (global.get $true))))
            (if (ref.eq (local.get $v) (global.get $prim:error-value->string-handler))
                (then (return (global.get $true))))
            (if (ref.eq (local.get $v) (global.get $prim:error-syntax->string-handler))
                (then (return (global.get $true))))
            (if (ref.eq (local.get $v) (global.get $prim:error-module-path->string-handler))
                (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:load-on-demand-enabled))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:use-user-specific-search-paths))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-square-bracket-as-paren))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-curly-brace-as-paren))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-square-bracket-with-tag))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-curly-brace-with-tag))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-reader))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-lang))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-compiled))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-box))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-bar-quote))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-graph))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-syntax-accept-graph))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-dot))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-infix-dot))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-accept-quasiquote))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-cdot))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-single-flonum))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-decimal-as-inexact))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:read-case-sensitive))
-               (then (return (global.get $true))))
-           (global.get $false))
+           (if (result (ref eq))
+               (call $reader-printer-policy-parameter?/i32 (local.get $v))
+               (then (global.get $true))
+               (else (global.get $false))))
 
      ;; reparameterize : any/c -> any/c
      ;;   Bootstrap identity for the extracted expander. The scoped
@@ -1083,6 +1030,8 @@
                         (local.set $pair (ref.cast (ref $Pair) (local.get $rest)))
                         (local.set $val  (struct.get $Pair $a (local.get $pair)))
                         (local.set $rest (struct.get $Pair $d (local.get $pair)))
+                        (if (call $reader-printer-policy-parameter?/i32 (local.get $param))
+                            (then (local.set $val (call $coerce-boolean-parameter-value (local.get $val)))))
                         (local.set $out
                                    (struct.new $Pair
                                                (i32.const 0)

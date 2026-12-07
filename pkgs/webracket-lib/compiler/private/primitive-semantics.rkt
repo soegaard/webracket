@@ -347,7 +347,23 @@
                                  (date-time-zone-offset . 1) (date*-nanosecond . 1) (date*-time-zone-name . 1)
                                  (current-seconds . 0) (current-inexact-milliseconds . 0) (current-milliseconds . 0)
                                  (current-process-milliseconds . (0 1)) (current-gc-milliseconds . 0)
-                                 (seconds->date . (1 2)) (current-date . 0)))])
+                                 (seconds->date . (1 2)) (current-date . 0)
+                                 (print-pair-curly-braces . (0 1)) (print-mpair-curly-braces . (0 1))
+                                 (print-unreadable . (0 1)) (print-graph . (0 1))
+                                 (print-struct . (0 1)) (print-box . (0 1))
+                                 (print-vector-length . (0 1)) (print-hash-table . (0 1))
+                                 (print-boolean-long-form . (0 1)) (print-reader-abbreviations . (0 1))
+                                 (print-as-expression . (0 1)) (read-square-bracket-as-paren . (0 1))
+                                 (read-curly-brace-as-paren . (0 1)) (read-square-bracket-with-tag . (0 1))
+                                 (read-curly-brace-with-tag . (0 1)) (read-accept-reader . (0 1))
+                                 (read-accept-lang . (0 1)) (read-accept-compiled . (0 1))
+                                 (read-accept-box . (0 1)) (read-accept-bar-quote . (0 1))
+                                 (read-accept-graph . (0 1)) (read-syntax-accept-graph . (0 1))
+                                 (read-accept-dot . (0 1)) (read-accept-infix-dot . (0 1))
+                                 (read-accept-quasiquote . (0 1)) (read-cdot . (0 1))
+                                 (read-single-flonum . (0 1)) (read-decimal-as-inexact . (0 1))
+                                 (read-case-sensitive . (0 1)) (error-print-source-location . (0 1))
+                                 (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1951,6 +1967,47 @@
   [effects (read external)]
   [lowering seconds->date])
 
+(define-syntax-rule (define-boolean-parameter-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures
+     [() -> (values boolean) [effects (read parameters)]]
+     [([value any]) -> (values void) [effects (read parameters) (write parameters)]]]
+    [lowering name]))
+
+(define-boolean-parameter-semantics print-pair-curly-braces)
+(define-boolean-parameter-semantics print-mpair-curly-braces)
+(define-boolean-parameter-semantics print-unreadable)
+(define-boolean-parameter-semantics print-graph)
+(define-boolean-parameter-semantics print-struct)
+(define-boolean-parameter-semantics print-box)
+(define-boolean-parameter-semantics print-vector-length)
+(define-boolean-parameter-semantics print-hash-table)
+(define-boolean-parameter-semantics print-boolean-long-form)
+(define-boolean-parameter-semantics print-reader-abbreviations)
+(define-boolean-parameter-semantics print-as-expression)
+(define-boolean-parameter-semantics read-square-bracket-as-paren)
+(define-boolean-parameter-semantics read-curly-brace-as-paren)
+(define-boolean-parameter-semantics read-square-bracket-with-tag)
+(define-boolean-parameter-semantics read-curly-brace-with-tag)
+(define-boolean-parameter-semantics read-accept-reader)
+(define-boolean-parameter-semantics read-accept-lang)
+(define-boolean-parameter-semantics read-accept-compiled)
+(define-boolean-parameter-semantics read-accept-box)
+(define-boolean-parameter-semantics read-accept-bar-quote)
+(define-boolean-parameter-semantics read-accept-graph)
+(define-boolean-parameter-semantics read-syntax-accept-graph)
+(define-boolean-parameter-semantics read-accept-dot)
+(define-boolean-parameter-semantics read-accept-infix-dot)
+(define-boolean-parameter-semantics read-accept-quasiquote)
+(define-boolean-parameter-semantics read-cdot)
+(define-boolean-parameter-semantics read-single-flonum)
+(define-boolean-parameter-semantics read-decimal-as-inexact)
+(define-boolean-parameter-semantics read-case-sensitive)
+(define-boolean-parameter-semantics error-print-source-location)
+(define-boolean-parameter-semantics load-on-demand-enabled)
+(define-boolean-parameter-semantics use-user-specific-search-paths)
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2845,6 +2902,17 @@
         date*-nanosecond:semantics date*-time-zone-name:semantics
         current-seconds:semantics current-inexact-milliseconds:semantics current-milliseconds:semantics
         current-process-milliseconds:semantics current-gc-milliseconds:semantics seconds->date:semantics current-date:semantics
+        print-pair-curly-braces:semantics print-mpair-curly-braces:semantics print-unreadable:semantics
+        print-graph:semantics print-struct:semantics print-box:semantics
+        print-vector-length:semantics print-hash-table:semantics print-boolean-long-form:semantics
+        print-reader-abbreviations:semantics print-as-expression:semantics read-square-bracket-as-paren:semantics
+        read-curly-brace-as-paren:semantics read-square-bracket-with-tag:semantics read-curly-brace-with-tag:semantics
+        read-accept-reader:semantics read-accept-lang:semantics read-accept-compiled:semantics
+        read-accept-box:semantics read-accept-bar-quote:semantics read-accept-graph:semantics
+        read-syntax-accept-graph:semantics read-accept-dot:semantics read-accept-infix-dot:semantics
+        read-accept-quasiquote:semantics read-cdot:semantics read-single-flonum:semantics
+        read-decimal-as-inexact:semantics read-case-sensitive:semantics error-print-source-location:semantics
+        load-on-demand-enabled:semantics use-user-specific-search-paths:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

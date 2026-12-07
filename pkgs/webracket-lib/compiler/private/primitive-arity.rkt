@@ -141,6 +141,15 @@
     current-seconds current-inexact-milliseconds current-milliseconds
     current-process-milliseconds current-gc-milliseconds
     seconds->date current-date
+    print-pair-curly-braces print-mpair-curly-braces print-unreadable print-graph
+    print-struct print-box print-vector-length print-hash-table
+    print-boolean-long-form print-reader-abbreviations print-as-expression
+    read-square-bracket-as-paren read-curly-brace-as-paren read-square-bracket-with-tag read-curly-brace-with-tag
+    read-accept-reader read-accept-lang read-accept-compiled read-accept-box
+    read-accept-bar-quote read-accept-graph read-syntax-accept-graph read-accept-dot
+    read-accept-infix-dot read-accept-quasiquote read-cdot read-single-flonum
+    read-decimal-as-inexact read-case-sensitive
+    error-print-source-location load-on-demand-enabled use-user-specific-search-paths
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

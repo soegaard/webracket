@@ -48,6 +48,8 @@
                   procedure-arities procedure-primitives procedure-boolean-primitives procedure-single-refinements)
          (only-in "support/primitive-date-time-cases.rkt"
                   date-time-arities date-time-primitives date-time-boolean-primitives date-time-single-refinements)
+         (only-in "support/primitive-boolean-parameter-cases.rkt"
+                  boolean-parameter-primitives boolean-parameter-single-refinements boolean-parameter-reader-provider-names)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -59,13 +61,14 @@
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt" primitive-arity->shape)
+         (only-in "../pkgs/webracket-lib/compiler/webify/read-provider.rkt" webify-read-public-alias-symbols)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-debug-allocations? current-debug-procedures?)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                  primitive-arity/legacy primitive-inline-spec-ref
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
-                                 single-valued-primitive?/legacy foldable?/legacy partial-foldable?
+                                 single-valued-primitive?/legacy boolean-valued-primitive? foldable?/legacy partial-foldable?
                                  discardable-primitive-call?/legacy simplify-primitive-identifier)))
 
 (module foreign-provider racket/base
@@ -100,7 +103,8 @@
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
                                     path-primitives treelist-primitives vector-operation-primitives
                                     hash-traversal-primitives exception-primitives source-location-primitives
-                                    structure-primitives procedure-primitives date-time-primitives))])
+                                    structure-primitives procedure-primitives date-time-primitives
+                                    boolean-parameter-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -276,6 +280,7 @@
                                  [(memq name structure-primitives) '(structure-call-shape normal-result)]
                                  [(memq name procedure-primitives) '(procedure-call-shape normal-result)]
                                  [(memq name date-time-primitives) '(date-time-call-shape normal-result)]
+                                 [(memq name boolean-parameter-primitives) '(parameter-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -935,6 +940,32 @@
             'unknown))
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior effects 'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "boolean policy declarations match their Wasm entry points and effects"
+  (check-equal?
+   (filter (lambda (name) (memq name webify-read-public-alias-symbols)) boolean-parameter-primitives)
+   boolean-parameter-reader-provider-names)
+  (for ([name (in-list boolean-parameter-primitives)])
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type '$Prim01 label)
+    (check-equal? (primitive-arity->shape name '(0 1)) 16 label)
+    (check-equal? (old:primitive-arity/legacy name) '(0 1) label)
+    (check-equal? (primitive-semantics-arity entry) '(0 1) label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (not (memq name boolean-parameter-single-refinements)) label)
+    (check-false (old:boolean-valued-primitive? name) label)
+    (match-define (list getter setter) (primitive-semantics-signatures entry))
+    (check-equal? (primitive-signature-results getter) '(values boolean) label)
+    (check-equal? (primitive-signature-results setter) '(values void) label)
+    (check-equal? (primitive-signature-arguments setter) (list (primitive-argument 'value 'any)) label)
+    (check-equal? (primitive-signature-behavior getter)
+                  (primitive-behavior '((read parameters)) 'unknown 'unknown 'unknown 'never) label)
+    (check-equal? (primitive-signature-behavior setter)
+                  (primitive-behavior '((read parameters) (write parameters)) 'unknown 'unknown 'unknown 'never) label)))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

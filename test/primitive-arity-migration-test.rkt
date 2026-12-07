@@ -33,6 +33,7 @@
          (only-in "support/primitive-structure-cases.rkt" structure-arities structure-primitives)
          (only-in "support/primitive-procedure-cases.rkt" procedure-arities procedure-primitives)
          (only-in "support/primitive-date-time-cases.rkt" date-time-arities date-time-primitives)
+         (only-in "support/primitive-boolean-parameter-cases.rkt" boolean-parameter-primitives)
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -49,10 +50,12 @@
   (define (not x y) (list x y))
   (define not-id #'not))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values])
+         (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values]
+                  [print-box renamed-print-box] [read-accept-box native-read-accept-box])
          (only-in "../pkgs/webracket/primitives.rkt"
                   [apply renamed-apply] [identity renamed-identity]
                   [make-date* renamed-make-date*] [seconds->date renamed-seconds->date]
+                  [read-case-sensitive renamed-read-case-sensitive] [read-accept-box renamed-read-accept-box]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
                   [make-exn:fail:read:eof renamed-make-read-eof] [exn-message renamed-exn-message]
                   [make-exn:fail:filesystem:missing-module renamed-make-filesystem-missing]
@@ -85,8 +88,8 @@
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
-            procedure-primitives date-time-primitives))
-  (check-equal? (hash-count arities) 686)
+            procedure-primitives date-time-primitives boolean-parameter-primitives))
+  (check-equal? (hash-count arities) 718)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -197,6 +200,18 @@
     (parameterize ([current-primitive-arity-mode mode])
       (check-equal? (compiler:primitive-arity #'renamed-make-date*) 12)
       (check-equal? (compiler:primitive-arity #'renamed-seconds->date) '(1 2)))))
+
+(test-case "boolean policy arities apply to core identities and respect reader provider ownership"
+  (for ([name (in-list boolean-parameter-primitives)])
+    (check-equal? (hash-ref arities (list 'core name)) '(0 1) (~a name)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-print-box) '(0 1))
+      (check-equal? (compiler:primitive-arity #'renamed-read-case-sensitive) '(0 1))
+      (check-equal? (compiler:primitive-arity #'renamed-read-accept-box) '(0 1))
+      (check-false (compiler:primitive-arity #'native-read-accept-box))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'read-accept-box)])
+        (check-false (compiler:primitive-arity #'renamed-read-accept-box))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

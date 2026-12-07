@@ -2015,9 +2015,53 @@ adapters, constructor dispatch, time runtime, and JavaScript host bridge.
 All 16 warm separate builds did zero compiler work, and all 56 Node runs
 returned identical output.
 
+## Reader, printer, diagnostic, and loader parameters
+
+The Racket 9.3.0.2 control accepted a non-boolean value in
+`read-case-sensitive`, read `#t` from a truthy scoped binding of
+`print-as-expression`, and recognized `print-box` as a parameter. Both Wasm
+runtimes reproduced the contract error, raw symbol result, and false predicate
+result with and without modules.
+
+The repaired legacy path passes all three repros. The shared setter and
+parameterization builder coerce values before storing them. Core
+`parameter?` recognizes all 32 procedures using the same definitions used
+to generate the setters. The tests cover first-class calls, nested scopes,
+restoration after exceptions, and the leading quote produced by the scoped
+printer setting.
+
+The stages cover 22 printer decisions, 36 reader decisions, and six diagnostic
+and loader decisions. All 32 arities agree with the legacy table and use the
+same optional-argument Wasm type. Twelve single-result proofs agree with legacy
+reflection and twenty refine unknown counts. The ordinary module fixture
+checks the core bindings and the reader provider fixture separately exercises
+the corresponding reader-owned settings.
+
+The native control and all eight Wasm configurations passed 96,304
+observations, 31,970 first-class arity checks, and 73 named policy checks
+with zero metadata failures. The focused control-flow and parameterization
+fixtures returned 21 true results.
+
+The reader provider accepted and rejected dotted-pair input according to its
+`read-accept-dot` setting in both runtimes. Chromium reported the same
+scoped printing result through `port-print-handler` in combined, split, and
+separate builds. All expected Wasm requests succeeded. The public `print`
+call also passed the ordinary module matrix. A separate build of
+`#lang webracket/base` followed by `(print 'sample)` reproduced
+`missing-after-reflection` for `1/print` at baseline revision `8b8adbfeaf`.
+
+The cache fixture imports a library that uses the default port print handler
+under a scoped policy. After removing the library source, the artifact-only
+build compiled one consumer. Removing the library Wasm exercised recovery of
+the library and consumer from the published expansion artifacts. Four isolated
+edits to the declarations, arity adapter, result adapter, and parameter runtime
+each missed the ordinary output cache and rebuilt the two separate artifacts.
+All seven warm separate builds did zero compiler work. All 24 Node runs
+returned the same policy and rendering results.
+
 ## Before further adoption
 
-All 686 argument arities, 669 single-result proofs, 194 boolean-result proofs,
+All 718 argument arities, 701 single-result proofs, 194 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

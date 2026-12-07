@@ -41,6 +41,8 @@
          (only-in "support/primitive-procedure-cases.rkt"
                   procedure-single-primitives procedure-single-refinements)
          (only-in "support/primitive-date-time-cases.rkt" date-time-primitives date-time-single-refinements)
+         (only-in "support/primitive-boolean-parameter-cases.rkt"
+                  boolean-parameter-primitives boolean-parameter-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
@@ -109,8 +111,8 @@
             (remq 'hash-iterate-key+value hash-traversal-primitives)
             exception-primitives source-location-primitives
             (remove* (map car structure-multiple-results) structure-primitives)
-            procedure-single-primitives date-time-primitives))
-  (check-equal? (hash-count results) 669)
+            procedure-single-primitives date-time-primitives boolean-parameter-primitives))
+  (check-equal? (hash-count results) 701)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -135,7 +137,8 @@
                                     treelist-single-refinements vector-operation-single-refinements
                                     hash-traversal-single-refinements exception-single-refinements
                                     source-location-single-refinements structure-single-refinements
-                                    procedure-single-refinements date-time-single-refinements)))
+                                    procedure-single-refinements date-time-single-refinements
+                                    boolean-parameter-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -434,6 +437,18 @@
   (check-not-false (memq 'let-values (flatten previous)))
   (check-equal? (typed-result-ir source 'compare) previous)
   (check-equal? (typed-result-ir source 'metadata) '(#%expression (λ (record) (date*-nanosecond record)))))
+
+(test-case "boolean policy proofs keep the read or write and remove only its result check"
+  (for ([name (in-list boolean-parameter-single-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata) (~a name)))))
+  (define source (datum->syntax #f '(lambda (x) (let ([result (read-case-sensitive x)]) result))))
+  (define previous (typed-result-ir source 'legacy))
+  (check-not-false (memq 'let-values (flatten previous)))
+  (check-equal? (typed-result-ir source 'compare) previous)
+  (check-equal? (typed-result-ir source 'metadata) '(#%expression (λ (x) (read-case-sensitive x)))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

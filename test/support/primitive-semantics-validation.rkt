@@ -36,6 +36,8 @@
          (only-in "primitive-structure-cases.rkt" structure-primitives structure-arguments)
          (only-in "primitive-procedure-cases.rkt" procedure-primitives procedure-arguments)
          (only-in "primitive-date-time-cases.rkt" date-time-primitives date-time-arguments)
+         (only-in "primitive-boolean-parameter-cases.rkt"
+                  boolean-parameter-primitives boolean-parameter-arguments boolean-parameter-core-names)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -221,6 +223,7 @@
        [(memq name structure-primitives) (structure-arguments name)]
        [(memq name procedure-primitives) (procedure-arguments name)]
        [(memq name date-time-primitives) (date-time-arguments name)]
+       [(memq name boolean-parameter-primitives) boolean-parameter-arguments]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -452,7 +455,9 @@
      `(parameterize ([current-error-port (open-output-string)]) ,expression)]
     [(write-byte write-char write-bytes write-string newline flush-output)
      `(parameterize ([current-output-port (open-output-bytes)]) ,expression)]
-    [else expression]))
+    [else (if (memq name boolean-parameter-primitives)
+              `(parameterize ([,operator #f]) ,expression)
+              expression)]))
 
 (define witness-expression
   '(list
@@ -545,7 +550,7 @@
                     [(compose) 'core-compose]
                     [(compose1) 'core-compose1]
                     [else name]))
-              ,@date-time-primitives)))
+              ,@date-time-primitives ,@(boolean-parameter-core-names ordinary-module?))))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

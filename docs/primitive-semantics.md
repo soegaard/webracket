@@ -2045,3 +2045,25 @@ WebRacket's process clock continues to approximate elapsed time using the
 wall clock, and the GC clock returns zero. The normal-result proofs permit
 removing a redundant single-value check while preserving the original call
 and its argument checks.
+
+## Reader, printer, diagnostic, and loader parameters
+
+The batch adopts 64 decisions across 32 core boolean settings.
+
+| Group | Arity | Single result |
+| --- | ---: | ---: |
+| Printer flags | 11 | 11 |
+| Reader flags | 18 | 18 |
+| Diagnostic and loader flags | 3 | 3 |
+
+Each getter takes zero arguments and reads a boolean from the active
+parameterization or its global cell. Each setter takes one value, stores its
+Racket truth value, and returns void. Only `#f` is false. Scoped bindings use
+the same coercion as direct setters.
+
+The runtime recognizes these parameter procedures by identity using the shared
+policy parameter definitions. The compiled reader can supply its own bindings
+for some of the same public names. Those bindings use the reader provider's
+state. The compiler adopts positional arity and normal-result count for verified
+core calls. Getter and setter signatures describe their distinct result types
+and parameter effects.

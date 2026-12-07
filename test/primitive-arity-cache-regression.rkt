@@ -56,6 +56,9 @@
          (only-in "support/primitive-date-time-cases.rkt"
                   date-time-cases date-time-imports date-time-library-definition
                   date-time-consumer-check date-time-consumer-expected)
+         (only-in "support/primitive-boolean-parameter-cases.rkt"
+                  boolean-parameter-library-definition boolean-parameter-consumer-check
+                  boolean-parameter-consumer-expected)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -107,7 +110,7 @@
           (for/list ([cases (in-list reused-case-groups)])
             (map (lambda (row) (list (car row) (caddr row))) cases))
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
-                procedure-consumer-expected date-time-consumer-expected)))
+                procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected)))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -136,9 +139,9 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s)))\n")
+                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s)))\n")
           exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check
-          date-time-consumer-check))
+          date-time-consumer-check boolean-parameter-consumer-check))
 (define library-text
   (string-append
    "#lang webracket/base\n"
@@ -171,9 +174,10 @@
    (format "~s\n" (car structure-imports))
    (format "~s\n" (car procedure-imports))
    (format "~s\n" (car date-time-imports))
-   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export)\n"
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export)\n"
    (format "~s\n" procedure-library-definition)
    (format "~s\n" date-time-library-definition)
+   (format "~s\n" boolean-parameter-library-definition)
    (format "~s\n" (cons 'provide structure-library-exports))
    (format "~s\n" exception-library-raise)
    (format "~s\n" source-location-library-definition)
@@ -433,6 +437,7 @@
                     ["runtime-wasm/core/structs.rkt" "structure-runtime"]
                     ["runtime-wasm/core/procedures.rkt" "procedure-invoker-runtime"]
                     ["runtime-wasm/core/time.rkt" "date-time-runtime"]
+                    ["runtime-wasm/core/parameters.rkt" "policy-parameter-runtime"]
                     ["runtime-js/imports.js" "host-date-bridge"]
                     ["runtime-wasm/core/formatter-error-closure.rkt" "procedure-formatting-closure"]
                     ["runtime-wasm/core/formatting.rkt" "procedure-formatting-runtime"]
