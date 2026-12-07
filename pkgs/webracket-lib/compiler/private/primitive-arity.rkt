@@ -62,6 +62,16 @@
     string->bytes/utf-8 string->bytes/locale bytes->string/utf-8 bytes->string/latin-1
     symbol->string string->uninterned-symbol symbol-interned? symbol-unreadable? symbol<?
     gensym keyword->string string->keyword keyword<?
+    port? input-port? output-port? string-port? port-closed? port-counts-lines? byte-ready? char-ready?
+    open-input-string open-input-bytes open-output-string open-output-bytes
+    get-output-string get-output-bytes close-input-port close-output-port
+    current-input-port current-error-port port-count-lines! port-next-location
+    read-byte read-char peek-byte peek-char write-byte write-char
+    read-bytes read-string read-bytes! read-string! read-bytes-avail! read-bytes-avail!*
+    peek-bytes peek-string peek-bytes! peek-string! peek-bytes-avail! peek-bytes-avail!*
+    read-line read-bytes-line write-bytes write-string newline flush-output
+    progress-evt? port-provides-progress-evts? port-writes-atomic? port-writes-special?
+    file-stream-port? terminal-port?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

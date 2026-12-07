@@ -9241,7 +9241,8 @@
                            (equal? (read-byte port) 65)
                            (equal? (byte-ready? port) #t)
                            (equal? (read-byte port) 66)
-                           (equal? (byte-ready? port) #f))))
+                           (equal? (byte-ready? port) #t)
+                           (eof-object? (read-byte port)))))
 
               (list "char-ready?/basic"
                     (let ([port (open-input-string "λx")])
@@ -9249,7 +9250,8 @@
                            (equal? (read-char port) #\λ)
                            (equal? (char-ready? port) #t)
                            (equal? (read-char port) #\x)
-                           (equal? (char-ready? port) #f))))
+                           (equal? (char-ready? port) #t)
+                           (eof-object? (read-char port)))))
 
               (list "progress-evt?/one-arg"
                     (equal? (progress-evt? #f) #f))
@@ -9693,7 +9695,7 @@
               (list "peek-string!/skip"
                     (let* ([buffer (make-string 2 #\_)]
                            [port   (open-input-string "λx")]
-                           [count  (peek-string! buffer 1 port 0 1)]
+                           [count  (peek-string! buffer 2 port 0 1)]
                            [first  (read-char port)])
                       (and (equal? count 1)
                            (equal? buffer "x_")
@@ -9702,7 +9704,7 @@
               (list "peek-string!/eof"
                     (let* ([buffer (make-string 1 #\_)]
                            [port   (open-input-string "λ")]
-                           [result (peek-string! buffer 1 port 0 1)]
+                           [result (peek-string! buffer 2 port 0 1)]
                            [first  (read-char port)])
                       (and (eof-object? result)
                            (equal? buffer "_")
@@ -10188,7 +10190,9 @@
                            (void? (write-byte 66 port))
                            (let ([bs (get-output-bytes port)])
                              (and (equal? bs (bytes 65 66))
-                                  (equal? (immutable? bs) #t))))))
+                                  (void? (bytes-set! bs 0 90))
+                                  (equal? bs (bytes 90 66))
+                                  (equal? (get-output-bytes port) (bytes 65 66)))))))
 
               (list "get-output-bytes reset and slice"
                     (let ([port (open-output-bytes)])

@@ -491,12 +491,9 @@
      (in-producer (lambda () (read-line in mode)) eof)]))
 
 ;; read-bytes-line/staged : input-port? symbol? -> (or/c bytes? eof-object?)
-;;   Read one line as bytes using the available string-port reader.
+;;   Read a raw byte line through the port primitive.
 (define (read-bytes-line/staged in mode)
-  (define line (read-line in mode))
-  (if (eof-object? line)
-      eof
-      (string->bytes/utf-8 line)))
+  (read-bytes-line in mode))
 
 ;; check-in-bytes-lines : any/c any/c -> void?
 ;;   Validate in-bytes-lines arguments.

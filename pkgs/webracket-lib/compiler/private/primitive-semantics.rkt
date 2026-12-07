@@ -43,7 +43,8 @@
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void output-port string mutable-string immutable-string symbol keyword char
+         procedure void eof port input-port output-port output-string-port
+         string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list)
    (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
            'target-string-length-valid 1 'target-bytes-length-valid 1
@@ -195,7 +196,31 @@
                                  (symbol->string . 1) (string->uninterned-symbol . 1)
                                  (symbol-interned? . 1) (symbol-unreadable? . 1) (symbol<? . ,(arity-at-least 1))
                                  (gensym . (0 1)) (keyword->string . 1) (string->keyword . 1)
-                                 (keyword<? . ,(arity-at-least 1))))])
+                                 (keyword<? . ,(arity-at-least 1))
+                                 (port? . 1) (input-port? . 1) (output-port? . 1) (string-port? . 1)
+                                 (port-closed? . 1) (port-counts-lines? . 1)
+                                 (byte-ready? . (0 1)) (char-ready? . (0 1))
+                                 (open-input-string . (1 2)) (open-input-bytes . (1 2))
+                                 (open-output-string . (0 1)) (open-output-bytes . (0 1))
+                                 (get-output-string . 1) (get-output-bytes . (1 2 3 4))
+                                 (close-input-port . 1) (close-output-port . 1)
+                                 (current-input-port . (0 1)) (current-error-port . (0 1))
+                                 (port-count-lines! . 1) (port-next-location . 1)
+                                 (read-byte . (0 1)) (read-char . (0 1))
+                                 (peek-byte . (0 1 2)) (peek-char . (0 1 2))
+                                 (write-byte . (1 2)) (write-char . (1 2))
+                                 (read-bytes . (1 2)) (read-string . (1 2))
+                                 (read-bytes! . (1 2 3 4)) (read-string! . (1 2 3 4))
+                                 (read-bytes-avail! . (1 2 3 4)) (read-bytes-avail!* . (1 2 3 4))
+                                 (peek-bytes . (2 3)) (peek-string . (2 3))
+                                 (peek-bytes! . (2 3 4 5)) (peek-string! . (2 3 4 5))
+                                 (peek-bytes-avail! . (2 3 4 5 6)) (peek-bytes-avail!* . (2 3 4 5 6))
+                                 (read-line . (0 1 2)) (read-bytes-line . (0 1 2))
+                                 (write-bytes . (1 2 3 4)) (write-string . (1 2 3 4))
+                                 (newline . (0 1)) (flush-output . (0 1))
+                                 (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
+                                 (port-writes-atomic? . 1) (port-writes-special? . 1)
+                                 (file-stream-port? . 1) (terminal-port? . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1726,6 +1751,215 @@
 
 (define-variadic-comparison-semantics keyword<? keyword)
 
+;; Port signatures describe normal returns with conservative defaults for effects,
+;; allocation, exceptions and termination. Ports can consult or change state.
+(define-syntax-rule (define-port-semantics name signatures extra ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    signatures
+    [lowering name]
+    extra ...))
+
+(define-port-semantics port?              [signatures [([v any]) -> (values boolean)]])
+(define-port-semantics input-port?        [signatures [([v any]) -> (values boolean)]])
+(define-port-semantics output-port?       [signatures [([v any]) -> (values boolean)]])
+(define-port-semantics string-port?       [signatures [([v any]) -> (values boolean)]])
+(define-port-semantics port-closed?       [signatures [([p port]) -> (values boolean)]])
+(define-port-semantics port-counts-lines? [signatures [([p port]) -> (values boolean)]])
+
+(define-port-semantics byte-ready?
+  [signatures [() -> (values boolean)]
+              [([p input-port]) -> (values boolean)]]
+  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."])
+
+(define-port-semantics char-ready?
+  [signatures [() -> (values boolean)]
+              [([p input-port]) -> (values boolean)]]
+  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."])
+
+(define-port-semantics open-input-string
+  [signatures [([s string]) -> (values input-port)]
+              [([s string] [name any]) -> (values input-port)]])
+
+(define-port-semantics open-input-bytes
+  [signatures [([bs bytes]) -> (values input-port)]
+              [([bs bytes] [name any]) -> (values input-port)]])
+
+(define-port-semantics open-output-string
+  [signatures [() -> (values output-string-port)]
+              [([name any]) -> (values output-string-port)]])
+
+(define-port-semantics open-output-bytes
+  [signatures [() -> (values output-string-port)]
+              [([name any]) -> (values output-string-port)]])
+
+(define-port-semantics get-output-string
+  [signatures [([p output-string-port]) -> (values string)]])
+
+(define-port-semantics get-output-bytes
+  [signatures
+    [([p output-string-port]) -> (values mutable-bytes)]
+    [([p output-string-port] [reset? any]) -> (values mutable-bytes)]
+    [([p output-string-port] [reset? any] [start exact-nonnegative-integer]) -> (values mutable-bytes)]
+    [([p output-string-port] [reset? any] [start exact-nonnegative-integer]
+      [end (or exact-nonnegative-integer false)]) -> (values mutable-bytes)]]
+  [notes "The result is a snapshot. Reset clears the port, and an omitted or false end uses its current length."])
+
+(define-port-semantics close-input-port  [signatures [([p input-port]) -> (values void)]])
+(define-port-semantics close-output-port [signatures [([p output-port]) -> (values void)]])
+
+(define-port-semantics current-input-port
+  [signatures [() -> (values input-port)] [([p input-port]) -> (values void)]]
+  [notes "The getter reads the active parameterization. The setter updates it."])
+
+(define-port-semantics current-error-port
+  [signatures [() -> (values output-port)] [([p output-port]) -> (values void)]]
+  [notes "The getter reads the active parameterization. The setter updates it."])
+
+(define-port-semantics port-count-lines!
+  [signatures [([p port]) -> (values void)]]
+  [notes "WebRacket's in-memory ports already track line locations at creation."])
+
+(define-port-semantics port-next-location
+  [signatures [([p port]) -> (values (or exact-nonnegative-integer false)
+                                   (or exact-nonnegative-integer false)
+                                   (or exact-nonnegative-integer false))]]
+  [notes "Returns the line, column and position as three values."])
+
+(define-port-semantics read-byte
+  [signatures [() -> (values (or byte eof false))]
+              [([p input-port]) -> (values (or byte eof false))]])
+
+(define-port-semantics read-char
+  [signatures [() -> (values (or char eof false))]
+              [([p input-port]) -> (values (or char eof false))]])
+
+(define-port-semantics peek-byte
+  [signatures [() -> (values (or byte eof false))]
+              [([p input-port]) -> (values (or byte eof false))]
+              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or byte eof false))]])
+
+(define-port-semantics peek-char
+  [signatures [() -> (values (or char eof false))]
+              [([p input-port]) -> (values (or char eof false))]
+              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or char eof false))]])
+
+(define-port-semantics write-byte
+  [signatures [([b byte]) -> (values (or void false))]
+              [([b byte] [p output-port]) -> (values (or void false))]])
+
+(define-port-semantics write-char
+  [signatures [([ch char]) -> (values (or void false))]
+              [([ch char] [p output-port]) -> (values (or void false))]])
+
+(define-port-semantics read-bytes
+  [signatures [([count exact-nonnegative-integer]) -> (values (or bytes eof false))]
+              [([count exact-nonnegative-integer] [p any]) -> (values (or bytes eof false))]]
+  [notes "Positive reads require an input port. A zero count returns the shared empty byte string."])
+
+(define-port-semantics read-string
+  [signatures [([count exact-nonnegative-integer]) -> (values (or string eof false))]
+              [([count exact-nonnegative-integer] [p any]) -> (values (or string eof false))]]
+  [notes "Positive reads require an input port. A zero count returns the shared empty string."])
+
+;; The mutating readers and peeks share their optional destination range.
+(define-syntax-rule (define-port-buffer-semantics name buffer-type (required ...) result)
+  (define-port-semantics name
+    [signatures
+      [([buffer buffer-type] required ...) -> (values result)]
+      [([buffer buffer-type] required ... [p input-port]) -> (values result)]
+      [([buffer buffer-type] required ... [p input-port] [start exact-nonnegative-integer])
+       -> (values result)]
+      [([buffer buffer-type] required ... [p input-port]
+        [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values result)]]))
+
+(define-port-buffer-semantics read-bytes!        bytes  () (or exact-nonnegative-integer eof false))
+(define-port-buffer-semantics read-string!       string () (or exact-nonnegative-integer eof false))
+(define-port-buffer-semantics read-bytes-avail!  bytes  () (or exact-nonnegative-integer eof false))
+(define-port-buffer-semantics read-bytes-avail!* bytes  () (or exact-nonnegative-integer eof false))
+
+(define-port-semantics peek-bytes
+  [signatures
+    [([count exact-nonnegative-integer] [skip exact-nonnegative-integer]) -> (values (or bytes eof false))]
+    [([count exact-nonnegative-integer] [skip exact-nonnegative-integer] [p input-port])
+     -> (values (or bytes eof false))]])
+
+(define-port-semantics peek-string
+  [signatures
+    [([count exact-nonnegative-integer] [skip exact-nonnegative-integer]) -> (values (or string eof false))]
+    [([count exact-nonnegative-integer] [skip exact-nonnegative-integer] [p input-port])
+     -> (values (or string eof false))]]
+  [notes "Count is in characters. Skip is in bytes."])
+
+(define-port-buffer-semantics peek-bytes!
+  bytes ([skip exact-nonnegative-integer]) (or exact-nonnegative-integer eof false))
+(define-port-buffer-semantics peek-string!
+  string ([skip exact-nonnegative-integer]) (or exact-nonnegative-integer eof))
+
+(define-syntax-rule (define-available-byte-peek-semantics name)
+  (define-port-semantics name
+    [signatures
+      [([buffer bytes] [skip exact-nonnegative-integer]) -> (values (or exact-nonnegative-integer eof false))]
+      [([buffer bytes] [skip exact-nonnegative-integer] [progress false])
+       -> (values (or exact-nonnegative-integer eof false))]
+      [([buffer bytes] [skip exact-nonnegative-integer] [progress false] [p input-port])
+       -> (values (or exact-nonnegative-integer eof false))]
+      [([buffer bytes] [skip exact-nonnegative-integer] [progress false] [p input-port]
+        [start exact-nonnegative-integer]) -> (values (or exact-nonnegative-integer eof false))]
+      [([buffer bytes] [skip exact-nonnegative-integer] [progress false] [p input-port]
+        [start exact-nonnegative-integer] [end exact-nonnegative-integer])
+       -> (values (or exact-nonnegative-integer eof false))]]
+    [notes "The Wasm entry packs a rest list. The public arities are 2 through 6. Progress events are unsupported."]))
+
+(define-available-byte-peek-semantics peek-bytes-avail!)
+(define-available-byte-peek-semantics peek-bytes-avail!*)
+
+(define-syntax-rule (define-line-read-semantics name type note)
+  (define-port-semantics name
+    [signatures
+      [() -> (values (or type eof false))]
+      [([p input-port]) -> (values (or type eof false))]
+      [([p input-port] [mode (or (literal linefeed) (literal return) (literal return-linefeed)
+                                 (literal any) (literal any-one))]) -> (values (or type eof false))]]
+    [notes note]))
+
+(define-line-read-semantics read-line string "The omitted mode is linefeed.")
+(define-line-read-semantics read-bytes-line mutable-bytes
+  "Reads raw bytes with no decoding. The omitted mode is linefeed.")
+
+(define-syntax-rule (define-port-range-write-semantics name type result note)
+  (define-port-semantics name
+    [signatures
+      [([data type]) -> (values result)]
+      [([data type] [p output-port]) -> (values result)]
+      [([data type] [p output-port] [start exact-nonnegative-integer]) -> (values result)]
+      [([data type] [p output-port] [start exact-nonnegative-integer]
+        [end exact-nonnegative-integer]) -> (values result)]]
+    [notes note]))
+
+(define-port-range-write-semantics write-bytes bytes any
+  "The in-memory path returns a byte count. Custom writers deliver one checked value.")
+(define-port-range-write-semantics write-string string (or exact-nonnegative-integer false)
+  "Range and result counts refer to characters.")
+
+(define-port-semantics newline
+  [signatures [() -> (values (or void false))]
+              [([p output-port]) -> (values (or void false))]])
+(define-port-semantics flush-output
+  [signatures [() -> (values void)] [([p output-port]) -> (values void)]])
+
+(define-port-semantics progress-evt?
+  [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]]
+  [notes "Reports the absence of progress events in the current runtime."])
+(define-port-semantics port-provides-progress-evts?
+  [signatures [([p input-port]) -> (values boolean)]])
+(define-port-semantics port-writes-atomic?
+  [signatures [([p output-port]) -> (values boolean)]])
+(define-port-semantics port-writes-special?
+  [signatures [([p output-port]) -> (values boolean)]])
+(define-port-semantics file-stream-port? [signatures [([v any]) -> (values boolean)]])
+(define-port-semantics terminal-port?    [signatures [([v any]) -> (values boolean)]])
+
 (define primitive-semantics-entries
   (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
         box:semantics values:semantics call-with-values:semantics current-output-port:semantics
@@ -1818,5 +2052,20 @@
         bytes->string/utf-8:semantics bytes->string/latin-1:semantics
         symbol->string:semantics string->uninterned-symbol:semantics
         symbol-interned?:semantics symbol-unreadable?:semantics symbol<?:semantics gensym:semantics
-        keyword->string:semantics string->keyword:semantics keyword<?:semantics))
+        keyword->string:semantics string->keyword:semantics keyword<?:semantics
+        port?:semantics input-port?:semantics output-port?:semantics string-port?:semantics
+        port-closed?:semantics port-counts-lines?:semantics byte-ready?:semantics char-ready?:semantics
+        open-input-string:semantics open-input-bytes:semantics open-output-string:semantics open-output-bytes:semantics
+        get-output-string:semantics get-output-bytes:semantics close-input-port:semantics close-output-port:semantics
+        current-input-port:semantics current-error-port:semantics port-count-lines!:semantics port-next-location:semantics
+        read-byte:semantics read-char:semantics peek-byte:semantics peek-char:semantics
+        write-byte:semantics write-char:semantics
+        read-bytes:semantics read-string:semantics read-bytes!:semantics read-string!:semantics
+        read-bytes-avail!:semantics read-bytes-avail!*:semantics
+        peek-bytes:semantics peek-string:semantics peek-bytes!:semantics peek-string!:semantics
+        peek-bytes-avail!:semantics peek-bytes-avail!*:semantics
+        read-line:semantics read-bytes-line:semantics write-bytes:semantics write-string:semantics
+        newline:semantics flush-output:semantics progress-evt?:semantics
+        port-provides-progress-evts?:semantics port-writes-atomic?:semantics port-writes-special?:semantics
+        file-stream-port?:semantics terminal-port?:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

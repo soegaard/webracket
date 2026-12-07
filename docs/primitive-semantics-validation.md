@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 352 argument arities, 345 single-result proofs, 116
+The compiler uses 402 argument arities, 394 single-result proofs, 130
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1488,9 +1488,75 @@ The source-free build compiles one new consumer. After removing the published
 library Wasm, a fresh build recovers the library from its expansion artifact
 and compiles the consumer. Its next build performs zero work.
 
+## Core port operations
+
+The declarations match all 26 legacy argument arities and nine existing
+single-result proofs. The other 16 single-result proofs and eight boolean-result
+proofs refine unknown legacy answers. The comparison path keeps the independent
+legacy answer and checks the declared differences. The runtime evidence verifies
+the public Wasm entry-point types and the three values of `port-next-location`.
+
+The baseline reproduced EOF readiness returning false and mutation of the
+`get-output-bytes` snapshot raising a contract error in both runtimes. The
+regressions exercise direct and first-class calls, invalid and closed input
+ports, incomplete UTF-8, snapshot mutation and independence, slicing and reset.
+The location probe explicitly enables line counting. Line and column agree
+with native Racket. WebRacket counts the absolute position in bytes after a
+multibyte read.
+
+The `string-port?` probes check the target's false result for a non-port and the
+native control's contract error for the same argument.
+
+The matrix also checks peeking and reading, restoration of the current
+parameters, a single-variable binding of the three location values, and
+renamed and shadowed bindings. The focused comparison produces identical
+output in legacy, comparison and metadata modes across 293 observations per
+configuration. The full matrix passes 53,809 observations and 195 port
+contexts across native Racket and eight Wasm configurations.
+
+The cache regression reuses the module cases with the dependency source
+removed and checks invalidation after edits to the port runtime along with
+the metadata and its adapters. All 30 edits invalidate both caches. The
+ordinary cache records 31 writes and 31 hits, and all 33 warm separate
+builds perform zero work. The source-free build compiles one new consumer.
+Deleting the published Wasm adds one recovery and brings the total to two
+compilations. All 128 Node executions produce identical output.
+
+## Bulk port I/O and capabilities
+
+The batch compares 24 arities and six existing single-result proofs with
+the legacy tables. Eighteen single-result proofs and six boolean proofs
+refine previously unknown answers. The entry-point checks distinguish the
+public two-through-six argument range of the avail peek calls from their
+rest-list Wasm calling convention.
+
+In the baseline, `read-bytes-line` rejected malformed UTF-8, the string
+peek paths used character skips, and six bulk peek operations read from
+closed in-memory ports. The repros check the raw bytes and the next unread
+byte, offsets at and inside a multibyte character, and the exceptions from
+positive-length peeks. Zero-length peeks still return an empty result or
+zero. The line tests include all five separators, custom input ports, and
+lines long enough to grow the byte buffer.
+
+The observer accounts for WebRacket's shared empty read and peek results,
+its immutable `read-line` results, and its unsupported progress and atomic
+write events. The port tests also check destination slices, source
+position, first-class arities, and the one-value check on custom writers.
+
+The focused comparison produces identical output for 315 observations per
+configuration in legacy, comparison and metadata modes. Native Racket and
+eight Wasm configurations pass 56,644 observations and 191 bulk port
+contexts with zero metadata failures.
+
+The focused cache run checks the metadata, the three adapters, and the port
+runtime. Each of the five edits invalidates both caches, and all eight warm
+separate builds perform zero work. With dependency source removed, the build
+compiles only the consumer. Removing the library Wasm triggers one recovery
+and two compilations. All 28 Node executions produce identical output.
+
 ## Before further adoption
 
-All 352 argument arities, 345 single-result proofs, 116 boolean-result proofs,
+All 402 argument arities, 394 single-result proofs, 130 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

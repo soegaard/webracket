@@ -94,6 +94,8 @@
     port-count-lines!
     port-counts-lines?
     port-next-location
+    byte-ready?
+    char-ready?
     read-byte-or-special
     read-char-or-special
     peek-byte-or-special
@@ -133,8 +135,11 @@
 ;; port-closed-error-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by closed-port error messages.
 (define port-closed-error-runtime-string-constants
-  '((read-byte:input-port-closed "read-byte: input port is closed")
+  '((input-port-closed-suffix ": input port is closed")
+    (read-byte:input-port-closed "read-byte: input port is closed")
     (peek-byte:input-port-closed "peek-byte: input port is closed")
+    (byte-ready?:input-port-closed "byte-ready?: input port is closed")
+    (char-ready?:input-port-closed "char-ready?: input port is closed")
     (write-byte:output-port-closed "write-byte: output port is closed")
     (flush-output:output-port-closed "flush-output: output port is closed")
     (file-position*:input-port-closed "file-position*: input port is closed")
@@ -200,7 +205,8 @@
 ;; port-state-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for current, close, and flush port helpers.
 (define port-state-runtime-only-helper-names
-  '($port-closed?
+  '($check-input-port-open
+    $port-closed?
     $close-input-port
     $current-input-port
     $current-output-port
@@ -321,7 +327,8 @@
 ;; port-ready-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for ready predicates.
 (define port-ready-runtime-only-helper-names
-  '($byte-ready?
+  '($check-ready-input-port
+    $byte-ready?
     $char-ready?))
 
 ;; port-read-line-runtime-only-helper-names : (listof symbol?)
@@ -404,7 +411,7 @@
           port-ready-runtime-only-helper-names
           port-read-line-runtime-only-helper-names
           port-peek-bytes-bang-runtime-only-helper-names
-          '($peek-string!)
+          '($peek-string!/who $peek-string!)
           port-peek-byte-runtime-only-helper-names
           port-peek-bytes-runtime-only-helper-names))
 
@@ -683,6 +690,18 @@
   (function-forms->runtime-helpers
    'port-state-runtime-only-helpers
    '(
+     ;; check-input-port-open : input-port? symbol? -> void
+     ;;   Raise the closed-port error under the operation that received the port.
+     (func $check-input-port-open
+           (param $port (ref $InputPort)) ;; input-port?
+           (param $who  (ref eq))        ;; symbol?
+           (if (struct.get $InputPort $closed (local.get $port))
+               (then (call $raise-input-port-closed
+                           (call $string-append/2
+                                 (call $format/display (local.get $who))
+                                 (global.get $string:input-port-closed-suffix)))
+                     (unreachable))))
+
      (func $port-closed? (type $Prim1)
            (param $p (ref eq)) ;; port?
            (result   (ref eq))
@@ -1386,11 +1405,11 @@
                        (local.get $src)             ;; src
                        (local.get $from)             ;; src-start
                        (local.get $to)))             ;; src-end
-           ;; 7. Construct new Bytes object
+           ;; 7. Return a mutable snapshot backed by the copied array.
            (local.set $res
                       (struct.new $Bytes
                                   (i32.const 0)              ;; hash
-                                  (i32.const 1)              ;; immutable
+                                  (i32.const 0)              ;; mutable
                                   (local.get $dest)))        ;; backing array
            ;; 8. A true reset? clears the visible output but keeps capacity.
            (if (i32.and
@@ -3061,27 +3080,41 @@
   (function-forms->runtime-helpers
    'port-readiness-runtime-only-helpers
    '(
-     (func $byte-ready? (type $Prim01)
-           (param $in (ref eq)) ;; input-port? (optional, default = (current-input-port))
-           (result    (ref eq))
-
-           (local $sp  (ref null $InputStringPort))
-           (local $idx i32)
-           (local $len i32)
+     ;; check-ready-input-port : any/c symbol? string? -> input-port?
+     ;;   Resolve the default port and reject invalid or closed input ports.
+     (func $check-ready-input-port
+           (param $in             (ref eq)) ;; input port or the omitted-argument marker
+           (param $who            (ref eq)) ;; symbol?
+           (param $closed-message (ref eq)) ;; string?
+           (result                (ref eq))
 
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           ;; Ensure the input is a string port.
-           (if (ref.test (ref $InputStringPort) (local.get $in))
-               (then (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in))))
-               (else (return (global.get $false))))
+           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:input-port?)
+                           (local.get $in))
+                     (unreachable)))
+           (if (ref.test (ref $InputPort) (local.get $in))
+               (then
+                (if (struct.get $InputPort $closed (ref.cast (ref $InputPort) (local.get $in)))
+                    (then (call $raise-input-port-closed (local.get $closed-message))
+                          (unreachable)))))
+           (local.get $in))
 
-           (local.set $idx (struct.get $InputStringPort $idx (local.get $sp)))
-           (local.set $len (struct.get $InputStringPort $len (local.get $sp)))
+     (func $byte-ready? (type $Prim01)
+           (param $in (ref eq)) ;; input-port? (optional, default = (current-input-port))
+           (result    (ref eq))
 
+           ;; In-memory ports can return either a byte or EOF immediately.
            (if (result (ref eq))
-               (i32.lt_u (local.get $idx) (local.get $len))
+               (ref.test (ref $InputStringPort)
+                         (call $check-ready-input-port
+                               (local.get $in)
+                               (global.get $symbol:byte-ready?)
+                               (global.get $string:byte-ready?:input-port-closed)))
                (then (global.get $true))
                (else (global.get $false))))
 
@@ -3104,10 +3137,10 @@
            (local $scan      i32)
            (local $cont      i32)
 
-           (if (ref.eq (local.get $in) (global.get $missing))
-               (then (local.set $in (call $current-input-port
-                                          (global.get $missing)))))
-           ;; Ensure the input is a string port.
+           (local.set $in (call $check-ready-input-port
+                               (local.get $in)
+                               (global.get $symbol:char-ready?)
+                               (global.get $string:char-ready?:input-port-closed)))
            (if (ref.test (ref $InputStringPort) (local.get $in))
                (then (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in))))
                (else (return (global.get $false))))
@@ -3115,9 +3148,9 @@
            (local.set $idx (struct.get $InputStringPort $idx (local.get $sp)))
            (local.set $len (struct.get $InputStringPort $len (local.get $sp)))
 
-           ;; No characters remain when at EOF.
+           ;; Reading EOF completes immediately.
            (if (i32.ge_u (local.get $idx) (local.get $len))
-               (then (return (global.get $false))))
+               (then (return (global.get $true))))
 
            (local.set $bs   (struct.get $InputStringPort $bytes (local.get $sp)))
            (local.set $arr  (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs))))
@@ -3464,18 +3497,23 @@
            (local.set $res (call $i32growable-array->immutable-string (local.get $buf)))
            (local.get $res))
 
-    ;; read-bytes-line : [input-port?] [read-line-mode?] -> (or/c bytes? eof-object?)
-    ;;   Read a line as a string, then encode it as UTF-8 bytes.
+    ;; read-bytes-line : [input-port?] [read-line-mode?] -> (or/c bytes? eof-object? #f)
+    ;;   Read a line of raw bytes, using the requested line separator.
     ;;   Optional in defaults to current-input-port; mode defaults to 'linefeed.
     '(func $read-bytes-line (type $Prim02)
            (param $in   (ref eq)) ;; optional input-port?, default = (current-input-port)
            (param $mode (ref eq)) ;; optional read-line-mode?, default = 'linefeed
            (result      (ref eq))
 
-           (local $line      (ref eq))
+           (local $line      (ref $GrowableBytes))
            (local $mode-val  (ref eq))
            (local $mode-code i32)
+           (local $value     (ref eq))
+           (local $byte      i32)
 
+           (if (ref.eq (local.get $in) (global.get $missing))
+               (then (local.set $in (call $current-input-port
+                                          (global.get $missing)))))
            (local.set $mode-val
                       (if (result (ref eq))
                           (ref.eq (local.get $mode) (global.get $missing))
@@ -3485,14 +3523,69 @@
                       (call $read-line-mode-code
                             (global.get $symbol:read-bytes-line)
                             (local.get $mode-val)))
-           (local.set $line (call $read-line (local.get $in) (local.get $mode-val)))
-           (if (ref.eq (local.get $line) (global.get $eof))
-               (then (return (global.get $eof))))
-           (call $string->bytes/utf-8
-                 (local.get $line)
-                 (global.get $missing)
-                 (global.get $missing)
-                 (global.get $missing))))))
+           (if (i32.eqz (ref.test (ref $InputPort) (local.get $in)))
+               (then
+                (if (call $input-port-like?/i32 (local.get $in))
+                    (then (call $raise-check-string-port
+                                (global.get $symbol:read-bytes-line)
+                                (local.get $in)))
+                    (else (call $raise-argument-error1
+                                (global.get $symbol:read-bytes-line)
+                                (global.get $string:input-port?)
+                                (local.get $in))))
+                (unreachable)))
+           (call $check-input-port-open
+                 (ref.cast (ref $InputPort) (local.get $in))
+                 (global.get $symbol:read-bytes-line))
+           (local.set $line (call $make-growable-bytes (i32.const 32)))
+
+           (block $done
+                  (loop $read
+                        (local.set $value (call $read-byte (local.get $in)))
+                        (if (ref.eq (local.get $value) (global.get $eof))
+                            (then (if (i32.eqz (struct.get $GrowableBytes $i (local.get $line)))
+                                      (then (return (global.get $eof))))
+                                  (br $done)))
+                        (if (i32.eqz (ref.test (ref i31) (local.get $value)))
+                            (then (return (global.get $false))))
+                        (if (ref.eq (local.get $value) (global.get $false))
+                            (then (return (global.get $false))))
+                        (local.set $byte (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $value)))
+                                                    (i32.const 1)))
+
+                        ;; LF alone ends a line in linefeed, any and any-one modes.
+                        (br_if $done
+                               (i32.and (i32.eq (local.get $byte) (i32.const 10))
+                                        (i32.or (i32.eqz (local.get $mode-code))
+                                                (i32.ge_u (local.get $mode-code) (i32.const 3)))))
+                        (if (i32.eq (local.get $byte) (i32.const 13))
+                            (then
+                             (br_if $done
+                                    (i32.or (i32.eq (local.get $mode-code) (i32.const 1))
+                                            (i32.eq (local.get $mode-code) (i32.const 4))))
+                             (if (i32.or (i32.eq (local.get $mode-code) (i32.const 2))
+                                         (i32.eq (local.get $mode-code) (i32.const 3)))
+                                 (then
+                                  (local.set $value (call $peek-byte (local.get $in) (global.get $missing)))
+                                  (if (ref.eq (local.get $value) (global.get $false))
+                                      (then (return (global.get $false))))
+                                  (if (ref.eq (local.get $value) (ref.i31 (i32.const 20))) ;; LF
+                                      (then
+                                       (if (i32.eqz (ref.eq (call $read-byte (local.get $in)) (local.get $value)))
+                                           (then (return (global.get $false))))
+                                       (br $done)))
+                                  ;; A lone CR is also a separator in any mode.
+                                  (br_if $done (i32.eq (local.get $mode-code) (i32.const 3)))))))
+
+                        (call $growable-bytes-add! (local.get $line) (local.get $byte))
+                        (br $read)))
+           (struct.new $Bytes
+                       (i32.const 0) ;; hash
+                       (i32.const 0) ;; mutable
+                       (call $i8array-copy
+                             (struct.get $GrowableBytes $arr (local.get $line))
+                             (i32.const 0)
+                             (struct.get $GrowableBytes $i (local.get $line))))))))
 
 ;; port-peek-bytes-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate byte-vector peek helpers.
@@ -3520,11 +3613,6 @@
            (local $raw-count i32)
            (local $count     i32)
            (local $capacity  i32)
-
-           (if (struct.get $CustomInputPort $closed (local.get $port))
-               (then (call $raise-input-port-closed
-                           (global.get $string:peek-byte:input-port-closed))
-                     (unreachable)))
 
            (local.set $delegate
                       (struct.get $CustomInputPort $peek-proc (local.get $port)))
@@ -3685,6 +3773,10 @@
            (if (i32.eqz (local.get $count))
                (then (return (ref.i31 (i32.const 0)))))
 
+           (if (ref.test (ref $InputPort) (local.get $in))
+               (then (call $check-input-port-open
+                           (ref.cast (ref $InputPort) (local.get $in))
+                           (local.get $who))))
            (if (ref.test (ref $CustomInputPort) (local.get $in))
                (then (return
                       (call $peek-bytes!/custom
@@ -3875,7 +3967,10 @@
   (function-forms->runtime-helpers
    'port-peek-string-runtime-only-helpers
    (list
-    `(func $peek-string! (type $Prim25)
+    ;; peek-string!/who : symbol? string? exact-nonnegative-integer? input-port? exact-nonnegative-integer? exact-nonnegative-integer? -> (or/c exact-nonnegative-integer? eof-object?)
+    ;;   Decode from a byte offset into the requested destination range without consuming input.
+    '(func $peek-string!/who
+           (param $who   (ref eq)) ;; symbol?
            (param $str   (ref eq)) ;; string?
            (param $skip  (ref eq)) ;; exact-nonnegative-integer?
            (param $in    (ref eq)) ;; input-port?                (optional, default = (current-input-port))
@@ -3890,17 +3985,17 @@
            (local $to           i32)
            (local $count        i32)
            (local $skip-count   i32)
-           (local $sp           (ref null $InputStringPort))
+           (local $sp           (ref $InputStringPort))
            (local $port-bytes   (ref $Bytes))
            (local $src          (ref $I8Array))
            (local $idx          i32)
            (local $limit        i32)
            (local $peek-start   i32)
-           (local $skipped      i32)
            (local $written      i32)
            (local $byte         i32)
            (local $need         i32)
-           (local $initial-need i32)
+           (local $scan         i32)
+           (local $sequence-end i32)
            (local $acc          i32)
            (local $cp           i32)
            (local $cont         i32)
@@ -3909,7 +4004,7 @@
            ;; --- Validate string argument ---
            (if (i32.eqz (ref.test (ref $String) (local.get $str)))
                (then (call $raise-argument-error1
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (global.get $string:string?)
                            (local.get $str))
                      (unreachable)))
@@ -3923,7 +4018,7 @@
                             (local.get $skip)))
            (if (i32.lt_s (local.get $skip-count) (i32.const 0))
                (then (call $raise-port-range-index-expected
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (local.get $skip))))
 
            ;; --- Determine input port ---
@@ -3932,13 +4027,13 @@
                                           (global.get $missing)))))
            (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
                (then (call $raise-argument-error1
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (global.get $string:input-port?)
                            (local.get $in))
                      (unreachable)))
            (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
                (then (call $raise-check-string-port
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (local.get $in))
                      (unreachable)))
            (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in)))
@@ -3952,7 +4047,7 @@
                                  (local.get $start)))
                 (if (i32.lt_s (local.get $from) (i32.const 0))
                     (then (call $raise-port-range-index-expected
-                                (global.get $symbol:peek-string!)
+                                (local.get $who)
                                 (local.get $start))))))
            ;; --- Decode optional end index ---
            (if (ref.eq (local.get $end) (global.get $missing))
@@ -3963,19 +4058,19 @@
                                  (local.get $end)))
                 (if (i32.lt_s (local.get $to) (i32.const 0))
                     (then (call $raise-port-range-index-expected
-                                (global.get $symbol:peek-string!)
+                                (local.get $who)
                                 (local.get $end))))))
            ;; --- Bounds checks ---
            (if (i32.gt_u (local.get $from) (local.get $to))
                (then (call $raise-bad-string-range
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (local.get $str)
                            (local.get $from)
                            (local.get $to))
                      (unreachable)))
            (if (i32.gt_u (local.get $to) (local.get $len))
                (then (call $raise-bad-string-range
-                           (global.get $symbol:peek-string!)
+                           (local.get $who)
                            (local.get $str)
                            (local.get $from)
                            (local.get $to))
@@ -3985,124 +4080,90 @@
            (if (i32.eqz (local.get $count))
                (then (return (ref.i31 (i32.const 0)))))
 
-           ;; --- Determine peek window and skip characters ---
-           (local.set $idx        (struct.get $InputStringPort $idx   (local.get $sp)))
-           (local.set $limit      (struct.get $InputStringPort $len   (local.get $sp)))
+           (call $check-input-port-open (local.get $sp) (local.get $who))
+
+           ;; Skip bytes. Test the distance before adding a possibly large skip.
+           (local.set $idx   (struct.get $InputStringPort $idx (local.get $sp)))
+           (local.set $limit (struct.get $InputStringPort $len (local.get $sp)))
+           (if (i32.or (i32.ge_u (local.get $idx) (local.get $limit))
+                       (i32.ge_u (local.get $skip-count) (i32.sub (local.get $limit) (local.get $idx))))
+               (then (return (global.get $eof))))
+           (local.set $peek-start (i32.add (local.get $idx) (local.get $skip-count)))
            (local.set $port-bytes (struct.get $InputStringPort $bytes (local.get $sp)))
            (local.set $src        (struct.get $Bytes $bs (local.get $port-bytes)))
-           (local.set $peek-start (local.get $idx))
-           (local.set $skipped    (i32.const 0))
-           (block $skip-done
-                  (loop $skip
-                        (br_if $skip-done (i32.ge_u (local.get $skipped) (local.get $skip-count)))
-                        (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                            (then (return (global.get $eof))))
-                        (local.set $byte (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                        (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                        (if (i32.lt_u (local.get $byte) (i32.const 128))
-                            (then
-                             (local.set $skipped (i32.add (local.get $skipped) (i32.const 1))))
-                            (else
-                             (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
-                             (local.set $acc)
-                             (local.set $need)
-                             (local.set $initial-need (local.get $need))
-                             (if (i32.lt_s (local.get $need) (i32.const 0))
-                                 (then (return (global.get $false))))
-                             (local.set $cp (local.get $acc))
-                             (block $skip-cont-done
-                                    (loop $skip-cont
-                                          (br_if $skip-cont-done (i32.eqz (local.get $need)))
-                                          (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                                              (then (return (global.get $eof))))
-                                          (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                                          (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                                          (if (i32.or (i32.lt_u (local.get $cont) (i32.const 128))
-                                                      (i32.ge_u (local.get $cont) (i32.const 192)))
-                                              (then (return (global.get $false))))
-                                          (local.set $cp
-                                                     (i32.or (i32.shl (local.get $cp) (i32.const 6))
-                                                             (i32.and (local.get $cont) (i32.const 63))))
-                                          (local.set $need (i32.sub (local.get $need) (i32.const 1)))
-                                          (br $skip-cont)))
-                             (if (i32.gt_u (local.get $cp) (i32.const #x10FFFF))
-                                 (then (return (global.get $false))))
-                             (if (i32.and (i32.ge_u (local.get $cp) (i32.const #xD800))
-                                          (i32.le_u (local.get $cp) (i32.const #xDFFF)))
-                                 (then (return (global.get $false))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 1))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x80))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 2))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x800))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 3))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x10000))
-                                           (then (return (global.get $false))))))
-                             (local.set $skipped (i32.add (local.get $skipped) (i32.const 1)))))
-                        (br $skip)))
-
            (local.set $written (i32.const 0))
 
-           ;; --- Decode characters without consuming the port ---
            (block $done
                   (loop $loop
                         (br_if $done (i32.ge_u (local.get $written) (local.get $count)))
-                        (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                            (then (if (i32.eqz (local.get $written))
-                                      (then (return (global.get $eof)))
-                                      (else (br $done)))))
+                        (br_if $done (i32.ge_u (local.get $peek-start) (local.get $limit)))
                         (local.set $byte (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
                         (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                        (if (i32.lt_u (local.get $byte) (i32.const 128))
-                            (then (local.set $cp (local.get $byte))
-                                  (local.set $initial-need (i32.const 0)))
-                            (else
-                             (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
-                             (local.set $acc)
-                             (local.set $need)
-                             (local.set $initial-need (local.get $need))
-                             (if (i32.lt_s (local.get $need) (i32.const 0))
-                                 (then (return (global.get $false))))
-                             (local.set $cp (local.get $acc))
-                             (block $cont-done
-                                    (loop $cont
-                                          (br_if $cont-done (i32.eqz (local.get $need)))
-                                          (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                                              (then (if (i32.eqz (local.get $written))
-                                                        (then (return (global.get $eof)))
-                                                        (else (br $done)))))
-                                          (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                                          (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                                          (if (i32.or (i32.lt_u (local.get $cont) (i32.const 128))
-                                                      (i32.ge_u (local.get $cont) (i32.const 192)))
-                                              (then (return (global.get $false))))
-                                          (local.set $cp
-                                                     (i32.or (i32.shl (local.get $cp) (i32.const 6))
-                                                             (i32.and (local.get $cont) (i32.const 63))))
-                                          (local.set $need (i32.sub (local.get $need) (i32.const 1)))
-                                          (br $cont)))
-                             (if (i32.gt_u (local.get $cp) (i32.const #x10FFFF))
-                                 (then (return (global.get $false))))
-                             (if (i32.and (i32.ge_u (local.get $cp) (i32.const #xD800))
-                                          (i32.le_u (local.get $cp) (i32.const #xDFFF)))
-                                 (then (return (global.get $false))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 1))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x80))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 2))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x800))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 3))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x10000))
-                                           (then (return (global.get $false))))))))
+                        (local.set $cp (local.get $byte))
+                        (if (i32.ge_u (local.get $byte) (i32.const 128))
+                            (then
+                             ;; An invalid sequence consumes one byte. Advance past the
+                             ;; continuation bytes only after validating the whole scalar.
+                             (local.set $cp (i32.const #xFFFD))
+                             (block $invalid
+                                    (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
+                                    (local.set $acc)
+                                    (local.set $need)
+                                    (br_if $invalid (i32.lt_s (local.get $need) (i32.const 0)))
+                                    (br_if $invalid
+                                           (i32.gt_u (local.get $need)
+                                                     (i32.sub (local.get $limit) (local.get $peek-start))))
+                                    (local.set $scan (local.get $peek-start))
+                                    (local.set $sequence-end (i32.add (local.get $scan) (local.get $need)))
+                                    (block $continuations-done
+                                           (loop $continuations
+                                                 (br_if $continuations-done
+                                                        (i32.eq (local.get $scan) (local.get $sequence-end)))
+                                                 (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $scan)))
+                                                 (br_if $invalid
+                                                        (i32.ne (i32.and (local.get $cont) (i32.const #xC0))
+                                                                (i32.const #x80)))
+                                                 (local.set $acc
+                                                            (i32.or (i32.shl (local.get $acc) (i32.const 6))
+                                                                    (i32.and (local.get $cont) (i32.const #x3F))))
+                                                 (local.set $scan (i32.add (local.get $scan) (i32.const 1)))
+                                                 (br $continuations)))
+                                    (br_if $invalid (i32.gt_u (local.get $acc) (i32.const #x10FFFF)))
+                                    (br_if $invalid
+                                           (i32.and (i32.ge_u (local.get $acc) (i32.const #xD800))
+                                                    (i32.lt_u (local.get $acc) (i32.const #xE000))))
+                                    (br_if $invalid
+                                           (i32.and (i32.eq (local.get $need) (i32.const 1))
+                                                    (i32.lt_u (local.get $acc) (i32.const #x80))))
+                                    (br_if $invalid
+                                           (i32.and (i32.eq (local.get $need) (i32.const 2))
+                                                    (i32.lt_u (local.get $acc) (i32.const #x800))))
+                                    (br_if $invalid
+                                           (i32.and (i32.eq (local.get $need) (i32.const 3))
+                                                    (i32.lt_u (local.get $acc) (i32.const #x10000))))
+                                    (local.set $cp (local.get $acc))
+                                    (local.set $peek-start (local.get $sequence-end)))))
                         (local.set $dest-idx (i32.add (local.get $from) (local.get $written)))
                         (call $i32array-set! (local.get $arr) (local.get $dest-idx) (local.get $cp))
                         (local.set $written (i32.add (local.get $written) (i32.const 1)))
                         (br $loop)))
 
-           ;; --- Report number of characters peeked ---
-           (ref.i31 (i32.shl (local.get $written) (i32.const 1)))))))
+           (ref.i31 (i32.shl (local.get $written) (i32.const 1))))
+
+    '(func $peek-string! (type $Prim25)
+           (param $str   (ref eq)) ;; string?
+           (param $skip  (ref eq)) ;; exact-nonnegative-integer?
+           (param $in    (ref eq)) ;; input-port?                (optional, default = (current-input-port))
+           (param $start (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
+           (param $end   (ref eq)) ;; exact-nonnegative-integer? (optional, default = (string-length str))
+           (result       (ref eq))
+           (call $peek-string!/who
+                 (global.get $symbol:peek-string!)
+                 (local.get $str)
+                 (local.get $skip)
+                 (local.get $in)
+                 (local.get $start)
+                 (local.get $end))))))
 
 ;; port-peek-single-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate single byte/character peek helpers.
@@ -4494,7 +4555,8 @@
 
            ;; --- Fill buffer using peek-bytes! ---
            (local.set $res
-                      (call $peek-bytes!
+                      (call $peek-bytes!/who
+                            (global.get $symbol:peek-bytes)
                             (local.get $buf)
                             (local.get $skip-arg)
                             (local.get $in)
@@ -4592,7 +4654,8 @@
 
            ;; --- Fill buffer using peek-string! ---
            (local.set $res
-                      (call $peek-string!
+                      (call $peek-string!/who
+                            (global.get $symbol:peek-string)
                             (local.get $buf)
                             (local.get $skip-arg)
                             (local.get $in)

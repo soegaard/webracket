@@ -25,6 +25,8 @@
          (only-in "primitive-fixnum-cases.rkt" fixnum-primitives fixnum-arguments)
          (only-in "primitive-flonum-cases.rkt" flonum-primitives flonum-arguments)
          (only-in "primitive-text-cases.rkt" text-primitives text-arguments)
+         (only-in "primitive-port-cases.rkt" port-primitives port-arguments)
+         (only-in "primitive-bulk-port-cases.rkt" bulk-port-primitives bulk-port-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -199,6 +201,8 @@
        [(memq name fixnum-primitives) (fixnum-arguments name)]
        [(memq name flonum-primitives) (flonum-arguments name)]
        [(memq name text-primitives) (text-arguments name)]
+       [(memq name port-primitives) (port-arguments name)]
+       [(memq name bulk-port-primitives) (bulk-port-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -261,7 +265,9 @@
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
                 (if (eof-object? value) '(eof) '())
+                (if (port? value) '(port) '())
                 (if (output-port? value) '(output-port) '())
+                (if (and (output-port? value) (string-port? value)) '(output-string-port) '())
                 (if (input-port? value) '(input-port) '())
                 (if (string? value) '(string) '())
                 (if (and (string? value) (not (immutable? value))) '(mutable-string) '())
@@ -318,10 +324,15 @@
               (list 'returned
                     (for/list ([value (in-list results)])
                       (define description (describe value))
-                      ;; Check the symbol type and identity without comparing generated names.
-                      (if (and (eq? primitive 'gensym) (symbol? value))
-                          (list (car description) 'generated-symbol)
-                          description))
+                      (cond
+                        ;; Generated names vary, but their type and identity are observable.
+                        [(and (eq? primitive 'gensym) (symbol? value))
+                         (list (car description) 'generated-symbol)]
+                        ;; The initial stdout is an output port in either runtime.
+                        ;; WebRacket backs it with a string port.
+                        [(and (eq? primitive 'current-output-port) (null? args))
+                         (list (remq 'output-string-port (car description)) (cadr description))]
+                        [else description]))
                     (map (lambda (result)
                            (map (lambda (arg) (identity-observation primitive result arg)) args))
                          results))))))
@@ -355,11 +366,25 @@
       [else name]))
   (define names (for/list ([arg (in-list (semantic-probe-arguments probe))] [i (in-naturals)])
                   (string->symbol (format "arg~a" i))))
-  `(let ,(map list names (semantic-probe-arguments probe))
-     (observe ',(semantic-probe-id probe) ',name ',(semantic-probe-style probe) (list ,@names)
-              (lambda () ,(if (eq? (semantic-probe-style probe) 'direct)
-                              `(,operator ,@names)
-                              `(runtime-apply ,operator (list ,@names)))))))
+  (define expression
+    `(let ,(map list names (semantic-probe-arguments probe))
+       (observe ',(semantic-probe-id probe) ',name ',(semantic-probe-style probe) (list ,@names)
+                (lambda () ,(if (eq? (semantic-probe-style probe) 'direct)
+                                `(,operator ,@names)
+                                `(runtime-apply ,operator (list ,@names)))))))
+  ;; Isolate default input and writes and give parameter setters a fresh scope.
+  (case name
+    [(current-input-port byte-ready? char-ready? read-byte read-char peek-byte peek-char)
+     `(parameterize ([current-input-port (open-input-string "")]) ,expression)]
+    [(read-bytes read-string read-bytes! read-string! read-bytes-avail! read-bytes-avail!*
+      peek-bytes peek-string peek-bytes! peek-string! peek-bytes-avail! peek-bytes-avail!*
+      read-line read-bytes-line)
+     `(parameterize ([current-input-port (open-input-string "AB")]) ,expression)]
+    [(current-error-port)
+     `(parameterize ([current-error-port (open-output-string)]) ,expression)]
+    [(write-byte write-char write-bytes write-string newline flush-output)
+     `(parameterize ([current-output-port (open-output-bytes)]) ,expression)]
+    [else expression]))
 
 (define witness-expression
   '(list
@@ -436,7 +461,9 @@
               ,@elementary-math-primitives
               ,@fixnum-primitives
               ,@flonum-primitives
-              ,@text-primitives)))
+              ,@text-primitives
+              ,@port-primitives
+              ,@bulk-port-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

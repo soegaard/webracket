@@ -15,7 +15,6 @@
                     procedure-reduce-keyword-arity
                     procedure-reduce-keyword-arity-mask
                     print-as-expression
-                    read-bytes-line
                     map
                     filter
                     sort)
@@ -127,7 +126,6 @@
          writeln
          print
          println
-         read-bytes-line
          map
          filter
          sort
@@ -194,15 +192,3 @@
       (primitive-sort/expanded-keywords xs less-than? #f #f #f #f)]
      [(a b c d)
       (sort-expanded-call a b c d)])))
-
-;; read-bytes-line : [input-port?] [symbol?] -> (or/c bytes? eof-object?)
-;;   Small WebRacket-compatible implementation. Optional mode defaults to 'linefeed.
-(define read-bytes-line
-  (case-lambda
-    [() (read-bytes-line (current-input-port) 'linefeed)]
-    [(in) (read-bytes-line in 'linefeed)]
-    [(in mode)
-     (define line (read-line in mode))
-     (if (eof-object? line)
-         eof
-         (string->bytes/utf-8 line))]))

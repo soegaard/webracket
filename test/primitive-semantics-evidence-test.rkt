@@ -24,6 +24,9 @@
          (only-in "support/primitive-flonum-cases.rkt"
                   flonum-arities flonum-primitives flonum-boolean-primitives)
          (only-in "support/primitive-text-cases.rkt" text-arities text-primitives text-boolean-primitives)
+         (only-in "support/primitive-port-cases.rkt" port-arities port-primitives port-boolean-primitives)
+         (only-in "support/primitive-bulk-port-cases.rkt"
+                  bulk-port-arities bulk-port-primitives bulk-port-boolean-primitives)
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -69,7 +72,7 @@
                                     collection-primitives pair-selector-primitives mutability-predicate-primitives
                                     hash-operation-primitives unicode-primitives numeric-predicate-primitives
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
-                                    flonum-primitives text-primitives))])
+                                    flonum-primitives text-primitives port-primitives bulk-port-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -234,6 +237,8 @@
                                  [(memq name fixnum-primitives) '(fixnum-call-shape target-range)]
                                  [(memq name flonum-primitives) '(flonum-call-shape normal-result)]
                                  [(memq name text-primitives) '(text-call-shape normal-result)]
+                                 [(memq name port-primitives) '(port-call-shape normal-result)]
+                                 [(memq name bulk-port-primitives) '(bulk-port-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -582,6 +587,40 @@
     (check-equal? (instructions (helper-form root)
                                 '(global.set struct.set array.set i32.store i64.store unreachable loop))
                   '() (~a name))))
+
+(test-case "port declarations match Wasm entry points and normal return counts"
+  (for ([spec (in-list (append port-arities bulk-port-arities))])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (define result-count (if (eq? name 'port-next-location) 3 1))
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-signature-result-arity signature (primitive-signature-arity signature))
+                    result-count label)
+      (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                    (and (memq name (append port-boolean-primitives bulk-port-boolean-primitives)) #t) label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (cond
+      [(memq name '(peek-bytes-avail! peek-bytes-avail!*))
+       (define lowering (old:primitive-inline-spec-ref name))
+       (check-eq? type '$Prim>=1 label)
+       (check-eq? (old:primitive-inline-spec-kind lowering) 'optional-rest label)
+       (check-equal? (old:primitive-inline-spec-min lowering) 2 label)
+       (check-equal? (old:primitive-inline-spec-max lowering) 6 label)]
+      [else
+       (define expected-type
+         (string->symbol (if (list? arity) (format "$Prim~a~a" (car arity) (last arity))
+                             (format "$Prim~a" arity))))
+       (check-eq? type expected-type label)])
+    (when (eq? name 'port-next-location)
+      (check-equal? (map (lambda (form) (take form 3)) (instructions form '(array.new_fixed)))
+                    '((array.new_fixed $Values 3)) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

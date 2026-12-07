@@ -65,6 +65,16 @@
     string->bytes/utf-8 string->bytes/locale bytes->string/utf-8 bytes->string/latin-1
     symbol->string string->uninterned-symbol symbol-interned? symbol-unreadable? symbol<?
     gensym keyword->string string->keyword keyword<?
+    port? input-port? output-port? string-port? port-closed? port-counts-lines? byte-ready? char-ready?
+    open-input-string open-input-bytes open-output-string open-output-bytes
+    get-output-string get-output-bytes close-input-port close-output-port
+    current-input-port current-error-port port-count-lines!
+    read-byte read-char peek-byte peek-char write-byte write-char
+    read-bytes read-string read-bytes! read-string! read-bytes-avail! read-bytes-avail!*
+    peek-bytes peek-string peek-bytes! peek-string! peek-bytes-avail! peek-bytes-avail!*
+    read-line read-bytes-line write-bytes write-string newline flush-output
+    progress-evt? port-provides-progress-evts? port-writes-atomic? port-writes-special?
+    file-stream-port? terminal-port?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -132,7 +142,19 @@
                           (core flexp) (core flsqrt) (core flsin) (core flcos) (core fltan)
                           (core flasin) (core flacos) (core flexpt) (core flbit-field)
                           (core bytes-append*) (core string-append*) (core string->bytes/locale)
-                          (core string->uninterned-symbol)))
+                          (core string->uninterned-symbol)
+                          (core port?) (core input-port?) (core output-port?)
+                          (core byte-ready?) (core char-ready?)
+                          (core open-input-string) (core open-output-string) (core open-output-bytes)
+                          (core get-output-string) (core close-input-port) (core close-output-port)
+                          (core port-count-lines!)
+                          (core read-byte) (core read-char) (core peek-byte) (core peek-char)
+                          (core read-bytes) (core read-string)
+                          (core read-bytes!) (core read-string!) (core read-bytes-avail!) (core read-bytes-avail!*)
+                          (core peek-bytes) (core peek-string)
+                          (core peek-bytes!) (core peek-string!) (core peek-bytes-avail!) (core peek-bytes-avail!*)
+                          (core read-line) (core read-bytes-line) (core write-bytes) (core write-string)
+                          (core flush-output) (core terminal-port?)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

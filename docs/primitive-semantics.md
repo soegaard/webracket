@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 352 argument arities, 345 single-result proofs,
-116 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 402 argument arities, 394 single-result proofs,
+130 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 352 entries. Its validation checks declarations against
+The pilot contains 402 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -240,6 +240,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-fixnum-migration-test.rkt \
   test/primitive-flonum-migration-test.rkt \
   test/primitive-text-migration-test.rkt \
+  test/primitive-port-migration-test.rkt \
   test/constructor-result-test.rkt \
   test/constructor-result-regression.rkt \
   test/scc-pruning-regression.rkt \
@@ -251,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 352 entries, captures observations independently
+suite generates calls for all 402 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -273,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 352 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 402 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1752,3 +1753,54 @@ compares false. Keyword interning and uninterned symbol creation retain an
 immutable copy of a mutable name. `gensym` retains its distinct identity
 on each call. The adopted facts describe arity and normal returns. Each call
 continues to perform its runtime checks and effects.
+
+## Core port operations
+
+The port batch adopts 59 decisions for 26 primitives.
+
+| Operations | Adopted facts |
+| --- | --- |
+| `port?`, `input-port?`, `output-port?`, `string-port?`, `port-closed?`, `port-counts-lines?`, `byte-ready?`, `char-ready?` | Eight arities, eight single-result proofs, eight boolean-result proofs |
+| In-memory port constructors, `get-output-bytes`, `get-output-string`, `close-input-port`, `close-output-port` | Eight arities and eight single-result proofs |
+| `current-input-port`, `current-error-port`, `port-count-lines!`, `port-next-location` | Four arities and three single-result proofs |
+| `read-byte`, `read-char`, `peek-byte`, `peek-char`, `write-byte`, `write-char` | Six arities and six single-result proofs |
+
+`port-next-location` returns the line, column and position as three values.
+The arity adapter consumes its argument count. WebRacket tracks locations on
+in-memory ports from creation and uses bytes for the absolute position.
+
+Readiness is true at EOF on open in-memory ports. An omitted port uses the active
+`current-input-port`. Invalid arguments and closed native input ports raise.
+`get-output-bytes` returns a mutable snapshot. Its optional slice and reset
+arguments operate on the written prefix of the port.
+
+These declarations supply normal-return facts. Argument checks, parameter
+lookup, mutation, and custom port callbacks remain part of the call.
+
+## Bulk port I/O and capabilities
+
+The batch adopts 54 decisions for 24 operations.
+
+| Operations | Adopted facts |
+| --- | --- |
+| `read-bytes`, `read-string`, their `!` variants, `read-bytes-avail!`, `read-bytes-avail!*` | Six arities and six single results |
+| `peek-bytes`, `peek-string`, their `!` variants, `peek-bytes-avail!`, `peek-bytes-avail!*` | Six arities and six single results |
+| `read-line`, `read-bytes-line` | Two arities and two single results |
+| `write-bytes`, `write-string`, `newline`, `flush-output` | Four arities and four single results |
+| `progress-evt?`, `port-provides-progress-evts?`, `port-writes-atomic?`, `port-writes-special?`, `file-stream-port?`, `terminal-port?` | Six arities, six single results, and six boolean results |
+
+The avail peek procedures accept two through six arguments. Their Wasm
+entry points receive the required buffer and a list of the remaining
+arguments. A progress argument is supported when it is `#f`.
+
+`read-bytes-line` returns the input bytes up to the selected line separator.
+The host languages export Racket's raw-byte primitive, and the staged byte-line
+sequence delegates to it. `peek-string` and `peek-string!` measure their skip
+in bytes and their result lengths in characters. Malformed input at the peek
+position produces a replacement character for one byte. A nonempty bulk
+peek checks for a closed port before reading bytes or updating the destination.
+
+The signature of `write-bytes` records one successful result. Its in-memory
+path returns a byte count and a custom writer supplies one checked value.
+The capability predicates supply boolean results while retaining their
+current port and event behavior.
