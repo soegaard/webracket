@@ -121,6 +121,12 @@
   (unless (procedure? v)
     (raise-argument-error who "procedure?" v)))
 
+;; check-binary-comparator : symbol? any/c -> void?
+;;   Require a comparator that accepts two arguments even for empty lists.
+(define (check-binary-comparator who compare)
+  (unless (and (procedure? compare) (procedure-arity-includes? compare 2))
+    (raise-argument-error who "(any/c any/c . -> . any/c)" compare)))
+
 ;; check-index : symbol? any/c -> void?
 ;;   Raise a Racket-style argument error when v is not a nonnegative index.
 (define (check-index who v)
@@ -455,6 +461,7 @@
 ;;   Remove the first element matching v. The comparator defaults to equal?.
 (define (remove v xs [same? equal?])
   (define original xs)
+  (check-binary-comparator 'remove same?)
   (let loop ([xs xs] [acc null])
     (cond
       [(null? xs) original]
@@ -514,6 +521,7 @@
 ;; member : any/c list? [procedure?] -> (or/c pair? #f)
 ;;   Return the first tail whose car matches v. The comparator defaults to equal?.
 (define (member v xs [same? equal?])
+  (check-binary-comparator 'member same?)
   (memf (lambda (x) (same? v x)) xs))
 
 ;; assf : (any/c -> any/c) list? -> (or/c pair? #f)
@@ -527,6 +535,7 @@
 ;; assoc : any/c list? [procedure?] -> (or/c pair? #f)
 ;;   Return the first association whose key matches v.
 (define (assoc v xs [same? equal?])
+  (check-binary-comparator 'assoc same?)
   (assf (lambda (x) (same? v x)) xs))
 
 (define (assq v xs) (assoc v xs eq?))

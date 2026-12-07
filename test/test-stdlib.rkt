@@ -99,27 +99,31 @@
  
  (list "Exceptions"
        (list "struct constructors"
-             (let ([value (exn "message" #f)])
+             (let* ([marks (current-continuation-marks)]
+                    [value (exn "message" marks)])
                (and (exn? value)
                     (string=? (exn-message value) "message")
-                    (eq? (exn-continuation-marks value) #f)))
+                    (eq? (exn-continuation-marks value) marks)))
 
-             (let ([value (make-exn "other" #f)])
+             (let* ([marks (current-continuation-marks)]
+                    [value (make-exn "other" marks)])
                (and (exn? value)
                     (string=? (exn-message value) "other")
-                    (eq? (exn-continuation-marks value) #f)))
+                    (eq? (exn-continuation-marks value) marks)))
 
-             (let ([value (exn:fail "boom" #f)])
+             (let* ([marks (current-continuation-marks)]
+                    [value (exn:fail "boom" marks)])
                (and (exn:fail? value)
                     (exn? value)
                     (string=? (exn-message value) "boom")
-                    (eq? (exn-continuation-marks value) #f)))
+                    (eq? (exn-continuation-marks value) marks)))
 
-             (let ([value (make-exn:fail "explode" #f)])
+             (let* ([marks (current-continuation-marks)]
+                    [value (make-exn:fail "explode" marks)])
                (and (exn:fail? value)
                     (exn? value)
                     (string=? (exn-message value) "explode")
-                    (eq? (exn-continuation-marks value) #f)))))
+                    (eq? (exn-continuation-marks value) marks)))))
       
  #;(list "Writing"
 

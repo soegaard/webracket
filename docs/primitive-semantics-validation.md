@@ -2,7 +2,7 @@
 
 This review covers the descriptive pilot in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 518 argument arities, 504 single-result proofs, 146
+The compiler uses 555 argument arities, 541 single-result proofs, 157
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -1718,9 +1718,62 @@ The shared probe for the optional argument uses a void-returning callback. Separ
 checks cover zero and multiple callback values and WebRacket's void
 result.
 
+## Base, contract, and reader exceptions
+
+The baseline at `221547f74a` used Racket 9.3.0.2. Each Wasm
+configuration disagreed with native Racket on all 88 focused
+observations. The 22 constructor names accepted invalid continuation
+marks and kept the mutable message supplied by the caller. Direct calls
+and first-class calls exposed both differences.
+
+The checked constructors now validate their inputs before taking an
+immutable message snapshot. Reader-error helpers and the legacy
+standard-library error paths pass captured marks to the constructors.
+The regression cases also check subtype predicates, renamed bindings,
+source locations, and argument errors that must survive simplification.
+
+The first stage adopts 27 argument arities, 27 single-result proofs, and
+eight boolean-result proofs for base and contract exceptions. The second
+stage adopts ten arities, ten single-result proofs, and three boolean
+proofs for reader exceptions. All 37 arities agree with the independent
+legacy lookup and the Wasm entry-point types. Eleven single-result
+proofs agree with legacy answers and 26 refine unknown answers. The
+eleven boolean proofs refine unknown answers.
+
+Both stages produced identical focused outputs in legacy, comparison,
+and metadata modes. Each Wasm configuration matched the 88 observations
+from native Racket.
+
+The full matrix covered native Racket and eight Wasm configurations.
+It checked 76,318 observations, 24,955 first-class arity queries, and
+878 named exception contexts. Metadata validation reported zero
+failures.
+
+The module matrix also exposed a list-provider contract gap. The
+`member`, `assoc`, and `remove` functions accepted a nonprocedure or a
+unary procedure on an empty list. Six regression cases exercise the provider
+bindings directly. Valid binary comparators are checked on empty and
+nonempty lists.
+
+Focused cache checks edited the metadata table, the three adapter
+modules, the exception runtime, and the legacy exception helpers in
+isolated installations. Every edit caused an ordinary cache miss and
+three separate Wasm compilations. The warm separate builds reported
+zero expansions, compilations, assemblies, and links. All 40 Node
+outputs matched the expected results across these two cache runs.
+
+After the dependency source was removed, the consumer caught the
+published library's reader exception with the expected fields. The
+artifact-only build compiled just the consumer. Deleting the library
+Wasm forced recovery of the library from its published expansion artifact
+and compiled both the library and the consumer. Both warm builds reported
+zero compilation work. All eight combined-fixture runs, including the
+ordinary and separate builds with source available, produced identical
+output.
+
 ## Before further adoption
 
-All 518 argument arities, 504 single-result proofs, 146 boolean-result proofs,
+All 555 argument arities, 541 single-result proofs, 157 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

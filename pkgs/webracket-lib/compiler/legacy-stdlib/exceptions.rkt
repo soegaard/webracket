@@ -85,7 +85,7 @@
        (case-lambda
          [(message-sym) (define message
                           (string-append "error: " (symbol->string message-sym)))
-                        (raise (make-exn:fail message #f))]
+                        (raise (make-exn:fail message (current-continuation-marks)))]
          [(arg0 . args) (cond
                           [(string? arg0)
                            ; Included for compatibility.
@@ -105,7 +105,7 @@
                            (define message
                              (string-append*
                               (cons message-str (add-between v-strs " "))))
-                          (raise (make-exn:fail message #f))]
+                          (raise (make-exn:fail message (current-continuation-marks)))]
                           [(symbol? arg0)
                            ; Included for compatibility.
                            ; Use `raise-argument-error` instead. 
@@ -123,7 +123,7 @@
                            (define message
                              (format-with-list (string-append "~s: " format-str)
                                                (cons who-sym vs)))
-                           (raise (make-exn:fail message #f))]
+                           (raise (make-exn:fail message (current-continuation-marks)))]
                           [else
                            (error 'error "expected: (or/c symbol? string?)")])])
        'error))
@@ -339,7 +339,7 @@
         [(who expected v)
          (define message
            (render-message (base-lines who expected (value->string v))))
-         (raise (make-exn:fail:contract message #f))]
+         (raise (make-exn:fail:contract message (current-continuation-marks)))]
         [(who expected bad-pos . vs)
          (unless (and (exact-integer? bad-pos) (>= bad-pos 0))
            (error error-name
@@ -352,7 +352,7 @@
                    (list (string-append "  " singular " position: "
                                         (ordinal bad-pos)))
                    (other-values-lines others)))
-         (raise (make-exn:fail:contract (render-message lines) #f))]))
+         (raise (make-exn:fail:contract (render-message lines) (current-continuation-marks)))]))
 
     (define raise-argument-error
       (make-raise-value-error 'raise-argument-error "argument" "arguments"))

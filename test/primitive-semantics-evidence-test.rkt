@@ -36,6 +36,8 @@
          (only-in "support/primitive-hash-traversal-cases.rkt"
                   hash-traversal-arities hash-traversal-primitives hash-traversal-boolean-primitives
                   hash-traversal-single-refinements)
+         (only-in "support/primitive-exception-cases.rkt"
+                  exception-arities exception-primitives exception-boolean-primitives exception-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -86,7 +88,7 @@
                                     numeric-operation-primitives elementary-math-primitives fixnum-primitives
                                     flonum-primitives text-primitives port-primitives bulk-port-primitives
                                     path-primitives treelist-primitives vector-operation-primitives
-                                    hash-traversal-primitives))])
+                                    hash-traversal-primitives exception-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -257,6 +259,7 @@
                                  [(memq name treelist-primitives) '(treelist-call-shape normal-result)]
                                  [(memq name vector-operation-primitives) '(vector-call-shape normal-result)]
                                  [(memq name hash-traversal-primitives) '(hash-traversal-call-shape normal-result)]
+                                 [(memq name exception-primitives) '(exception-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -773,6 +776,31 @@
                     (and (memq name hash-traversal-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "exception declarations agree with legacy arities and checked Wasm entry points"
+  (for ([spec (in-list exception-arities)])
+    (define name  (car spec))
+    (define arity (cdr spec))
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form  (helper-form (cdr (assq name roots))))
+    (match-define `(func ,_ (type ,type) ,_ ...) form)
+    (check-eq? type (string->symbol (format "$Prim~a" arity)) label)
+    (check-equal? (old:primitive-arity/legacy name) arity label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
+                  (not (memq name exception-single-refinements)) label)
+    (define signature (car (primitive-semantics-signatures entry)))
+    (check-equal? (primitive-signature-result-arity signature arity) 1 label)
+    (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
+                  (and (memq name exception-boolean-primitives) #t) label)
+    (check-equal? (primitive-signature-behavior signature)
+                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label)
+    (when (> arity 1)
+      (define calls (map cadr (instructions form '(call return_call))))
+      (check-equal? (take calls 2) '($exn-ensure-message $exn-ensure-marks) label)
+      (check-not-false (memq '$string->immutable-string calls) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

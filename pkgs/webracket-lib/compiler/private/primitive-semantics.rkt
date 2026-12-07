@@ -43,7 +43,7 @@
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
          pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void eof port input-port output-port output-string-port
+         procedure void eof exn continuation-mark-set port input-port output-port output-string-port
          string mutable-string immutable-string symbol keyword char
          bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
          path path-for-some-system path-element treelist)
@@ -263,7 +263,25 @@
                                  (hash-keys-subset? . 2)
                                  (hash-ref! . 3) (hash-update . (3 4)) (hash-update! . (3 4))
                                  (hash-for-each . (2 3)) (hash-map . (2 3))
-                                 (hash-filter . 2) (hash-filter-keys . 2) (hash-filter-values . 2)))])
+                                 (hash-filter . 2) (hash-filter-keys . 2) (hash-filter-values . 2)
+                                 (exn . 2) (make-exn . 2) (exn? . 1)
+                                 (exn:fail . 2) (make-exn:fail . 2) (exn:fail? . 1)
+                                 (exn:fail:contract . 2) (make-exn:fail:contract . 2) (exn:fail:contract? . 1)
+                                 (exn:fail:contract:arity . 2) (make-exn:fail:contract:arity . 2)
+                                 (exn:fail:contract:arity? . 1)
+                                 (exn:fail:contract:continuation . 2) (make-exn:fail:contract:continuation . 2)
+                                 (exn:fail:contract:continuation? . 1)
+                                 (exn:fail:contract:divide-by-zero . 2) (make-exn:fail:contract:divide-by-zero . 2)
+                                 (exn:fail:contract:divide-by-zero? . 1)
+                                 (exn:fail:contract:non-fixnum-result . 2) (make-exn:fail:contract:non-fixnum-result . 2)
+                                 (exn:fail:contract:non-fixnum-result? . 1)
+                                 (exn:fail:contract:variable . 3) (make-exn:fail:contract:variable . 3)
+                                 (exn:fail:contract:variable? . 1) (exn:fail:contract:variable-id . 1)
+                                 (exn-message . 1) (exn-continuation-marks . 1)
+                                 (exn:fail:read . 3) (make-exn:fail:read . 3) (exn:fail:read? . 1)
+                                 (exn:fail:read:eof . 3) (make-exn:fail:read:eof . 3) (exn:fail:read:eof? . 1)
+                                 (exn:fail:read:non-char . 3) (make-exn:fail:read:non-char . 3)
+                                 (exn:fail:read:non-char? . 1) (exn:fail:read-srclocs . 1)))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -1513,6 +1531,48 @@
 (define-hash-filter-semantics hash-filter-keys)
 (define-hash-filter-semantics hash-filter-values)
 
+(define-syntax-rule (define-exception-constructor-semantics name field ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([message string] [marks continuation-mark-set] field ...) -> (values exn)]]
+    [lowering name]))
+
+(define-syntax-rule (define-exception-family-semantics name make-name predicate field ...)
+  (begin
+    (define-exception-constructor-semantics name field ...)
+    (define-exception-constructor-semantics make-name field ...)
+    (define-typed-unary-predicate-semantics predicate any)))
+
+(define-exception-family-semantics exn make-exn exn?)
+(define-exception-family-semantics exn:fail make-exn:fail exn:fail?)
+(define-exception-family-semantics exn:fail:contract make-exn:fail:contract exn:fail:contract?)
+(define-exception-family-semantics exn:fail:contract:arity
+  make-exn:fail:contract:arity exn:fail:contract:arity?)
+(define-exception-family-semantics exn:fail:contract:continuation
+  make-exn:fail:contract:continuation exn:fail:contract:continuation?)
+(define-exception-family-semantics exn:fail:contract:divide-by-zero
+  make-exn:fail:contract:divide-by-zero exn:fail:contract:divide-by-zero?)
+(define-exception-family-semantics exn:fail:contract:non-fixnum-result
+  make-exn:fail:contract:non-fixnum-result exn:fail:contract:non-fixnum-result?)
+(define-exception-family-semantics exn:fail:contract:variable
+  make-exn:fail:contract:variable exn:fail:contract:variable? [id symbol])
+(define-exception-family-semantics exn:fail:read make-exn:fail:read exn:fail:read? [locations list])
+(define-exception-family-semantics exn:fail:read:eof
+  make-exn:fail:read:eof exn:fail:read:eof? [locations list])
+(define-exception-family-semantics exn:fail:read:non-char
+  make-exn:fail:read:non-char exn:fail:read:non-char? [locations list])
+
+(define-syntax-rule (define-exception-accessor-semantics name)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([exception exn]) -> (values any)]]
+    [lowering name]))
+
+(define-exception-accessor-semantics exn-message)
+(define-exception-accessor-semantics exn-continuation-marks)
+(define-exception-accessor-semantics exn:fail:contract:variable-id)
+(define-exception-accessor-semantics exn:fail:read-srclocs)
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2341,6 +2401,23 @@
         hash->list:semantics hash-keys:semantics hash-values:semantics hash-keys-subset?:semantics
         hash-ref!:semantics hash-update:semantics hash-update!:semantics
         hash-for-each:semantics hash-map:semantics hash-filter:semantics hash-filter-keys:semantics hash-filter-values:semantics
+        exn:semantics make-exn:semantics exn?:semantics
+        exn:fail:semantics make-exn:fail:semantics exn:fail?:semantics
+        exn:fail:contract:semantics make-exn:fail:contract:semantics exn:fail:contract?:semantics
+        exn:fail:contract:arity:semantics make-exn:fail:contract:arity:semantics exn:fail:contract:arity?:semantics
+        exn:fail:contract:continuation:semantics make-exn:fail:contract:continuation:semantics
+        exn:fail:contract:continuation?:semantics
+        exn:fail:contract:divide-by-zero:semantics make-exn:fail:contract:divide-by-zero:semantics
+        exn:fail:contract:divide-by-zero?:semantics
+        exn:fail:contract:non-fixnum-result:semantics make-exn:fail:contract:non-fixnum-result:semantics
+        exn:fail:contract:non-fixnum-result?:semantics
+        exn:fail:contract:variable:semantics make-exn:fail:contract:variable:semantics
+        exn:fail:contract:variable?:semantics exn:fail:contract:variable-id:semantics
+        exn-message:semantics exn-continuation-marks:semantics
+        exn:fail:read:semantics make-exn:fail:read:semantics exn:fail:read?:semantics
+        exn:fail:read:eof:semantics make-exn:fail:read:eof:semantics exn:fail:read:eof?:semantics
+        exn:fail:read:non-char:semantics make-exn:fail:read:non-char:semantics
+        exn:fail:read:non-char?:semantics exn:fail:read-srclocs:semantics
         char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
         char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
         char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics

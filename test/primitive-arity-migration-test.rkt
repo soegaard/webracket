@@ -28,6 +28,7 @@
          (only-in racket/treelist [make-treelist native-make-treelist])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-arities hash-traversal-primitives)
+         (only-in "support/primitive-exception-cases.rkt" exception-arities exception-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -45,7 +46,8 @@
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values])
          (only-in "../pkgs/webracket/primitives.rkt"
-                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]))
+                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
+                  [make-exn:fail:read:eof renamed-make-read-eof] [exn-message renamed-exn-message]))
 
 (define arities (make-primitive-arity-table primitive-semantics-table))
 
@@ -69,8 +71,8 @@
             hash-operation-primitives unicode-primitives numeric-predicate-primitives numeric-operation-primitives
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
-            hash-traversal-primitives))
-  (check-equal? (hash-count arities) 518)
+            hash-traversal-primitives exception-primitives))
+  (check-equal? (hash-count arities) 555)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -119,6 +121,16 @@
       (check-equal? (compiler:primitive-arity #'renamed-hash-iterate-key+value) '(2 3))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'hash->list)])
         (check-false (compiler:primitive-arity #'renamed-hash->list))))))
+
+(test-case "exception arities agree with the baseline and follow renamed bindings"
+  (for ([spec (in-list exception-arities)])
+    (check-equal? (hash-ref arities (list 'core (car spec))) (cdr spec) (~a (car spec))))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-make-read-eof) 3)
+      (check-equal? (compiler:primitive-arity #'renamed-exn-message) 1)
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-exn:fail:read:eof)])
+        (check-false (compiler:primitive-arity #'renamed-make-read-eof))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

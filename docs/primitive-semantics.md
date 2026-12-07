@@ -1,8 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 518 argument arities, 504 single-result proofs,
-146 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+table. **The compiler consumes 555 argument arities, 541 single-result proofs,
+157 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -17,7 +17,7 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 518 entries. Its validation checks declarations against
+The pilot contains 555 entries. Its validation checks declarations against
 observed behavior, audits runtime helpers, and compares the existing compiler
 tables. Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
@@ -252,7 +252,7 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 518 entries, captures observations independently
+suite generates calls for all 555 entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
@@ -274,7 +274,7 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 518 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 555 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -1898,3 +1898,20 @@ for `hash-keys-subset?` retains validation of both table arguments and
 requires the same key comparison. The compiler uses these declarations
 for argument counts and normal result proofs. Effects, constant folding,
 elimination, and repeatability keep their existing rules.
+
+## Base, contract, and reader exceptions
+
+The exception batch adopts 85 decisions across 37 core bindings.
+
+| Group | Adopted facts |
+| --- | --- |
+| Base and contract exception constructors, `make-exn` aliases, predicates, and accessors | 27 arities, 27 single-result proofs, eight boolean-result proofs |
+| Reader exception constructors, aliases, predicates, and source-location access | Ten arities, ten single-result proofs, three boolean-result proofs |
+
+These public constructors require a continuation mark set and store an
+immutable snapshot of the message. Reader-error helpers pass a captured
+mark set, and reader constructors still check their source-location lists.
+Constructors return an exception, predicate results are booleans, and
+accessors each return one value with conservative field types. The
+declarations keep argument checks, allocation, and exceptional behavior
+conservative.

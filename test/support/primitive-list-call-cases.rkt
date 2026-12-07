@@ -92,5 +92,21 @@
            'contract))))
 
 (define module-list-call-cases
-  '((renamed-append (let ([r (renamed-append '(first) '(last))]) r) (returned (first last)))
-    (renamed-member (let ([r (renamed-member 'b '(a b c))]) r) (returned (b c)))))
+  (append
+   '((renamed-append (let ([r (renamed-append '(first) '(last))]) r) (returned (first last)))
+     (renamed-member (let ([r (renamed-member 'b '(a b c))]) r) (returned (b c)))
+     (provider-member-valid-comparator
+      (list (provider-member 'b '() eq?) (provider-member 'b '(a b c) eq?))
+      (returned (#f (b c))))
+     (provider-assoc-valid-comparator
+      (list (provider-assoc 'b '() eq?) (provider-assoc 'b '((a . 1) (b . 2)) eq?))
+      (returned (#f (b . 2))))
+     (provider-remove-valid-comparator
+      (list (provider-remove 'b '() eq?) (provider-remove 'b '(a b c) eq?))
+      (returned (() (a c)))))
+   (for*/list ([name '(provider-member provider-assoc provider-remove)]
+               [comparator '(17 (lambda (only) #t))])
+     (list (string->symbol
+            (format "~a-empty-invalid-~a" name (if (number? comparator) 'comparator 'arity)))
+           `(,name 'needle '() ,comparator)
+           'contract))))

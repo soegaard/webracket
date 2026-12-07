@@ -17,8 +17,10 @@
          (only-in "support/primitive-path-cases.rkt" path-boolean-primitives)
          (only-in "support/primitive-treelist-cases.rkt" treelist-boolean-primitives)
          (only-in "support/primitive-hash-traversal-cases.rkt" hash-traversal-boolean-primitives)
+         (only-in "support/primitive-exception-cases.rkt" exception-boolean-primitives)
          (only-in "../pkgs/webracket/primitives.rkt"
-                  [treelist-empty? renamed-treelist-empty?] [hash-keys-subset? renamed-hash-keys-subset?])
+                  [treelist-empty? renamed-treelist-empty?] [hash-keys-subset? renamed-hash-keys-subset?]
+                  [exn:fail:read? renamed-read-exception?])
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
@@ -77,6 +79,7 @@
                                                  path-boolean-primitives
                                                  treelist-boolean-primitives
                                                  hash-traversal-boolean-primitives
+                                                 exception-boolean-primitives
                                                  '(bitwise-bit-set? vector-empty?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -133,6 +136,7 @@
                               path-boolean-primitives
                               treelist-boolean-primitives
                               hash-traversal-boolean-primitives
+                              exception-boolean-primitives
                               '(bitwise-bit-set? vector-empty?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
@@ -163,8 +167,9 @@
 
 (test-case "renaming preserves ownership while lexical, foreign and unbound names stay unknown"
   (parameterize ([current-primitive-boolean-result-mode 'metadata])
-    (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-path? #'renamed-treelist-empty? #'renamed-hash-keys-subset?)]
-          [name '(not fixnum? path? treelist-empty? hash-keys-subset?)])
+    (for ([id (list #'renamed-not #'renamed-fixnum? #'renamed-path? #'renamed-treelist-empty?
+                    #'renamed-hash-keys-subset? #'renamed-read-exception?)]
+          [name '(not fixnum? path? treelist-empty? hash-keys-subset? exn:fail:read?)])
       (check-equal? (primitive-boolean-result-binding-key id simplify-primitive-identifier) (list 'core name))
       (check-true (boolean-valued-primitive? id))
       (check-true (boolean-valued-primitive? (variable id))))

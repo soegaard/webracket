@@ -96,6 +96,17 @@
     hash-iterate-first hash-iterate-next hash-iterate-key hash-iterate-value hash-iterate-pair
     hash->list hash-keys hash-values hash-keys-subset?
     hash-ref! hash-update hash-update! hash-for-each hash-map hash-filter hash-filter-keys hash-filter-values
+    exn make-exn exn? exn:fail make-exn:fail exn:fail?
+    exn:fail:contract make-exn:fail:contract exn:fail:contract?
+    exn:fail:contract:arity make-exn:fail:contract:arity exn:fail:contract:arity?
+    exn:fail:contract:continuation make-exn:fail:contract:continuation exn:fail:contract:continuation?
+    exn:fail:contract:divide-by-zero make-exn:fail:contract:divide-by-zero exn:fail:contract:divide-by-zero?
+    exn:fail:contract:non-fixnum-result make-exn:fail:contract:non-fixnum-result exn:fail:contract:non-fixnum-result?
+    exn:fail:contract:variable make-exn:fail:contract:variable exn:fail:contract:variable?
+    exn-message exn-continuation-marks exn:fail:contract:variable-id
+    exn:fail:read make-exn:fail:read exn:fail:read?
+    exn:fail:read:eof make-exn:fail:read:eof exn:fail:read:eof?
+    exn:fail:read:non-char make-exn:fail:read:non-char exn:fail:read:non-char? exn:fail:read-srclocs
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -200,7 +211,19 @@
                           (core hash-iterate-key) (core hash-iterate-value) (core hash-iterate-pair)
                           (core hash->list) (core hash-keys) (core hash-values) (core hash-keys-subset?)
                           (core hash-ref!) (core hash-update) (core hash-update!) (core hash-for-each)
-                          (core hash-map) (core hash-filter) (core hash-filter-keys) (core hash-filter-values)))
+                          (core hash-map) (core hash-filter) (core hash-filter-keys) (core hash-filter-values)
+                          (core exn) (core make-exn) (core exn:fail) (core make-exn:fail)
+                          (core exn:fail:contract) (core make-exn:fail:contract)
+                          (core exn:fail:contract:arity) (core make-exn:fail:contract:arity)
+                          (core exn:fail:contract:continuation) (core make-exn:fail:contract:continuation)
+                          (core exn:fail:contract:divide-by-zero) (core make-exn:fail:contract:divide-by-zero)
+                          (core exn:fail:contract:non-fixnum-result) (core make-exn:fail:contract:non-fixnum-result)
+                          (core exn:fail:contract:variable) (core make-exn:fail:contract:variable)
+                          (core exn-message) (core exn-continuation-marks) (core exn:fail:contract:variable-id)
+                          (core exn:fail:read) (core make-exn:fail:read)
+                          (core exn:fail:read:eof) (core make-exn:fail:read:eof)
+                          (core exn:fail:read:non-char) (core make-exn:fail:read:non-char)
+                          (core exn:fail:read-srclocs)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))

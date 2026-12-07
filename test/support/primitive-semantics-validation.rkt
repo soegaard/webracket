@@ -31,6 +31,7 @@
          (only-in "primitive-treelist-cases.rkt" treelist-primitives treelist-arguments)
          (only-in "primitive-vector-operation-cases.rkt" vector-operation-primitives vector-operation-arguments)
          (only-in "primitive-hash-traversal-cases.rkt" hash-traversal-primitives hash-traversal-arguments)
+         (only-in "primitive-exception-cases.rkt" exception-primitives exception-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -211,6 +212,7 @@
        [(memq name treelist-primitives) (treelist-arguments name)]
        [(memq name vector-operation-primitives) (vector-operation-arguments name)]
        [(memq name hash-traversal-primitives) (hash-traversal-arguments name)]
+       [(memq name exception-primitives) (exception-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -273,6 +275,8 @@
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
                 (if (eof-object? value) '(eof) '())
+                (if (exn? value) '(exn) '())
+                (if (continuation-mark-set? value) '(continuation-mark-set) '())
                 (if (port? value) '(port) '())
                 (if (output-port? value) '(output-port) '())
                 (if (and (output-port? value) (string-port? value)) '(output-string-port) '())
@@ -507,7 +511,8 @@
               ,@path-primitives
               ,@treelist-primitives
               ,@vector-operation-primitives
-              ,@hash-traversal-primitives)))
+              ,@hash-traversal-primitives
+              ,@exception-primitives)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

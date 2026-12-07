@@ -32,9 +32,12 @@
                   vector-operation-single-refinements)
          (only-in "support/primitive-hash-traversal-cases.rkt"
                   hash-traversal-arities hash-traversal-primitives hash-traversal-single-refinements)
+         (only-in "support/primitive-exception-cases.rkt"
+                  exception-arities exception-primitives exception-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
-                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value])
+                  [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
+                  [make-exn:fail:read:eof renamed-make-read-eof])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
@@ -94,8 +97,9 @@
             (remq 'port-next-location port-primitives) bulk-port-primitives
             (remq 'split-path path-primitives) treelist-single-refinements
             (remove* vector-operation-multiple-results vector-operation-primitives)
-            (remq 'hash-iterate-key+value hash-traversal-primitives)))
-  (check-equal? (hash-count results) 504)
+            (remq 'hash-iterate-key+value hash-traversal-primitives)
+            exception-primitives))
+  (check-equal? (hash-count results) 541)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -118,7 +122,7 @@
                                     fixnum-single-refinements flonum-single-refinements text-single-refinements
                                     port-single-refinements bulk-port-single-refinements path-single-refinements
                                     treelist-single-refinements vector-operation-single-refinements
-                                    hash-traversal-single-refinements)))
+                                    hash-traversal-single-refinements exception-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -329,6 +333,25 @@
       (check-equal? (compiler:single-valued-primitive? #'renamed-hash->list) (eq? mode 'metadata))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'hash->list)])
         (check-false (compiler:single-valued-primitive? #'renamed-hash->list))))))
+
+(test-case "exception normal-result refinements retain checked calls"
+  (check-equal? (length exception-single-refinements) 26)
+  (for ([name (in-list exception-single-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata) (~a name)))))
+  (for ([name '(make-exn exn-message make-exn:fail:read:eof exn:fail:read-srclocs)])
+    (define args (take '(value marks locations) (cdr (assq name exception-arities))))
+    (define source (datum->syntax #f `(lambda ,args (let ([result (,name ,@args)]) result))))
+    (define previous (typed-result-ir source 'legacy))
+    (check-not-false (memq 'let-values (flatten previous)) (~a name))
+    (check-equal? (typed-result-ir source 'compare) previous (~a name))
+    (check-equal? (typed-result-ir source 'metadata) `(#%expression (λ ,args (,name ,@args))) (~a name)))
+  (parameterize ([current-primitive-single-result-mode 'metadata])
+    (check-true (compiler:single-valued-primitive? #'renamed-make-read-eof))
+    (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-exn:fail:read:eof)])
+      (check-false (compiler:single-valued-primitive? #'renamed-make-read-eof)))))
 
 (test-case "typed single-result proofs match the old trivial-let rewrites"
   (check-equal? (length exact-typed-results) 8)

@@ -22,6 +22,9 @@
     mutable-hash? immutable-hash? hash? hash-eq? hash-eqv? hash-equal? hash-equal-always?
     hash-empty? hash-has-key?
     eq? eqv? equal? equal-always? hash-keys-subset?
+    exn? exn:fail? exn:fail:contract? exn:fail:contract:arity? exn:fail:contract:continuation?
+    exn:fail:contract:divide-by-zero? exn:fail:contract:non-fixnum-result? exn:fail:contract:variable?
+    exn:fail:read? exn:fail:read:eof? exn:fail:read:non-char?
     char-alphabetic? char-lower-case? char-upper-case? char-title-case? char-numeric? char-symbolic?
     char-punctuation? char-graphic? char-whitespace? char-blank? char-iso-control? char-extended-pictographic?
     complex? flonum? double-flonum? single-flonum? single-flonum-available?

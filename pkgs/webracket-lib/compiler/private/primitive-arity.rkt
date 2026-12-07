@@ -93,6 +93,17 @@
     hash-iterate-first hash-iterate-next hash-iterate-key hash-iterate-value hash-iterate-pair hash-iterate-key+value
     hash->list hash-keys hash-values hash-keys-subset?
     hash-ref! hash-update hash-update! hash-for-each hash-map hash-filter hash-filter-keys hash-filter-values
+    exn make-exn exn? exn:fail make-exn:fail exn:fail?
+    exn:fail:contract make-exn:fail:contract exn:fail:contract?
+    exn:fail:contract:arity make-exn:fail:contract:arity exn:fail:contract:arity?
+    exn:fail:contract:continuation make-exn:fail:contract:continuation exn:fail:contract:continuation?
+    exn:fail:contract:divide-by-zero make-exn:fail:contract:divide-by-zero exn:fail:contract:divide-by-zero?
+    exn:fail:contract:non-fixnum-result make-exn:fail:contract:non-fixnum-result exn:fail:contract:non-fixnum-result?
+    exn:fail:contract:variable make-exn:fail:contract:variable exn:fail:contract:variable?
+    exn-message exn-continuation-marks exn:fail:contract:variable-id
+    exn:fail:read make-exn:fail:read exn:fail:read?
+    exn:fail:read:eof make-exn:fail:read:eof exn:fail:read:eof?
+    exn:fail:read:non-char make-exn:fail:read:non-char exn:fail:read:non-char? exn:fail:read-srclocs
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

@@ -48,6 +48,7 @@
          "support/primitive-treelist-cases.rkt"
          "support/primitive-vector-operation-cases.rkt"
          "support/primitive-hash-traversal-cases.rkt"
+         "support/primitive-exception-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -165,8 +166,12 @@
              (only-in racket/vector vector-empty?)
              (prefix-in pair-list-provider: "pair-list-provider.rkt"))))
 
-(define list-call-imports
-  '((require (only-in racket/base [append renamed-append] [member renamed-member]))))
+;; list-call-imports : boolean? -> list?
+;;   Select the native comparators or their WebRacket list-provider counterparts.
+(define (list-call-imports native?)
+  `((require (only-in racket/base [append renamed-append] [member renamed-member])
+             (only-in ,(if native? 'racket/base 'webracket/list)
+                      [member provider-member] [assoc provider-assoc] [remove provider-remove]))))
 
 ;; collection-cases-for : boolean? -> list?
 ;;   Add the renamed core calls to module programs.
@@ -304,6 +309,9 @@
       (define hash-traversal-results-expression
         `(list ,@(for/list ([row (in-list (hash-traversal-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define exception-results-expression
+        `(list ,@(for/list ([row (in-list (exception-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -311,7 +319,7 @@
          (if module? typed-comparison-imports '())
          (if module? arithmetic-imports '())
          (if module? pair-list-imports '())
-         (if module? list-call-imports '())
+         (if module? (list-call-imports native?) '())
          (if module? comparison-call-imports '())
          (if module? pair-selector-imports '())
          (if module? hash-operation-imports '())
@@ -328,6 +336,7 @@
          (cond [native? treelist-native-imports] [module? treelist-imports] [else '()])
          (cond [native? native-vector-operation-imports] [module? vector-operation-imports] [else '()])
          (cond [native? native-hash-traversal-imports] [module? hash-traversal-imports] [else '()])
+         (cond [native? native-exception-imports] [module? exception-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -366,7 +375,7 @@
                        ,fixnum-results-expression ,flonum-results-expression ,text-results-expression
                        ,port-results-expression ,bulk-port-results-expression ,path-results-expression
                        ,treelist-results-expression ,vector-operation-results-expression
-                       ,hash-traversal-results-expression)))))
+                       ,hash-traversal-results-expression ,exception-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -399,7 +408,7 @@
           vector-results constructor-results constructor-calls unary-predicate-results collection-results pair-selector-results
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
-          treelist-results vector-operation-results hash-traversal-results)
+          treelist-results vector-operation-results hash-traversal-results exception-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -541,6 +550,9 @@
   (check-equal? hash-traversal-results
                 (map (lambda (row) (list (car row) (caddr row))) (hash-traversal-cases-for module?)) label)
   (printf "~a hash traversal contexts: ~s\n" label hash-traversal-results)
+  (check-equal? exception-results
+                (map (lambda (row) (list (car row) (caddr row))) (exception-cases-for module?)) label)
+  (printf "~a exception contexts: ~s\n" label exception-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -569,7 +581,7 @@
                         (numeric-predicate-arity-checks ordinary-module?) numeric-operation-arity-checks
                         elementary-math-arity-checks fixnum-arity-checks flonum-arity-checks
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
-                        vector-operation-arity-checks hash-traversal-arity-checks) label)
+                        vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -611,6 +623,7 @@
                                 'treelistChecks (length treelist-results)
                                 'vectorOperationChecks (length vector-operation-results)
                                 'hashTraversalChecks (length hash-traversal-results)
+                                'exceptionChecks (length exception-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

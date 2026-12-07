@@ -6416,7 +6416,7 @@
                           (equal? (hash-equal-always? (make-hasheqv)) #f)
                           (equal? (hash-equal-always? (make-hashalw)) #t)))
               (list "hash predicates reject exception structs"
-                    (let ([e (exn:fail "nope" #f)])
+                    (let ([e (exn:fail "nope" (current-continuation-marks))])
                       (and (not (hash? e))
                            (not (mutable-hash? e))
                            (not (immutable-hash? e)))))
@@ -10832,6 +10832,7 @@
                       (with-handlers ([exn:fail:read?
                                        (λ (exn)
                                          (list (exn-message exn)
+                                               (continuation-mark-set? (exn-continuation-marks exn))
                                                (map srcloc->string
                                                     (exn:fail:read-srclocs exn))))])
                         (raise-read-error "message" 'src 3 4 5 6))]
@@ -10844,7 +10845,7 @@
                          "extra"
                          'src 1 2 3 4
                          (list (make-srcloc 'extra 9 8 7 6))))])
-                (and (equal? basic (list "message" '("src:3:4")))
+                (and (equal? basic (list "message" #t '("src:3:4")))
                      (equal? with-extra '(src extra)))))
 
         (list "raise-read-eof-error"
@@ -10852,6 +10853,7 @@
                       (with-handlers ([exn:fail:read:eof?
                                        (λ (exn)
                                          (list (exn-message exn)
+                                               (continuation-mark-set? (exn-continuation-marks exn))
                                                (map srcloc->string
                                                     (exn:fail:read-srclocs exn))))])
                         (raise-read-eof-error "EOF" 'src 5 6 7 8))]
@@ -10864,7 +10866,7 @@
                          "extra"
                          'src 1 2 3 4
                          (list (make-srcloc 'extra 9 8 7 6))))])
-                (and (equal? basic (list "EOF" '("src:5:6")))
+                (and (equal? basic (list "EOF" #t '("src:5:6")))
                      (equal? with-extra '(src extra)))))
 
         (list "result arity helper errors"
@@ -10884,27 +10886,28 @@
                      (equal? definition '(definition #t)))))
         
         (list "exn constructors"
-              (let* ([base (exn "message" #f)]
-                     [made (make-exn "other" #f)]
-                     [fail (exn:fail "boom" #f)]
-                     [made-fail (make-exn:fail "kaboom" #f)])
+              (let* ([marks (current-continuation-marks)]
+                     [base (exn "message" marks)]
+                     [made (make-exn "other" marks)]
+                     [fail (exn:fail "boom" marks)]
+                     [made-fail (make-exn:fail "kaboom" marks)])
                 (and (equal? (exn? base) #t)
                      (string=? (exn-message base) "message")
-                     (eq? (exn-continuation-marks base) #f)
+                     (eq? (exn-continuation-marks base) marks)
                      (equal? (exn? made) #t)
                      (string=? (exn-message made) "other")
-                     (eq? (exn-continuation-marks made) #f)
+                     (eq? (exn-continuation-marks made) marks)
                      (equal? (exn:fail? fail) #t)
                      (equal? (exn? fail) #t)
                      (string=? (exn-message fail) "boom")
-                     (eq? (exn-continuation-marks fail) #f)
+                     (eq? (exn-continuation-marks fail) marks)
                      (equal? (exn:fail? made-fail) #t)
                      (equal? (exn? made-fail) #t)
                      (string=? (exn-message made-fail) "kaboom")
-                     (eq? (exn-continuation-marks made-fail) #f))))
+                     (eq? (exn-continuation-marks made-fail) marks))))
 
         (list "exn:fail:contract structures"
-              (let* ([marks         '()]
+              (let* ([marks         (current-continuation-marks)]
                      [contract      (exn:fail:contract "contract" marks)]
                      [contract-make (make-exn:fail:contract "made" marks)]
                      [arity         (exn:fail:contract:arity "arity" marks)]
@@ -10951,7 +10954,7 @@
                      (equal? (exn-message variable) "variable"))))
 
         (list "exn:fail:read structures"
-              (let* ([marks         '()]
+              (let* ([marks         (current-continuation-marks)]
                      [loc           (srcloc 'src 1 2 3 4)]
                      [locs          (list loc)]
                      [read          (exn:fail:read "read" marks locs)]
@@ -10977,18 +10980,19 @@
                      (equal? (exn-message eof) "eof"))))
 
         (list "prop:exn:srclocs property"
-              (let ([locs (list (srcloc 'custom 1 0 1 1))])
+              (let ([locs  (list (srcloc 'custom 1 0 1 1))]
+                    [marks (current-continuation-marks)])
                 (struct custom-exn exn (srclocs)
                   #:property prop:exn:srclocs
                   (lambda (e) (custom-exn-srclocs e)))
-                (let ([ex (custom-exn "custom" '() locs)])
+                (let ([ex (custom-exn "custom" marks locs)])
                   (and (struct-type-property? prop:exn:srclocs)
                        (equal? (exn:srclocs? ex) #t)
                        (equal? ((exn:srclocs-accessor ex) ex) locs)
-                       (equal? (exn:srclocs? (exn "plain" '())) #f)))))
+                       (equal? (exn:srclocs? (exn "plain" marks)) #f)))))
 
         (list "exn:fail:filesystem structures"
-              (let* ([marks           '()]
+              (let* ([marks           (current-continuation-marks)]
                      [filesystem      (exn:fail:filesystem "filesystem" marks)]
                      [filesystem-make (make-exn:fail:filesystem "made-filesystem" marks)]
                      [exists          (exn:fail:filesystem:exists "exists" marks)]
@@ -11026,7 +11030,7 @@
                      (equal? (exn-message errno) "errno"))))
 
         (list "exn:fail:network structures"
-              (let* ([marks        '()]
+              (let* ([marks        (current-continuation-marks)]
                      [network      (exn:fail:network "network" marks)]
                      [network-make (make-exn:fail:network "made-network" marks)]
                      [errno        (exn:fail:network:errno "errno" marks (cons 61 'posix))]
@@ -11048,7 +11052,7 @@
                      (equal? (exn-message errno) "errno"))))
 
         (list "exn:fail:out-of-memory structure"
-              (let* ([marks '()]
+              (let* ([marks (current-continuation-marks)]
                      [oom   (exn:fail:out-of-memory "oom" marks)]
                      [made  (make-exn:fail:out-of-memory "made-oom" marks)])
                 (and (equal? (exn:fail? oom) #t)
@@ -11060,7 +11064,7 @@
                      (equal? (exn-message made) "made-oom"))))
 
         (list "exn:fail:unsupported structure"
-              (let* ([marks       '()]
+              (let* ([marks       (current-continuation-marks)]
                      [unsupported (exn:fail:unsupported "unsupported" marks)]
                      [made        (make-exn:fail:unsupported "made-unsupported" marks)])
                 (and (equal? (exn:fail? unsupported) #t)
@@ -11072,7 +11076,7 @@
                      (equal? (exn-message made) "made-unsupported"))))
 
         (list "exn:fail:user structure"
-              (let* ([marks '()]
+              (let* ([marks (current-continuation-marks)]
                      [user  (exn:fail:user "user" marks)]
                      [made  (make-exn:fail:user "made-user" marks)])
                 (and (equal? (exn:fail? user) #t)

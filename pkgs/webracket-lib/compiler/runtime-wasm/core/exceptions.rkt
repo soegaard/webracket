@@ -32,6 +32,7 @@
 ;;   Declare strings used by exception helpers.
 (define exception-runtime-string-constants
   '((exn:srclocs?   "exn:srclocs?")
+    (continuation-mark-set? "continuation-mark-set?")
     (listof-srcloc? "(listof srcloc?)")
     (listof-syntax? "(listof syntax?)")
     (catch*-matching-lengths "same number of handlers as predicates")
@@ -972,6 +973,21 @@
                          (unreachable)))
                (local.get $message))
 
+         ;; exn-ensure-marks : symbol? any/c -> continuation-mark-set?
+         ;;   Validate the continuation marks supplied to an exception constructor.
+         (func $exn-ensure-marks
+               (param $who   (ref eq)) ;; constructor name
+               (param $marks (ref eq)) ;; caller-supplied continuation marks
+               (result       (ref eq))
+
+               (if (i32.eqz (ref.test (ref $ContinuationMarkSet) (local.get $marks)))
+                   (then (call $raise-argument-error1
+                               (local.get $who)
+                               (global.get $string:continuation-mark-set?)
+                               (local.get $marks))
+                         (unreachable)))
+               (local.get $marks))
+
          ;; Validate that a value is a kernel exception
          (func $exn-ensure
                (param $who (ref eq)) ; symbol
@@ -1157,9 +1173,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn/make
-                               (call $exn-ensure-message (global.get $symbol:exn) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn : string? continuation-mark-set? -> exn
@@ -1168,9 +1188,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn? : any/c -> boolean?
@@ -1396,9 +1420,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail : string? continuation-mark-set? -> exn:fail
@@ -1407,9 +1435,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail? : any/c -> boolean?
@@ -1838,9 +1870,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:contract : string? continuation-mark-set? -> exn:fail:contract
@@ -1849,9 +1885,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:contract? : any/c -> boolean?
@@ -1883,9 +1923,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract:arity) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract:arity) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:arity/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract:arity) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:contract:arity : string? continuation-mark-set? -> exn:fail:contract:arity
@@ -1894,9 +1938,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:arity) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract:arity) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:arity/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:arity) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:contract:arity? : any/c -> boolean?
@@ -1928,9 +1976,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract:continuation) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract:continuation) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:continuation/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract:continuation) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:contract:continuation : string? continuation-mark-set? -> exn:fail:contract:continuation
@@ -1939,9 +1991,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:continuation) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract:continuation) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:continuation/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:continuation) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:contract:continuation? : any/c -> boolean?
@@ -1973,9 +2029,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract:divide-by-zero) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract:divide-by-zero) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:divide-by-zero/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract:divide-by-zero) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:contract:divide-by-zero : string? continuation-mark-set? -> exn:fail:contract:divide-by-zero
@@ -1984,9 +2044,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:divide-by-zero) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract:divide-by-zero) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:divide-by-zero/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:divide-by-zero) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:contract:divide-by-zero? : any/c -> boolean?
@@ -2018,9 +2082,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract:non-fixnum-result) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract:non-fixnum-result) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:non-fixnum-result/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract:non-fixnum-result) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; make-exn:fail:contract:non-fixnum-result : string? continuation-mark-set? -> exn:fail:contract:non-fixnum-result
@@ -2029,9 +2097,13 @@
                (param $marks   (ref eq)) ; continuation-mark-set?
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:non-fixnum-result) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract:non-fixnum-result) (local.get $marks)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:non-fixnum-result/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:non-fixnum-result) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks))))
 
          ;; exn:fail:contract:non-fixnum-result? : any/c -> boolean?
@@ -2064,13 +2136,19 @@
                (param $id      (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:contract:variable) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:contract:variable) (local.get $marks)))
+               (local.set $id
+                          (call $exn:fail:contract:variable-ensure-id
+                                (global.get $symbol:exn:fail:contract:variable)
+                                (local.get $id)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:variable/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:contract:variable) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:contract:variable-ensure-id
-                                     (global.get $symbol:exn:fail:contract:variable)
-                                     (local.get $id)))))
+                               (local.get $id))))
 
          ;; make-exn:fail:contract:variable : string? continuation-mark-set? symbol? -> exn:fail:contract:variable
          (func $make-exn:fail:contract:variable (type $Prim3)
@@ -2079,13 +2157,19 @@
                (param $id      (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:variable) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:contract:variable) (local.get $marks)))
+               (local.set $id
+                          (call $exn:fail:contract:variable-ensure-id
+                                (global.get $symbol:make-exn:fail:contract:variable)
+                                (local.get $id)))
                (ref.cast (ref eq)
                          (call $exn:fail:contract:variable/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:contract:variable) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:contract:variable-ensure-id
-                                     (global.get $symbol:make-exn:fail:contract:variable)
-                                     (local.get $id)))))
+                               (local.get $id))))
 
          ;; exn:fail:contract:variable? : any/c -> boolean?
          (func $exn:fail:contract:variable? (type $Prim1)
@@ -2381,13 +2465,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:read) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:read) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:exn:fail:read)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:read) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:exn:fail:read)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; make-exn:fail:read : string? continuation-mark-set? (listof srcloc?) -> exn:fail:read
          (func $make-exn:fail:read (type $Prim3)
@@ -2396,13 +2486,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:read) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:read) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:make-exn:fail:read)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:read) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:make-exn:fail:read)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; exn:fail:read? : any/c -> boolean?
          (func $exn:fail:read? (type $Prim1)
@@ -2519,13 +2615,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:read:eof) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:read:eof) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:exn:fail:read:eof)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read:eof/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:read:eof) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:exn:fail:read:eof)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; make-exn:fail:read:eof : string? continuation-mark-set? (listof srcloc?) -> exn:fail:read:eof
          (func $make-exn:fail:read:eof (type $Prim3)
@@ -2534,13 +2636,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:read:eof) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:read:eof) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:make-exn:fail:read:eof)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read:eof/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:read:eof) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:make-exn:fail:read:eof)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; exn:fail:read:eof? : any/c -> boolean?
          (func $exn:fail:read:eof? (type $Prim1)
@@ -2572,13 +2680,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:exn:fail:read:non-char) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:exn:fail:read:non-char) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:exn:fail:read:non-char)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read:non-char/make
-                               (call $exn-ensure-message (global.get $symbol:exn:fail:read:non-char) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:exn:fail:read:non-char)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; make-exn:fail:read:non-char : string? continuation-mark-set? (listof srcloc?) -> exn:fail:read:non-char
          (func $make-exn:fail:read:non-char (type $Prim3)
@@ -2587,13 +2701,19 @@
                (param $srclocs (ref eq)) ; any/c
                (result (ref eq))
 
+               (local.set $message
+                          (call $exn-ensure-message (global.get $symbol:make-exn:fail:read:non-char) (local.get $message)))
+               (local.set $marks
+                          (call $exn-ensure-marks (global.get $symbol:make-exn:fail:read:non-char) (local.get $marks)))
+               (local.set $srclocs
+                          (call $exn:fail:read-ensure-srclocs
+                                (global.get $symbol:make-exn:fail:read:non-char)
+                                (local.get $srclocs)))
                (ref.cast (ref eq)
                          (call $exn:fail:read:non-char/make
-                               (call $exn-ensure-message (global.get $symbol:make-exn:fail:read:non-char) (local.get $message))
+                               (call $string->immutable-string (local.get $message))
                                (local.get $marks)
-                               (call $exn:fail:read-ensure-srclocs
-                                     (global.get $symbol:make-exn:fail:read:non-char)
-                                     (local.get $srclocs)))))
+                               (local.get $srclocs))))
 
          ;; exn:fail:read:non-char? : any/c -> boolean?
          (func $exn:fail:read:non-char? (type $Prim1)
@@ -4360,7 +4480,7 @@
                (call $raise
                      (call $exn:fail:read
                            (local.get $message-checked)
-                           (global.get $false)
+                           (call $current-continuation-marks (global.get $missing))
                            (local.get $srclocs))
                      (global.get $true))
                (unreachable))
@@ -4419,7 +4539,7 @@
                (call $raise
                      (call $exn:fail:read:eof
                            (local.get $message-checked)
-                           (global.get $false)
+                           (call $current-continuation-marks (global.get $missing))
                            (local.get $srclocs))
                      (global.get $true))
                (unreachable))
