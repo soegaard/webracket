@@ -7384,17 +7384,16 @@
           (letv ((m  κ) (ModuleLevelForm (car ms) κ))
             (letv ((ms κ) (ModuleLevelForm* (cdr ms) κ))
               (values (cons m ms) κ)))))
-    ;; CaseClause* : (listof Formals) (listof (listof LFE Expr)) κ
-    ;;   Rewrite case-lambda clauses under shadowed environments.
-    (define (CaseClause* fs ess κ)
-      (if (null? fs)
-          (values '() κ)
-          (let* ([f (car fs)]
-                 [es (car ess)]
-                 [κ-body (κ-block* κ (formals->variables f))])
-            (letv ((es-body ignored-κ) (Expr* es κ-body))
-              (letv ((rest κ) (CaseClause* (cdr fs) (cdr ess) κ))
-                (values (cons (cons f es-body) rest) κ)))))))
+    ;; simplify-procedure-body : syntax? LFE Formals (listof LFE Expr) κ -> (listof LFE Expr)
+    ;;   Simplify one body under its own formals and a fresh constant environment.
+    (define (simplify-procedure-body s f body κ)
+      (define κ-body (κ-block* (κ-block-all κ) (formals->variables f)))
+      (letv ((es ignored-κ) (Expr* body κ-body))
+        ;; Expansion can splice begin expressions into the procedure body.
+        (define live (live-begin-expressions es))
+        (when (and simplify-profile-enabled? (< (length live) (length es)))
+          (simplify-profile-note! 'dead-pure-begin (Begin s es) (Begin s live)))
+        live)))
 
   (TopLevelForm : TopLevelForm (T κ) -> TopLevelForm (κ)
     [(topbegin ,s ,t ...)
@@ -7846,22 +7845,22 @@
            (values `(wcm ,s ,e0 ,e1 ,e2) κ))))]
 
     [(λ ,s ,f ,e0 ,e1 ...)
-     (define κ-body (κ-block* (κ-block-all κ) (formals->variables f)))
-     (letv ((es ignored-κ) (Expr* (cons e0 e1) κ-body))
-       ;; Expansion can splice begin expressions into the procedure body.
-       (define live (live-begin-expressions es))
-       (when (and simplify-profile-enabled? (< (length live) (length es)))
-         (simplify-profile-note! 'dead-pure-begin (Begin s es) (Begin s live)))
-       (match live
-         [(cons e0 e1)
-          (values `(λ ,s ,f ,e0 ,e1 ...)
-                  (κ-block-all κ))]))]
+     (match (simplify-procedure-body s f (cons e0 e1) κ)
+       [(cons e0 e1)
+        (values `(λ ,s ,f ,e0 ,e1 ...)
+                (κ-block-all κ))])]
 
     [(case-lambda ,s (,f ,e0 ,e1 ...))
      (Expr `(λ ,s ,f ,e0 ,e1 ...) κ)]
 
     [(case-lambda ,s (,f ,e0 ,e1 ...) ...)
-     (values `(case-lambda ,s (,f ,e0 ,e1 ...) ...)
+     (define-values (first-expressions remaining-expressions)
+       (for/lists (firsts remaining) ([formals (in-list f)]
+                                      [first (in-list e0)]
+                                      [rest (in-list e1)])
+         (define body (simplify-procedure-body s formals (cons first rest) κ))
+         (values (car body) (cdr body))))
+     (values `(case-lambda ,s (,f ,first-expressions ,remaining-expressions ...) ...)
              (κ-block-all κ))]
 
     [(variable-reference ,s ,vrx)

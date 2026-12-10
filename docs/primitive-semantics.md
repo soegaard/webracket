@@ -916,10 +916,11 @@ The Boolean and repeatability proofs reduce
 `(boolean=? (mpair? x) (mpair? x))` to a true result after the original
 predicate evaluations. Unused-call elimination can also remove a safe
 `(mpair? x)` from a `begin` expression, an unused `let` binding, or a
-nonfinal expression in a `lambda` body. The last case covers a body-level
-`begin` that expansion splices into the body. The final body expression
-still supplies the procedure's result values. SCC uses the corresponding
-one-result proof when pruning an unused recursive binding.
+nonfinal expression in a procedure body. `lambda` and each `case-lambda`
+clause use the same body simplifier with their own formal bindings. The
+final body expression supplies the procedure's result values. Clause
+order determines which matching `case-lambda` clause runs. SCC uses the
+corresponding one-result proof when pruning an unused recursive binding.
 
 All three rewrites still require verified core ownership and the appropriate
 operand and binding checks. The [validation review](primitive-semantics-validation.md#positional-predicate-adoption)

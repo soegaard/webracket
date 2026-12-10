@@ -50,3 +50,26 @@
     (check-not-false (member 'case-lambda (flatten result)))
     (when profile?
       (check-equal? (hash-ref (hash-ref stats 'rule-fires) 'case-lambda-arm-selection 0) 0))))
+
+(for ([profile? '(#f #t)])
+  (test-case (format "simplify each case-lambda clause body; profiling ~a" profile?)
+    (define-values (result stats)
+      (simplify/profile #'(case-lambda
+                            [(x . rest) (mpair? x) (+ 1 2)]
+                            [(x) (mpair? x) (+ 3 4)])
+                        profile?))
+    (check-equal? result '(case-lambda ((x . rest) (quote 3)) ((x) (quote 7))))
+    (when profile?
+      (define fires (hash-ref stats 'rule-fires))
+      (check-equal? (hash-ref fires 'dead-pure-begin 0) 2)
+      (check-equal? (hash-ref fires 'case-lambda-arm-selection 0) 0))))
+
+(test-case "a case-lambda clause retains reads of a recursive binding"
+  (define-values (result stats)
+    (simplify/profile #'(lambda (invoke)
+                          (letrec ([x (invoke (case-lambda
+                                                [() (mpair? x) 'unreachable]
+                                                [(y) y]))])
+                            x))
+                      #f))
+  (check-not-false (memq 'mpair? (flatten result))))

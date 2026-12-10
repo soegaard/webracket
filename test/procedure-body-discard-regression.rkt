@@ -23,6 +23,11 @@
 (define single-clause
   (case-lambda [(x) (mpair? x) 'done]))
 
+(define multiple-clauses
+  (case-lambda
+    [(x) (mpair? x) 'one]
+    [(x y) (mpair? y) 'two]))
+
 (define (returned-predicate x) (mpair? x))
 
 (define events '())
@@ -64,6 +69,36 @@
   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
     (call-with-values thunk (lambda results (cons 'returned results)))))
 
+;; Use runtime dispatch for the overlapping clauses in the native control.
+(define (apply-clause procedure arguments) (apply procedure arguments))
+
+(define rest-first
+  (case-lambda
+    [(x . rest)
+     (pair? (record! 'rest-first))
+     (values 'rest x rest)]
+    [(x) (record! 'unselected-fixed) 'wrong]))
+
+(define fixed-first
+  (case-lambda
+    [(x) (record! 'fixed-first) (values x 'fixed)]
+    [(x . rest) (record! 'rest-fallback) (values)]))
+
+(define clause-errors
+  (case-lambda
+    [(x) (pair? (values)) 'unreachable]
+    [(x y) (pair? (values x y)) 'unreachable]))
+
+(define (make-captured)
+  (let ([value 'before])
+    (define dispatch
+      (case-lambda
+        [() value]
+        [(value) (list 'local value)]
+        [(ignored next) (set! value next) value]))
+    (set! value 'after)
+    dispatch))
+
 (define x (mcons 'a 'b))
 (displayln
  (list (body-prefix x) (body-begin x) (branch-prefix x) (single-clause x)
@@ -72,6 +107,20 @@
        (observe (lambda () (zero-result x)))
        (observe zero-operand) (observe many-operands) (observe wrong-arity)
        (shadowed record! 'shadowed) (car events)))
+
+(set! events '())
+(define captured (make-captured))
+(displayln
+ (list (list 'unused-prefixes (multiple-clauses x) (multiple-clauses x x))
+       (list 'rest-first (observe (lambda () (apply-clause rest-first '(a)))))
+       (list 'fixed-first (observe (lambda () (apply-clause fixed-first '(a)))))
+       (list 'rest-fallback (observe (lambda () (apply-clause fixed-first '(a b)))))
+       (list 'unmatched (observe (lambda () (apply-clause rest-first '()))))
+       (list 'empty (observe (lambda () (apply-clause (case-lambda) '()))))
+       (list 'zero-operand (observe (lambda () (clause-errors 'a))))
+       (list 'many-operands (observe (lambda () (clause-errors 'a 'b))))
+       (list 'captured (captured) (captured 'argument) (captured 'ignored 'later) (captured))
+       (list 'events (reverse events))))
 
 (with-handlers ([exn:fail:contract?
                  (lambda (e)
@@ -86,11 +135,24 @@ PROGRAM
   '(done done done done #t #f (returned left right) (operand discarded left right)
          (returned) arity arity arity done shadowed))
 
+(define expected-clauses
+  '((unused-prefixes one two)
+    (rest-first (returned rest a ()))
+    (fixed-first (returned a fixed))
+    (rest-fallback (returned))
+    (unmatched arity)
+    (empty arity)
+    (zero-operand arity)
+    (many-operands arity)
+    (captured after (local argument) later later)
+    (events (rest-first fixed-first rest-fallback))))
+
 ;; check-output : string? (listof symbol?) boolean? -> void?
 ;;   Check the returned values and the diagnostic from the eager recursive read.
 (define (check-output stdout error-kinds wasm?)
   (define in (open-input-string stdout))
   (check-equal? (read in) expected)
+  (check-equal? (read in) expected-clauses)
   (check-not-false (memq (read in) error-kinds))
   (define diagnostic (port->string in))
   (check-regexp-match #rx"before initialization" diagnostic)
@@ -144,5 +206,5 @@ PROGRAM
             (define calls
               (length (regexp-match* #rx"\\((call|return_call) \\$mpair\\?([ )])" (file->string wat))))
             (printf "~a Wasm mpair? calls ~a\n" label calls)
-            (check-equal? calls (if simplify? 1 5)))))))
+            (check-equal? calls (if simplify? 1 7)))))))
   (lambda () (delete-directory/files work)))
