@@ -23,7 +23,6 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (define full-names (map car comparison-literal-examples))
-(define repeated-names (map car comparison-repeat-examples))
 (define string-result-repro '(lambda (s) (let ([r (string=? s "x")]) r)))
 (define renamed-comparisons
   (list (cons #'renamed-string=? 'string=?) (cons #'renamed-< '<) (cons #'renamed-boolean=? 'boolean=?)
@@ -61,7 +60,7 @@
     (parameterize ([current-primitive-boolean-result-mode 'legacy])
       (check-false (compiler:boolean-valued-primitive? name)))
     (check-equal? full? (and (memq name full-names) #t))
-    (check-equal? partial? (and (memq name repeated-names) #t))
+    (check-false partial?)
     (printf "comparison baseline ~s: arity ~s, one result ~s, full ~s, partial ~s\n"
             name arity one? full? partial?)
     (when (memq name ordered-comparison-primitives)

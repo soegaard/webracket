@@ -6912,16 +6912,14 @@
     ;; arithmetic-rewrites/legacy : symbol? -> (listof symbol?)
     ;;   Retain the independent order and eligibility of the original arithmetic rules.
     (define (arithmetic-rewrites/legacy name)
-      (if (partial-foldable? name)
-          (case name
-            [(+) '(unary-identity regroup-exact-integers drop-zero)]
-            [(*) '(unary-identity zero-annihilator regroup-exact-integers drop-one)]
-            [(-) '(subtract-zero regroup-subtraction)]
-            [(/) '(divide-by-one regroup-division)]
-            [(bitwise-and) '(unary-identity zero-annihilator regroup-bitwise-constants drop-minus-one)]
-            [(bitwise-ior bitwise-xor) '(unary-identity regroup-bitwise-constants drop-zero)]
-            [else '()])
-          '()))
+      (case name
+        [(+) '(unary-identity regroup-exact-integers drop-zero)]
+        [(*) '(unary-identity zero-annihilator regroup-exact-integers drop-one)]
+        [(-) '(subtract-zero regroup-subtraction)]
+        [(/) '(divide-by-one regroup-division)]
+        [(bitwise-and) '(unary-identity zero-annihilator regroup-bitwise-constants drop-minus-one)]
+        [(bitwise-ior bitwise-xor) '(unary-identity regroup-bitwise-constants drop-zero)]
+        [else '()]))
     ;; fold-arithmetic-application : syntax? variable? symbol? (listof LFE Expr) exact-nonnegative-integer?
     ;;                               -> (or/c LFE Expr #f)
     ;;   Apply the first permitted arithmetic rule whose operand checks succeed.
@@ -7014,10 +7012,9 @@
            (primitive-typed-comparison-rewrite-ref
             (list 'core sym)
             (lambda ()
-              (and (partial-foldable? sym)
-                   (case sym
-                     [(boolean=?) 'boolean] [(char=?) 'char] [(string=?) 'string] [(symbol=?) 'symbol]
-                     [else #f])))))
+              (case sym
+                [(boolean=?) 'boolean] [(char=?) 'char] [(string=?) 'string] [(symbol=?) 'symbol]
+                [else #f]))))
          (define known-type?
            (case type
              [(boolean) obviously-boolean-valued-expression?]

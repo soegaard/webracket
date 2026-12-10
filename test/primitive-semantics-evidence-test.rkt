@@ -377,10 +377,8 @@
                                                thread-group? custodian? custodian-box? security-guard? will-executor?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box? procedure?
-                                               + - * / bitwise-and bitwise-ior bitwise-xor
                                                list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
                                                append member memq memv assoc assq assv remove remq remv
-                                               boolean=? char=? string=? symbol=?
                                                immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
                                                mutable-string? immutable-string? mutable-bytes? immutable-bytes?
                                                unbox vector-length vector-empty? string-length bytes-length bytes-ref

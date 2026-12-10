@@ -29,7 +29,7 @@
   (check-equal? (length arithmetic-partial-fold-examples) 21)
   (check-equal? (length arithmetic-constant-fold-examples) 4)
   (for ([name '(+ * - / bitwise-and bitwise-ior bitwise-xor)])
-    (check-not-false (compiler:partial-foldable? name))
+    (check-false (compiler:partial-foldable? name))
     (check-equal? (and (compiler:foldable?/legacy name) #t) (hash-has-key? constant-operators name))
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-fold-mode mode])
