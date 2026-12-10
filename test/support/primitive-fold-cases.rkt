@@ -4,7 +4,8 @@
 
 (provide make-fold-cases syntax-quote-fold-cases
          unary-fold-names unary-fold-inputs unary-fold-evaluator-name unary-fold-evaluators
-         unary-fold-cases module-unary-fold-cases)
+         unary-fold-cases module-unary-fold-cases
+         numeric-fold-names numeric-fold-inputs numeric-fold-observation numeric-fold-cases)
 
 (define syntax-quote-fold-cases
   '((fold-boolean-syntax-quote (boolean? (quote-syntax marker)) (returned #f))
@@ -25,6 +26,32 @@
 (define unary-fold-evaluators
   (for/hasheq ([(name predicate) (in-hash unary-fold-oracles)])
     (values (unary-fold-evaluator-name name) predicate)))
+
+(define numeric-fold-oracles
+  (hasheq 'complex? complex? 'flonum? flonum?
+          'exact? exact? 'inexact? inexact?
+          'positive? positive? 'negative? negative?))
+
+(define numeric-fold-names (sort (hash-keys numeric-fold-oracles) symbol<?))
+
+(define numeric-fold-inputs
+  '(#f 0 -536870913 536870912 -1/2 1/2 0.0 -0.0 +nan.0 +inf.0 -inf.0
+    1+2i 1/2+1/3i 1.0+2.0i 1.0+0.0i))
+
+;; numeric-fold-observation : symbol? list? -> (or/c list? symbol?)
+;;   Check the call with native Racket, including its type and arity errors.
+(define (numeric-fold-observation name args)
+  (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)]
+                  [exn:fail:contract? (lambda (_) 'contract)])
+    (list 'returned (apply (hash-ref numeric-fold-oracles name) args))))
+
+(define numeric-fold-cases
+  (for/list ([name (in-list numeric-fold-names)])
+    (list (string->symbol (format "fold-numeric-~a" name))
+          `(list ,@(for/list ([input (in-list numeric-fold-inputs)])
+                     `(observe-single-result (lambda () (,name ',input)))))
+          `(returned ,(for/list ([input (in-list numeric-fold-inputs)])
+                        (numeric-fold-observation name (list input)))))))
 
 ;; unary-fold-inputs : symbol? -> list?
 ;;   Cover both answers, literal representations and numeric boundaries.
@@ -62,7 +89,8 @@
      (fold-char-operand-zero (char? (values)) arity)
      (fold-symbol-operand-error (symbol? (car #f)) contract)
      (fold-number-call-zero (runtime-apply number? (list)) arity)
-     (fold-boolean-call-many (runtime-apply boolean? (list #f #t)) arity))))
+     (fold-boolean-call-many (runtime-apply boolean? (list #f #t)) arity))
+   numeric-fold-cases))
 
 (define module-unary-fold-cases
   (append

@@ -31,6 +31,9 @@
           'box? '(portable host-box?) 'number? '(portable host-number?)
           'real? '(portable host-real?) 'rational? '(portable host-rational?)
           'integer? '(portable host-integer?)
+          'complex? '(portable host-complex?) 'flonum? '(portable host-flonum?)
+          'exact? '(portable host-exact?) 'inexact? '(portable host-inexact?)
+          'positive? '(portable host-positive?) 'negative? '(portable host-negative?)
           '+ '(portable host-add) '- '(portable host-subtract)
           '* '(portable host-multiply) '/ '(portable host-divide)
           'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
@@ -49,10 +52,14 @@
 
 (define numeric-fold-names '(+ * - /))
 
-;; One mandatory operand precedes the rest arguments of variadic comparisons.
-(define comparison-fold-shapes
+;; Reviewed operand types and arities for boolean folds with explicit signatures.
+;; Variadic comparisons require at least one operand.
+(define typed-boolean-fold-shapes
   (hasheq 'boolean=? '(boolean 2) 'char=? '(char variadic)
           'string=? '(string variadic) 'symbol=? '(symbol 2) 'zero? '(number 1)
+          'complex? '(any 1) 'flonum? '(any 1)
+          'exact? '(number 1) 'inexact? '(number 1)
+          'positive? '(real 1) 'negative? '(real 1)
           'string<? '(string variadic) 'string<=? '(string variadic)
           'string>? '(string variadic) 'string>=? '(string variadic)
           '= '(number variadic) '< '(real variadic) '<= '(real variadic)
@@ -74,10 +81,10 @@
           signature)]
     [_ #f]))
 
-;; reviewed-comparison-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
-;;   Require the reviewed comparison binding, operand types, arity, and boolean result.
-(define (reviewed-comparison-signature name entry)
-  (match-define (list type arity) (hash-ref comparison-fold-shapes name))
+;; reviewed-typed-boolean-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
+;;   Require the reviewed core binding, operand types, arity, and boolean result.
+(define (reviewed-typed-boolean-signature name entry)
+  (match-define (list type arity) (hash-ref typed-boolean-fold-shapes name))
   (define variadic? (eq? arity 'variadic))
   (match (primitive-semantics-signatures entry)
     [(list signature)
@@ -106,7 +113,7 @@
     (define signature
       (cond
         [(memq name numeric-fold-names) (reviewed-arithmetic-signature name entry)]
-        [(hash-has-key? comparison-fold-shapes name) (reviewed-comparison-signature name entry)]
+        [(hash-has-key? typed-boolean-fold-shapes name) (reviewed-typed-boolean-signature name entry)]
         [else (reviewed-predicate-signature entry)]))
     (values key
             (and signature
@@ -148,7 +155,7 @@
     (define plan (hash-ref folds key #f))
     (define name (match key [(list 'core name) name] [_ #f]))
     (define expected (hash-ref approved-evaluators name #f))
-    (define shape (hash-ref comparison-fold-shapes name #f))
+    (define shape (hash-ref typed-boolean-fold-shapes name #f))
     (define arity-ok?
       (cond
         [shape
@@ -246,9 +253,9 @@
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
     (values key
-            (and (reviewed-comparison-signature name entry)
+            (and (reviewed-typed-boolean-signature name entry)
                  (memq 'same-typed-operands (primitive-semantics-rewrites entry))
-                 (car (hash-ref comparison-fold-shapes name))))))
+                 (car (hash-ref typed-boolean-fold-shapes name))))))
 
 (define literal-accessor-shapes
   '((vector-length (vector) exact-nonnegative-integer #f)

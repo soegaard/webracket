@@ -1598,6 +1598,9 @@
           'host-string? string? 'host-bytes? bytes? 'host-symbol? symbol?
           'host-vector? vector? 'host-box? box?
           'host-number? number? 'host-real? real? 'host-rational? rational? 'host-integer? integer?
+          'host-complex? complex? 'host-flonum? flonum?
+          'host-exact? exact? 'host-inexact? inexact?
+          'host-positive? positive? 'host-negative? negative?
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
           'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?

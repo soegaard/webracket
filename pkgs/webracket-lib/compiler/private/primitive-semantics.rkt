@@ -83,6 +83,9 @@
            'host-string? 'portable 'host-bytes? 'portable 'host-symbol? 'portable
            'host-vector? 'portable 'host-box? 'portable
            'host-number? 'portable 'host-real? 'portable 'host-rational? 'portable 'host-integer? 'portable
+           'host-complex? 'portable 'host-flonum? 'portable
+           'host-exact? 'portable 'host-inexact? 'portable
+           'host-positive? 'portable 'host-negative? 'portable
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
@@ -2390,8 +2393,8 @@
   [lowering bytes-utf-8-length]
   [notes "Err-char defaults to #f, start to 0, and end to the byte-string length. The result is a decoded character count or #f."])
 
-(define-typed-unary-predicate-semantics complex? any)
-(define-typed-unary-predicate-semantics flonum? any)
+(define-typed-unary-predicate-semantics complex? any [fold (portable host-complex?)])
+(define-typed-unary-predicate-semantics flonum? any [fold (portable host-flonum?)])
 (define-typed-unary-predicate-semantics double-flonum? any)
 (define-typed-unary-predicate-semantics single-flonum? any)
 (define-primitive-semantics single-flonum-available?
@@ -2408,8 +2411,8 @@
 (define-typed-unary-predicate-semantics nonpositive-integer? any)
 (define-typed-unary-predicate-semantics nonnegative-integer? any)
 (define-typed-unary-predicate-semantics natural? any)
-(define-typed-unary-predicate-semantics positive? real)
-(define-typed-unary-predicate-semantics negative? real)
+(define-typed-unary-predicate-semantics positive? real [fold (portable host-positive?)])
+(define-typed-unary-predicate-semantics negative? real [fold (portable host-negative?)])
 (define-typed-unary-predicate-semantics even? integer)
 (define-typed-unary-predicate-semantics odd? integer)
 
@@ -2447,8 +2450,8 @@
 (define-numeric-operation-semantics arithmetic-shift ([n exact-integer] [shift exact-integer]) exact-integer)
 (define-numeric-operation-semantics integer-length ([n exact-integer]) exact-nonnegative-integer)
 
-(define-typed-unary-predicate-semantics exact? number)
-(define-typed-unary-predicate-semantics inexact? number)
+(define-typed-unary-predicate-semantics exact? number [fold (portable host-exact?)])
+(define-typed-unary-predicate-semantics inexact? number [fold (portable host-inexact?)])
 (define-typed-unary-predicate-semantics inexact-real? any)
 (define-typed-unary-predicate-semantics nan? real)
 (define-typed-unary-predicate-semantics infinite? real)

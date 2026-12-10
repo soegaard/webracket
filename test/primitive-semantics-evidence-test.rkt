@@ -4,7 +4,8 @@
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
          (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
-         (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
+         (only-in "support/primitive-fold-cases.rkt"
+                  numeric-fold-names unary-fold-names unary-fold-evaluator-name)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
@@ -710,6 +711,14 @@
        [`(array.new_fixed $Values 2 ,_ ,_) #t]
        [_ #f]))))
 
+;; expected-numeric-behavior : symbol? -> primitive-behavior?
+;;   Check the review's explicit fold policies and preserve the other facts.
+(define (expected-numeric-behavior name)
+  (define fold (if (memq name numeric-fold-names)
+                   (list 'portable (unary-fold-evaluator-name name))
+                   'never))
+  (primitive-behavior 'unknown 'unknown 'unknown 'unknown fold))
+
 (test-case "numeric predicates match the arity and normal result of their checked entry points"
   (for ([spec (in-list numeric-predicate-arities)])
     (define name (car spec))
@@ -727,7 +736,7 @@
                   expected-inputs (~a name))
     (check-equal? (primitive-signature-results signature) '(values boolean) (~a name))
     (check-equal? (primitive-signature-behavior signature)
-                  (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name))
+                  (expected-numeric-behavior name) (~a name))
     (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
     (check-eq? type (if (zero? arity) '$Prim0 '$Prim1) (~a name))))
@@ -765,7 +774,7 @@
       (when (memq name elementary-math-boolean-primitives)
         (check-equal? (primitive-signature-results signature) '(values boolean) (~a name)))
       (check-equal? (primitive-signature-behavior signature)
-                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) (~a name)))
+                    (expected-numeric-behavior name) (~a name)))
     (check-equal? (primitive-semantics-rewrites entry) '() (~a name))
     (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
     (check-eq? type (if (list? arity) '$Prim12 (string->symbol (format "$Prim~a" arity))) (~a name)))

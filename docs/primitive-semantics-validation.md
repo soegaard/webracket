@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+38 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2412,7 +2412,7 @@ with dependency source unavailable.
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+38 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

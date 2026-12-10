@@ -29,7 +29,8 @@
   (define not-id #'not)
   (define fixnum-id #'fixnum?))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?])
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
+                  [exact? renamed-exact?] [positive? renamed-positive?])
          (prefix-in unary: racket/base))
 
 ;; simplified : syntax? [symbol?] -> datum?
@@ -126,7 +127,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the thirty-two reviewed folds use descriptors without database flags"
+(test-case "the thirty-eight reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
@@ -139,9 +140,9 @@
                           '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
                           '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
                           '(core >) '(portable host->) '(core >=) '(portable host->=))])
-             ([name (in-list unary-fold-names)])
+             ([name (in-list (append unary-fold-names numeric-fold-names))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 32)
+  (check-equal? (hash-count projection) 38)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -168,10 +169,33 @@
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-fold-table (hash-remove primitive-semantics-table '(core not))))))
 
+(test-case "numeric predicate folds preserve native results and refusals"
+  (for* ([name (in-list numeric-fold-names)]
+         [arguments (in-list (append (map list numeric-fold-inputs) '(() (1 -1))))])
+    (define expected
+      (match (numeric-fold-observation name arguments)
+        [(list 'returned result) (primitive-fold-success result)]
+        [_ (primitive-fold-declined)]))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-fold-mode mode])
+        (check-equal? (compiler:evaluate-primitive-fold name arguments)
+                      expected (format "~s ~s ~s" name arguments mode)))))
+  (for ([name '(exact? inexact? positive? negative?)])
+    (define key (list 'core name))
+    (define wrong-signature
+      (parse-primitive-semantics name
+        `([binding (core ,name)]
+          [signatures [([x any]) -> (values boolean)]]
+          [fold (portable ,(unary-fold-evaluator-name name))]
+          [lowering ,name])))
+    (define projection
+      (make-primitive-fold-table (hash-set primitive-semantics-table key wrong-signature)))
+    (check-false (hash-ref projection key) (~a name))))
+
 (test-case "legacy permissions and evaluation still cover fallback folds"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (for ([row '((identity ((1 . 2)) (1 . 2))
-               (positive? (-1) #f)
+               (procedure? (#f) #f)
                (stencil-vector-mask-width () 26))])
     (match-define (list name arguments result) row)
     (check-false (hash-has-key? projection (list 'core name)))
@@ -231,11 +255,13 @@
 (test-case "core binding identity, provider and FFI exclusions precede folding"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-fold-mode mode])
-      (for ([name (in-list (append '(not fixnum?) unary-fold-names))])
+      (for ([name (in-list (append '(not fixnum? exact? positive?) unary-fold-names))])
         (define id
           (case name
             [(not) #'renamed-not]
             [(fixnum?) #'renamed-fixnum?]
+            [(exact?) #'renamed-exact?]
+            [(positive?) #'renamed-positive?]
             [else (datum->syntax #'not (unary-predicate-alias name))]))
         (check-equal? (primitive-fold-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
         (check-true (compiler:foldable? id))

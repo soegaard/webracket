@@ -4,7 +4,7 @@
 arities for all 1,443 registered core primitives. The compiler also consumes
 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+38 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
 permissions, 40 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 53 comparison-repeatability decisions, and
@@ -550,18 +550,18 @@ their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` adopts 32 existing constant folds for unary predicates,
+`private/primitive-fold.rkt` adopts 38 existing constant folds for unary predicates,
 arithmetic operators, comparisons, and `zero?`.
 The compiler supplies explicit host evaluators and the target evaluator
 `wr-signed-fixnum?`. The metadata parser records symbolic evaluator names.
 The fold adapter selects the reviewed descriptor for each adopted binding.
 
 For example, the adapter accepts `(portable host-not)` for `not` and
-`(target wr-signed-fixnum?)` for `fixnum?`. For a predicate, the signature must
-describe one `any` argument and one boolean result, without rest/last arguments,
-keywords or dependent requirements. Disabled or unrecognized descriptions decline
-folding. Effects, allocation, termination, predicate annotations and lowering
-facts do not grant permission through this adapter.
+`(target wr-signed-fixnum?)` for `fixnum?`. A unary predicate signature must
+describe one operand of its reviewed type and one boolean result, with no rest
+or last arguments, keywords, or dependent requirements. Disabled or unrecognized
+descriptions decline folding. Effects, allocation, termination, predicate
+annotations and lowering facts do not grant permission through this adapter.
 
 The evaluation protocol distinguishes `(primitive-fold-success #f)` from
 `(primitive-fold-declined)`. Wrong argument counts, missing handlers, evaluator
@@ -578,8 +578,8 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-The reviewed evaluator inventory supplies legacy permission for the 32 adopted
-folds. The 37 remaining `foldable` flags in `primitives-db.rkt` supply permission
+The reviewed evaluator inventory supplies legacy permission for the 38 adopted
+folds. The 31 remaining `foldable` flags in `primitives-db.rkt` supply permission
 for the legacy fallback, which evaluates calls through `webracket/primitives`.
 Discardability and repeatability have their own adapters.
 
@@ -1703,9 +1703,10 @@ and boolean-result adapters. Each returns one boolean on normal return.
 | `single-flonum-available?` | No arguments |
 
 The compiler still checks the arity, operands, and binding ownership before
-using an expression proof. The result facts give no new permission to fold,
-repeat, or delete an operation. The existing constant folds for `complex?`,
-`flonum?`, `positive?`, and `negative?` use their legacy rules.
+using an expression proof. Explicit constant-fold policies cover `complex?`
+and `flonum?` for any value, `exact?` and `inexact?` for numbers, and
+`positive?` and `negative?` for reals. The call `(positive? +nan.0)` folds
+to `#f`. The call `(positive? 1+2i)` retains its runtime contract error.
 
 The Wasm runtime checks flonum parity by halving a finite integral input and
 testing whether the half is integral. Halving is exact for these inputs and
