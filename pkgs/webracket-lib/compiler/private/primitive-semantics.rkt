@@ -347,6 +347,18 @@
                                  (date-time-zone-offset . 1) (date*-nanosecond . 1) (date*-time-zone-name . 1)
                                  (current-seconds . 0) (current-inexact-milliseconds . 0) (current-milliseconds . 0)
                                  (current-process-milliseconds . (0 1)) (current-gc-milliseconds . 0)
+                                 (print-syntax-width . (0 1)) (error-print-width . (0 1)) (current-print . (0 1))
+                                 (current-read-interaction . (0 1)) (current-readtable . (0 1))
+                                 (error-value->string-handler . (0 1)) (error-syntax->string-handler . (0 1))
+                                 (error-syntax->name-handler . (0 1)) (error-module-path->string-handler . (0 1))
+                                 (current-namespace . (0 1)) (current-compile-realm . (0 1))
+                                 (current-compile-target-machine . (0 1)) (current-directory . (0 1))
+                                 (current-directory-for-user . (0 1)) (current-load-relative-directory . (0 1))
+                                 (current-environment-variables . (0 1)) (current-pseudo-random-generator . (0 1))
+                                 (current-logger . (0 1)) (current-thread-group . (0 1)) (current-custodian . (0 1))
+                                 (current-security-guard . (0 1))
+                                 (current-parameterization . 0) (parameter? . 1) (parameterization? . 1)
+                                 (call-with-parameterization . 2)
                                  (seconds->date . (1 2)) (current-date . 0)
                                  (print-pair-curly-braces . (0 1)) (print-mpair-curly-braces . (0 1))
                                  (print-unreadable . (0 1)) (print-graph . (0 1))
@@ -2008,6 +2020,52 @@
 (define-boolean-parameter-semantics load-on-demand-enabled)
 (define-boolean-parameter-semantics use-user-specific-search-paths)
 
+(define-syntax-rule (define-typed-parameter-semantics name result-type argument-type)
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [() -> (values result-type) [effects (read parameters)]]
+                [([value argument-type]) -> (values void) [effects (read parameters) (write parameters)]]]
+    [lowering name]))
+
+(define-typed-parameter-semantics print-syntax-width real real)
+(define-typed-parameter-semantics error-print-width exact-nonnegative-integer exact-nonnegative-integer)
+(define-typed-parameter-semantics current-print procedure procedure)
+(define-typed-parameter-semantics current-read-interaction procedure procedure)
+(define-typed-parameter-semantics current-readtable false false)
+(define-typed-parameter-semantics error-value->string-handler procedure procedure)
+(define-typed-parameter-semantics error-syntax->string-handler procedure procedure)
+(define-typed-parameter-semantics error-syntax->name-handler procedure procedure)
+(define-typed-parameter-semantics error-module-path->string-handler procedure procedure)
+
+(define-typed-parameter-semantics current-namespace any any)
+(define-typed-parameter-semantics current-compile-realm symbol symbol)
+(define-typed-parameter-semantics current-compile-target-machine (or symbol false) (or symbol false))
+(define-typed-parameter-semantics current-directory path (or path string))
+(define-typed-parameter-semantics current-directory-for-user path (or path string))
+(define-typed-parameter-semantics current-load-relative-directory (or path false) (or path string false))
+(define-typed-parameter-semantics current-environment-variables any any)
+(define-typed-parameter-semantics current-pseudo-random-generator any any)
+
+(define-typed-parameter-semantics current-logger any any)
+(define-typed-parameter-semantics current-thread-group any any)
+(define-typed-parameter-semantics current-custodian any any)
+(define-typed-parameter-semantics current-security-guard any any)
+
+(define-primitive-semantics current-parameterization
+  [binding (core current-parameterization)]
+  [signatures [() -> (values any)]]
+  [effects (read parameters)]
+  [lowering current-parameterization])
+
+(define-typed-unary-predicate-semantics parameter? any)
+(define-typed-unary-predicate-semantics parameterization? any)
+
+(define-primitive-semantics call-with-parameterization
+  [binding (core call-with-parameterization)]
+  [signatures [([parameterization any] [thunk procedure]) -> unknown]]
+  [effects (read parameters) (write parameters) (invoke thunk)]
+  [lowering call-with-parameterization])
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -2998,5 +3056,17 @@
         vector-split-at:semantics vector-split-at-right:semantics vector-memq:semantics vector-memv:semantics
         build-vector:semantics vector-map:semantics vector-map!:semantics vector-count:semantics
         vector-argmin:semantics vector-argmax:semantics vector-filter:semantics vector-filter-not:semantics
+        print-syntax-width:semantics error-print-width:semantics current-print:semantics
+        current-read-interaction:semantics current-readtable:semantics error-value->string-handler:semantics
+        error-syntax->string-handler:semantics error-syntax->name-handler:semantics
+        error-module-path->string-handler:semantics
+        current-namespace:semantics current-compile-realm:semantics current-compile-target-machine:semantics
+        current-directory:semantics current-directory-for-user:semantics
+        current-load-relative-directory:semantics current-environment-variables:semantics
+        current-pseudo-random-generator:semantics
+        current-logger:semantics current-thread-group:semantics current-custodian:semantics
+        current-security-guard:semantics
+        current-parameterization:semantics parameter?:semantics parameterization?:semantics
+        call-with-parameterization:semantics
         vector-member:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

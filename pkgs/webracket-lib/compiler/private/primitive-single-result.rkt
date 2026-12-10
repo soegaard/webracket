@@ -152,6 +152,14 @@
     read-accept-infix-dot read-accept-quasiquote read-cdot read-single-flonum
     read-decimal-as-inexact read-case-sensitive
     error-print-source-location load-on-demand-enabled use-user-specific-search-paths
+    print-syntax-width error-print-width current-print current-read-interaction current-readtable
+    error-value->string-handler error-syntax->string-handler error-syntax->name-handler
+    error-module-path->string-handler
+    current-namespace current-compile-realm current-compile-target-machine current-directory
+    current-directory-for-user current-load-relative-directory current-environment-variables
+    current-pseudo-random-generator
+    current-logger current-thread-group current-custodian current-security-guard
+    current-parameterization parameter? parameterization?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -313,6 +321,11 @@
                           (core read-accept-infix-dot) (core read-accept-quasiquote)
                           (core read-cdot) (core read-single-flonum)
                           (core read-decimal-as-inexact) (core read-case-sensitive)
+                          (core current-readtable) (core error-syntax->name-handler)
+                          (core error-module-path->string-handler)
+                          (core current-namespace) (core current-directory) (core current-directory-for-user)
+                          (core current-load-relative-directory)
+                          (core current-parameterization) (core parameterization?)
                           (core load-on-demand-enabled) (core use-user-specific-search-paths)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))

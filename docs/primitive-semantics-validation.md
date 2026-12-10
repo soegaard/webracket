@@ -2059,9 +2059,80 @@ each missed the ordinary output cache and rebuilt the two separate artifacts.
 All seven warm separate builds did zero compiler work. All 24 Node runs
 returned the same policy and rendering results.
 
+## Typed parameters and parameterizations
+
+The baseline at `5d577f9f70` passed 96,304 existing observations and
+31,970 arity checks with Racket 9.3.0.2. The focused probes disagreed
+with Racket in combined and split runtimes, with and without modules.
+The scoped printer read its old value, the reader hook accepted a unary
+callback, and a scoped error width of 2 reached the body. The syntax
+width rejected `+inf.0`, and `parameter?` returned false for the
+current random generator. Additional probes found that scoped random
+generators and directories were ignored by their consumers, invalid
+callback arities and parameter values could enter a scope, and calling
+`call-with-parameterization` with a unary thunk produced an arity
+exception instead of the parameterization call's contract exception.
+
+The runtime shares each typed parameter's guard between its two setting
+paths. Reads and writes go through the active binding or the global
+default. The probes check scope restoration after exceptions, invocation
+of a scoped error renderer, relative path resolution and random
+generation under a scope, writes to captured bindings, and zero, one,
+and multiple thunk results.
+
+The standalone module repro in
+`test/repro-call-with-parameterization-module.rkt` prints `42` in
+Racket. Before the fix, both Wasm runtimes exhausted Node's heap without
+printing a result. Lowering the continuation mark inside the public
+`call-with-parameterization` wrapper generated a call that resolved to
+that same wrapper. Webify now uses an unreadable symbol for the generated
+core primitive reference. The bridge cache preserves this symbol's identity
+and includes the lowerer source in its fingerprint. Both Wasm runtimes
+now print `42` followed by the usual `#<void>` line, including on a
+bridge cache hit.
+
+The four adoption stages add 18 rendering decisions, 16 compiler and
+environment decisions, eight runtime context decisions, and nine
+parameterization decisions. All 25 arities agree with legacy lookup and
+the Wasm function types. Fifteen single-result proofs match reflected
+answers, nine refine an unknown result count, and two boolean-result
+proofs refine an unknown result type. The ordinary module graph can
+choose the reader provider's `current-readtable`. Its binding lies
+outside the core metadata comparison, and the bootstrap matrix checks
+the core getter and guard.
+
+The native control and all eight Wasm configurations passed 98,455
+observations, 33,075 first-class arity checks, and 227 named parameter
+checks with zero metadata failures. Module tests cover direct,
+first-class, and renamed installer calls. A shadowing case checks local
+bindings with the same spelling as the public and generated names.
+Legacy, comparison, and metadata modes produced identical results on all
+116 focused observations per mode. The two bootstrap fixtures returned 48
+true results across the combined and split runtimes.
+
+Chromium verified the output of the saved-parameterization printer in
+combined, split, and separate builds, with one, two, and three successful
+Wasm requests, respectively. The focused cache fixture produced 32
+identical Node results. Six isolated edits to the lowerer, the
+declarations, the arity, single-result and boolean adapters, and the
+parameter runtime each missed the ordinary output cache and rebuilt two
+separate artifacts. The lowerer edit also missed the composed bridge
+cache. All nine warm separate builds performed zero expansions,
+compilations, assemblies, and links.
+
+The source-free fixture compiled one consumer after the library source
+was removed. Deleting the library Wasm exercised expansion-artifact
+recovery and rebuilt the library and consumer. Both returned
+`(#t 37 published #t)`, including the scoped printer output and
+restoration of the outer printer.
+
+The standalone core assembly suite has a pre-existing missing
+`$procedure-arity-value->mask` helper, confirmed on `5d577f9f70` and the
+parameter runtime changes.
+
 ## Before further adoption
 
-All 718 argument arities, 701 single-result proofs, 194 boolean-result proofs,
+All 743 argument arities, 725 single-result proofs, 196 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

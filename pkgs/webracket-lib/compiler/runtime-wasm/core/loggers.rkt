@@ -327,18 +327,12 @@
                  (then (return (call $parameter-value-or-global
                                      (global.get $prim:current-logger)
                                      (global.get $current-logger-value)))))
-             (if (i32.eqz (ref.test (ref $Logger) (local.get $logger-raw)))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:current-logger)
-                             (global.get $string:logger?)
-                             (local.get $logger-raw))
-                       (unreachable)))
-             (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                   (global.get $false)))
-                 (then (return (call $extend-current-parameterization!
-                                     (global.get $prim:current-logger)
-                                     (local.get $logger-raw)))))
-             (global.set $current-logger-value (local.get $logger-raw))
+             (local.set $logger-raw (call $guard-parameter:current-logger (local.get $logger-raw)))
+             (if (i32.eqz (call $parameterization-set!
+                                (global.get $current-parameterization-value)
+                                (global.get $prim:current-logger)
+                                (local.get $logger-raw)))
+                 (then (global.set $current-logger-value (local.get $logger-raw))))
              (global.get $void))))
 
 

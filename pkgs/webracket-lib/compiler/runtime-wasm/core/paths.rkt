@@ -1644,7 +1644,9 @@
           (local.set $base
                      (if (result (ref eq))
                          (ref.eq (local.get $base-raw) (global.get $missing))
-                         (then (global.get $current-directory-path))
+                         (then (call $parameter-value-or-global
+                                     (global.get $prim:current-directory)
+                                     (global.get $current-directory-path)))
                          (else (local.get $base-raw))))
           (call $path-join-bytes (local.get $base) (local.get $path)))
 
@@ -1919,7 +1921,10 @@
           (local $wrt-path (ref $Path))
 
           (local.set $wrt-path
-                     (ref.cast (ref $Path) (global.get $current-directory-path)))
+                     (ref.cast (ref $Path)
+                               (call $parameter-value-or-global
+                                     (global.get $prim:current-directory)
+                                     (global.get $current-directory-path))))
           (local.set $wrt (local.get $wrt-path))
           (if (i32.eqz (ref.eq (local.get $wrt-raw) (global.get $missing)))
               (then

@@ -34,6 +34,7 @@
          (only-in "support/primitive-procedure-cases.rkt" procedure-arities procedure-primitives)
          (only-in "support/primitive-date-time-cases.rkt" date-time-arities date-time-primitives)
          (only-in "support/primitive-boolean-parameter-cases.rkt" boolean-parameter-primitives)
+         (only-in "support/primitive-dynamic-parameter-cases.rkt" dynamic-parameter-names)
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -88,8 +89,9 @@
             elementary-math-primitives fixnum-primitives flonum-primitives text-primitives
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
-            procedure-primitives date-time-primitives boolean-parameter-primitives))
-  (check-equal? (hash-count arities) 718)
+            procedure-primitives date-time-primitives boolean-parameter-primitives dynamic-parameter-names
+            '(current-parameterization parameter? parameterization? call-with-parameterization)))
+  (check-equal? (hash-count arities) 743)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -212,6 +214,18 @@
       (check-false (compiler:primitive-arity #'native-read-accept-box))
       (parameterize ([current-provider-owned-primitive-aliases (seteq 'read-accept-box)])
         (check-false (compiler:primitive-arity #'renamed-read-accept-box))))))
+
+(test-case "typed parameter arities agree with legacy and exclude provider-owned aliases"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'typed:current-print) '(0 1))
+      (check-equal? (compiler:primitive-arity 'current-parameterization) 0)
+      (check-equal? (compiler:primitive-arity #'typed:parameter?) 1)
+      (check-equal? (compiler:primitive-arity 'call-with-parameterization) 2)
+      (check-false (let ([current-print void])
+                     (compiler:primitive-arity (quote-syntax current-print #:local))))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq 'current-readtable)])
+        (check-false (compiler:primitive-arity #'typed:current-readtable))))))
 
 (test-case "metadata is authoritative; comparison rejects a structurally valid wrong arity"
   (define wrong (parse-primitive-semantics 'not

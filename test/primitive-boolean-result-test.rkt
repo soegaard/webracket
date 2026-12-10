@@ -73,7 +73,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 194)
+  (check-equal? (hash-count projection) 196)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
@@ -92,7 +92,7 @@
                                                  structure-boolean-primitives
                                                  procedure-boolean-primitives
                                                  date-time-boolean-primitives
-                                                 '(bitwise-bit-set? vector-empty?)))])
+                                                 '(bitwise-bit-set? vector-empty? parameter? parameterization?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
   (define stripped
@@ -153,7 +153,7 @@
                               structure-boolean-primitives
                               procedure-boolean-primitives
                               date-time-boolean-primitives
-                              '(bitwise-bit-set? vector-empty?)))])
+                              '(bitwise-bit-set? vector-empty? parameter? parameterization?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
       (check-false (primitive-boolean-result-ref key (lambda () #f)))

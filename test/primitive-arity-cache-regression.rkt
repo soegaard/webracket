@@ -59,6 +59,9 @@
          (only-in "support/primitive-boolean-parameter-cases.rkt"
                   boolean-parameter-library-definition boolean-parameter-consumer-check
                   boolean-parameter-consumer-expected)
+         (only-in "support/primitive-dynamic-parameter-cases.rkt"
+                  dynamic-parameter-library-definition dynamic-parameter-consumer-check
+                  dynamic-parameter-consumer-expected)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -110,7 +113,8 @@
           (for/list ([cases (in-list reused-case-groups)])
             (map (lambda (row) (list (car row) (caddr row))) cases))
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
-                procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected)))
+                procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected
+                dynamic-parameter-consumer-expected)))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -139,9 +143,9 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s)))\n")
+                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s ~s)))\n")
           exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check
-          date-time-consumer-check boolean-parameter-consumer-check))
+          date-time-consumer-check boolean-parameter-consumer-check dynamic-parameter-consumer-check))
 (define library-text
   (string-append
    "#lang webracket/base\n"
@@ -174,10 +178,11 @@
    (format "~s\n" (car structure-imports))
    (format "~s\n" (car procedure-imports))
    (format "~s\n" (car date-time-imports))
-   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export)\n"
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export)\n"
    (format "~s\n" procedure-library-definition)
    (format "~s\n" date-time-library-definition)
    (format "~s\n" boolean-parameter-library-definition)
+   (format "~s\n" dynamic-parameter-library-definition)
    (format "~s\n" (cons 'provide structure-library-exports))
    (format "~s\n" exception-library-raise)
    (format "~s\n" source-location-library-definition)
@@ -327,9 +332,9 @@
       (check-equal? out baseline-stdout label)
       (set! baseline-stdout out)))
 
-;; ordinary! : string? boolean? -> void?
+;; ordinary! : string? boolean? [#:bridge-miss? boolean?] -> void?
 ;;   Require an actual output-cache hit or miss, then check the resulting program.
-(define (ordinary! label hit?)
+(define (ordinary! label hit? #:bridge-miss? [bridge-miss? #f])
   (define-values (out err)
     (compile! label (list "--node" "--no-stdlib" "--no-io-format-provider" "--enable-simplify" "--verbose"
                           "--provider-cache-dir" (build-path scratch "ordinary-cache")
@@ -337,6 +342,7 @@
                           "--dest" ordinary (build-path source "main.rkt"))))
   (check-equal? (regexp-match? #rx"compiled output cache hit:" err) hit? label)
   (unless hit? (check-true (regexp-match? #rx"compiled output cache write:" err) label))
+  (when bridge-miss? (check-regexp-match #rx"module bridge result miss:" err label))
   (check-run! label (build-path ordinary "main.js")))
 
 ;; separate! : string? (or/c 'warm 'expand 'compile) [path?] [path?] [list?] -> hash?
@@ -455,7 +461,8 @@
                     ["private/primitive-constructor-result.rkt" "constructor-result-adapter"])])
         (define label (cadr edit))
         (change-implementation! (car edit))
-        (ordinary! (string-append "ordinary-" label "-edit") #f)
+        (ordinary! (string-append "ordinary-" label "-edit") #f
+                   #:bridge-miss? (equal? label "module-lowering"))
         (ordinary! (string-append "ordinary-" label "-warm") #t)
         (define rebuilt (separate! (string-append "separate-" label "-edit") 'compile))
         (check-equal? (hash-ref rebuilt 'compilations) (hash-ref first 'compilations))

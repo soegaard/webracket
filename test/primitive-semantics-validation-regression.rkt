@@ -54,6 +54,7 @@
          "support/primitive-procedure-cases.rkt"
          "support/primitive-date-time-cases.rkt"
          "support/primitive-boolean-parameter-cases.rkt"
+         "support/primitive-dynamic-parameter-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -73,10 +74,17 @@
 (define (observe-primitive? name ordinary-module?)
   (and (numeric-predicate-available? name ordinary-module?)
        (not (and ordinary-module? (memq name boolean-parameter-reader-provider-names)))
+       (not (and ordinary-module? (memq name dynamic-parameter-reader-provider-names)))
        ;; The ordinary module graph can substitute the function provider for
        ;; Racket's composition exports. The named module cases exercise those
        ;; imports, while the bootstrap matrix checks the core contracts.
        (not (and ordinary-module? (memq name '(compose compose1))))))
+
+;; dynamic-parameter-contexts-for : boolean? boolean? -> (listof list?)
+;;   Add renamed bindings and the ordinary module binding-list checks.
+(define (dynamic-parameter-contexts-for native? module?)
+  (append (dynamic-parameter-cases-for (and module? (not native?)))
+          (if module? dynamic-parameter-module-cases '())))
 
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
@@ -364,6 +372,9 @@
       (define boolean-parameter-results-expression
         `(list ,@(for/list ([row (in-list (boolean-parameter-contexts-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define dynamic-parameter-results-expression
+        `(list ,@(for/list ([row (in-list (dynamic-parameter-contexts-for native? module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -395,6 +406,7 @@
                [else '((define core-apply apply) (define core-compose compose) (define core-compose1 compose1))])
          (cond [native? native-date-time-imports] [module? date-time-imports] [else '()])
          (if module? boolean-parameter-module-imports '())
+         (if module? dynamic-parameter-module-imports '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -436,7 +448,7 @@
                        ,hash-traversal-results-expression ,exception-results-expression
                        ,source-location-results-expression ,structure-results-expression
                        ,procedure-results-expression ,date-time-results-expression
-                       ,boolean-parameter-results-expression)))))
+                       ,boolean-parameter-results-expression ,dynamic-parameter-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -470,7 +482,7 @@
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
-          structure-results procedure-results date-time-results boolean-parameter-results)
+          structure-results procedure-results date-time-results boolean-parameter-results dynamic-parameter-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -630,6 +642,9 @@
   (check-equal? boolean-parameter-results
                 (map (lambda (row) (list (car row) (caddr row))) (boolean-parameter-contexts-for native? module?)) label)
   (printf "~a boolean policy contexts: ~s\n" label boolean-parameter-results)
+  (check-equal? dynamic-parameter-results
+                (map (lambda (row) (list (car row) (caddr row))) (dynamic-parameter-contexts-for native? module?)) label)
+  (printf "~a dynamic parameter contexts: ~s\n" label dynamic-parameter-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -660,7 +675,8 @@
                         text-arity-checks port-arity-checks bulk-port-arity-checks path-arity-checks treelist-arity-checks
                         vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks
                         source-location-arity-checks structure-arity-checks procedure-arity-checks
-                        date-time-arity-checks (boolean-parameter-arity-checks ordinary-module?)) label)
+                        date-time-arity-checks (boolean-parameter-arity-checks ordinary-module?)
+                        (dynamic-parameter-arity-checks ordinary-module?)) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -708,6 +724,7 @@
                                 'procedureChecks (length procedure-results)
                                 'dateTimeChecks (length date-time-results)
                                 'booleanParameterChecks (length boolean-parameter-results)
+                                'dynamicParameterChecks (length dynamic-parameter-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

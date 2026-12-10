@@ -148,7 +148,7 @@
         (catch-contract/contains?
          (lambda () (print-syntax-width 2))
          "print-syntax-width"
-         "(or/c 0 (and/c exact-integer? (>=/c 3)))"
+         "(or/c 0 +inf.0 (and/c exact-integer? (>=/c 3)))"
          "given: 2")
         (catch-contract/contains?
          (lambda () (error-print-width 2))
@@ -160,25 +160,25 @@
         (catch-contract/contains?
          (lambda () (current-read-interaction (parameterization-plain)))
          "current-read-interaction"
-         "procedure?"
+         "(procedure-arity-includes/c 2)"
          parameterization-plain-given)
         (catch-contract/contains?
          (lambda () (error-syntax->name-handler (parameterization-plain)))
          "error-syntax->name-handler"
-         "procedure?"
+         "(procedure-arity-includes/c 1)"
          parameterization-plain-given)
         (catch-contract/contains?
          (lambda () (error-value->string-handler (parameterization-plain)))
          "error-value->string-handler"
-         "procedure?"
+         "(procedure-arity-includes/c 2)"
          parameterization-plain-given)
         (catch-contract/contains?
          (lambda () (error-syntax->string-handler (parameterization-plain)))
          "error-syntax->string-handler"
-         "procedure?"
+         "(procedure-arity-includes/c 2)"
          parameterization-plain-given)
         (catch-contract/contains?
          (lambda () (error-module-path->string-handler (parameterization-plain)))
          "error-module-path->string-handler"
-         "procedure?"
+         "(procedure-arity-includes/c 2)"
          parameterization-plain-given))))

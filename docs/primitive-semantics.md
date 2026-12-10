@@ -2067,3 +2067,32 @@ for some of the same public names. Those bindings use the reader provider's
 state. The compiler adopts positional arity and normal-result count for verified
 core calls. Getter and setter signatures describe their distinct result types
 and parameter effects.
+
+## Typed parameters and parameterizations
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Reader, printer, and diagnostic settings | 9 | 9 | 0 |
+| Compiler and environment settings | 8 | 8 | 0 |
+| Runtime context settings | 4 | 4 | 0 |
+| Capturing, recognizing, and installing parameterizations | 4 | 3 | 2 |
+
+A getter reads the visible binding. A setter validates and, for paths,
+normalizes its value, updates the nearest binding or the global default,
+and returns void. A scoped binding applies the same guard before
+installing the parameterization. These guards cover callback arities,
+printing width bounds, and the complete path required by
+`current-load-relative-directory`.
+
+The core `current-readtable` accepts `#f`. The reader provider has its
+own binding and follows its own runtime behavior. The virtual directory
+and compiler target settings describe WebRacket state. The target-machine
+parameter accepts symbols and `#f`, and the initial target is
+`'webracket`.
+
+`current-parameterization` has arity zero and one result.
+`parameter?` and `parameterization?` have arity one and return a
+boolean. `call-with-parameterization` contributes arity two and its
+result count is unknown because the thunk can return any number of
+values. The declarations preserve the parameter reads, writes,
+validation, and callback invocations.

@@ -303,18 +303,12 @@
                  (then (return (call $parameter-value-or-global
                                      (global.get $prim:current-thread-group)
                                      (global.get $current-thread-group-value)))))
-             (if (i32.eqz (ref.test (ref $ThreadGroup) (local.get $group-raw)))
-                 (then (call $raise-argument-error1
-                             (global.get $symbol:current-thread-group)
-                             (global.get $string:thread-group?)
-                             (local.get $group-raw))
-                       (unreachable)))
-             (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                   (global.get $false)))
-                 (then (return (call $extend-current-parameterization!
-                                     (global.get $prim:current-thread-group)
-                                     (local.get $group-raw)))))
-             (global.set $current-thread-group-value (local.get $group-raw))
+             (local.set $group-raw (call $guard-parameter:current-thread-group (local.get $group-raw)))
+             (if (i32.eqz (call $parameterization-set!
+                                (global.get $current-parameterization-value)
+                                (global.get $prim:current-thread-group)
+                                (local.get $group-raw)))
+                 (then (global.set $current-thread-group-value (local.get $group-raw))))
              (global.get $void))))
 
 

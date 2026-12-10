@@ -181,11 +181,10 @@
 
         (func $current-random-generator
               (result (ref $PseudoRandomGenerator))
-              (if (ref.test (ref $PseudoRandomGenerator)
-                            (global.get $current-pseudo-random-generator-value))
-                  (then (return
-                         (ref.cast (ref $PseudoRandomGenerator)
-                                   (global.get $current-pseudo-random-generator-value)))))
+              (local $v (ref eq))
+              (local.set $v (call $current-pseudo-random-generator (global.get $missing)))
+              (if (ref.test (ref $PseudoRandomGenerator) (local.get $v))
+                  (then (return (ref.cast (ref $PseudoRandomGenerator) (local.get $v)))))
               (struct.new $PseudoRandomGenerator
                           (i32.const 0)
                           (global.get $random-state)))

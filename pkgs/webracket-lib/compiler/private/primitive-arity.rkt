@@ -150,6 +150,14 @@
     read-accept-infix-dot read-accept-quasiquote read-cdot read-single-flonum
     read-decimal-as-inexact read-case-sensitive
     error-print-source-location load-on-demand-enabled use-user-specific-search-paths
+    print-syntax-width error-print-width current-print current-read-interaction current-readtable
+    error-value->string-handler error-syntax->string-handler error-syntax->name-handler
+    error-module-path->string-handler
+    current-namespace current-compile-realm current-compile-target-machine current-directory
+    current-directory-for-user current-load-relative-directory current-environment-variables
+    current-pseudo-random-generator
+    current-logger current-thread-group current-custodian current-security-guard
+    current-parameterization parameter? parameterization? call-with-parameterization
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

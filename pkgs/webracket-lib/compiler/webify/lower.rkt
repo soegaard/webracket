@@ -350,16 +350,19 @@
           (simplify-compatibility-apps
            (lower-module-variable-ops v)))))))))))
 
+;; The bridge resolves this name as a core primitive. Its unreadable symbol
+;; identity keeps it distinct from bindings in the composed module.
+(define parameterization-installer-id
+  (string->unreadable-symbol "wr-top-level/call-with-parameterization"))
+
 ;; lower-trivial-continuation-marks : any/c -> any/c
-;;   Erase continuation marks while preserving key/value effects and order.
+;;   Install parameterization marks and retain the effects of other marks.
 (define (lower-trivial-continuation-marks v)
   (with-deterministic-gensym
     (define (lower v)
       (match v
-      [`(with-continuation-mark* ,_mode parameterization-key ,val ,body)
-       `(call-with-parameterization
-         ,(lower val)
-         (lambda () ,(lower body)))]
+        [`(with-continuation-mark* ,_mode parameterization-key ,val ,body)
+         `(,parameterization-installer-id ,(lower val) (lambda () ,(lower body)))]
         [`(with-continuation-mark* ,_mode ,key ,val ,body)
          (define key-id (deterministic-gensym 'ignored-continuation-mark-key))
          (define val-id (deterministic-gensym 'ignored-continuation-mark-val))

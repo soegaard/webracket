@@ -50,6 +50,8 @@
                   date-time-arities date-time-primitives date-time-boolean-primitives date-time-single-refinements)
          (only-in "support/primitive-boolean-parameter-cases.rkt"
                   boolean-parameter-primitives boolean-parameter-single-refinements boolean-parameter-reader-provider-names)
+         (only-in "support/primitive-dynamic-parameter-cases.rkt"
+                  dynamic-parameter-primitives dynamic-parameter-names dynamic-parameter-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -104,7 +106,7 @@
                                     path-primitives treelist-primitives vector-operation-primitives
                                     hash-traversal-primitives exception-primitives source-location-primitives
                                     structure-primitives procedure-primitives date-time-primitives
-                                    boolean-parameter-primitives))])
+                                    boolean-parameter-primitives dynamic-parameter-primitives))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -281,6 +283,7 @@
                                  [(memq name procedure-primitives) '(procedure-call-shape normal-result)]
                                  [(memq name date-time-primitives) '(date-time-call-shape normal-result)]
                                  [(memq name boolean-parameter-primitives) '(parameter-call-shape normal-result)]
+                                 [(memq name dynamic-parameter-primitives) '(parameter-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -966,6 +969,37 @@
                   (primitive-behavior '((read parameters)) 'unknown 'unknown 'unknown 'never) label)
     (check-equal? (primitive-signature-behavior setter)
                   (primitive-behavior '((read parameters) (write parameters)) 'unknown 'unknown 'unknown 'never) label)))
+
+(test-case "typed parameters use the checked getter/setter ABI and conservative behavior"
+  (for ([name (in-list dynamic-parameter-names)])
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type '$Prim01 label)
+    (check-equal? (old:primitive-arity/legacy name) '(0 1) label)
+    (check-equal? (primitive-semantics-arity entry) '(0 1) label)
+    (check-equal? (old:single-valued-primitive?/legacy name)
+                  (not (memq name dynamic-parameter-single-refinements)) label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (match-define (list getter setter) (primitive-semantics-signatures entry))
+    (check-equal? (primitive-signature-result-arity getter 0) 1 label)
+    (check-equal? (primitive-signature-results setter) '(values void) label)
+    (check-equal? (primitive-signature-behavior getter)
+                  (primitive-behavior '((read parameters)) 'unknown 'unknown 'unknown 'never) label)
+    (check-equal? (primitive-signature-behavior setter)
+                  (primitive-behavior '((read parameters) (write parameters)) 'unknown 'unknown 'unknown 'never) label)))
+
+(test-case "capturing and installing parameterizations use their own Wasm call shapes"
+  (for ([name '(current-parameterization parameter? parameterization? call-with-parameterization)]
+        [arity '(0 1 1 2)] [wasm-type '($Prim0 $Prim1 $Prim1 $Prim2)]
+        [result-count '(1 1 1 #f)])
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match-define `(func ,_ (type ,type) ,_ ...) (helper-form (cdr (assq name roots))))
+    (check-eq? type wasm-type (~a name))
+    (check-equal? (primitive-semantics-arity entry) arity (~a name))
+    (check-equal? (old:primitive-arity/legacy name) arity (~a name))
+    (check-equal? (primitive-signature-result-arity (car (primitive-semantics-signatures entry)) arity)
+                  result-count (~a name))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

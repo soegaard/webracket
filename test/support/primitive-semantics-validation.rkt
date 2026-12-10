@@ -38,6 +38,10 @@
          (only-in "primitive-date-time-cases.rkt" date-time-primitives date-time-arguments)
          (only-in "primitive-boolean-parameter-cases.rkt"
                   boolean-parameter-primitives boolean-parameter-arguments boolean-parameter-core-names)
+         (only-in "primitive-dynamic-parameter-cases.rkt"
+                  dynamic-parameter-primitives dynamic-parameter-names dynamic-parameter-core-names dynamic-parameter-operation-names
+                  dynamic-parameter-arguments
+                  dynamic-parameter-scope-value)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -224,6 +228,7 @@
        [(memq name procedure-primitives) (procedure-arguments name)]
        [(memq name date-time-primitives) (date-time-arguments name)]
        [(memq name boolean-parameter-primitives) boolean-parameter-arguments]
+       [(memq name dynamic-parameter-primitives) (dynamic-parameter-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -455,9 +460,13 @@
      `(parameterize ([current-error-port (open-output-string)]) ,expression)]
     [(write-byte write-char write-bytes write-string newline flush-output)
      `(parameterize ([current-output-port (open-output-bytes)]) ,expression)]
-    [else (if (memq name boolean-parameter-primitives)
-              `(parameterize ([,operator #f]) ,expression)
-              expression)]))
+    [else
+     (cond
+       [(memq name boolean-parameter-primitives)
+        `(parameterize ([,operator #f]) ,expression)]
+       [(memq name dynamic-parameter-names)
+        `(parameterize ([,operator ,(dynamic-parameter-scope-value name)]) ,expression)]
+       [else expression])]))
 
 (define witness-expression
   '(list
@@ -550,7 +559,8 @@
                     [(compose) 'core-compose]
                     [(compose1) 'core-compose1]
                     [else name]))
-              ,@date-time-primitives ,@(boolean-parameter-core-names ordinary-module?))))
+              ,@date-time-primitives ,@(boolean-parameter-core-names ordinary-module?)
+              ,@(dynamic-parameter-core-names ordinary-module?) ,@dynamic-parameter-operation-names)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

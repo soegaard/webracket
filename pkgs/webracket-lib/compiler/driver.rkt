@@ -2905,6 +2905,8 @@
     ,(collection-paths-fingerprint)
     ,(current-provider-owned-primitive-alias-fingerprint)
     ,(local-module-graph-extractor-fingerprint)
+    ,(path-fingerprint 'module-bridge-result-lowering 1
+                       (list (build-path webify-root "lower.rkt")))
     ,(source-path-fingerprint
       'module-bridge-result-local-sources
       2
@@ -3019,6 +3021,13 @@
 
 (module+ test
   (require rackunit)
+
+  (test-case "the textual bridge cache preserves unreadable symbols"
+    (define name "wr-top-level/call-with-parameterization")
+    (define original
+      (list (string->symbol name) (string->unreadable-symbol name) (cached-unreadable-symbol name)))
+    (define encoded (read (open-input-string (format "~s" (cache-readable-datum original)))))
+    (check-equal? (cache-readable->datum encoded) original))
 
   ;; local-report-fingerprint/collections : (listof path?) -> any/c
   ;;   Evaluate a local-report cache key under one collection search path.
@@ -3487,8 +3496,12 @@
         [_ (provider-cache-log
             "#lang webracket/base discovered provider graph cache has unexpected shape")]))))
 
-;; module-linklet-input->cache-datum : webify-module-linklet-input? -> datum?
-;;   Serialize one resolved linklet input using the manifest handoff shape.
+;; Encode unreadable symbols as prefabs so the marker cannot collide with a
+;; source datum. Source prefabs themselves are encoded as lists below.
+(struct cached-unreadable-symbol (name) #:prefab)
+
+;; cache-readable-datum : any/c -> any/c
+;;   Encode a cache value for the textual reader.
 (define (cache-readable-datum v)
   (cond
     [(void? v)
@@ -3497,6 +3510,8 @@
      'webracket-cache:unsafe-undefined]
     [(path? v)
      `(webracket-cache:path ,(path->string v))]
+    [(and (symbol? v) (symbol-unreadable? v))
+     (cached-unreadable-symbol (symbol->string v))]
     [(pair? v)
      (cons (cache-readable-datum (car v))
            (cache-readable-datum (cdr v)))]
@@ -3530,12 +3545,16 @@
                 (cache-readable-datum value))))]
     [else v]))
 
+;; cache-readable->datum : any/c -> any/c
+;;   Restore a value encoded for the textual cache.
 (define (cache-readable->datum v)
   (cond
     [(eq? v 'webracket-cache:void)
      (void)]
     [(eq? v 'webracket-cache:unsafe-undefined)
      unsafe-undefined]
+    [(cached-unreadable-symbol? v)
+     (string->unreadable-symbol (cached-unreadable-symbol-name v))]
     [(pair? v)
      (match v
        [`(webracket-cache:path ,s)
@@ -3573,6 +3592,8 @@
               (cache-readable->datum (cdr v)))])]
     [else v]))
 
+;; module-linklet-input->cache-datum : webify-module-linklet-input? -> datum?
+;;   Serialize one resolved linklet input using the manifest handoff shape.
 (define (module-linklet-input->cache-datum input)
   `(input
     ,(webify-module-linklet-input-name input)

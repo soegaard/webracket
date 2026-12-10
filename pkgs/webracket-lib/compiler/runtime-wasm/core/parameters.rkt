@@ -61,7 +61,10 @@
     (parameterization? "parameterization?")
     (cache-configuration-index "(integer-in 0 7)")
     (current-print:procedure-arity-1 "(procedure-arity-includes/c 1)")
-    (print-syntax-width-value "(or/c 0 (and/c exact-integer? (>=/c 3)))")
+    (print-syntax-width-value "(or/c 0 +inf.0 (and/c exact-integer? (>=/c 3)))")
+    (parameter-procedure-arity-2 "(procedure-arity-includes/c 2)")
+    (parameter-target-machine "(or/c symbol? #f)")
+    (parameter-load-relative-directory "(or/c (and/c path-string? complete-path?) #f)")
     (error-print-width-value "(and/c exact-integer? (>=/c 3))")
     (readtable-or-false "(or/c readtable? #f)")
     (current-environment-variables:environment-variables? "environment-variables?")))
@@ -102,6 +105,120 @@
     current-print
     default-print
     current-environment-variables))
+
+;; typed-parameter-specs : (listof list?)
+;;   Describe backing cells and guards shared by direct and scoped assignments.
+(define typed-parameter-specs
+  '((current-print $current-print-value (callback 1))
+    (current-read-interaction $current-read-interaction-value (callback 2))
+    (error-value->string-handler $error-value->string-handler-value (callback 2))
+    (error-syntax->string-handler $error-syntax->string-handler-value (callback 2))
+    (error-syntax->name-handler $error-syntax->name-handler-value (callback 1))
+    (error-module-path->string-handler $error-module-path->string-handler-value (callback 2))
+    (print-syntax-width $print-syntax-width-value (width syntax))
+    (error-print-width $error-print-width-value (width error))
+    (current-readtable $current-readtable-value false)
+    (current-namespace $current-namespace-value (reference $Namespace namespace?))
+    (current-compile-realm $current-compile-realm-value (reference $Symbol symbol?))
+    (current-compile-target-machine $current-compile-target-machine-value target-machine)
+    (current-directory $current-directory-path (directory 0))
+    (current-directory-for-user $current-directory-for-user-path (directory 0))
+    (current-load-relative-directory $current-load-relative-directory-path (directory 1))
+    (current-environment-variables $current-environment-variables-value
+                                   (reference $EnvironmentVariables current-environment-variables:environment-variables?))
+    (current-pseudo-random-generator $current-pseudo-random-generator-value
+                                     (reference $PseudoRandomGenerator pseudo-random-generator?))
+    (current-logger $current-logger-value (reference $Logger logger?))
+    (current-thread-group $current-thread-group-value (reference $ThreadGroup thread-group?))
+    (current-custodian $current-custodian-value (reference $Custodian custodian?))
+    (current-security-guard $current-security-guard-value (reference $SecurityGuard security-guard?))))
+
+;; parameter-primitive-global : symbol? -> symbol?
+;;   Name the registered runtime procedure used to identify a parameter.
+(define (parameter-primitive-global name)
+  (string->symbol (format "$prim:~a" name)))
+
+;; parameter-guard-name : symbol? -> symbol?
+;;   Name the guard that validates and normalizes a parameter's new value.
+(define (parameter-guard-name name)
+  (string->symbol (format "$guard-parameter:~a" name)))
+
+;; parameter-setter-forms : symbol? symbol? -> list?
+;;   Validate $v and update its active binding or the parameter's default cell.
+(define (parameter-setter-forms name cell)
+  `((local.set $v (call ,(parameter-guard-name name) (local.get $v)))
+    (if (i32.eqz (call $parameterization-set!
+                       (global.get $current-parameterization-value)
+                       (global.get ,(parameter-primitive-global name))
+                       (local.get $v)))
+        (then (global.set ,cell (local.get $v))))
+    (global.get $void)))
+
+;; typed-parameter-form : list? -> datum?
+;;   Generate an optional getter and guarded setter using the scoped lookup.
+(define (typed-parameter-form spec)
+  (match-define (list name cell _guard) spec)
+  `(func ,(string->symbol (format "$~a" name)) (type $Prim01)
+         (param $v (ref eq)) ;; optional value, omitted to read the current setting
+         (result   (ref eq))
+         (if (ref.eq (local.get $v) (global.get $missing))
+             (then (return (call $parameter-value-or-global
+                                 (global.get ,(parameter-primitive-global name))
+                                 (global.get ,cell)))))
+         ,@(parameter-setter-forms name cell)))
+
+;; typed-parameter-guard-form : list? -> datum?
+;;   Emit the check or conversion used before storing a typed parameter.
+(define (typed-parameter-guard-form spec)
+  (match-define (list name _cell guard) spec)
+  (define who `(global.get ,(string->symbol (format "$symbol:~a" name))))
+  (define v '(local.get $v))
+  (define (check condition expected)
+    `((if ,condition (then (return ,v)))
+      (call $raise-argument-error1 ,who (global.get ,expected) ,v)
+      (unreachable)))
+  (define body
+    (match guard
+      [`(reference ,type ,expected)
+       (check `(ref.test (ref ,type) ,v) (string->symbol (format "$string:~a" expected)))]
+      [`(callback ,arity)
+       (define expected (if (= arity 1) '$string:current-print:procedure-arity-1
+                                          '$string:parameter-procedure-arity-2))
+       (check `(if (result i32) (ref.eq (call $procedure? ,v) (global.get $true))
+                    (then (call $procedure-arity-includes?/checked/i32
+                                (ref.cast (ref $Procedure) ,v) (i32.const ,arity)))
+                    (else (i32.const 0)))
+              expected)]
+      ['false (check `(ref.eq ,v (global.get $false)) '$string:readtable-or-false)]
+      ['target-machine
+       (check `(i32.or (ref.eq ,v (global.get $false)) (ref.test (ref $Symbol) ,v))
+              '$string:parameter-target-machine)]
+      [`(width ,kind)
+       (define syntax? (eq? kind 'syntax))
+       (define above-minimum `(i32.ge_s (call $integer-compare/i32 ,v (global.get $three)) (i32.const 0)))
+       (check `(if (result i32) (ref.eq (call $exact-integer? ,v) (global.get $true))
+                    (then ,(if syntax? `(i32.or (ref.eq ,v (global.get $zero)) ,above-minimum) above-minimum))
+                    (else ,(if syntax?
+                               `(if (result i32) (ref.test (ref $Flonum) ,v)
+                                    (then (f64.eq (struct.get $Flonum $v (ref.cast (ref $Flonum) ,v))
+                                                  (f64.const +inf)))
+                                    (else (i32.const 0)))
+                               '(i32.const 0))))
+              (if syntax? '$string:print-syntax-width-value '$string:error-print-width-value))]
+      [`(directory ,load-relative?)
+       `((call $guard-directory-parameter ,who ,v (i32.const ,load-relative?)))]))
+  `(func ,(parameter-guard-name name)
+         (param $v (ref eq)) ;; proposed value
+         (result   (ref eq))
+         ,@body))
+
+;; typed-parameter-identity-tests : symbol? (-> symbol? datum?) -> list?
+;;   Match the registered procedure objects used by setters and scoped bindings.
+(define (typed-parameter-identity-tests local on-match)
+  (for/list ([spec (in-list typed-parameter-specs)])
+    (define name (car spec))
+    `(if (ref.eq (local.get ,local) (global.get ,(parameter-primitive-global name)))
+         (then ,(on-match name)))))
 
 ;; reader-printer-policy-parameter-specs : (listof (list symbol? symbol? symbol?))
 ;;   Describe each boolean policy's function, value cell, and primitive procedure.
@@ -395,7 +512,7 @@
 ;;   Declare globals backing compile metadata parameters.
 (define compile-parameter-global-forms
   '(
-               (global $current-compile-target-machine-value (mut (ref eq)) (global.get $false))
+               (global $current-compile-target-machine-value (mut (ref eq)) (global.get $missing))
                (global $current-compile-realm-value (mut (ref eq)) (global.get $false))))
 
 ;; compile-parameter-global-names : (listof symbol?)
@@ -406,26 +523,9 @@
 ;; promoted-parameter-primitive-global-forms : (listof datum?)
 ;;   Declare primitive procedure globals needed by promoted parameter helpers.
 (define promoted-parameter-primitive-global-forms
-  '(
-               (global $prim:js-log                       (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-input-port           (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-output-port          (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-error-port           (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-print                (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-read-interaction     (mut (ref eq)) (global.get $undefined))
-               (global $prim:error-value->string-handler  (mut (ref eq)) (global.get $undefined))
-               (global $prim:error-syntax->string-handler (mut (ref eq)) (global.get $undefined))
-               (global $prim:error-module-path->string-handler (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-compile-target-machine (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-compile-realm          (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-logger                 (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-thread-group           (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-security-guard         (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-custodian              (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-readtable              (mut (ref eq)) (global.get $undefined))
-               (global $prim:current-namespace              (mut (ref eq)) (global.get $undefined))
-               (global $prim:print-syntax-width             (mut (ref eq)) (global.get $undefined))
-               (global $prim:error-print-width              (mut (ref eq)) (global.get $undefined))))
+  (for/list ([name (in-list (append '(js-log current-input-port current-output-port current-error-port)
+                                   (map car typed-parameter-specs)))])
+    `(global ,(parameter-primitive-global name) (mut (ref eq)) (global.get $undefined))))
 
 ;; promoted-parameter-primitive-global-names : (listof symbol?)
 ;;   Enumerate primitive procedure globals needed by promoted parameter helpers.
@@ -519,20 +619,26 @@
 ;; parameterization-binding-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for parameterization binding helpers.
 (define parameterization-binding-helper-names
-  '($build-parameterization-bindings
-    $extend-parameterization
-    $parameterization-ref
-    $parameter-value-or-global
-    $parameterization-set!
-    $extend-current-parameterization!))
+  (append '($guard-directory-parameter
+            $guard-parameter-binding
+            $build-parameterization-bindings
+            $extend-parameterization
+            $parameterization-ref
+            $parameter-value-or-global
+            $parameterization-set!
+            $extend-current-parameterization!)
+          (map (compose parameter-guard-name car) typed-parameter-specs)))
 
 ;; parameterization-binding-promoted-runtime-helper-names : (listof symbol?)
-;;   Name standalone parameterization binding helpers promoted to core runtime.
+;;   Keep guards for the standalone core setters with the scoped lookup helpers.
 (define parameterization-binding-promoted-runtime-helper-names
-  '($parameterization-ref
-    $parameter-value-or-global
-    $parameterization-set!
-    $extend-current-parameterization!))
+  (append '($parameterization-ref
+            $parameter-value-or-global
+            $parameterization-set!
+            $extend-current-parameterization!)
+          (for/list ([spec (in-list typed-parameter-specs)]
+                     #:unless (match (caddr spec) [`(directory ,_) #t] [_ #f]))
+            (parameter-guard-name (car spec)))))
 
 ;; parameterization-binding-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for parameterization binding helpers.
@@ -881,7 +987,7 @@
   (append
    (function-forms->runtime-helpers
     'parameter-runtime-only-helpers
-    '(
+    `(
      ;; current-parameterization : -> parameterization?
      ;;   Return the current poor-man parameterization overlay.
      (func $current-parameterization (type $Prim0)
@@ -905,42 +1011,10 @@
            (param $v (ref eq)) ;; any/c
            (result   (ref eq))
 
-           (if (ref.eq (local.get $v) (global.get $prim:current-input-port))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-output-port))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-error-port))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-logger))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-thread-group))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-security-guard))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-custodian))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-print))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-readtable))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-read-interaction))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-namespace))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-compile-target-machine))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:current-compile-realm))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:print-syntax-width))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:error-print-width))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:error-value->string-handler))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:error-syntax->string-handler))
-               (then (return (global.get $true))))
-           (if (ref.eq (local.get $v) (global.get $prim:error-module-path->string-handler))
-               (then (return (global.get $true))))
+           ,@(for/list ([name '(current-input-port current-output-port current-error-port)])
+               `(if (ref.eq (local.get $v) (global.get ,(parameter-primitive-global name)))
+                    (then (return (global.get $true)))))
+           ,@(typed-parameter-identity-tests '$v (lambda (_) '(return (global.get $true))))
            (if (result (ref eq))
                (call $reader-printer-policy-parameter?/i32 (local.get $v))
                (then (global.get $true))
@@ -966,24 +1040,9 @@
                  (global.get $current-namespace-value)))
 
      (func $current-namespace/set (type $Prim1)
-           (param $ns (ref eq)) ;; namespace?
-           (result    (ref eq))
-
-           (if (ref.eq (call $namespace? (local.get $ns)) (global.get $true))
-               (then (nop))
-               (else
-                (call $raise-argument-error1
-                      (global.get $symbol:current-namespace)
-                      (global.get $string:namespace?)
-                      (local.get $ns))
-                (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-namespace)
-                                   (local.get $ns)))))
-           (global.set $current-namespace-value (local.get $ns))
-           (global.get $void))
+           (param $v (ref eq)) ;; namespace?
+           (result   (ref eq))
+           ,@(parameter-setter-forms 'current-namespace '$current-namespace-value))
 
      (func $current-namespace (type $Prim01)
            (param $ns (ref eq)) ;; optional namespace?, default = current value
@@ -993,10 +1052,42 @@
                (then (return (call $current-namespace/get))))
            (call $current-namespace/set (local.get $ns)))
 
-     ;; $build-parameterization-bindings : list? -> list?
-     ;;   Reverse parameter/value pairs so lookup can stop at the first
-     ;;   match while still giving later extend-parameterization arguments
-     ;;   precedence.
+     ;; guard-directory-parameter : symbol? path-string? i32 -> (or/c path? #f)
+     ;;   Normalize directory parameters, requiring a complete path for the loader.
+     (func $guard-directory-parameter
+           (param $who (ref eq)) ;; parameter name
+           (param $v (ref eq)) ;; proposed path-string or #f
+           (param $load-relative? i32) ;; 1 for the loader parameter, otherwise 0
+           (result (ref eq))
+           (local $path (ref $Path))
+           (if (i32.and (local.get $load-relative?) (ref.eq (local.get $v) (global.get $false)))
+               (then (return (local.get $v))))
+           (local.set $path (call $path-string->path/checked (local.get $who) (local.get $v)))
+           (if (local.get $load-relative?)
+               (then
+                (if (i32.eqz (call $path-bytes-absolute? (struct.get $Path $bytes (local.get $path))))
+                    (then (call $raise-argument-error1
+                                (local.get $who) (global.get $string:parameter-load-relative-directory)
+                                (local.get $v))
+                          (unreachable)))
+                (return (local.get $path))))
+           (call $path->directory-path
+                 (call $path->complete-path (local.get $path) (global.get $missing))))
+
+     ;; guard-parameter-binding : any/c any/c -> any/c
+     ;;   Apply the same guard as the direct setter before installing a parameterization.
+     (func $guard-parameter-binding
+           (param $param (ref eq)) ;; parameter procedure
+           (param $v (ref eq)) ;; proposed value
+           (result (ref eq))
+           (if (call $reader-printer-policy-parameter?/i32 (local.get $param))
+               (then (return (call $coerce-boolean-parameter-value (local.get $v)))))
+           ,@(typed-parameter-identity-tests
+              '$param (lambda (name) `(return (call ,(parameter-guard-name name) (local.get $v)))))
+           (local.get $v))
+
+     ;; build-parameterization-bindings : list? -> list?
+     ;;   Guard values in order and reverse the pairs so the last binding takes precedence.
      (func $build-parameterization-bindings
            (param $args (ref eq)) ;; parameter/value rest list
            (result      (ref eq))
@@ -1030,8 +1121,7 @@
                         (local.set $pair (ref.cast (ref $Pair) (local.get $rest)))
                         (local.set $val  (struct.get $Pair $a (local.get $pair)))
                         (local.set $rest (struct.get $Pair $d (local.get $pair)))
-                        (if (call $reader-printer-policy-parameter?/i32 (local.get $param))
-                            (then (local.set $val (call $coerce-boolean-parameter-value (local.get $val)))))
+                        (local.set $val (call $guard-parameter-binding (local.get $param) (local.get $val)))
                         (local.set $out
                                    (struct.new $Pair
                                                (i32.const 0)
@@ -1222,6 +1312,12 @@
                            (local.get $thunk-raw))
                      (unreachable)))
            (local.set $thunk (ref.cast (ref $Procedure) (local.get $thunk-raw)))
+           (if (i32.eqz (call $procedure-arity-includes?/checked/i32 (local.get $thunk) (i32.const 0)))
+               (then (call $raise-argument-error1
+                           (global.get $symbol:call-with-parameterization)
+                           (global.get $string:procedure-arity-0)
+                           (local.get $thunk-raw))
+                     (unreachable)))
            (local.set $inv   (struct.get $Procedure $invoke (local.get $thunk)))
            (local.set $args  (array.new $Args (global.get $null) (i32.const 0)))
            (if (i32.gt_u (global.get $debug-invoke-budget) (i32.const 0))
@@ -1338,39 +1434,24 @@
            (array.set $Array (local.get $cache) (local.get $index) (local.get $cached))
            (local.get $cached))
 
-     ;; current-compile-target-machine : [any/c] -> any/c
-     ;;   Bootstrap compiler target parameter. WebRacket currently has one
-     ;;   target, so the default matches `(system-type 'target-machine)`.
-     ;;   The setter accepts any value for expander/compiler compatibility.
+     ;; current-compile-target-machine : [(or/c symbol? #f)] -> any/c
+     ;;   Use the WebRacket target until a machine symbol or #f has been set.
      (func $current-compile-target-machine/get (type $Prim0)
            (result (ref eq))
            (local $v (ref eq))
-
            (local.set $v
-                      (call $parameterization-ref
-                            (global.get $current-parameterization-value)
-                            (global.get $prim:current-compile-target-machine)))
+                      (call $parameter-value-or-global
+                            (global.get $prim:current-compile-target-machine)
+                            (global.get $current-compile-target-machine-value)))
            (if (result (ref eq))
                (ref.eq (local.get $v) (global.get $missing))
-               (then
-                (if (result (ref eq))
-                    (ref.eq (global.get $current-compile-target-machine-value)
-                            (global.get $false))
-                    (then (global.get $symbol:webracket))
-                    (else (global.get $current-compile-target-machine-value))))
+               (then (global.get $symbol:webracket))
                (else (local.get $v))))
 
      (func $current-compile-target-machine/set (type $Prim1)
-           (param $v (ref eq)) ;; target machine value
+           (param $v (ref eq)) ;; machine symbol or #f
            (result   (ref eq))
-
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-compile-target-machine)
-                                   (local.get $v)))))
-           (global.set $current-compile-target-machine-value (local.get $v))
-           (global.get $void))
+           ,@(parameter-setter-forms 'current-compile-target-machine '$current-compile-target-machine-value))
 
      (func $current-compile-target-machine (type $Prim01)
            (param $v (ref eq)) ;; optional target machine value
@@ -1405,20 +1486,7 @@
      (func $current-compile-realm/set (type $Prim1)
            (param $v (ref eq)) ;; realm symbol
            (result   (ref eq))
-
-           (if (i32.eqz (ref.test (ref $Symbol) (local.get $v)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-compile-realm)
-                           (global.get $string:symbol?)
-                           (local.get $v))
-                     (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-compile-realm)
-                                   (local.get $v)))))
-           (global.set $current-compile-realm-value (local.get $v))
-           (global.get $void))
+           ,@(parameter-setter-forms 'current-compile-realm '$current-compile-realm-value))
 
      (func $current-compile-realm (type $Prim01)
            (param $v (ref eq)) ;; optional realm symbol, default 'racket
@@ -1428,83 +1496,6 @@
                (then (return (call $current-compile-realm/get))))
            (call $current-compile-realm/set (local.get $v)))
 
-     ;; current-security-guard : [security-guard?] -> security-guard? or void?
-     ;;   Parameter-like current security guard. Access checks are not wired
-     ;;   into the browser VFS/network layer yet, but the value protocol is
-     ;;   enough for racket/base provider initialization.
-     (func $current-security-guard (type $Prim01)
-           (param $guard-raw (ref eq)) ;; optional security-guard?
-           (result           (ref eq))
-           (if (ref.eq (local.get $guard-raw) (global.get $missing))
-               (then (return (call $parameter-value-or-global
-                                   (global.get $prim:current-security-guard)
-                                   (global.get $current-security-guard-value)))))
-           (if (i32.eqz (ref.test (ref $SecurityGuard) (local.get $guard-raw)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-security-guard)
-                           (global.get $string:security-guard?)
-                           (local.get $guard-raw))
-                     (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                 (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-security-guard)
-                                   (local.get $guard-raw)))))
-           (global.set $current-security-guard-value (local.get $guard-raw))
-           (global.get $void))
-
-     ;; current-custodian : [custodian?] -> custodian? or void?
-     ;;   Parameter-like current custodian. This currently determines the
-     ;;   custodian attached to byte converters and custodian boxes; full
-     ;;   resource ownership belongs with the future scheduler/rktio layer.
-     (func $current-custodian (type $Prim01)
-           (param $cust-raw (ref eq)) ;; optional custodian?
-           (result          (ref eq))
-           (if (ref.eq (local.get $cust-raw) (global.get $missing))
-               (then (return (call $parameter-value-or-global
-                                   (global.get $prim:current-custodian)
-                                   (global.get $current-custodian-value)))))
-           (if (i32.eqz (ref.test (ref $Custodian) (local.get $cust-raw)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-custodian)
-                           (global.get $string:custodian?)
-                           (local.get $cust-raw))
-                     (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                 (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-custodian)
-                                   (local.get $cust-raw)))))
-           (global.set $current-custodian-value (local.get $cust-raw))
-           (global.get $void))
-
-     ;; current-print : [procedure?] -> procedure? or void?
-     ;;   Get or set the top-level printer installed during initialization.
-     (func $current-print (type $Prim01)
-           (param $printer-raw (ref eq)) ;; optional procedure?, default current printer
-           (result (ref eq))
-           (local $printer (ref $Procedure))
-           (if (ref.eq (local.get $printer-raw) (global.get $missing))
-               (then (return (global.get $current-print-value))))
-           (if (ref.eq (call $procedure? (local.get $printer-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-print)
-                           (global.get $string:current-print:procedure-arity-1)
-                           (local.get $printer-raw))
-                     (unreachable)))
-           (local.set $printer (ref.cast (ref $Procedure) (local.get $printer-raw)))
-           (if (i32.eqz (call $procedure-arity-includes?/checked/i32
-                              (local.get $printer)
-                              (i32.const 1)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-print)
-                           (global.get $string:current-print:procedure-arity-1)
-                           (local.get $printer-raw))
-                     (unreachable)))
-           (global.set $current-print-value (local.get $printer-raw))
-           (global.get $void))
-
      ;; default-current-print : any/c -> void?
      ;;   Suppress void results and log other values through the bootstrap bridge.
      (func $default-current-print (type $Prim1)
@@ -1513,308 +1504,16 @@
            (if (ref.eq (local.get $v) (global.get $void))
                (then (return (global.get $void))))
            (drop (call $js-log (local.get $v)))
-           (global.get $void))
-
-     ;; current-readtable : [(or/c readtable? #f)] -> (or/c readtable? #f) or void?
-     ;;   WebRacket has no readtable values yet, so #f is the only
-     ;;   supported setting. This keeps provider code linkable while
-     ;;   making real custom-readtable use fail clearly.
-     (func $current-readtable (type $Prim01)
-           (param $v (ref eq)) ;; optional (or/c readtable? #f), default = current value
-           (result   (ref eq))
-           (if (ref.eq (local.get $v) (global.get $missing))
-               (then (return (call $parameter-value-or-global
-                                   (global.get $prim:current-readtable)
-                                   (global.get $current-readtable-value)))))
-           (if (i32.eqz (ref.eq (local.get $v) (global.get $false)))
-               (then
-                (call $raise-argument-error1
-                      (global.get $symbol:current-readtable)
-                      (global.get $string:readtable-or-false)
-                      (local.get $v))
-                (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:current-readtable)
-                                   (local.get $v)))))
-           (global.set $current-readtable-value (local.get $v))
-           (global.get $void))
-
-     ;; current-read-interaction : [procedure?] -> procedure? or void?
-     ;;   Parameter for the interactive reader. The default returns
-     ;;   EOF, which is enough for expander startup probes that only
-     ;;   need the binding to exist.
-     (func $current-read-interaction (type $Prim01)
-           (param $reader-raw (ref eq)) ;; optional procedure?, default current reader
-           (result (ref eq))
-           (if (ref.eq (local.get $reader-raw) (global.get $missing))
-               (then (return (global.get $current-read-interaction-value))))
-           (if (ref.eq (call $procedure? (local.get $reader-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-read-interaction)
-                           (global.get $string:procedure?)
-                           (local.get $reader-raw))
-                     (unreachable)))
-           (global.set $current-read-interaction-value (local.get $reader-raw))
-           (global.get $void))
-
-     ;; current-pseudo-random-generator : [pseudo-random-generator?] -> any/c
-     ;;   Poor-man parameter for the current generator.
-     (func $current-pseudo-random-generator (type $Prim01)
-           (param $gen (ref eq)) ;; optional pseudo-random-generator?
-           (result     (ref eq))
-           (if (ref.eq (local.get $gen) (global.get $missing))
-               (then (return (global.get $current-pseudo-random-generator-value))))
-           (if (i32.eqz (ref.test (ref $PseudoRandomGenerator) (local.get $gen)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-pseudo-random-generator)
-                           (global.get $string:pseudo-random-generator?)
-                           (local.get $gen))
-                     (unreachable)))
-           (global.set $current-pseudo-random-generator-value (local.get $gen))
-           (global.get $void))
-
-     ;; current-environment-variables : [environment-variables?] -> environment-variables?
-     ;;   Get or set the current environment-variable set. WebRacket
-     ;;   starts with an empty set instead of host OS variables.
-     (func $current-environment-variables (type $Prim01)
-           (param $env-raw (ref eq)) ;; optional environment-variables?, default current set
-           (result (ref eq))
-           (if (ref.eq (local.get $env-raw) (global.get $missing))
-               (then (return (global.get $current-environment-variables-value))))
-           (if (i32.eqz (ref.test (ref $EnvironmentVariables) (local.get $env-raw)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:current-environment-variables)
-                           (global.get $string:current-environment-variables:environment-variables?)
-                           (local.get $env-raw))
-                     (unreachable)))
-           (global.set $current-environment-variables-value (local.get $env-raw))
-           (global.get $void))
-
-     ;; current-directory : [path-string?] -> path? or void?
-     ;;   Get or set WebRacket's current absolute path.
-     (func $current-directory (type $Prim01)
-           (param $path-raw (ref eq)) ;; optional path-string?
-           (result          (ref eq))
-
-           (local $path (ref $Path))
-
-           (if (ref.eq (local.get $path-raw) (global.get $missing))
-               (then (return (global.get $current-directory-path))))
-           (local.set $path
-                      (call $path-string->path/checked
-                            (global.get $symbol:current-directory)
-                            (local.get $path-raw)))
-           (if (i32.eqz (call $path-bytes-absolute?
-                              (struct.get $Path $bytes (local.get $path))))
-               (then (local.set $path
-                                (ref.cast (ref $Path)
-                                          (call $path->complete-path
-                                                (local.get $path)
-                                                (global.get $missing))))))
-           (global.set $current-directory-path (local.get $path))
-           (global.get $void))
-
-     ;; current-directory-for-user : [path-string?] -> path? or void?
-     ;;   Get or set the user-facing current absolute path.
-     (func $current-directory-for-user (type $Prim01)
-           (param $path-raw (ref eq)) ;; optional path-string?
-           (result          (ref eq))
-
-           (local $path (ref $Path))
-
-           (if (ref.eq (local.get $path-raw) (global.get $missing))
-               (then (return (global.get $current-directory-for-user-path))))
-           (local.set $path
-                      (call $path-string->path/checked
-                            (global.get $symbol:current-directory-for-user)
-                            (local.get $path-raw)))
-           (if (i32.eqz (call $path-bytes-absolute?
-                              (struct.get $Path $bytes (local.get $path))))
-               (then (local.set $path
-                                (ref.cast (ref $Path)
-                                          (call $path->complete-path
-                                                (local.get $path)
-                                                (global.get $missing))))))
-           (global.set $current-directory-for-user-path (local.get $path))
-           (global.get $void))
-
-     ;; current-load-relative-directory : [(or/c path-string? #f)] -> (or/c path? #f) or void?
-     ;;   Reference: this parameter defaults to #f; when set to a path
-     ;;   or string, it is immediately converted to a complete path.
-     (func $current-load-relative-directory (type $Prim01)
-           (param $path-raw (ref eq)) ;; optional path-string?/#f, default = current value
-           (result          (ref eq))
-
-           (local $path (ref $Path))
-
-           (if (ref.eq (local.get $path-raw) (global.get $missing))
-               (then (return (global.get $current-load-relative-directory-path))))
-           (if (ref.eq (local.get $path-raw) (global.get $false))
-               (then
-                (global.set $current-load-relative-directory-path
-                            (global.get $false))
-                (return (global.get $void))))
-           (local.set $path
-                      (call $path-string->path/checked
-                            (global.get $symbol:current-load-relative-directory)
-                            (local.get $path-raw)))
-           (if (i32.eqz (call $path-bytes-absolute?
-                              (struct.get $Path $bytes (local.get $path))))
-               (then (local.set $path
-                                (ref.cast (ref $Path)
-                                          (call $path->complete-path
-                                                (local.get $path)
-                                                (global.get $missing))))))
-           (global.set $current-load-relative-directory-path
-                       (local.get $path))
-           (global.get $void))
-
-     ;; print-syntax-width : [(or/c 0 exact-integer>=3)] -> any/c
-     ;;   Bootstrap parameter for syntax-object printing. It accepts exact
-     ;;   integers 0 or >= 3. Racket also accepts +inf.0; WebRacket can add
-     ;;   that with broader numeric printer-parameter support.
-     (func $print-syntax-width (type $Prim01)
-           (param $v (ref eq)) ;; optional width, default = current value
-           (result   (ref eq))
-
-           (if (ref.eq (local.get $v) (global.get $missing))
-               (then (return (call $parameter-value-or-global
-                                   (global.get $prim:print-syntax-width)
-                                   (global.get $print-syntax-width-value)))))
-           (if (ref.eq (call $exact-integer? (local.get $v))
-                       (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:print-syntax-width)
-                           (global.get $string:print-syntax-width-value)
-                           (local.get $v))
-                     (unreachable)))
-           (if (i32.and
-                (i32.ne (call $integer-compare/i32
-                              (local.get $v)
-                              (global.get $zero))
-                        (i32.const 0))
-                (i32.lt_s (call $integer-compare/i32
-                                (local.get $v)
-                                (global.get $three))
-                          (i32.const 0)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:print-syntax-width)
-                           (global.get $string:print-syntax-width-value)
-                           (local.get $v))
-                     (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:print-syntax-width)
-                                   (local.get $v)))))
-           (global.set $print-syntax-width-value (local.get $v))
-           (global.get $void))
-
-     ;; error-print-width : [exact-integer>=3] -> any/c
-     ;;   Bootstrap parameter used by error and syntax printers.
-     (func $error-print-width (type $Prim01)
-           (param $v (ref eq)) ;; optional width, default = current value
-           (result   (ref eq))
-
-           (if (ref.eq (local.get $v) (global.get $missing))
-               (then (return (call $parameter-value-or-global
-                                   (global.get $prim:error-print-width)
-                                   (global.get $error-print-width-value)))))
-           (if (ref.eq (call $exact-integer? (local.get $v))
-                       (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-print-width)
-                           (global.get $string:error-print-width-value)
-                           (local.get $v))
-                     (unreachable)))
-           (if (i32.lt_s (call $integer-compare/i32
-                               (local.get $v)
-                               (global.get $three))
-                         (i32.const 0))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-print-width)
-                           (global.get $string:error-print-width-value)
-                           (local.get $v))
-                     (unreachable)))
-           (if (i32.eqz (ref.eq (global.get $current-parameterization-value)
-                                (global.get $false)))
-               (then (return (call $extend-current-parameterization!
-                                   (global.get $prim:error-print-width)
-                                   (local.get $v)))))
-           (global.set $error-print-width-value (local.get $v))
-           (global.get $void))
-
-     ;; error-syntax->name-handler : [procedure?] -> procedure? or void?
-     ;;   Parameter used by raise-syntax-error to infer form names.
-     ;;   The default handler extracts identifiers from syntax forms.
-     (func $error-syntax->name-handler (type $Prim01)
-           (param $handler-raw (ref eq)) ;; optional procedure?, default current handler
-           (result (ref eq))
-           (if (ref.eq (local.get $handler-raw) (global.get $missing))
-               (then (return (global.get $error-syntax->name-handler-value))))
-           (if (ref.eq (call $procedure? (local.get $handler-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-syntax->name-handler)
-                           (global.get $string:procedure?)
-                           (local.get $handler-raw))
-                     (unreachable)))
-           (global.set $error-syntax->name-handler-value (local.get $handler-raw))
-           (global.get $void))
-
-     ;; error-value->string-handler : [procedure?] -> procedure? or void?
-     ;;   Parameter used to render arbitrary values in error messages.
-     (func $error-value->string-handler (type $Prim01)
-           (param $handler-raw (ref eq)) ;; optional procedure?, default current handler
-           (result (ref eq))
-           (if (ref.eq (local.get $handler-raw) (global.get $missing))
-               (then (return (global.get $error-value->string-handler-value))))
-           (if (ref.eq (call $procedure? (local.get $handler-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-value->string-handler)
-                           (global.get $string:procedure?)
-                           (local.get $handler-raw))
-                     (unreachable)))
-           (global.set $error-value->string-handler-value (local.get $handler-raw))
-           (global.get $void))
-
-     ;; error-syntax->string-handler : [procedure?] -> procedure? or void?
-     ;;   Parameter used to render syntax values in error messages.
-     (func $error-syntax->string-handler (type $Prim01)
-           (param $handler-raw (ref eq)) ;; optional procedure?, default current handler
-           (result (ref eq))
-           (if (ref.eq (local.get $handler-raw) (global.get $missing))
-               (then (return (global.get $error-syntax->string-handler-value))))
-           (if (ref.eq (call $procedure? (local.get $handler-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-syntax->string-handler)
-                           (global.get $string:procedure?)
-                           (local.get $handler-raw))
-                     (unreachable)))
-           (global.set $error-syntax->string-handler-value (local.get $handler-raw))
-           (global.get $void))
-
-     ;; error-module-path->string-handler : [procedure?] -> procedure? or void?
-     ;;   Parameter used to render module paths in error messages.
-     (func $error-module-path->string-handler (type $Prim01)
-           (param $handler-raw (ref eq)) ;; optional procedure?, default current handler
-           (result (ref eq))
-           (if (ref.eq (local.get $handler-raw) (global.get $missing))
-               (then (return (global.get $error-module-path->string-handler-value))))
-           (if (ref.eq (call $procedure? (local.get $handler-raw))
-                         (global.get $false))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:error-module-path->string-handler)
-                           (global.get $string:procedure?)
-                           (local.get $handler-raw))
-                     (unreachable)))
-           (global.set $error-module-path->string-handler-value (local.get $handler-raw))
            (global.get $void))))
+   (function-forms->runtime-helpers
+    'typed-parameter-guards
+    (map typed-parameter-guard-form typed-parameter-specs))
+   (function-forms->runtime-helpers
+    'typed-parameter-accessors
+    (for/list ([spec (in-list typed-parameter-specs)]
+               #:unless (memq (car spec) '(current-namespace current-compile-realm current-compile-target-machine
+                                          current-thread-group current-logger)))
+      (typed-parameter-form spec)))
    (function-forms->runtime-helpers
     'reader-printer-policy-parameter-forms
     reader-printer-policy-parameter-forms)))
