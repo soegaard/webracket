@@ -66,10 +66,16 @@
 (define frozen-clock (build-path work "frozen-clock.cjs"))
 (display-to-file (format "Date.now = () => ~a;\n" date-time-clock-milliseconds) frozen-clock)
 (define arity-only-names (list->seteq primitive-arity-only-names))
-;; These entries have a separate ABI check in the evidence suite. The value
-;; matrix exercises independently specified arguments for the typed entries.
+(define reviewed-catalog-probe-names
+  '(unbox* set-box*! mcons mpair? mcar mcdr set-mcar! set-mcdr!
+    make-placeholder placeholder? placeholder-get placeholder-set! void raise
+    box-cas! flvector make-flvector flvector-length flvector-ref flvector-set!))
+;; Exercise catalog entries with independent input pools alongside the previously
+;; reviewed primitives. The evidence suite audits the entire catalog's call shapes.
 (define value-probe-entries
-  (filter (lambda (entry) (not (set-member? arity-only-names (primitive-semantics-name entry))))
+  (filter (lambda (entry)
+            (define name (primitive-semantics-name entry))
+            (or (memq name reviewed-catalog-probe-names) (not (set-member? arity-only-names name))))
           primitive-semantics-entries))
 (define probes (make-semantic-probes value-probe-entries))
 (define operations '())
@@ -128,14 +134,40 @@
            (arity-at-least-value (procedure-arity max))
            (max -3 8 2) (apply max '(5 -1 9))
            (map + '(1 2) '(3 4)) (apply map (list + '(1 2) '(3 4))))
-     (returned ((0 1) #t #t 7 7 1 8 9 (4 6) (4 6))))))
+     (returned ((0 1) #t #t 7 7 1 8 9 (4 6) (4 6))))
+    (fresh-mutable-pairs-and-placeholders
+     (let ([p (mcons 7 8)] [q (mcons 7 8)]
+           [a (make-placeholder 7)] [b (make-placeholder 7)])
+       (set-mcar! p 9)
+       (placeholder-set! a 10)
+       (list (eq? p q) (mcar p) (mcar q) (eq? a b) (placeholder-get a) (placeholder-get b)))
+     (returned (#f 9 7 #f 10 7)))))
 
-;; arity-catalog-cases-for : boolean? -> list?
-;;   Add bootstrap coverage for direct helpers outside the native module interface.
-(define (arity-catalog-cases-for module?)
-  (if module?
-      arity-catalog-cases
-      (append arity-catalog-cases
+;; arity-catalog-cases-for : boolean? boolean? -> list?
+;;   Check the runtime entry points and the known first-class dispatch boundary.
+(define (arity-catalog-cases-for native? module?)
+  ;; Ordinary modules can use the list provider's callback checks.
+  ;; The native and module-free cases exercise the core callback results.
+  (append arity-catalog-cases
+          (if (and module? (not native?))
+              '((module-path-index-split-dispatch-gap
+                 (with-handlers ([exn:fail:contract?
+                                  (lambda (error)
+                                    (string=? (exn-message error)
+                                              "primitive procedure code does not match its arity shape"))])
+                   (call-with-values
+                    (lambda () (module-path-index-split (module-path-index-join 'sample #f))) list))
+                 (returned #t)))
+              '((module-path-index-split-two-values
+                 (call-with-values
+                  (lambda () (module-path-index-split (module-path-index-join 'sample #f))) list)
+                 (returned (sample #f)))
+                (andmap-and-ormap-forward-callback-values
+                 (list (call-with-values (lambda () (andmap (lambda (_) (values 'a 'b)) '(1))) list)
+                       (call-with-values (lambda () (ormap (lambda (_) (values)) '(1))) list))
+                 (returned ((a b) ())))))
+          (if module?
+              '()
               '((direct-only-fixed-and-optional-calls
                  (list (list (inclusive-range 3 6) (inclusive-range 6 2 -2))
                        (equal? (list (string-take "abcd" 2) (string-take-right "abcd" 2)
@@ -143,7 +175,113 @@
                                '("ab" "cd" "cd" "ab"))
                        (fasl->s-exp (s-exp->fasl '(one . 2)))
                        (fasl->s-exp (s-exp->fasl '(three . 4) #f)))
-                 (returned (((3 4 5 6) (6 4 2)) #t (one . 2) (three . 4))))))))
+                 (returned (((3 4 5 6) (6 4 2)) #t (one . 2) (three . 4))))
+                (direct-module-variable-cells
+                 (let ([cell (module-variable-make 'sample)])
+                   (list (module-variable-name cell) (module-variable-initialized? cell)
+                         (void? (module-variable-set! cell 7))
+                         (module-variable-initialized? cell) (module-variable-ref/no-check cell)))
+                 (returned (sample #f #t #t 7)))
+                (direct-module-variable-undefined
+                 (module-variable-ref/no-check (module-variable-make 'sample))
+                 contract)
+                (direct-stencil-truncation-keeps-slots
+                 (let ([v ($system-stencil-vector 3 'first 'second)])
+                   ($system-stencil-vector-truncate! v 1)
+                   (list ($stencil-vector-length v) ($stencil-vector-ref v 1)))
+                 (returned (1 second)))
+                (direct-list-prefix-and-tail
+                 (list (second '(a b)) (take '(a b . c) 2)
+                       (call-with-values (lambda () (split-at '(a b . c) 2)) list)
+                       (call-with-values (lambda () (split-at-right '(a b . c) 1)) list))
+                 (returned (b (a b) ((a b) c) ((a) (b . c)))))
+                (direct-list-ordinal-check
+                 (fifteenth '(a b))
+                 contract)
+                (direct-partition-callback-and-results
+                 (let ([seen '()])
+                   (define parts
+                     (call-with-values
+                      (lambda ()
+                        (partition (lambda (item)
+                                     (set! seen (cons item seen))
+                                     (odd? item))
+                                   '(1 2 3)))
+                      list))
+                   (list parts (reverse seen)))
+                 (returned (((1 3) (2)) (1 2 3))))
+                (direct-vector-sort!-returns-its-input
+                 (let ([v (vector 3 1 2)])
+                   (list (eq? (vector-sort! v <) v) (vector->list v)))
+                 (returned (#t (1 2 3))))
+                (direct-byte-converter-result-counts-and-destination
+                 (let ([converter (bytes-open-converter "UTF-8" "UTF-8")]
+                       [dest (bytes 0 0 0)])
+                   (define converted
+                     (call-with-values (lambda () (bytes-convert converter (bytes 65 66 67) 1 3))
+                       (lambda (data count status) (list (bytes->list data) count status))))
+                   (define copied
+                     (call-with-values (lambda () (bytes-convert converter (bytes 65 66 67) 1 3 dest 1))
+                       list))
+                   (list converted copied (bytes->list dest)
+                         (call-with-values (lambda () (bytes-convert-end converter dest)) list)))
+                 (returned (((66 67) 2 complete) (2 2 complete) (0 66 67) (0 complete))))
+                (direct-closed-byte-converter-raises
+                 (let ([converter (bytes-open-converter "UTF-8" "UTF-8")])
+                   (bytes-close-converter converter)
+                   (bytes-convert converter (bytes 65)))
+                 contract)
+                (direct-compatibility-table-and-property
+                 (let ([ht (make-weak-hasheq '((sample . 7)))])
+                   (call-with-values
+                    (lambda () (make-impersonator-property 'sample))
+                    (lambda (property predicate accessor)
+                      (list (hash-weak? ht) (hash-ref ht 'sample)
+                            (impersonator-property? property) (predicate 7)
+                            (call-with-values (lambda () (accessor 7 (lambda () (values 'a 'b)))) list)))))
+                 (returned (#f 7 #t #f (a b))))
+                (direct-virtual-file-results
+                 (begin
+                   (webracket-vfs-write-file "/app/primitive-facts.txt" #"ok")
+                   (list (immutable? (file->bytes "/app/primitive-facts.txt"))
+                         (immutable? (file->string "/app/primitive-facts.txt"))
+                         (file-or-directory-type "/app/primitive-facts.txt")
+                         (file-size "/app/primitive-facts.txt")))
+                 (returned (#t #t file 2)))
+                (direct-text-bounds-and-matching
+                 (list (string=? (string-take "abc" 3) "abc")
+                       (string=? (string-drop "abc" 3) "")
+                       (string-ci>? "Β" "α")
+                       (string-contains? "abc" "a")
+                       (string-find "abc" "a")
+                       (regexp-match? (byte-regexp #"x") #"ax"))
+                 (returned (#t #t #t #t 0 #t)))
+                (direct-text-count-too-large
+                 (string-drop-right "abc" 4)
+                 contract)
+                (direct-hash-cursor-result-counts
+                 (let* ([mutable (make-hasheq '((sample . 7)))]
+                        [immutable (hasheq 'sample 8)]
+                        [mc (mutable-hash-iterate-first mutable)]
+                        [ic (unsafe-immutable-hash-iterate-first immutable)])
+                   (list
+                    (call-with-values (lambda () (mutable-hash-iterate-key+value mutable mc)) list)
+                    (call-with-values (lambda () (unsafe-immutable-hash-iterate-key+value immutable ic)) list)
+                    (call-with-values (lambda () (mutable-hash-iterate-key+value mutable 999 'absent)) list)))
+                 (returned ((sample 7) (sample 8) (absent absent))))
+                (direct-struct-cas-and-read
+                 (let ()
+                   (struct cell (value) #:mutable)
+                   (define c (cell 'old))
+                   (list (unsafe-struct*-cas! c 0 'someone-else 'new)
+                         (unsafe-struct*-ref c 0)
+                         (unsafe-struct*-cas! c 0 'old 'new)
+                         (unsafe-struct-ref c 0)))
+                 (returned (#f old #t new)))
+                (direct-reader-is-unsupported
+                 (with-handlers ([exn:fail:unsupported? (lambda (_) #t)])
+                   (read (open-input-string "sample")))
+                 (returned #t))))))
 
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
@@ -215,6 +353,7 @@
                      [box renamed-box] [box-immutable renamed-box-immutable]
                      [box? renamed-box?] [immutable? renamed-immutable?]
                      [make-thread-cell renamed-resource-cell])
+             (only-in racket/flonum flvector? flvector make-flvector flvector-length flvector-ref flvector-set!)
              (prefix-in foreign: "provider.rkt")
              (prefix-in discard-provider: "discard-provider.rkt")
              (prefix-in count-provider: "count-provider.rkt")
@@ -442,7 +581,7 @@
         `(list ,@(for/list ([row (in-list (synchronization-contexts-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define arity-catalog-results-expression
-        `(list ,@(for/list ([row (in-list (arity-catalog-cases-for module?))])
+        `(list ,@(for/list ([row (in-list (arity-catalog-cases-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
@@ -726,7 +865,7 @@
                 (map (lambda (row) (list (car row) (caddr row))) (synchronization-contexts-for native? module?)) label)
   (printf "~a synchronization contexts: ~s\n" label synchronization-results)
   (check-equal? arity-catalog-results
-                (map (lambda (row) (list (car row) (caddr row))) (arity-catalog-cases-for module?)) label)
+                (map (lambda (row) (list (car row) (caddr row))) (arity-catalog-cases-for native? module?)) label)
   (printf "~a arity catalog contexts: ~s\n" label arity-catalog-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
@@ -1110,6 +1249,31 @@
                                 (list "--require" frozen-clock
                                       (build-path dest (if module? "module.js" "bootstrap.js")))))
         (validate-output! label output #f module?))
+      (lambda () (when (directory-exists? dest) (delete-directory/files dest))))))
+
+(test-case "host-backed flonum primitives use the current JavaScript method"
+  (define source (build-path work "host-math.rkt"))
+  (define hook (build-path work "host-math.cjs"))
+  (display-to-file "(displayln (flasinh 1.0))\n" source)
+  (display-to-file "Math.asinh = x => { console.log('host asinh received', x); return 42.25; };\n" hook)
+  (for ([runtime '("--no-split-runtime" "--split-runtime")])
+    (define label (string-append "host-math-" (substring runtime 2)))
+    (define dest (build-path work label))
+    (define driver (build-path dest "host-math.js"))
+    (dynamic-wind
+      void
+      (lambda ()
+        (invoke! (string-append label "-compile") (find-system-path 'exec-file)
+                 (list "-y" (build-path repo "webracket.rkt") "--node" "--no-stdlib"
+                       "--no-io-format-provider" runtime "--runtime-provider-cache-dir" runtime-cache
+                       "--dest" dest source))
+        (define node (find-executable-path "node"))
+        (define baseline (invoke! label node (list driver)))
+        (check-= (read (open-input-string baseline)) 0.881373587019543 1e-14)
+        (define replacement (invoke! (string-append label "-replacement") node
+                                     (list "--require" hook driver)))
+        (check-equal? replacement "host asinh received 1\n42.25\n#<void>\n" label)
+        (printf "~a before ~s after ~s\n" label baseline replacement))
       (lambda () (when (directory-exists? dest) (delete-directory/files dest))))))
 
 (call-with-output-file (build-path work "results.json")

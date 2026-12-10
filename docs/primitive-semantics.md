@@ -18,10 +18,13 @@ predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The 795 individually reviewed entries can carry result, effect, and rewrite
-facts. The remaining 648 entries record positional arities, with `unknown`
-results and effects and a `never` fold policy. The validation checks observed
-behavior, audits runtime helpers, and compares the existing compiler tables.
+The positional catalog originally supplied only argument counts for 648
+primitives. Their declarations in `private/primitive-behavior-facts.rkt` now
+record the runtime facts established by source review. The review describes
+each supported call shape and records uncertainty where the implementation
+leaves a field open. Optimizer adapters use independent lists of adopted facts.
+The validation checks observed behavior, audits runtime helpers, and compares
+the existing compiler tables.
 Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
 for the source evidence, dispatch limits, and negative controls.
@@ -85,13 +88,15 @@ be described by the singleton type `(literal ())`.
 
 Each signature can contain:
 
-- `[requires (rule-id argument-name ...) ...]`: named dependent conditions.
+- `[requires (rule-id operand ...) ...]` declares named dependent conditions.
 - `[keywords [#:key name type required-or-optional] ...]`: keyword call shape.
 - Overrides of `effects`, `allocation`, `raises`, `termination`, and `fold`.
 
 Keyword types apply when supplied. No default keyword value is inferred. All
 argument names, including rest, last, and keyword arguments, must be distinct.
-Requirements and callback effects must refer to arguments in the same signature.
+Requirement operands and named callback effects refer to arguments in the same
+signature. The index in `list-index-in-range` and the count in
+`pair-prefix-length` also accept `(literal n)` for a fixed nonnegative integer.
 An overridden common clause is still checked for malformed or unbound references.
 
 ## Results and behavior
@@ -104,7 +109,7 @@ Results describe **normal returns**, not proof that the call succeeds:
 | `(values type ... #:rest type)` | A fixed prefix followed by zero or more results |
 | `(same-values rest-name)` | Return the rest arguments with their count, order, and identity |
 | `(result-rule id)` | A registered result-analysis interface; initially reports unknown |
-| `unknown` | No useful result information |
+| `unknown` | No established normal-result description |
 | `never` | No normal return, which is not the same as zero results |
 
 `primitive-signature-result-arity` reports conditional result counts for a given
@@ -124,12 +129,15 @@ return `#f` from this query; neither is treated as zero or one result.
 | `lowering` | `unknown` by default |
 
 Effects include `(read region)`, `(write region)`, `(io region)`,
-`(invoke argument)`, and `(control continuations)`. Regions currently include
+`(invoke argument)`, `(invoke-host)`, `(invoke-stored-procedure)`, and
+`(control continuations)`. Regions currently include
 `heap`, `parameters`, `ports`, `external`, and `runtime-state`. An explicit effect
 list claims to be complete, but allocation and exceptions are separate fields.
-Invoked callbacks have transitive effects that remain unknown unless separately
-established. Optional keyword callbacks may be absent; their effect is a possible
-invocation, not a promise that invocation occurs.
+All three invocation forms permit transitive effects from the invoked code.
+`(invoke-host)` covers dynamically selected JavaScript methods, and
+`(invoke-stored-procedure)` covers callbacks obtained from runtime data such as a
+structure's equality property. Invocation is possible only on paths that reach
+the callback.
 
 These claims describe valid calls after the stated input checks, with optional
 debug instrumentation disabled. They concern observable state, rather than every
@@ -255,13 +263,14 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for the 795 individually reviewed entries, captures observations independently
-of metadata, then interprets the declarations against those observations. It
+suite generates calls for the individually selected primitives and representative
+entries from the positional catalog. It captures observations independently of
+metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
-false declarations must produce counterexamples. The arity-only tests check all
-648 declarations against the registry, runtime functions, and existing direct
-or first-class argument handling. Representative calls also run in the full matrix.
+false declarations must produce counterexamples. The catalog checks cover all
+648 positional entries against the registry, runtime functions, and existing
+direct or first-class dispatch. Representative calls also run in the full matrix.
 
 Each Wasm transcript must agree with the native control, including its exception
 categories and ordered callback events. The native control models the signed

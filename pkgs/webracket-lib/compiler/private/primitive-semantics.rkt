@@ -11,6 +11,7 @@
 ;; reviewed adapters can connect them to executable handlers or optimizations.
 
 (require racket/list racket/match
+         "primitive-behavior-facts.rkt"
          (for-syntax racket/base racket/syntax (only-in racket/list take)))
 
 (provide define-primitive-semantics
@@ -22,6 +23,7 @@
          primitive-signature-result-arity
          primitive-semantics-entries primitive-semantics-table
          primitive-arity-only-groups primitive-arity-only-names
+         reviewed-primitive-behavior-names
          primitive-direct-only-arity-groups primitive-direct-only-arity-names
          primitive-legacy-abi-arity-groups primitive-legacy-abi-arity-names
          default-primitive-semantics-registry
@@ -45,16 +47,26 @@
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
    '(any boolean false number real rational integer exact-integer exact-nonnegative-integer fixnum flonum byte
-         pair list nonempty-list vector mutable-vector immutable-vector box mutable-box immutable-box
-         procedure void eof exn continuation-mark-set srcloc syntax struct-type struct-type-property date date*
+         pair mpair list nonempty-list vector mutable-vector immutable-vector flvector
+         box mutable-box immutable-box boxed placeholder weak-box ephemeron uninterruptible-lock
+         procedure primitive-procedure void eof exn exn:break parameterization
+         continuation-mark-set continuation-mark-key continuation-prompt-tag
+         srcloc syntax identifier struct struct-type struct-type-property date date* thread unquoted-printing-string
          port input-port output-port output-string-port
-         string mutable-string immutable-string symbol keyword char
-         bytes mutable-bytes immutable-bytes hash mutable-hash immutable-hash association-list
-         path path-for-some-system path-element treelist)
-   (hasheq 'vector-index-in-range 2 'target-vector-length-valid 1
-           'target-string-length-valid 1 'target-bytes-length-valid 1
-           'string-index-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1
-           'even-key-value-count 1)
+         string mutable-string immutable-string symbol keyword char external regexp-value
+         bytes mutable-bytes immutable-bytes bytes-converter environment-variables
+         hash mutable-hash immutable-hash hash-placeholder association-list impersonator-property
+         path path-for-some-system path-string path-element treelist
+         variable-reference module-variable module-variable-reference module-path-index resolved-module-path module-path
+         instance linklet linklet-bundle linklet-directory namespace runtime-namespace
+         correlated stencil-vector system-stencil-vector)
+   (hasheq 'vector-index-in-range 2 'flvector-index-in-range 2 'target-vector-length-valid 1
+           'target-string-length-valid 1 'target-bytes-length-valid 1 'target-list-length-valid 1
+           'string-index-in-range 2 'string-count-in-range 2 'bytes-index-in-range 2 'unicode-scalar-value 1
+           'even-key-value-count 1 'nonzero 1
+           'initialized-module-variable 1 'module-variable-vector 1 'same-vector-length 2
+           'stencil-slot-index-in-range 2 'struct-field-index-in-range 2
+           'list-index-in-range 2 'pair-prefix-length 2)
    '()
    (hasheq 'host-not 'portable 'wr-signed-fixnum? 'target
            'host-boolean? 'portable 'host-char? 'portable 'host-null? 'portable 'host-pair? 'portable
@@ -526,7 +538,7 @@
     [_ (bad name "unknown result description: ~s" results)]))
 
 ;; parse-requirements : symbol? list? list? primitive-semantics-registry? -> list?
-;;   Check requirement names, interface arities, and scoped argument references.
+;;   Check requirement names, interface arities, and operand references.
 (define (parse-requirements name requirements names registry)
   (for/list ([requirement (in-list requirements)])
     (unless (and (list? requirement) (pair? requirement))
@@ -535,8 +547,12 @@
     (unless arity (bad name "unknown requirement: ~s" (car requirement)))
     (unless (= arity (length (cdr requirement)))
       (bad name "requirement arity mismatch: ~s" requirement))
-    (for ([id (in-list (cdr requirement))])
-      (unless (memq id names) (bad name "unbound requirement argument: ~s" id)))
+    (for ([operand (in-list (cdr requirement))] [index (in-naturals)])
+      (match operand
+        [`(literal ,(? exact-nonnegative-integer?))
+         #:when (and (= index 1) (memq (car requirement) '(list-index-in-range pair-prefix-length)))
+         (void)]
+        [id (unless (memq id names) (bad name "unbound requirement argument: ~s" id))]))
     requirement))
 
 ;; parse-effects : symbol? list? list? -> any/c
@@ -553,7 +569,7 @@
           (checked-member name 'effect-region region '(heap parameters ports external runtime-state))]
          [`(invoke ,id)
           (unless (memq id scalar-names) (bad name "unbound or repeated callback argument: ~s" id))]
-         ['(control continuations) (void)]
+         [(or '(control continuations) '(invoke-host) '(invoke-stored-procedure)) (void)]
          [_ (bad name "unknown effect: ~s" effect)]))
      effects]))
 
@@ -3312,16 +3328,37 @@
         (list (string->symbol (format "arg~a" i)) 'any)))
     (list (append arguments tail) '-> 'unknown)))
 
+(define reviewed-primitive-behavior-table
+  (build-primitive-semantics-table
+   (for*/list ([group (in-list reviewed-primitive-behavior-clauses)]
+               [name (in-list (car group))])
+     (parse-primitive-semantics name `([binding (core ,name)] ,@(cdr group))))))
+
+(define reviewed-primitive-behavior-names
+  (sort (map cadr (hash-keys reviewed-primitive-behavior-table)) symbol<?))
+
+;; This catalog is the original arity-only cohort. A reviewed declaration must
+;; retain the audited positional call shape.
 (define primitive-arity-only-entries
   (append*
    (for/list ([group (in-list (append primitive-arity-only-groups
                                      primitive-direct-only-arity-groups
                                      primitive-legacy-abi-arity-groups))])
      (match-define (list* arity _ names) group)
-     (define signatures (positional-signatures arity))
+     (define expected-arity
+       (match arity
+         [`(at-least ,minimum) (arity-at-least minimum)]
+         [_ arity]))
      (for/list ([name (in-list names)])
-       (parse-primitive-semantics name
-         `([binding (core ,name)] [signatures ,@signatures]))))))
+       (define entry (primitive-semantics-ref reviewed-primitive-behavior-table `(core ,name)))
+       (cond
+         [entry
+          (unless (equal? (primitive-semantics-arity entry) expected-arity)
+            (error 'primitive-semantics "review changes the catalog arity for ~a" name))
+          entry]
+         [else
+          (parse-primitive-semantics name
+            `([binding (core ,name)] [signatures ,@(positional-signatures arity)]))])))))
 
 (define primitive-arity-only-names (map primitive-semantics-name primitive-arity-only-entries))
 

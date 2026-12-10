@@ -425,6 +425,7 @@
                     ["private/primitives-db.rkt" "primitive-database"]
                     ["private/priminfo.rkt" "primitive-reflection"]
                     ["private/primitive-semantics.rkt" "metadata"]
+                    ["private/primitive-behavior-facts.rkt" "behavior-catalog"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
                     ["runtime-wasm/runtime-primitives.rkt" "runtime-primitive-initializers"]

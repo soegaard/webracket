@@ -65,9 +65,11 @@
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt" current-primitive-arity-mode)
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/immediates.rkt" immediate-rep)
          "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/shared-types.rkt" generate-shared-types)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-primitives.rkt"
                   runtime-described-primitives runtime-primitive-initializer-bindings)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/ffi.rkt"
@@ -126,13 +128,23 @@
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
+(define generated-functions
+  (parameterize ([current-debug-allocations? #f] [current-debug-procedures? #f])
+    (for/hasheq ([form (in-list (append (linklet-runtime-only-helper-forms '())
+                                      (linklet-primitive-table-runtime-only-helper-forms '() '())
+                                      (unsafe-ffi-runtime-only-helper-forms '())))]
+                 #:when (eq? (car form) 'func))
+      (values (cadr form) form))))
+
 ;; helper-form : symbol? -> datum?
 ;;   Render the actual runtime implementation with optional debug probes disabled.
 (define (helper-form name)
   (hash-ref! forms name
     (lambda ()
-      (parameterize ([current-debug-allocations? #f] [current-debug-procedures? #f])
-        (core-runtime-helper->form (core-runtime-helper-ref runtime-helper-index name))))))
+      (hash-ref generated-functions name
+        (lambda ()
+          (parameterize ([current-debug-allocations? #f] [current-debug-procedures? #f])
+            (core-runtime-helper->form (core-runtime-helper-ref runtime-helper-index name))))))))
 
 ;; instructions : datum? (listof symbol?) -> list?
 ;;   Collect matching folded Wasm instructions, including nested operands.
@@ -152,7 +164,8 @@
       (define name (car pending))
       (cond
         [(hash-has-key? seen name) (walk (cdr pending))]
-        [(not (hash-has-key? runtime-helper-index name))
+        [(not (or (hash-has-key? runtime-helper-index name)
+                  (hash-has-key? generated-functions name)))
          (set-add! unresolved name)
          (walk (cdr pending))]
         [else
@@ -263,6 +276,21 @@
           'call-with-values '(unknown-callback-behavior)
           'current-output-port '(case-specific-effects conservative-resource-facts)))
 
+;; signature-evidence : primitive-signature? -> hash?
+;;   Serialize the declared call restrictions and runtime facts for inspection.
+(define (signature-evidence signature)
+  (define behavior (primitive-signature-behavior signature))
+  (hasheq 'arity (~s (primitive-signature-arity signature))
+          'arguments (~s (primitive-signature-arguments signature))
+          'rest (~s (primitive-signature-rest signature))
+          'requirements (~s (primitive-signature-requirements signature))
+          'results (~s (primitive-signature-results signature))
+          'effects (~s (primitive-behavior-effects behavior))
+          'allocation (~s (primitive-behavior-allocation behavior))
+          'raises (~s (primitive-behavior-raises behavior))
+          'termination (~s (primitive-behavior-termination behavior))
+          'fold (~s (primitive-behavior-fold behavior))))
+
 ;; comparison-row : primitive-semantics? -> hash?
 ;;   Record live old tables alongside descriptive facts without equating their meanings.
 (define (comparison-row entry)
@@ -316,16 +344,7 @@
    'inlineShape (if inline (list (~a (old:primitive-inline-spec-kind inline))
                                 (old:primitive-inline-spec-min inline) (old:primitive-inline-spec-max inline)) #f)
    'declaredLowering (~a (primitive-semantics-lowering entry))
-   'signatures
-   (for/list ([signature (in-list (primitive-semantics-signatures entry))])
-     (define behavior (primitive-signature-behavior signature))
-     (hasheq 'arity (~s (primitive-signature-arity signature))
-             'results (~s (primitive-signature-results signature))
-             'effects (~s (primitive-behavior-effects behavior))
-             'allocation (~s (primitive-behavior-allocation behavior))
-             'raises (~s (primitive-behavior-raises behavior))
-             'termination (~s (primitive-behavior-termination behavior))
-             'fold (~s (primitive-behavior-fold behavior))))))
+   'signatures (map signature-evidence (primitive-semantics-signatures entry))))
 
 (define arity-only-names (list->seteq primitive-arity-only-names))
 (define typed-entries
@@ -371,19 +390,13 @@
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
 (test-case "the arity-only catalog matches first-class and inline calling conventions"
-  (define local-functions
-    (for/hasheq ([form (in-list (append (linklet-runtime-only-helper-forms '())
-                                      (linklet-primitive-table-runtime-only-helper-forms '() '())
-                                      (unsafe-ffi-runtime-only-helper-forms '())))]
-                 #:when (eq? (car form) 'func))
-      (values (cadr form) form)))
   (for* ([group (in-list primitive-arity-only-groups)] [name (in-list (cddr group))])
     (define label (symbol->string name))
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (define arity (primitive-semantics-arity entry))
     (define type (cadr group))
     (define wasm-name (string->symbol (format "$~a" name)))
-    (define function (hash-ref local-functions wasm-name (lambda () (helper-form wasm-name))))
+    (define function (helper-form wasm-name))
     (check-eq? (car function) 'func label)
     (check-equal? (assoc 'type (filter pair? (cddr function))) (list 'type type) label)
     (check-equal? arity (old:primitive-arity/legacy name) label)
@@ -439,17 +452,145 @@
   (check-equal? (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?)
                 (sort (remove-duplicates old:primitives) symbol<?)))
 
-(test-case "arity-only entries offer no optimizer facts"
+(test-case "catalog behavior declarations provide evidence independently of optimizer permissions"
+  (define reviewed-names (list->seteq reviewed-primitive-behavior-names))
+  (check-true (set=? reviewed-names arity-only-names))
   (for ([name (in-list primitive-arity-only-names)])
     (define label (symbol->string name))
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (check-eq? (primitive-semantics-predicate entry) 'unknown label)
     (check-eq? (primitive-semantics-lowering entry) 'unknown label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)
-    (for ([signature (in-list (primitive-semantics-signatures entry))])
-      (check-eq? (primitive-signature-results signature) 'unknown label)
-      (check-equal? (primitive-signature-behavior signature)
-                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+    (define signatures (primitive-semantics-signatures entry))
+    (for ([signature (in-list signatures)])
+      (check-eq? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))
+    (define has-facts?
+      (for/or ([signature (in-list signatures)])
+        (define behavior (primitive-signature-behavior signature))
+        (ormap (lambda (fact) (not (eq? fact 'unknown)))
+               (list (primitive-signature-results signature)
+                     (primitive-behavior-effects behavior)
+                     (primitive-behavior-allocation behavior)
+                     (primitive-behavior-raises behavior)
+                     (primitive-behavior-termination behavior)))))
+    (check-equal? has-facts? (set-member? reviewed-names name) label)))
+
+;; boolean-return-type : datum? -> (listof boolean?)
+;;   Find the encoded normal results of a reviewed predicate expression.
+(define (boolean-return-type expr)
+  (match expr
+    [`(return ,result) (boolean-return-type result)]
+    [`(if (result (ref eq)) ,_ (then ,yes) (else ,no))
+     (append (boolean-return-type yes) (boolean-return-type no))]
+    ['(global.get $false) '(#f)]
+    ['(global.get $true) '(#t)]
+    [`(ref.i31 (i32.const ,n))
+     (cond [(= n (immediate-rep #f)) '(#f)]
+           [(= n (immediate-rep #t)) '(#t)]
+           [else (error 'boolean-return-type "expected a boolean immediate: ~s" expr)])]
+    [_ (error 'boolean-return-type "unreviewed predicate return: ~s" expr)]))
+
+(test-case "reviewed leaf predicates use Boolean immediates and immutable tags"
+  (define predicate-forms
+    '(func type param result ref ref.i31 ref.test ref.cast ref.eq local.get global.get
+      struct.get if then else return i32.const i32.eq i32.eqz i32.ge_u i32.lt_u))
+  (define type-forms (instructions (generate-shared-types) '(type)))
+  (for ([item '([$Regexp $kind] [$StencilVector $system?])])
+    (define declaration (findf (lambda (form) (eq? (cadr form) (car item))) type-forms))
+    (check-not-false (member `(field ,(cadr item) i32) (instructions declaration '(field)))))
+  (for ([name (in-list reviewed-primitive-behavior-names)])
+    (define entry (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    (define signatures (primitive-semantics-signatures entry))
+    (when (= (length signatures) 1)
+      (define signature (car signatures))
+      (define results (primitive-signature-results signature))
+      (define behavior (primitive-signature-behavior signature))
+      (when (and (andmap (lambda (argument) (eq? (primitive-argument-type argument) 'any))
+                         (primitive-signature-arguments signature))
+                 (member results '((values boolean) (values false)))
+                 (equal? behavior (primitive-behavior 'none 'none 'checks-only 'guaranteed 'never)))
+        (define label (symbol->string name))
+        (define root (helper-form (string->symbol (format "$~a" name))))
+        (define function
+          (cond
+            [(eq? name 'empty?)
+             (check-equal? (last root) '(call $null? (local.get $v)) label)
+             (helper-form '$null?)]
+            [else root]))
+        ;; check-forms : any/c -> void?
+        ;;   Keep unreviewed operations out of the closed predicate bodies.
+        (define (check-forms datum)
+          (when (pair? datum)
+            (check-not-false (memq (car datum) predicate-forms) label)
+            (for-each check-forms (cdr datum))))
+        (check-forms function)
+        (for ([global (in-list (instructions function '(global.get)))])
+          (check-not-false (memq (cadr global) '($false $true $symbol:root-continuation-prompt-tag)) label))
+        (for ([read (in-list (instructions function '(struct.get)))])
+          (check-not-false (member (take (cdr read) 2) '(($Regexp $kind) ($StencilVector $system?))) label))
+        (define outcomes
+          (append (boolean-return-type (last function))
+                  (append-map boolean-return-type (instructions function '(return)))))
+        (when (equal? results '(values false))
+          (check-true (andmap not outcomes) label))))))
+
+(test-case "mutable pairs, assignment boxes and placeholders use the reviewed fields"
+  (for ([row '([$mcons $MPair] [$boxed $Boxed] [$make-placeholder $Placeholder])])
+    (match-define (list root type) row)
+    (check-equal? (map cadr (instructions (helper-form root) '(struct.new))) (list type)))
+  (for ([row '([$mcar $MPair $a] [$mcdr $MPair $d] [$unboxed $Boxed $v]
+               [$unbox* $Box $v] [$placeholder-get $Placeholder $value])])
+    (match-define (list root type field) row)
+    (check-equal? (map (lambda (op) (take (cdr op) 2)) (instructions (helper-form root) '(struct.get)))
+                  (list (list type field))))
+  (for ([row '([$set-mcar! $MPair $a] [$set-mcdr! $MPair $d] [$set-boxed! $Boxed $v]
+               [$initialize-boxed! $Boxed $v] [$set-box*! $Box $v] [$placeholder-set! $Placeholder $value])])
+    (match-define (list root type field) row)
+    (check-equal? (map (lambda (op) (take (cdr op) 2)) (instructions (helper-form root) '(struct.set)))
+                  (list (list type field)))))
+
+(test-case "module-path index splitting constructs a two-value result"
+  (define entry (primitive-semantics-ref primitive-semantics-table '(core module-path-index-split)))
+  (check-equal? (primitive-signature-result-arity (car (primitive-semantics-signatures entry)) 1) 2)
+  (define packs (instructions (helper-form '$module-path-index-split) '(array.new_fixed)))
+  (check-equal? (map (lambda (form) (take form 3)) packs) '((array.new_fixed $Values 2))))
+
+(test-case "module cells and stencil vectors implement the reviewed state checks"
+  (for ([name '(module-variable-ref module-variable-ref/no-check module-variable-set!/check-undefined!)])
+    (define entry (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    (define signature (car (primitive-semantics-signatures entry)))
+    (check-equal? (primitive-signature-requirements signature) '((initialized-module-variable cell)))
+    (define body (helper-form (string->symbol (format "$~a" name))))
+    (check-not-false (member '(global.get $undefined) (instructions body '(global.get))))
+    (check-not-false (memq '$raise-unbound-variable-reference (map cadr (instructions body '(call))))))
+  (define writes (instructions (helper-form '$$system-stencil-vector-truncate!) '(struct.set)))
+  (check-equal? (map (lambda (form) (take form 3)) writes) '((struct.set $StencilVector $mask)))
+  (check-not-false (pair? (instructions (helper-form '$stencil-vector-ref) '(array.len)))))
+
+(test-case "fixed list positions and multi-result splits match the emitted Wasm"
+  (for ([name '(second third fourth fifth sixth seventh eighth ninth tenth eleventh
+                twelfth thirteenth fourteenth fifteenth)]
+        [index (in-naturals 1)])
+    (define entry (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    (define signature (car (primitive-semantics-signatures entry)))
+    (check-equal? (primitive-signature-requirements signature)
+                  `((list-index-in-range xs (literal ,index))))
+    (define body (helper-form (string->symbol (format "$~a" name))))
+    (define list-ref-call
+      (findf (lambda (form) (eq? (cadr form) '$list-ref)) (instructions body '(call))))
+    (check-equal? (last list-ref-call) `(ref.i31 (i32.shl (i32.const ,index) (i32.const 1)))))
+  (for ([row '((partition 2 2) (split-at 2 2) (split-at-right 2 2)
+               (splitf-at 2 2) (splitf-at-right 2 2)
+               (drop-common-prefix 3 2) (split-common-prefix 3 3))])
+    (match-define (list name arity count) row)
+    (define entry (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    (define signature (last (primitive-semantics-signatures entry)))
+    (check-equal? (primitive-signature-result-arity signature arity) count)
+    (define body (helper-form (string->symbol (format "$~a" name))))
+    (define packs (filter (lambda (form) (eq? (cadr form) '$Values))
+                          (instructions body '(array.new_fixed))))
+    (check-false (null? packs))
+    (check-true (andmap (lambda (form) (= (caddr form) count)) packs))))
 
 (test-case "runtime primitive objects retain their legacy initialization data"
   (define names (runtime-described-primitives (map primitive-semantics-name primitive-semantics-entries)))
@@ -1162,8 +1303,16 @@
     (define root (cdr (assq name roots)))
     (check-not-false (pair? (instructions (helper-form root) '(call_ref))) (~a name))))
 
+(define reviewed-catalog-evidence
+  (for/hasheq ([name (in-list reviewed-primitive-behavior-names)])
+    (define entry (primitive-semantics-ref primitive-semantics-table `(core ,name)))
+    (define root (string->symbol (format "$~a" name)))
+    (values name (hash-set (helper-inventory root) 'signatures
+                           (map signature-evidence (primitive-semantics-signatures entry))))))
+
 (call-with-output-file (build-path work "evidence.json")
   (lambda (out) (write-json (hasheq 'comparison comparison 'runtimeHelperInventories inventories
+                                  'reviewedCatalog reviewed-catalog-evidence
                                   'scope "debug instrumentation disabled; transitive inventories include error paths and are not effect proofs") out)))
 (for ([row (in-list comparison)])
   (printf "~a: arity ~a; single result ~a; fold ~a; partial fold ~a; classification ~a\n"

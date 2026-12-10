@@ -2239,11 +2239,12 @@ programs printed `((handled #f) (contract #t) (contract #t) (a b))`.
 
 ## Positional arities for the rest of the registry
 
-The catalog adds 648 arity-only entries. Each uses an explicit core binding and
-records fixed, optional, or rest argument counts. Result types and counts,
-effects, allocation, raising, and termination are `unknown`. The fold policy is
-`never` and the rewrite list is empty. Positional evidence describes the call
-shape of both complete implementations and runtime stubs.
+The positional catalog covers 648 entries. Each uses an explicit core binding
+and records fixed, optional, or rest argument counts. Source review adds facts
+about normal results, effects, allocation, raising, and termination. Fields that
+need more evidence use `unknown`. The fold policy is `never` and the rewrite
+list is empty. Positional evidence describes the call shape of both complete
+implementations and runtime stubs.
 
 | Entries | Positional evidence |
 | ---: | --- |
@@ -2266,6 +2267,103 @@ first-class `current-thread`, `string->number`, `max`, and `map`. The module-fre
 cases also exercise direct-only range, string, and FASL helpers. Cache and
 source-free checks include first-class calls to `string->number` and `max` in a
 published dependency.
+
+## Runtime behavior in the positional catalog
+
+[`primitive-behavior-facts.rkt`](../pkgs/webracket-lib/compiler/private/primitive-behavior-facts.rkt)
+records reviewed declarations. The schema checks their signatures against the
+catalog arities. These declarations describe runtime behavior for verified core
+bindings. Optimizer adapters have their own adoption lists.
+
+All 648 original positional entries now have reviewed facts. The catalog still
+uses `unknown` for individual fields where a complete guarantee is unavailable.
+For example, a primitive can return the full result of a callback, follow an
+arbitrary chain of pairs, or have a Wasm dispatch gap at a reported arity.
+
+The leaf predicates use Boolean immediates, reference tags, or immutable
+discriminants. Some compatibility predicates return the false immediate for
+every input. The evidence test checks the rendered Wasm for these paths and
+checks that the regexp and stencil discriminants are immutable fields.
+
+Mutable-pair, box, and reader-placeholder reads and writes operate on named
+heap fields. `mcons` and `make-placeholder` allocate fresh mutable objects.
+`box-cas!` reads the existing value with reference equality and writes on a
+match. The runtime matrix compares result types, mutations, rejected arguments,
+and the identities of separately created objects. [Mutable-pair implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/mlists.rkt)
+
+Flvector lengths read the capacity of fixed backing arrays. Element reads box
+an `f64` and record allocation as `may`. Element writes update the backing
+array and return one void value. The index rule models the checked bound.
+The runtime matrix includes valid reads, writes, and out-of-range arguments.
+[Flvector implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/flonums.rkt)
+
+The Wasm-only fixnum operations describe valid tagged operands. Population
+counts return nonnegative integers. The unsafe quotient and remainder family
+requires a nonzero divisor. Variadic `unsafe-fx+` and `unsafe-fx*` can allocate
+a temporary list when the helper receives an argument array.
+[Fixnum implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/fixnums.rkt)
+
+The direct zero-argument `make-inspector` call fails its parent check. The
+one-argument compatibility path accepts and returns `#f`. The `list?` helper
+follows `cdr` links until it reaches null or a non-pair. Its implementation
+leaves termination unknown for the full input domain.
+
+The module-variable helpers read and write module cells. Both reference
+entry points check the undefined sentinel. The module-path-index splitter
+packs two Racket values into a `$Values` array. The ordinary module call
+reports the recorded first-class dispatch error because the helper lacks
+the required Wasm type. Stencil truncation changes the logical mask while
+retaining physical slots. Linklet recompilation returns a second value
+when supplied a non-false key argument.
+[Reflection implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/reflection.rkt)
+
+The list position helpers use fixed, checked indices. Bounded left splits
+accept any tail after a sufficient pair prefix. The right-edge walkers
+need to reach the end of the pair chain. The evidence test checks that the
+split helpers and `partition` pack the declared number of values.
+`andmap`, `ormap` and the folds can forward a callback's entire result, so
+their value counts stay unknown. Structural equality can invoke a
+type's stored comparison procedure. The explicit comparator path
+records the argument callback.
+[List implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/lists.rkt)
+
+The host-backed flonum helpers box the number returned by the current
+JavaScript Math method. In both runtimes, the `flasinh` test replaces
+`Math.asinh`, sees the call with input `1`, and observes its returned
+value `42.25`. The declarations permit an external read, host invocation,
+allocation, raising, and divergence. The Wasm-only degree conversions
+use a constant multiplier and allocate a flonum without consulting the host.
+[JavaScript Math bridge](../pkgs/webracket-lib/compiler/runtime-js/imports.js)
+
+The compatibility constructors `make-weak-hasheq` and
+`make-impersonator-property` describe the actual runtime objects. The former
+builds a strong mutable hash table. The latter returns three values, including
+shared predicate and accessor procedures. The accessor passes through a
+supplied fallback procedure's values. The byte converter copies bytes and
+returns three values, or returns two values from finalization. Closing it
+sets a flag checked by subsequent conversion calls.
+[Compatibility entries](../pkgs/webracket-lib/compiler/private/primitive-behavior-facts.rkt)
+
+The virtual filesystem helpers call the JavaScript filesystem bridge.
+`resolve-path` only converts a string to a path in the core runtime. A
+virtual file probe observes immutable results from `file->bytes` and
+`file->string`. The string slicing probes check that a count equal to the
+length succeeds and that a larger count raises.
+[Filesystem implementation](../pkgs/webracket-lib/compiler/runtime-wasm/core/filesystem.rkt)
+
+The internal hash iterators use numeric slots for mutable tables and
+entry-chain cursors for immutable tables. Runtime observations verify two
+results from key/value access and duplicate fallback results for an absent
+mutable slot. The structure-field checks read through the unsafe accessor
+after a failed and a successful compare-and-set. The direct reader test
+observes the unsupported-operation exception from the core `read` entry.
+[Hash iterators](../pkgs/webracket-lib/compiler/runtime-wasm/core/hashes.rkt)
+
+The cache regression changes the behavior catalog in an isolated copy and checks
+that ordinary and separate compilation refresh their outputs. The next build
+checks reuse and identical output. Source-free artifact tests also exercise
+recovery from the published expansion artifacts.
+[Cache regression](../test/primitive-arity-cache-regression.rkt)
 
 ## Before further adoption
 

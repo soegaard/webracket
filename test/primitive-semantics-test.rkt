@@ -135,6 +135,24 @@
                 '((invoke producer) (invoke consumer)))
   (check-false (primitive-signature-result-arity (signature 'call-with-values) 2)))
 
+(test-case "list index literals and dynamically selected procedures have explicit declarations"
+  (define declared
+    (parse '([binding (core probe)]
+             [signatures [([xs list]) -> (values any) [requires (list-index-in-range xs (literal 2))]]]
+             [effects (read heap) (invoke-host) (invoke-stored-procedure)])))
+  (define sig (car (primitive-semantics-signatures declared)))
+  (check-equal? (primitive-signature-requirements sig) '((list-index-in-range xs (literal 2))))
+  (check-equal? (primitive-behavior-effects (primitive-signature-behavior sig))
+                '((read heap) (invoke-host) (invoke-stored-procedure)))
+  (for ([rule '((list-index-in-range xs (literal -1))
+                (list-index-in-range (literal 1) xs)
+                (vector-index-in-range xs (literal 1)))])
+    (check-bad #rx"unbound requirement argument"
+               `([binding (core probe)]
+                 [signatures [([xs list]) -> (values any) [requires ,rule]]])))
+  (check-bad #rx"unknown effect"
+             '([binding (core probe)] [signatures [() -> unknown]] [effects (invoke-host some-name)])))
+
 (test-case "mutable-box refines the result without inferring other behavior"
   (check-equal? (primitive-signature-results (signature 'box)) '(values mutable-box))
   (check-equal? (primitive-semantics-arity (entry 'box)) 1)

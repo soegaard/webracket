@@ -115,6 +115,24 @@
      '((#"") (#"abc") ((bytes 0 255)) (#f))]
     [(unbox) '(((box #f)) ((box-immutable 42)) (#f))]
     [(set-box!) '(((box 0) #f) ((box-immutable 1) 2) (#f 2))]
+    [(unbox*) '(((box 7)) ((box-immutable 'saved)) (#f))]
+    [(set-box*!) '(((box 'before) 'after) ((box-immutable 7) 8) (#f 8))]
+    [(mcons) '((7 8) (#f '()))]
+    [(mpair? mcar mcdr) '(((mcons 7 8)) ((cons 7 8)) (#f))]
+    [(set-mcar! set-mcdr!) '(((mcons 7 8) 'changed) ((cons 7 8) 'changed) (#f 'changed))]
+    [(make-placeholder) '((7) (#f))]
+    [(placeholder? placeholder-get) '(((make-placeholder 7)) (#f))]
+    [(placeholder-set!) '(((make-placeholder 7) 8) (#f 8))]
+    [(void) '(() (7) (1 2 3))]
+    [(raise)
+     '(((exn:fail "review" (current-continuation-marks)))
+       ((exn:fail "review" (current-continuation-marks)) #f))]
+    [(box-cas!) '(((box 'before) 'before 'after) ((box 1) 2 3) ((box-immutable 1) 1 2))]
+    [(flvector) '(() (1.5) (1.0 -0.0) (#f))]
+    [(make-flvector) '((0) (2) (2 3.5) (-1) (#f) (1 #f))]
+    [(flvector-length) '(((flvector)) ((flvector 1.0 2.0)) (#f))]
+    [(flvector-ref) '(((flvector 1.0 2.0) 1) ((flvector) 0) ((flvector 1.0) -1) (#f 0))]
+    [(flvector-set!) '(((flvector 1.0 2.0) 1 4.5) ((flvector) 0 7.0) ((flvector 1.0) 0 #f) (#f 0 7.0))]
     [(vector-length vector-empty?) '(((vector)) ((vector 1 2)) ('#(1)) (#f))]
     [(vector-set!)
      '(((vector 3 4) 1 #f) ('#(1) 0 7) ((vector) 0 7) ((vector 1) -1 7) (#f 0 7))]
@@ -287,13 +305,16 @@
                 (if (target-fixnum-under-test value) '(fixnum) '())
                 (if (flonum? value) '(flonum) '())
                 (if (pair? value) '(pair) '())
+                (if (mpair? value) '(mpair) '())
                 (if (list? value) '(list) '())
                 (if (vector? value) '(vector) '())
                 (if (and (vector? value) (not (immutable? value))) '(mutable-vector) '())
                 (if (and (vector? value) (immutable? value)) '(immutable-vector) '())
+                (if (flvector? value) '(flvector) '())
                 (if (box? value) '(box) '())
                 (if (and (box? value) (not (immutable? value))) '(mutable-box) '())
                 (if (and (box? value) (immutable? value)) '(immutable-box) '())
+                (if (placeholder? value) '(placeholder) '())
                 (if (procedure? value) '(procedure) '())
                 (if (void? value) '(void) '())
                 (if (eof-object? value) '(eof) '())
@@ -340,8 +361,13 @@
                (cons (path-convention-type value) (bytes->list (path->bytes value)))]
               [(treelist? value) (cons 'treelist (map describe (treelist->list value)))]
               [(vector? value) (list 'vector (immutable? value) (map describe (vector->list value)))]
+              [(flvector? value)
+               (cons 'flvector (for/list ([i (in-range (flvector-length value))])
+                                (describe (flvector-ref value i))))]
               [(box? value) (list 'box (immutable? value) (describe (unbox value)))]
               [(pair? value) (list 'pair (describe (car value)) (describe (cdr value)))]
+              [(mpair? value) (list 'mpair (describe (mcar value)) (describe (mcdr value)))]
+              [(placeholder? value) (list 'placeholder (describe (placeholder-get value)))]
               [(hash? value) (list 'hash (hash-count value))]
               [(output-port? value) 'output-port]
               [(input-port? value) 'input-port]
@@ -670,11 +696,16 @@
        (define index (descriptor-value (hash-ref environment i)))
        (and (descriptor-has-type? 'vector vector) (exact-nonnegative-integer? index)
             (< index (length (caddr (cadr vector)))))]
-      [`(string-index-in-range ,s ,i)
+      [`(flvector-index-in-range ,v ,i)
+       (define vector (hash-ref environment v))
+       (define index (descriptor-value (hash-ref environment i)))
+       (and (descriptor-has-type? 'flvector vector) (exact-nonnegative-integer? index)
+            (< index (length (cdr (cadr vector)))))]
+      [(list (and rule (or 'string-index-in-range 'string-count-in-range)) s i)
        (define str (hash-ref environment s))
        (define index (descriptor-value (hash-ref environment i)))
        (and (descriptor-has-type? 'string str) (exact-nonnegative-integer? index)
-            (< index (length (cdr (cadr str)))))]
+            ((if (eq? rule 'string-index-in-range) < <=) index (length (cdr (cadr str)))))]
       [`(bytes-index-in-range ,b ,i)
        (define bs (hash-ref environment b))
        (define index (descriptor-value (hash-ref environment i)))
@@ -683,6 +714,42 @@
       [`(unicode-scalar-value ,n)
        (define cp (descriptor-value (hash-ref environment n)))
        (and (exact-integer? cp) (or (<= 0 cp #xD7FF) (<= #xE000 cp #x10FFFF)))]
+      [`(nonzero ,n) (not (zero? (descriptor-value (hash-ref environment n))))]
+      [`(initialized-module-variable ,v)
+       (equal? (cadr (hash-ref environment v)) '(module-variable initialized))]
+      [`(module-variable-vector ,v)
+       (match (cadr (hash-ref environment v))
+         [`(vector ,_ ,elements)
+          (andmap (lambda (item) (descriptor-has-type? 'module-variable item)) elements)]
+         [_ #f])]
+      [`(same-vector-length ,a ,b)
+       (match* ((cadr (hash-ref environment a)) (cadr (hash-ref environment b)))
+         [(`(vector ,_ ,xs) `(vector ,_ ,ys)) (= (length xs) (length ys))]
+         [(_ _) #f])]
+      [`(stencil-slot-index-in-range ,v ,i)
+       (match (cadr (hash-ref environment v))
+         [`(stencil-slots ,slot-count)
+          (define index (descriptor-value (hash-ref environment i)))
+          (and (exact-nonnegative-integer? index) (< index slot-count))]
+         [_ #f])]
+      [`(struct-field-index-in-range ,v ,i)
+       (match (cadr (hash-ref environment v))
+         [`(struct-fields ,field-count)
+          (define index (descriptor-value (hash-ref environment i)))
+          (and (exact-nonnegative-integer? index) (< index field-count))]
+         [_ #f])]
+      [(list (and rule (or 'list-index-in-range 'pair-prefix-length)) xs count)
+       (define n
+         (match count
+           [`(literal ,n) n]
+           [name (descriptor-value (hash-ref environment name))]))
+       (and (exact-nonnegative-integer? n)
+            (let loop ([value (hash-ref environment xs)]
+                       [needed (+ n (if (eq? rule 'list-index-in-range) 1 0))])
+              (or (zero? needed)
+                  (match (cadr value)
+                    [`(pair ,_ ,tail) (loop tail (sub1 needed))]
+                    [_ #f]))))]
       [`(even-key-value-count ,key-values)
        (define rest (primitive-signature-rest signature))
        (unless (and rest (eq? key-values (primitive-argument-name rest)))
@@ -690,7 +757,8 @@
        (define fixed-count (+ (length (primitive-signature-arguments signature))
                               (if (primitive-signature-last signature) 1 0)))
        (even? (- (length args) fixed-count))]
-      [(list (or 'target-vector-length-valid 'target-string-length-valid 'target-bytes-length-valid) n)
+      [(list (or 'target-vector-length-valid 'target-string-length-valid
+                 'target-bytes-length-valid 'target-list-length-valid) n)
        (define length (descriptor-value (hash-ref environment n)))
        (and (exact-integer? length) (<= 0 length (- (expt 2 29) 1)))]
       [_ (error 'requirements-hold? "unreviewed requirement: ~s" requirement)])))
@@ -733,7 +801,12 @@
       [else
        (define behavior (primitive-signature-behavior signature))
        (define effects (primitive-behavior-effects behavior))
-       (define invokes? (and (list? effects) (ormap (lambda (effect) (eq? (car effect) 'invoke)) effects)))
+       (define invokes-implicit?
+         (and (list? effects)
+              (ormap (lambda (effect) (memq (car effect) '(invoke-host invoke-stored-procedure))) effects)))
+       (define invokes?
+         (or invokes-implicit?
+             (and (list? effects) (ormap (lambda (effect) (eq? (car effect) 'invoke)) effects))))
        ;; permits? : datum? -> boolean?
        ;;   Unknown effects and invoked callbacks cannot establish an absence guarantee.
        (define (permits? effect)
@@ -743,7 +816,8 @@
        (unless (or same-port? (permits? '(write parameters)))
          (fail! name id 'effects 'parameter-mutation))
        (for ([event (in-list events)])
-         (unless (or (eq? effects 'unknown) (and (list? effects) (member `(invoke ,event) effects)))
+         (unless (or (eq? effects 'unknown) invokes-implicit?
+                     (and (list? effects) (member `(invoke ,event) effects)))
            (fail! name id 'effects `(callback ,event))))
        (define valid? (valid-inputs? signature args))
        (match outcome
