@@ -8,6 +8,7 @@
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       foldable? foldable?/legacy wr-signed-fixnum? simplify-primitive-identifier reset-ffi-primitives
                                       evaluate-primitive-fold evaluate-primitive-fold/legacy primitive-value/ref
+                                      primitive-has-property?
                                       reset-counter!
                                       parse unexpand simplify-LFE unparse-all unparse-LFE))
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -125,7 +126,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "only the twenty-eight reviewed fold descriptors are projected"
+(test-case "the thirty-two reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
@@ -142,6 +143,12 @@
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
   (check-equal? (hash-count projection) 32)
   (check-true (immutable? projection))
+  (for ([key (in-hash-keys projection)])
+    (define name (cadr key))
+    (check-false (compiler:primitive-has-property? name 'foldable) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-fold-mode mode])
+        (check-true (compiler:foldable? name) (~a name)))))
   (parameterize ([current-primitive-fold-mode 'metadata])
     (for ([name (in-list unary-fold-names)])
       (define result ((hash-ref unary-fold-evaluators (unary-fold-evaluator-name name)) #f))
@@ -160,6 +167,20 @@
                  (lambda () (primitive-fold-permitted? '(core fixnum?) (lambda () #t) #:folds changed)))))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-fold-table (hash-remove primitive-semantics-table '(core not))))))
+
+(test-case "legacy permissions and evaluation still cover fallback folds"
+  (define projection (make-primitive-fold-table primitive-semantics-table))
+  (for ([row '((identity ((1 . 2)) (1 . 2))
+               (positive? (-1) #f)
+               (stencil-vector-mask-width () 26))])
+    (match-define (list name arguments result) row)
+    (check-false (hash-has-key? projection (list 'core name)))
+    (check-not-false (compiler:primitive-has-property? name 'foldable))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-fold-mode mode])
+        (check-true (compiler:foldable? name))
+        (check-equal? (compiler:evaluate-primitive-fold name arguments)
+                      (primitive-fold-success result))))))
 
 (test-case "comparison reports wrong results and wrong refusal decisions"
   (parameterize ([current-primitive-fold-mode 'compare])

@@ -5,7 +5,7 @@
 (require racket/match
          "primitive-semantics.rkt")
 
-(provide primitive-fold-pilot-names make-primitive-fold-table
+(provide primitive-fold-pilot-names primitive-fold-approved? make-primitive-fold-table
          primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
          primitive-arithmetic-rewrite-names make-primitive-arithmetic-rewrite-table
          primitive-arithmetic-rewrite-ref
@@ -41,6 +41,11 @@
           '> '(portable host->) '>= '(portable host->=)))
 
 (define primitive-fold-pilot-names (sort (hash-keys approved-evaluators) symbol<?))
+
+;; primitive-fold-approved? : symbol? -> boolean?
+;;   Read the reviewed evaluator inventory independently of the metadata projection.
+(define (primitive-fold-approved? name)
+  (hash-has-key? approved-evaluators name))
 
 (define numeric-fold-names '(+ * - /))
 

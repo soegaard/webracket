@@ -61,7 +61,7 @@
          (only-in "private/primitive-boolean-result.rkt"
                   primitive-boolean-result-ref primitive-boolean-result-binding-key current-primitive-boolean-result-mode)
          (only-in "private/primitive-fold.rkt"
-                  primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
+                  primitive-fold-approved? primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
                   primitive-arithmetic-rewrite-names primitive-arithmetic-rewrite-ref
                   primitive-typed-comparison-rewrite-names primitive-typed-comparison-rewrite-ref
                   primitive-literal-accessor-rewrite?
@@ -1196,19 +1196,13 @@
   (and info
        (memq prop (primitive-info-properties info))))
 
-;; foldable?/legacy : (or/c syntax? variable? symbol?) -> any/c
-;;   Retain the independent pre-migration permission for comparison and fallback.
+;; foldable?/legacy : (or/c syntax? variable? symbol?) -> boolean?
+;;   Use approved evaluator names and the flags for the remaining legacy folds.
 (define (foldable?/legacy v)
-  (cond
-    [(syntax? v)
-     (and (primitive? v)
-          (primitive-has-property? (syntax-e v) 'foldable))]
-    [(variable? v)
-     (and (primitive? v)
-          (primitive-has-property? (syntax-e (variable-id v)) 'foldable))]
-    [else
-     (and (primitive? v)
-          (primitive-has-property? v 'foldable))]))
+  (define sym (primitive-symbol v))
+  (and (primitive? sym)
+       (or (primitive-fold-approved? sym)
+           (and (primitive-has-property? sym 'foldable) #t))))
 
 ;; foldable? : (or/c syntax? variable? symbol?) -> boolean?
 ;;   Consult reviewed folding permissions after establishing core ownership.
@@ -1227,7 +1221,7 @@
      (define sym (primitive-symbol v))
      (and (compiler-primitive? v)
           (not (ffi-primitive? sym))
-          (primitive-fold-permitted? (list 'core sym) (lambda () (and (foldable?/legacy sym) #t))))]))
+          (primitive-fold-permitted? (list 'core sym) (lambda () (foldable?/legacy sym))))]))
 
 ;; discardable-primitive-call?/legacy : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
 ;;   Retain the independent pre-migration whitelist for comparison and fallback.

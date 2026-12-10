@@ -550,8 +550,8 @@ their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` adopts existing constant folds for `not`, `fixnum?`,
-thirteen other unary predicates, four arithmetic operators, and nine comparisons.
+`private/primitive-fold.rkt` adopts 32 existing constant folds for unary predicates,
+arithmetic operators, comparisons, and `zero?`.
 The compiler supplies explicit host evaluators and the target evaluator
 `wr-signed-fixnum?`. The metadata parser records symbolic evaluator names.
 The fold adapter selects the reviewed descriptor for each adopted binding.
@@ -578,17 +578,21 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-Primitives outside the constant-fold adoption list use the independent legacy
-folding implementation. Discardability and repeatability have their own adapters.
+The reviewed evaluator inventory supplies legacy permission for the 32 adopted
+folds. The 37 remaining `foldable` flags in `primitives-db.rkt` supply permission
+for the legacy fallback, which evaluates calls through `webracket/primitives`.
+Discardability and repeatability have their own adapters.
 
 The internal `current-primitive-fold-mode` parameter provides `legacy`, `compare`
 and `metadata` (the default). Comparison requires identical permissions and
 evaluation outcomes, including refusals, and returns the legacy answer. It does
 not allow a precision increase. Comparison errors escape the fold-refusal handler
 so a mismatch cannot silently disappear. The regression also compares simplified
-IR, preserving `foldable?/legacy` and `evaluate-primitive-fold/legacy` as
-independent paths. The original compiler was compared before integration, and
-the integrated comparison mode ran before enabling the metadata default.
+IR. The comparison path uses the reviewed inventory for permission and
+`evaluate-primitive-fold/legacy` for the evaluator outcome. Both checks are
+independent of the projected descriptor. The original compiler was compared
+before integration, and the integrated comparison mode ran before enabling the
+metadata default.
 
 Host checks cover 26 constants per predicate, both wrong arities, negative
 descriptor/evaluator controls, binding ownership, FFI/provider exclusions and
