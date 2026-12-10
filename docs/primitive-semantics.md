@@ -356,6 +356,12 @@ adapter boundary. Unknown, `never`, conditional and varying result counts produc
 no proof; a missing entry uses the legacy lookup. A present entry with no proof
 does not fall back to a more optimistic answer.
 
+The adapter records a refusal for the 19 reviewed primitives that can return
+multiple values or have an unknown result count. Examples include
+`quotient/remainder`, `values`, and `call-with-values`. These declarations
+replace the former `multi` flag. `hash-values` and `hash-filter-values` already
+have reviewed single-result proofs.
+
 The compiler's `single-valued-primitive?` query uses this projection for verified
 core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are

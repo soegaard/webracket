@@ -94,6 +94,12 @@
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
 
+(define reviewed-refusal-names
+  '(call-with-values print-values hash-iterate-key+value module-path-index-split
+    make-impersonator-property make-struct-type make-struct-type-property partition
+    port-next-location quotient/remainder split-at split-at-right split-path treelist-split-at
+    unsafe-immutable-hash-iterate-key+value values vector->values vector-split-at vector-split-at-right))
+
 (define reviewed-positional-names
   (remove* (append primitive-legacy-abi-arity-names primitive-direct-only-arity-names)
            reviewed-primitive-behavior-names))
@@ -123,7 +129,7 @@
          [requirements '()]
          [behavior (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never)]))]))
 
-(test-case "only the approved unconditional normal-result facts cross the adapter boundary"
+(test-case "the projection contains only reviewed proofs and refusals"
   (define expected
     (append '(not fixnum? make-vector box current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
@@ -145,11 +151,13 @@
             (remove* synchronization-variable-results synchronization-names)
             reviewed-positional-agreements reviewed-positional-refinements))
   (check-equal? (length reviewed-positional-agreements) 139)
-  (check-equal? (hash-count results) 913)
+  (check-equal? (hash-count results) (+ 913 19))
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
-                (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
+                (sort (map (lambda (name) (list 'core name)) (append expected reviewed-refusal-names))
+                      symbol<? #:key cadr))
   (check-true (immutable? results))
-  (check-true (andmap values (hash-values results)))
+  (for ([name (in-list expected)])
+    (check-true (hash-ref results (list 'core name)) (~a name)))
   (check-equal? (make-primitive-single-result-table
                 (build-primitive-semantics-table (map without-behavior primitive-semantics-entries))) results)
   (define extra (parse-primitive-semantics 'future
@@ -162,7 +170,8 @@
 (test-case "reviewed positional entries require explicit approval for a new proof"
   (for ([name (in-list reviewed-positional-names)]
         #:unless (or (memq name reviewed-positional-agreements)
-                     (memq name reviewed-positional-refinements)))
+                     (memq name reviewed-positional-refinements)
+                     (memq name reviewed-refusal-names)))
     (define key (list 'core name))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-false (hash-has-key? results key) (~a name))
@@ -266,12 +275,29 @@
         compiler:reset-ffi-primitives)
       (check-true (compiler:single-valued-primitive? 'not)))))
 
-(test-case "non-adopted primitives retain legacy decisions, including the two deferred entries"
+(test-case "reviewed refusals use metadata and preserve existing single-value checks"
+  (for ([name (in-list reviewed-refusal-names)])
+    (define key (list 'core name))
+    (check-false (hash-ref results key) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-false (compiler:single-valued-primitive? name) (~a name))))
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-false (primitive-single-result-ref key (lambda () (error 'legacy "unexpected reflection")))
+                   (~a name))))
+  (check-equal? (primitive-single-result-binding-key #'renamed-vector->values compiler:simplify-primitive-identifier)
+                '(core vector->values))
+  (define wrong (parse-primitive-semantics 'values
+                  '([binding (core values)] [signatures [(#:rest [xs any]) -> (values any)]])))
+  (check-exn #rx"unexpected single result.*core values"
+             (lambda () (make-primitive-single-result-table (hash-set primitive-semantics-table '(core values) wrong)))))
+
+(test-case "non-adopted primitives retain legacy decisions"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-single-result-mode mode])
-      (for ([name '(values call-with-values + car void apply)])
+      (for ([name '(apply floating-point-bytes->real)])
         (check-equal? (compiler:single-valued-primitive? name) (compiler:single-valued-primitive?/legacy name) (~a name)))
-      (for ([key '(not (provider elsewhere not) (core values) (core call-with-values) (core future))])
+      (for ([key '(not (provider elsewhere not) (core apply) (core future))])
         (define called? #f)
         (check-false (primitive-single-result-ref key (lambda () (set! called? #t) #f)))
         (check-true called?))))

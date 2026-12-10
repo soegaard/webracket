@@ -12,8 +12,7 @@
          make-primitive-single-result-table primitive-single-result-ref
          primitive-single-result-binding-key current-primitive-single-result-mode)
 
-;; Deliberate adoption list. Call-specific values facts require separate review;
-;; adding a descriptive entry cannot opt it in.
+;; Names with reviewed single-result proofs for this consumer.
 (define primitive-single-result-pilot-names
   '(not fixnum? make-vector box current-output-port vector-ref
     box-immutable vector vector-immutable vector->immutable-vector
@@ -200,20 +199,34 @@
     ;; Checked core calls whose normal results were unknown to legacy reflection.
     reverse string-find))
 
+;; These declarations establish that a normal result count may differ from one.
+;; An unknown count also declines a proof and takes precedence over reflection.
+(define primitive-single-result-refusal-names
+  '(call-with-values print-values hash-iterate-key+value module-path-index-split
+    make-impersonator-property make-struct-type make-struct-type-property partition
+    port-next-location quotient/remainder split-at split-at-right split-path treelist-split-at
+    unsafe-immutable-hash-iterate-key+value values vector->values vector-split-at vector-split-at-right))
+
+(define primitive-single-result-reviewed-names
+  (append primitive-single-result-pilot-names primitive-single-result-refusal-names))
+
 ;; make-primitive-single-result-table : hash? -> immutable-hash?
-;;   Project a conservative one-result proof for all signatures of each entry.
+;;   Project a one-result proof or an explicit refusal for each reviewed entry.
 (define (make-primitive-single-result-table table)
-  (for/hash ([name (in-list primitive-single-result-pilot-names)])
+  (for/hash ([name (in-list primitive-single-result-reviewed-names)])
     (define key (list 'core name))
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-single-result "missing approved declaration: ~s" key))
     (define signatures (primitive-semantics-signatures entry))
-    (values key
-            (and (pair? signatures)
-                 (for/and ([signature (in-list signatures)])
-                   (match (primitive-signature-results signature)
-                     [(list 'values _) #t]
-                     [_ #f]))))))
+    (define single?
+      (and (pair? signatures)
+           (for/and ([signature (in-list signatures)])
+             (match (primitive-signature-results signature)
+               [(list 'values _) #t]
+               [_ #f]))))
+    (when (and single? (memq name primitive-single-result-refusal-names))
+      (error 'primitive-single-result "unexpected single result for ~s" key))
+    (values key single?)))
 
 (define pilot-results (make-primitive-single-result-table primitive-semantics-table))
 
@@ -382,6 +395,6 @@
 (define (primitive-single-result-binding-key id canonical-identifier)
   (and (identifier? id)
        (pair? (identifier-binding id))
-       (for/or ([name (in-list primitive-single-result-pilot-names)])
+       (for/or ([name (in-list primitive-single-result-reviewed-names)])
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))

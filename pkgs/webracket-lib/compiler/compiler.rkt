@@ -1552,7 +1552,6 @@
   (define sym (primitive-symbol v))
   (and (primitive? v)
        (not (ffi-primitive? sym))
-       (not (primitive-has-property? sym 'multi))
        (let ()
          ;; Callback wrappers such as apply can forward multiple results.
          ;; Require a reflected built-in with exactly one normal result.
