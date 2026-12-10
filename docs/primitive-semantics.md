@@ -297,6 +297,8 @@ handling, and references outside the adoption list use the legacy lookup.
 Existing runtime primitive objects use the same arity projection as the compiler.
 Their result-count metadata comes from `priminfo.rkt`, which also determines
 whether the runtime creates a first-class object for a primitive.
+`private/primitives-db.rkt` stores names used by module resolution and runtime
+generation, along with legacy optimizer flags.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and

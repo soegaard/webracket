@@ -333,7 +333,6 @@
                                  [(memq name synchronization-names) '(synchronization-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
-   'oldDatabaseArity (and info (~s (primitive-info-arity info)))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
    'oldProperties (and info (map ~a (primitive-info-properties info)))
