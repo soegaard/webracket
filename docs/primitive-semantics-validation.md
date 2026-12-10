@@ -2,7 +2,7 @@
 
 This review covers the metadata in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 1,443 positional arities, 772 single-result proofs, 214
+The compiler uses 1,443 positional arities, 913 single-result proofs, 214
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -2365,9 +2365,31 @@ checks reuse and identical output. Source-free artifact tests also exercise
 recovery from the published expansion artifacts.
 [Cache regression](../test/primitive-arity-cache-regression.rkt)
 
+## Positional single-result adoption
+
+The comparison covers 603 reviewed entries with standard positional arities.
+The first stage adopts the 139 decisions for which Racket 9.3.0.2 reflection
+and every declared signature prove one normal result. The test checks the
+exact adopted set, exercises all three modes, and checks legacy fallback for
+the other entries in this group.
+
+The second stage enables `reverse` and `string-find`. The legacy path
+retains the single-value check in both trivial-let repros. The metadata
+path forwards each original call. Comparison accepts these two
+`#f` to `#t` refinements and returns the legacy answer.
+[Comparison and IR regression](../test/primitive-single-result-migration-test.rkt)
+
+The matrix runs both repros in native Racket and in module and module-free
+builds with both Wasm runtimes and simplification settings. It checks values,
+contract and arity errors, operand evaluation order, and single-value
+contexts for operands and shadowed calls. The cache regression exercises
+the same cases through an isolated result-adapter edit, warm reuse, and
+recovery from the published expansion artifacts with the dependency source
+unavailable. [Runtime and cache fixtures](../test/support/primitive-reviewed-single-result-cases.rkt)
+
 ## Before further adoption
 
-All 1,443 positional arities, 772 single-result proofs, 214 boolean-result proofs,
+All 1,443 positional arities, 913 single-result proofs, 214 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

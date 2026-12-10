@@ -170,7 +170,35 @@
     evt? handle-evt? handle-evt
     make-will-executor will-executor? will-register
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
-    number? real? rational? integer? exact-integer?))
+    number? real? rational? integer? exact-integer?
+    ;; Reviewed positional entries whose result counts agree with legacy reflection.
+    box-cas! byte-pregexp? byte-regexp? bytes-close-converter bytes-converter? bytes-open-converter
+    chaperone? continuation-mark-key? continuation-mark-set? continuation-prompt-tag? continuation?
+    current-code-inspector current-inspector current-thread custom-print-quotable? custom-write?
+    environment-variables-ref environment-variables? ephemeron-value ephemeron? exn:break:hang-up?
+    exn:break:terminate? exn:break? file-size flvector flvector-length flvector-ref flvector-set!
+    flvector? fprintf fx*/wraparound fx+/wraparound fxlshift/wraparound fxpopcount fxpopcount16
+    fxpopcount32 fxrshift/logical fxvector? hash-placeholder? hash-weak?
+    impersonator-property-accessor-procedure? impersonator-property? inspector-superior? inspector?
+    instance-data instance-name instance-unset-variable! instance-variable-names instance? length list?
+    make-continuation-mark-key make-ephemeron make-ephemeron-hasheq make-flvector make-hash-placeholder
+    make-hashalw-placeholder make-hasheq-placeholder make-hasheqv-placeholder make-instance
+    make-placeholder make-reader-graph make-weak-hash make-weak-hashalw make-weak-hasheq
+    make-weak-hasheqv max mcar mcdr mcons min mpair? number->string placeholder-get placeholder-set!
+    placeholder? port-display-handler port-print-handler port-write-handler pregexp?
+    procedure-result-arity real->floating-point-bytes regexp? resolve-path set-box*! set-mcar!
+    set-mcdr! string->unreadable-symbol struct? subprocess? system-big-endian?
+    system-path-convention-type thread-dead? thread-running? thread? unbox* unquoted-printing-string
+    unquoted-printing-string-value unquoted-printing-string? unsafe-box*-cas! unsafe-car unsafe-cdr
+    unsafe-fl< unsafe-fl> unsafe-flabs unsafe-flatan unsafe-fllog unsafe-flround unsafe-flsingle
+    unsafe-flvector-length unsafe-flvector-ref unsafe-flvector-set! unsafe-fx* unsafe-fx*/wraparound
+    unsafe-fx+ unsafe-fx+/wraparound unsafe-fx- unsafe-fxabs unsafe-fxmax unsafe-fxmin unsafe-fxmodulo
+    unsafe-fxnot unsafe-fxpopcount unsafe-fxpopcount16 unsafe-fxpopcount32 unsafe-fxquotient
+    unsafe-fxremainder unsafe-root-continuation-prompt-tag unsafe-string-length unsafe-struct*-ref
+    unsafe-struct*-set! unsafe-vector-copy unsafe-vector-length unsafe-vector-set!
+    variable-reference-constant? variable-reference-from-unsafe? variable-reference? version void
+    ;; Checked core calls whose normal results were unknown to legacy reflection.
+    reverse string-find))
 
 ;; make-primitive-single-result-table : hash? -> immutable-hash?
 ;;   Project a conservative one-result proof for all signatures of each entry.
@@ -213,7 +241,7 @@
      ;; The reviewed core lowerings each return one value normally.
      ;; Comparison still returns the independent legacy answer.
      (define reviewed-refinement?
-       (and (member key '((core vector-ref) (core string->symbol)
+       (and (member key '((core vector-ref) (core string->symbol) (core reverse) (core string-find)
                           (core append) (core member) (core assoc) (core assq) (core assv)
                           (core remove) (core remq) (core remv)
                           (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)

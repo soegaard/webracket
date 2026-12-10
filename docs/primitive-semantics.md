@@ -2,7 +2,7 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` supplies positional
 arities for all 1,443 registered core primitives. The compiler also consumes
-772 single-result proofs, 214 boolean-result proofs,
+913 single-result proofs, 214 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
@@ -364,7 +364,8 @@ simplifier's single-value proof would require another reviewed change.
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
 raises on disagreement. It allows `#f` (unknown) to `#t` (one result) for
-`vector-ref`, `string->symbol`, and the eight reviewed list-call refinements below.
+reviewed refinements, including `vector-ref`, `string->symbol`, `reverse`,
+`string-find`, and the eight list calls below.
 It rejects the reverse disagreement
 and discrepancies for other bindings. The original five entries agree with the
 legacy proof; comparison was exercised before selecting the metadata default.
@@ -397,6 +398,28 @@ same-spelled foreign `box` and `vector-ref` bindings returning multiple values.
 Host regressions compare simplified expressions across all three modes, assert
 the intended `vector-ref` IR change, and reject unrelated comparison mismatches.
 No compile-time or startup speed benefit has been measured for this refinement.
+
+### Positional single-result proofs
+
+The adapter uses metadata for 139 positional primitives whose one-result
+declarations agree with the independent Racket 9.3.0.2 reflection check.
+Examples include `mcar`, `placeholder-get`, and `flvector-ref`.
+
+The checked core implementations of `reverse` and `string-find` also
+produce exactly one value on each normal return. A trivial let can forward
+these calls directly. The resulting program still runs the calls, evaluates
+each operand once in order, and enforces the argument contracts.
+
+```racket
+(lambda (xs) (let ([x (reverse xs)]) x))                  ; Original
+(lambda (xs) (reverse xs))                               ; Simplified
+(lambda (s needle) (let ([x (string-find s needle)]) x))  ; Original
+(lambda (s needle) (string-find s needle))                ; Simplified
+```
+
+The simplifier resolves the actual core binding before applying the proof.
+The [validation review](primitive-semantics-validation.md#positional-single-result-adoption)
+describes the comparison and regression coverage.
 
 ### Arity and one normal result for constructors and conversions
 

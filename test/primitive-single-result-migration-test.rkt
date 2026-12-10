@@ -2,6 +2,7 @@
 
 (require rackunit
          (prefix-in typed: racket/base)
+         (only-in webracket/primitives string-find [string-find renamed-string-find])
          "support/constructor-call-cases.rkt"
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-alias)
          (only-in "support/typed-count-cases.rkt" typed-count-primitives)
@@ -70,23 +71,44 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 (module foreign-provider racket/base
-  (provide not-id symbol-id path-id vector-element-id)
+  (provide not-id symbol-id path-id vector-element-id reverse-id string-find-id)
   (define (not x) (values x x))
   (define (string->symbol x) (values x x))
   (define (path->string x) (values x x))
   (define (vector*-ref v i) (values v i))
+  (define (reverse x) (values x x))
+  (define (string-find s needle) (values s needle))
   (define not-id #'not)
   (define symbol-id #'string->symbol)
   (define path-id #'path->string)
-  (define vector-element-id #'vector*-ref))
+  (define vector-element-id #'vector*-ref)
+  (define reverse-id #'reverse)
+  (define string-find-id #'string-find))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
                   [make-vector renamed-make-vector] [box renamed-box]
                   [current-output-port renamed-port] [vector-ref renamed-vector-ref]
                   [path->string renamed-path->string] [split-path renamed-split-path]
-                  [vector*-ref renamed-vector*-ref] [vector->values renamed-vector->values]))
+                  [vector*-ref renamed-vector*-ref] [vector->values renamed-vector->values]
+                  [reverse renamed-reverse]))
 
 (define results (make-primitive-single-result-table primitive-semantics-table))
+
+(define reviewed-positional-names
+  (remove* (append primitive-legacy-abi-arity-names primitive-direct-only-arity-names)
+           reviewed-primitive-behavior-names))
+
+(define reviewed-positional-agreements
+  (for/list ([name (in-list reviewed-positional-names)]
+             #:do [(define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))]
+             #:when (and (compiler:single-valued-primitive?/legacy name)
+                         (for/and ([signature (in-list (primitive-semantics-signatures entry))])
+                           (match (primitive-signature-results signature)
+                             [(list 'values _) #t]
+                             [_ #f]))))
+    name))
+
+(define reviewed-positional-refinements '(reverse string-find))
 (define exact-typed-results (remq 'string->symbol typed-count-primitives))
 (define treelist-single-refinements (remq 'treelist-split-at treelist-primitives))
 
@@ -120,8 +142,10 @@
             procedure-single-primitives date-time-primitives boolean-parameter-primitives
             dynamic-parameter-names '(current-parameterization parameter? parameterization?)
             runtime-resource-names
-            (remove* synchronization-variable-results synchronization-names)))
-  (check-equal? (hash-count results) 772)
+            (remove* synchronization-variable-results synchronization-names)
+            reviewed-positional-agreements reviewed-positional-refinements))
+  (check-equal? (length reviewed-positional-agreements) 139)
+  (check-equal? (hash-count results) 913)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -135,9 +159,21 @@
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-single-result-table (hash-remove primitive-semantics-table '(core not))))))
 
+(test-case "reviewed positional entries require explicit approval for a new proof"
+  (for ([name (in-list reviewed-positional-names)]
+        #:unless (or (memq name reviewed-positional-agreements)
+                     (memq name reviewed-positional-refinements)))
+    (define key (list 'core name))
+    (define legacy (compiler:single-valued-primitive?/legacy name))
+    (check-false (hash-has-key? results key) (~a name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) legacy (~a name))))))
+
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
   (for ([name (in-list primitive-single-result-pilot-names)]
-        #:unless (memq name (append '(vector-ref string->symbol) list-call-result-refinements
+        #:unless (memq name (append '(vector-ref string->symbol) reviewed-positional-refinements
+                                    list-call-result-refinements
                                     comparison-result-refinements collection-result-refinements
                                     hash-single-result-refinements numeric-predicate-refinements
                                     numeric-operation-single-refinements elementary-math-single-refinements
@@ -565,3 +601,45 @@
           (check-false (compiler:single-valued-primitive? #'typed:string->symbol))))
       compiler:reset-ffi-primitives)
     (check-true (compiler:single-valued-primitive? 'string->symbol))))
+
+(test-case "reverse and string-find forward their calls out of trivial lets"
+  (for ([name (in-list reviewed-positional-refinements)]
+        [id (in-list (list #'renamed-reverse #'renamed-string-find))]
+        [source (in-list (list #'(lambda (xs) (let ([x (reverse xs)]) x))
+                               #'(lambda (s needle) (let ([x (string-find s needle)]) x))))]
+        [legacy-ir (in-list '((#%expression (λ (xs) (let-values ([(x) (reverse xs)]) x)))
+                              (#%expression (λ (s needle) (let-values ([(x) (string-find s needle)]) x)))))]
+        [metadata-ir (in-list '((#%expression (λ (xs) (reverse xs)))
+                                (#%expression (λ (s needle) (string-find s needle)))))])
+    (define key (list 'core name))
+    (check-false (compiler:single-valued-primitive?/legacy name))
+    (check-equal? (primitive-single-result-binding-key id compiler:simplify-primitive-identifier) key)
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata))
+        (check-equal? (compiler:single-valued-primitive? id) (eq? mode 'metadata))
+        (check-equal? (typed-result-ir source mode) (if (eq? mode 'metadata) metadata-ir legacy-ir))))
+    (parameterize ([current-primitive-single-result-mode 'compare])
+      (check-exn #rx"result disagreement"
+                 (lambda () (primitive-single-result-ref key (lambda () #t) #:results (hash key #f)))))
+    (printf "~a legacy IR: ~s\n~a metadata IR: ~s\n" name legacy-ir name metadata-ir)))
+
+(test-case "the new proofs preserve binding ownership"
+  (parameterize ([current-primitive-single-result-mode 'metadata])
+    (for ([name (in-list reviewed-positional-refinements)]
+          [id (in-list (list #'renamed-reverse #'renamed-string-find))]
+          [foreign-id (in-list (list reverse-id string-find-id))]
+          [arguments (in-list '((value) (value value)))])
+      (check-false (compiler:single-valued-primitive? foreign-id))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+        (check-false (compiler:single-valued-primitive? name))
+        (check-false (compiler:single-valued-primitive? id)))
+      (dynamic-wind
+        void
+        (lambda ()
+          (parameterize ([current-ffi-foreigns (list (foreign name "probe" "foreignCall" arguments '(value value)))])
+            (compiler:reset-ffi-primitives)
+            (check-false (compiler:single-valued-primitive? name))
+            (check-false (compiler:single-valued-primitive? id))))
+        compiler:reset-ffi-primitives)
+      (check-true (compiler:single-valued-primitive? id)))))

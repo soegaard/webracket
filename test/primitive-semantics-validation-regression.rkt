@@ -57,6 +57,7 @@
          "support/primitive-dynamic-parameter-cases.rkt"
          "support/primitive-runtime-resource-cases.rkt"
          "support/primitive-synchronization-cases.rkt"
+         "support/primitive-reviewed-single-result-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -300,6 +301,7 @@
 ;;   Exercise typed result counts in trivial lets and with renamed bindings.
 (define (single-result-cases-for module?)
   (append single-result-cases typed-count-cases arithmetic-cases pair-list-cases accessor-cases list-call-cases
+          reviewed-single-result-cases
           (if module?
               (append module-typed-count-cases module-arithmetic-cases module-pair-list-cases module-accessor-cases
                       module-list-call-cases)
@@ -586,6 +588,7 @@
       (define forms
         (append
          (if module? module-imports '())
+         (if module? reviewed-single-result-imports '())
          (if module? unary-predicate-imports '())
          (if module? typed-comparison-imports '())
          (if module? arithmetic-imports '())
