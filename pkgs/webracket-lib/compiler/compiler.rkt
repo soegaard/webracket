@@ -6394,21 +6394,20 @@
               (pair? v)
               (pair-access-result s (Quote s (car v)) '() which))]
         [else
-         (and (partial-foldable? name)
-              (or (match (primitive-application-arguments e 'cons)
-                    [(list a d)
-                     (pair-access-result s a (list d) which)]
-                    [_ #f])
-                  (match (primitive-application-arguments e 'list)
-                    [#f #f]
-                    [(cons a ds)
-                     (and (pair? ds)
-                          (pair-access-result s a ds which))])
-                  (match (primitive-application-arguments e 'list*)
-                    [#f #f]
-                    [(cons a ds)
-                     (and (pair? ds)
-                          (pair-access-result s a ds which))])))]))
+         (or (match (primitive-application-arguments e 'cons)
+               [(list a d)
+                (pair-access-result s a (list d) which)]
+               [_ #f])
+             (match (primitive-application-arguments e 'list)
+               [#f #f]
+               [(cons a ds)
+                (and (pair? ds)
+                     (pair-access-result s a ds which))])
+             (match (primitive-application-arguments e 'list*)
+               [#f #f]
+               [(cons a ds)
+                (and (pair? ds)
+                     (pair-access-result s a ds which))]))]))
     ;; quoted-zero? : LFE Expr -> boolean?
     ;;   Recognize the quoted numeric zero constant.
     (define (quoted-zero? e)
@@ -6961,17 +6960,15 @@
              (and (andmap obviously-exact-integer-valued-expression? e*)
                   (fold-left-associative-exact-integer-runs s x e* / * 1 valued?)))])))
     ;; literal-accessor-fold-permitted? : symbol? -> boolean?
-    ;;   Select the literal rewrite policy for a verified core call.
+    ;;   Select the literal rewrite policy after matching an accessor rule.
     (define (literal-accessor-fold-permitted? sym)
-      (primitive-literal-accessor-rewrite? (list 'core sym)
-                                          (lambda () (and (partial-foldable? sym) #t))))
+      (primitive-literal-accessor-rewrite? (list 'core sym) (lambda () #t)))
     ;; fold-literal-predicate : syntax? symbol? (listof LFE Expr) -> (or/c LFE Expr #f)
     ;;   Apply the reviewed mutability predicate to a runtime literal.
     (define (fold-literal-predicate s name e*)
       (match e*
         [(list e)
-         (and (primitive-literal-predicate-rewrite? (list 'core name)
-                                                    (lambda () (and (partial-foldable? name) #t)))
+         (and (primitive-literal-predicate-rewrite? (list 'core name) (lambda () #t))
               (quote-when-found
                s
                (case name
@@ -7211,7 +7208,7 @@
          ; (car (list* x y ...)) => x
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-pair-car e0)))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 'car)))]
+             (constructor-accessor-result s e0 'car))]
         [(list 'caar (list e0))
          ; (caar '((a . b) . d)) => 'a
          ; (caar (cons (cons a b) d)) => a
@@ -7225,7 +7222,7 @@
          ; (cdr (list* x y ...)) => (list* y ...)
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-pair-cdr e0)))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 'cdr)))]
+             (constructor-accessor-result s e0 'cdr))]
         [(list 'cdar (list e0))
          ; (cdar '((a . b) . d)) => 'b
          ; (cdar (cons (cons a b) d)) => b
@@ -7236,11 +7233,11 @@
                    'sixth 'seventh 'eighth 'ninth 'tenth) (list e0))
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-list-element e0 (fixed-list-element-index sym))))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 sym)))]
+             (constructor-accessor-result s e0 sym))]
         [(list (or 'cddr 'cdddr) (list e0))
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-list-tail e0 (if (eq? sym 'cddr) 2 3))))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 sym)))]
+             (constructor-accessor-result s e0 sym))]
         [(list 'rest (list e0))
          ; Unlike cdr, rest requires a proper, nonempty list.
          ; (rest '(a b ...)) => '(b ...)
@@ -7255,7 +7252,7 @@
          ; (vector-length (vector ...)) => 'n
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-vector-length e0)))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-length)))]
+             (constructor-accessor-result s e0 'vector-length))]
         [(list 'vector-empty? (list e0))
          ; (vector-empty? '#(...)) => #t/#f
          ; (vector-empty? (vector ...)) => #t/#f
@@ -7263,7 +7260,7 @@
                   (match (quoted-vector-length e0)
                     [#:no-partial-fold #f]
                     [n (Quote s (zero? n))]))
-             (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-empty?)))]
+             (constructor-accessor-result s e0 'vector-empty?))]
         [(list 'vector-ref (list e0 e1))
          ; (vector-ref '#(...) i) => 'v
          ; (vector-ref (vector ...) i) => v
@@ -7272,7 +7269,7 @@
            [i
             (or (and (literal-accessor-fold-permitted? sym)
                      (quote-when-found s (quoted-vector-element e0 i)))
-                (and (partial-foldable? sym) (constructor-accessor-result s e0 'vector-ref #:index i)))])]
+                (constructor-accessor-result s e0 'vector-ref #:index i))])]
         [(list 'string-ref (list e0 e1))
          ; (string-ref "..." i) => '#\c
          (and (literal-accessor-fold-permitted? sym)
@@ -7321,7 +7318,7 @@
            [i
             (or (and (literal-accessor-fold-permitted? sym)
                      (quote-when-found s (quoted-list-element e0 i)))
-                (and (partial-foldable? sym) (constructor-accessor-result s e0 'list-ref #:index i)))])]
+                (constructor-accessor-result s e0 'list-ref #:index i))])]
         [(list 'values (list e0))
          ; (values x) => x
          (and (unary-values-identity? 'values 1)
@@ -7747,16 +7744,16 @@
          (define partially-folded
            (and (not folded)
                 primitive-sym
-                (let ([literal-predicate? (memq primitive-sym primitive-literal-predicate-rewrite-names)]
-                      [partial-fold? (or (memq primitive-sym primitive-arithmetic-rewrite-names)
-                                         (memq primitive-sym primitive-typed-comparison-rewrite-names)
-                                         (memq primitive-sym primitive-literal-accessor-rewrite-names)
-                                         (partial-foldable? primitive-sym))])
-                  (and (or literal-predicate? partial-fold?)
+                (let ([literal-predicate? (memq primitive-sym primitive-literal-predicate-rewrite-names)])
+                  (and (or literal-predicate?
+                           (memq primitive-sym primitive-arithmetic-rewrite-names)
+                           (memq primitive-sym primitive-typed-comparison-rewrite-names)
+                           (memq primitive-sym primitive-literal-accessor-rewrite-names)
+                           (partial-foldable? primitive-sym))
                        (let ([argc (length e1)])
                          (and (primitive-arity-accepts? primitive-sym argc)
                               (or (and literal-predicate? (fold-literal-predicate s primitive-sym e1))
-                                  (and partial-fold? (partial-fold-primitive-application s e0 e1 argc)))))))))
+                                  (partial-fold-primitive-application s e0 e1 argc))))))))
          (when folded
            (simplify-profile-note! 'primitive-constant-fold
                                    `(app ,s ,e0 ,e1 ...)

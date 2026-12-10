@@ -46,7 +46,7 @@
     (check-true single? (symbol->string name))
     (check-false boolean? (symbol->string name))
     (check-false (compiler:foldable?/legacy name))
-    (check-equal? partial? (and (assq name literal-mutability-examples) #t))
+    (check-false partial?)
     (printf "mutability baseline ~s: arity ~s, one result ~s, boolean ~s, partial ~s\n"
             name arity single? boolean? partial?)))
 

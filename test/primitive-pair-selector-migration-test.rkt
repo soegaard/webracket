@@ -68,7 +68,7 @@
   (check-equal? (length pair-literal-accessor-examples) 10)
   (for ([entry (in-list pair-literal-accessor-examples)])
     (match-define (list name expr result) entry)
-    (check-not-false (compiler:partial-foldable? name))
+    (check-false (compiler:partial-foldable? name))
     (define actual (simplify `(lambda () ,expr) 1))
     (check-equal? actual `(#%expression (λ () (quote ,result))) (format "~s" expr))
     (printf "pair literal baseline ~s: ~s\n" expr actual))

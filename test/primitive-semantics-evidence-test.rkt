@@ -376,12 +376,10 @@
                                                string<? string<=? string>? string>=? eq? eqv? equal?
                                                thread-group? custodian? custodian-box? security-guard? will-executor?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box? procedure?
-                                               list list* car cdr caar cdar cadr caddr cddr cadddr cdddr list-ref
+                  (and (memq name '(values null? pair? bytes? vector? box? procedure?
+                                               list list*
                                                append member memq memv assoc assq assv remove remq remv
-                                               immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
-                                               mutable-string? immutable-string? mutable-bytes? immutable-bytes?
-                                               unbox vector-length vector-empty? string-length bytes-length bytes-ref
+                                               unbox
                                                eq? eqv? equal? equal-always?)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))

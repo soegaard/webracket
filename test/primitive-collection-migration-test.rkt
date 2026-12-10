@@ -70,7 +70,7 @@
   (check-equal? (length literal-accessor-examples) 7)
   (for ([row (in-list literal-accessor-examples)])
     (match-define (list name call result) row)
-    (check-not-false (compiler:partial-foldable? name))
+    (check-false (compiler:partial-foldable? name))
     (define actual (simplify `(lambda () ,call) 1))
     (check-equal? actual `(#%expression (λ () (quote ,result))) (format "~s" call))
     (printf "collection literal ~s: ~s\n" call actual))
