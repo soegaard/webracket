@@ -1601,6 +1601,8 @@
           'host-complex? complex? 'host-flonum? flonum?
           'host-exact? exact? 'host-inexact? inexact?
           'host-positive? positive? 'host-negative? negative?
+          'host-regexp? regexp? 'host-pregexp? pregexp?
+          'host-byte-regexp? byte-regexp? 'host-byte-pregexp? byte-pregexp? 'host-flvector? flvector?
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
           'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?

@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-38 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+43 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2408,11 +2408,25 @@ cases run through cache invalidation and recovery from published artifacts
 with dependency source unavailable.
 [Runtime and cache fixtures](../test/support/primitive-positional-predicate-cases.rkt)
 
+## Literal-type constant-fold policies
+
+The baseline and the metadata migration agree in `legacy`, `compare`, and
+`metadata` mode on quoted datums, both invalid arities, syntax quotes, and the
+regexp provider's binding exclusions. All five predicates now take their
+constant-fold policy from the reviewed core records.
+
+The runtime regression compares direct calls and calls through a procedure
+value on all four regexp kinds, a quoted flvector, and nonmatching literals.
+It assembles the compiler's core output directly and uses the CLI to exercise
+the regexp provider. Each path runs with split and monolithic runtimes, with
+simplification on and off.
+[Runtime regression](../test/primitive-literal-type-fold-regression.rkt)
+
 ## Before further adoption
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-38 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+43 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

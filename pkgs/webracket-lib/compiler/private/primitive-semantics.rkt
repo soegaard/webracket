@@ -86,6 +86,8 @@
            'host-complex? 'portable 'host-flonum? 'portable
            'host-exact? 'portable 'host-inexact? 'portable
            'host-positive? 'portable 'host-negative? 'portable
+           'host-regexp? 'portable 'host-pregexp? 'portable
+           'host-byte-regexp? 'portable 'host-byte-pregexp? 'portable 'host-flvector? 'portable
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable

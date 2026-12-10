@@ -5,13 +5,22 @@
 ;; Each group supplies the same declaration clauses for the listed bindings.
 ;; The catalog parser checks the clauses and their positional arities.
 (define reviewed-primitive-behavior-clauses
-  '([(boxed? bytes-converter? cons? continuation-mark-key? continuation-mark-set?
-      environment-variables? ephemeron? external? flvector? hash-placeholder?
+  `(,@(for/list ([entry (in-list '([regexp? host-regexp?]
+                                  [pregexp? host-pregexp?]
+                                  [byte-regexp? host-byte-regexp?]
+                                  [byte-pregexp? host-byte-pregexp?]
+                                  [flvector? host-flvector?]))])
+        `[(,(car entry))
+          [signatures [([v any]) -> (values boolean)]]
+          [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+          [fold (portable ,(cadr entry))]])
+
+    [(boxed? bytes-converter? cons? continuation-mark-key? continuation-mark-set?
+      environment-variables? ephemeron? external? hash-placeholder?
       impersonator-property? instance? linklet-bundle? linklet-directory? linklet?
       module-path-index? module-variable-reference? module-variable? mpair?
       placeholder? resolved-module-path? struct? thread? unquoted-printing-string?
-      variable-reference? weak-box? $stencil-vector?
-      byte-pregexp? byte-regexp? pregexp? regexp? $system-stencil-vector? stencil-vector?)
+      variable-reference? weak-box? $stencil-vector? $system-stencil-vector? stencil-vector?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 

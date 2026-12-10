@@ -5,7 +5,7 @@
 (require json rackunit racket/runtime-path
          (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/primitive-fold-cases.rkt"
-                  numeric-fold-names unary-fold-names unary-fold-evaluator-name)
+                  literal-type-fold-names numeric-fold-names unary-fold-names unary-fold-evaluator-name)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
@@ -454,8 +454,12 @@
                (if (memq name positional-predicate-names) name 'unknown) label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)
     (define signatures (primitive-semantics-signatures entry))
+    (define expected-fold
+      (if (memq name literal-type-fold-names)
+          (list 'portable (unary-fold-evaluator-name name))
+          'never))
     (for ([signature (in-list signatures)])
-      (check-eq? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) expected-fold label))
     (define has-facts?
       (for/or ([signature (in-list signatures)])
         (define behavior (primitive-signature-behavior signature))
@@ -500,7 +504,9 @@
       (when (and (andmap (lambda (argument) (eq? (primitive-argument-type argument) 'any))
                          (primitive-signature-arguments signature))
                  (member results '((values boolean) (values false)))
-                 (equal? behavior (primitive-behavior 'none 'none 'checks-only 'guaranteed 'never)))
+                 (match behavior
+                   [(primitive-behavior 'none 'none 'checks-only 'guaranteed _) #t]
+                   [_ #f]))
         (define label (symbol->string name))
         (define root (helper-form (string->symbol (format "$~a" name))))
         (when (memq name positional-predicate-names)

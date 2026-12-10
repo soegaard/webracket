@@ -1,6 +1,6 @@
 #lang racket
 
-(require rackunit file/sha1
+(require rackunit file/sha1 (only-in racket/flonum flvector?)
          "support/primitive-fold-cases.rkt"
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-fold.rkt"
@@ -127,7 +127,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the thirty-eight reviewed folds use descriptors without database flags"
+(test-case "the forty-three reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
@@ -140,9 +140,9 @@
                           '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
                           '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
                           '(core >) '(portable host->) '(core >=) '(portable host->=))])
-             ([name (in-list (append unary-fold-names numeric-fold-names))])
+             ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 38)
+  (check-equal? (hash-count projection) 43)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -191,6 +191,32 @@
     (define projection
       (make-primitive-fold-table (hash-set primitive-semantics-table key wrong-signature)))
     (check-false (hash-ref projection key) (~a name))))
+
+(test-case "literal type folds agree in all modes and respect provider ownership"
+  (for* ([mode '(legacy compare metadata)]
+         [name (in-list literal-type-fold-names)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (define predicate (hash-ref literal-type-fold-evaluators (unary-fold-evaluator-name name)))
+      (for ([args (in-list (append (map list literal-type-fold-inputs) '(() (#f #t))))])
+        (define expected
+          (match args
+            [(list input) (primitive-fold-success (predicate input))]
+            [_ (primitive-fold-declined)]))
+        (define source (constant-source name args))
+        (define label (format "~s ~s ~s" mode name args))
+        (check-equal? (compiler:evaluate-primitive-fold name args) expected label)
+        (check-equal? (simplified source mode)
+                      (match expected
+                        [(primitive-fold-success value) `(quote ,value)]
+                        [(primitive-fold-declined) (syntax->datum source)])
+                      label))
+      (define syntax-quote `(,name (quote-syntax marker)))
+      (check-equal? (simplified (datum->syntax #'not syntax-quote) mode) syntax-quote (~s name mode))
+      (unless (eq? name 'flvector?)
+        (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+          (define source (constant-source name '(#f)))
+          (check-false (compiler:foldable? name) (~s name mode))
+          (check-equal? (simplified source mode) (syntax->datum source) (~s name mode)))))))
 
 (test-case "legacy permissions and evaluation still cover fallback folds"
   (define projection (make-primitive-fold-table primitive-semantics-table))

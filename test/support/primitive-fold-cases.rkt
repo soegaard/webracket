@@ -1,11 +1,12 @@
 #lang racket/base
 
-(require racket/list "unary-predicate-cases.rkt")
+(require racket/flonum racket/list "unary-predicate-cases.rkt")
 
 (provide make-fold-cases syntax-quote-fold-cases
          unary-fold-names unary-fold-inputs unary-fold-evaluator-name unary-fold-evaluators
          unary-fold-cases module-unary-fold-cases
-         numeric-fold-names numeric-fold-inputs numeric-fold-observation numeric-fold-cases)
+         numeric-fold-names numeric-fold-inputs numeric-fold-observation numeric-fold-cases
+         literal-type-fold-names literal-type-fold-inputs literal-type-fold-evaluators)
 
 (define syntax-quote-fold-cases
   '((fold-boolean-syntax-quote (boolean? (quote-syntax marker)) (returned #f))
@@ -52,6 +53,13 @@
                      `(observe-single-result (lambda () (,name ',input)))))
           `(returned ,(for/list ([input (in-list numeric-fold-inputs)])
                         (numeric-fold-observation name (list input)))))))
+
+(define literal-type-fold-names '(regexp? pregexp? byte-regexp? byte-pregexp? flvector?))
+(define literal-type-fold-inputs
+  (list #rx"x" #px"x+" #rx#"x" #px#"x+" (flvector 1.0 -0.0) #f "x" #"x"))
+(define literal-type-fold-evaluators
+  (hasheq 'host-regexp? regexp? 'host-pregexp? pregexp?
+          'host-byte-regexp? byte-regexp? 'host-byte-pregexp? byte-pregexp? 'host-flvector? flvector?))
 
 ;; unary-fold-inputs : symbol? -> list?
 ;;   Cover both answers, literal representations and numeric boundaries.
