@@ -384,7 +384,7 @@
                                                immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
                                                mutable-string? immutable-string? mutable-bytes? immutable-bytes?
                                                unbox vector-length vector-empty? string-length bytes-length bytes-ref
-                                               treelist? treelist-length eq? eqv? equal? equal-always?)) #t)
+                                               eq? eqv? equal? equal-always?)) #t)
                   (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
