@@ -2125,3 +2125,28 @@ The inert logger validates the supported call shapes and returns void from
 `log-message`. Its three- through six-argument calls use a rest list in
 Wasm. The first-class dispatcher checks the same finite range, and the
 message check accounts for an optional explicit topic, including false.
+
+## Channels, semaphores, events, and will executors
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Channels | 7 | 7 | 2 |
+| Semaphores | 7 | 6 | 3 |
+| Events and synchronization | 5 | 3 | 2 |
+| Will executors | 5 | 3 | 1 |
+
+These 51 decisions describe the single-threaded WebRacket runtime.
+A channel holds one pending value. Semaphores use bounded counters, and
+peek events observe readiness without consuming the counter. Will
+executors retain registrations and poll immediately.
+
+`sync` accepts zero or more events. `sync/timeout` accepts a timeout
+argument followed by zero or more events. They validate all candidates
+before polling in argument order. A ready event can yield `#f`. A poll
+with no ready event returns `#f` or calls the supplied timeout procedure
+once. Numeric timeouts make a single immediate poll.
+
+Calls to `sync`, `sync/timeout`, and `call-with-semaphore` can forward
+zero, one, or multiple callback results. The will execution declarations
+also leave their result counts unknown. The compiler uses these entries
+for positional arities and the reviewed normal-result proofs.

@@ -54,6 +54,9 @@
                   dynamic-parameter-primitives dynamic-parameter-names dynamic-parameter-single-refinements)
          (only-in "support/primitive-runtime-resource-cases.rkt"
                   runtime-resource-groups runtime-resource-names runtime-resource-single-refinements)
+         (only-in "support/primitive-synchronization-cases.rkt"
+                  synchronization-groups synchronization-names synchronization-variable-results
+                  synchronization-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -109,7 +112,7 @@
                                     hash-traversal-primitives exception-primitives source-location-primitives
                                     structure-primitives procedure-primitives date-time-primitives
                                     boolean-parameter-primitives dynamic-parameter-primitives
-                                    runtime-resource-names))])
+                                    runtime-resource-names synchronization-names))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -288,6 +291,7 @@
                                  [(memq name boolean-parameter-primitives) '(parameter-call-shape normal-result)]
                                  [(memq name dynamic-parameter-primitives) '(parameter-call-shape normal-result)]
                                  [(memq name runtime-resource-names) '(arity normal-result)]
+                                 [(memq name synchronization-names) '(synchronization-call-shape normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -337,7 +341,7 @@
                                                boolean=? string=? symbol=? = < <= > >= zero?
                                                complex? flonum? positive? negative? exact? inexact? treelist?
                                                string<? string<=? string>? string>=? eq? eqv? equal?
-                                               thread-group? custodian? custodian-box? security-guard?)) #t) (~a name))
+                                               thread-group? custodian? custodian-box? security-guard? will-executor?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box? procedure?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
@@ -1022,6 +1026,26 @@
                   (not (memq name runtime-resource-single-refinements)) label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)
     (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))))
+
+(test-case "synchronization declarations match the checked Wasm call shapes"
+  (for* ([group (in-list synchronization-groups)] [row (in-list (cdr group))])
+    (match-define (list name arity type) row)
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (match-define `(func ,_ (type ,actual-type) ,body ...) form)
+    (check-eq? actual-type type label)
+    (check-equal? (filter (lambda (item) (and (pair? item) (eq? (car item) 'result))) body)
+                  '((result (ref eq))) label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-not-false (primitive-arity->shape name arity) label)
+    (define callback-results? (memq name synchronization-variable-results))
+    (check-equal? (old:single-valued-primitive?/legacy name)
+                  (not (or callback-results? (memq name synchronization-single-refinements))) label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (eq? (primitive-signature-results signature) 'unknown) (and callback-results? #t) label)
       (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"

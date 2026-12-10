@@ -2,7 +2,8 @@
 
 (require json rackunit racket/runtime-path
          (only-in webracket/primitives [random host-random] [flrandom host-flrandom])
-         "support/primitive-runtime-resource-cases.rkt")
+         "support/primitive-runtime-resource-cases.rkt"
+         "support/primitive-synchronization-cases.rkt")
 
 (define-runtime-path repo "..")
 (define work
@@ -14,7 +15,9 @@
 (define project (build-path work "project"))
 (define source (build-path project "main.rkt"))
 (define browsers '())
-(define focused-cases (append runtime-resource-cases runtime-resource-target-cases))
+(define focused-cases
+  (append runtime-resource-cases runtime-resource-target-cases
+          synchronization-cases synchronization-target-cases))
 
 ;; invoke! : symbol? path? (listof path-string?) -> string?
 ;;   Check the process status and preserve its actual output for inspection.
@@ -94,13 +97,15 @@
   (lambda (out)
     (displayln "#lang webracket/base" out)
     (writeln '(require (only-in webracket/primitives flrandom)) out)
-    (writeln '(provide runtime-resource-export) out)
-    (writeln runtime-resource-library-definition out)))
+    (writeln '(provide runtime-resource-export synchronization-export) out)
+    (writeln runtime-resource-library-definition out)
+    (writeln synchronization-library-definition out)))
 (call-with-output-file source
   (lambda (out)
     (displayln "#lang webracket/base" out)
     (writeln '(require "library.rkt") out)
-    (writeln `(displayln (list 'runtime-resources ,runtime-resource-consumer-check)) out)))
+    (writeln `(displayln (list 'runtime-resources ,runtime-resource-consumer-check ,synchronization-consumer-check))
+             out)))
 
 ;; build-browser! : symbol? (listof path-string?) -> void?
 ;;   Build through the CLI and describe the output and Wasm requests to verify.
@@ -113,7 +118,8 @@
   (check-true (file-exists? host))
   (define wasm-count (count (lambda (path) (equal? (path-get-extension path) #".wasm")) (directory-list dest)))
   (check-true (positive? wasm-count))
-  (define output (format "~s\n#<void>" (list 'runtime-resources runtime-resource-consumer-expected)))
+  (define output
+    (format "~s\n#<void>" (list 'runtime-resources runtime-resource-consumer-expected synchronization-consumer-expected)))
   (set! browsers
         (cons (hasheq 'case (format "runtime-resources-~a" mode) 'host (path->string host)
                       'expected (list output) 'wasmRequests wasm-count)

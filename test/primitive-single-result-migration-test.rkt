@@ -47,6 +47,8 @@
                   dynamic-parameter-names dynamic-parameter-single-refinements)
          (only-in "support/primitive-runtime-resource-cases.rkt"
                   runtime-resource-names runtime-resource-single-refinements)
+         (only-in "support/primitive-synchronization-cases.rkt"
+                  synchronization-names synchronization-single-refinements synchronization-variable-results)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
@@ -117,8 +119,9 @@
             (remove* (map car structure-multiple-results) structure-primitives)
             procedure-single-primitives date-time-primitives boolean-parameter-primitives
             dynamic-parameter-names '(current-parameterization parameter? parameterization?)
-            runtime-resource-names))
-  (check-equal? (hash-count results) 753)
+            runtime-resource-names
+            (remove* synchronization-variable-results synchronization-names)))
+  (check-equal? (hash-count results) 772)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -145,7 +148,7 @@
                                     source-location-single-refinements structure-single-refinements
                                     procedure-single-refinements date-time-single-refinements
                                     boolean-parameter-single-refinements dynamic-parameter-single-refinements
-                                    runtime-resource-single-refinements)))
+                                    runtime-resource-single-refinements synchronization-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -162,6 +165,14 @@
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-single-result-mode mode])
         (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata))))))
+
+(test-case "synchronization result proofs allow arbitrary callback results"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-single-result-mode mode])
+      (for ([name (in-list synchronization-single-refinements)])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata)))
+      (for ([name (in-list synchronization-variable-results)])
+        (check-false (compiler:single-valued-primitive? name))))))
 
 (test-case "false, unknown, conditional, and partial-signature claims cannot become proofs"
   (for ([result '((values) (values any any) unknown never (same-values xs) (values #:rest any))])

@@ -369,6 +369,15 @@
                                  (make-logger . ,(arity-at-least 0)) (logger? . 1) (logger-name . 1)
                                  (log-level? . (2 3)) (log-max-level . (1 2)) (log-message . (3 4 5 6))
                                  (make-log-receiver . ,(arity-at-least 2)) (log-receiver? . 1)
+                                 (make-channel . 0) (channel? . 1) (channel-put-evt? . 1)
+                                 (channel-put . 2) (channel-get . 1) (channel-try-get . 1) (channel-put-evt . 2)
+                                 (make-semaphore . (0 1)) (semaphore? . 1) (semaphore-peek-evt? . 1)
+                                 (semaphore-post . 1) (semaphore-try-wait? . 1)
+                                 (call-with-semaphore . ,(arity-at-least 2)) (semaphore-peek-evt . 1)
+                                 (evt? . 1) (handle-evt? . 1) (handle-evt . 2)
+                                 (sync . ,(arity-at-least 0)) (sync/timeout . ,(arity-at-least 1))
+                                 (make-will-executor . 0) (will-executor? . 1) (will-register . 3)
+                                 (will-try-execute . (1 2)) (will-execute . 1)
                                  (seconds->date . (1 2)) (current-date . 0)
                                  (print-pair-curly-braces . (0 1)) (print-mpair-curly-braces . (0 1))
                                  (print-unreadable . (0 1)) (print-graph . (0 1))
@@ -2204,6 +2213,96 @@
 
 (define-typed-unary-predicate-semantics log-receiver? any)
 
+(define-runtime-resource-semantics make-channel
+  [signatures [() -> (values any)]]
+  [allocation may]
+  [notes "WebRacket channels hold a single pending value."])
+
+(define-typed-unary-predicate-semantics channel? any)
+(define-typed-unary-predicate-semantics channel-put-evt? any)
+
+(define-runtime-resource-semantics channel-put
+  [signatures [([channel any] [value any]) -> (values void)]]
+  [effects (write heap)]
+  [notes "Replaces the pending value immediately."])
+
+(define-runtime-resource-semantics channel-get
+  [signatures [([channel any]) -> (values any)]]
+  [effects (read heap) (write heap)]
+  [notes "Consumes the pending value or returns false if the channel is empty."])
+
+(define-runtime-resource-semantics channel-try-get
+  [signatures [([channel any]) -> (values any)]]
+  [effects (read heap) (write heap)])
+
+(define-runtime-resource-semantics channel-put-evt
+  [signatures [([channel any] [value any]) -> (values any)]]
+  [allocation may])
+
+(define-runtime-resource-semantics make-semaphore
+  [signatures [() -> (values any)]
+              [([count exact-nonnegative-integer]) -> (values any)]]
+  [allocation may]
+  [notes "The single-threaded semaphore uses a bounded counter."])
+
+(define-typed-unary-predicate-semantics semaphore? any)
+(define-typed-unary-predicate-semantics semaphore-peek-evt? any)
+
+(define-runtime-resource-semantics semaphore-post
+  [signatures [([semaphore any]) -> (values void)]]
+  [effects (read heap) (write heap)])
+
+(define-runtime-resource-semantics semaphore-try-wait?
+  [signatures [([semaphore any]) -> (values boolean)]]
+  [effects (read heap) (write heap)])
+
+(define-runtime-resource-semantics call-with-semaphore
+  [signatures
+   [([semaphore any] [proc procedure]) -> unknown
+    [effects (read heap) (write heap) (invoke proc)]]
+   [([semaphore any] [proc procedure] [try-fail (or false procedure)] #:rest [args any]) -> unknown
+    [effects (read heap) (write heap) (invoke proc) (invoke try-fail)]]])
+
+(define-runtime-resource-semantics semaphore-peek-evt
+  [signatures [([semaphore any]) -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics evt? any)
+(define-typed-unary-predicate-semantics handle-evt? any)
+
+(define-runtime-resource-semantics handle-evt
+  [signatures [([event any] [handler procedure]) -> (values any)]]
+  [allocation may])
+
+(define-runtime-resource-semantics sync
+  [signatures [(#:rest [events any]) -> unknown]]
+  [notes "Polls the supported event kinds and can return results from an event handler."])
+
+(define-runtime-resource-semantics sync/timeout
+  [signatures [([timeout (or false real procedure)] #:rest [events any]) -> unknown]]
+  [notes "Polls once. An event handler or timeout thunk can supply the results."])
+
+(define-runtime-resource-semantics make-will-executor
+  [signatures [() -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics will-executor? any)
+
+(define-runtime-resource-semantics will-register
+  [signatures [([executor any] [value any] [handler procedure]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [allocation may]
+  [notes "The current executor retains registrations."])
+
+(define-runtime-resource-semantics will-try-execute
+  [signatures [([executor any]) -> unknown]
+              [([executor any] [fallback any]) -> unknown]]
+  [notes "The current inert executor returns the fallback immediately."])
+
+(define-runtime-resource-semantics will-execute
+  [signatures [([executor any]) -> unknown]]
+  [notes "The current inert executor returns false immediately."])
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -3215,5 +3314,12 @@
         make-security-guard:semantics security-guard?:semantics
         make-logger:semantics logger?:semantics logger-name:semantics log-level?:semantics log-max-level:semantics
         log-message:semantics make-log-receiver:semantics log-receiver?:semantics
+        make-channel:semantics channel?:semantics channel-put-evt?:semantics channel-put:semantics
+        channel-get:semantics channel-try-get:semantics channel-put-evt:semantics
+        make-semaphore:semantics semaphore?:semantics semaphore-peek-evt?:semantics semaphore-post:semantics
+        semaphore-try-wait?:semantics call-with-semaphore:semantics semaphore-peek-evt:semantics
+        evt?:semantics handle-evt?:semantics handle-evt:semantics sync:semantics sync/timeout:semantics
+        make-will-executor:semantics will-executor?:semantics will-register:semantics
+        will-try-execute:semantics will-execute:semantics
         vector-member:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

@@ -44,6 +44,8 @@
                   dynamic-parameter-scope-value)
          (only-in "primitive-runtime-resource-cases.rkt"
                   runtime-resource-names runtime-resource-arguments)
+         (only-in "primitive-synchronization-cases.rkt"
+                  synchronization-names synchronization-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -232,6 +234,7 @@
        [(memq name boolean-parameter-primitives) boolean-parameter-arguments]
        [(memq name dynamic-parameter-primitives) (dynamic-parameter-arguments name)]
        [(memq name runtime-resource-names) (runtime-resource-arguments name)]
+       [(memq name synchronization-names) (synchronization-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -567,7 +570,7 @@
                     [else name]))
               ,@date-time-primitives ,@(boolean-parameter-core-names ordinary-module?)
               ,@(dynamic-parameter-core-names ordinary-module?) ,@dynamic-parameter-operation-names
-              ,@runtime-resource-names)))
+              ,@runtime-resource-names ,@synchronization-names)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

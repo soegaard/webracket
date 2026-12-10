@@ -65,6 +65,9 @@
          (only-in "support/primitive-runtime-resource-cases.rkt"
                   runtime-resource-library-definition runtime-resource-consumer-check
                   runtime-resource-consumer-expected)
+         (only-in "support/primitive-synchronization-cases.rkt"
+                  synchronization-library-definition synchronization-consumer-check
+                  synchronization-consumer-expected)
          (only-in "support/primitive-result-count-cases.rkt" predicate-result-count-cases)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-cases)
          (only-in "support/primitive-repeatability-cases.rkt" unary-repeatability-cases)
@@ -117,7 +120,8 @@
             (map (lambda (row) (list (car row) (caddr row))) cases))
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
                 procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected
-                dynamic-parameter-consumer-expected runtime-resource-consumer-expected)))
+                dynamic-parameter-consumer-expected runtime-resource-consumer-expected
+                synchronization-consumer-expected)))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -146,10 +150,10 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s ~s ~s)))\n")
+                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s ~s ~s ~s)))\n")
           exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check
           date-time-consumer-check boolean-parameter-consumer-check dynamic-parameter-consumer-check
-          runtime-resource-consumer-check))
+          runtime-resource-consumer-check synchronization-consumer-check))
 (define library-text
   (string-append
    "#lang webracket/base\n"
@@ -183,12 +187,13 @@
    (format "~s\n" (car procedure-imports))
    (format "~s\n" (car date-time-imports))
    "(require (only-in webracket/primitives flrandom))\n"
-   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export runtime-resource-export)\n"
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export runtime-resource-export synchronization-export)\n"
    (format "~s\n" procedure-library-definition)
    (format "~s\n" date-time-library-definition)
    (format "~s\n" boolean-parameter-library-definition)
    (format "~s\n" dynamic-parameter-library-definition)
    (format "~s\n" runtime-resource-library-definition)
+   (format "~s\n" synchronization-library-definition)
    (format "~s\n" (cons 'provide structure-library-exports))
    (format "~s\n" exception-library-raise)
    (format "~s\n" source-location-library-definition)
@@ -451,6 +456,7 @@
                     ["runtime-wasm/core/random.rkt" "random-runtime"]
                     ["runtime-wasm/core/threads.rkt" "thread-cell-runtime"]
                     ["runtime-wasm/core/loggers.rkt" "logging-runtime"]
+                    ["runtime-wasm/core/events.rkt" "synchronization-runtime"]
                     ["runtime-wasm/core/time.rkt" "date-time-runtime"]
                     ["runtime-wasm/core/parameters.rkt" "policy-parameter-runtime"]
                     ["runtime-js/imports.js" "host-date-bridge"]

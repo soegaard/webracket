@@ -36,6 +36,7 @@
          (only-in "support/primitive-boolean-parameter-cases.rkt" boolean-parameter-primitives)
          (only-in "support/primitive-dynamic-parameter-cases.rkt" dynamic-parameter-names)
          (only-in "support/primitive-runtime-resource-cases.rkt" runtime-resource-names runtime-resource-arities)
+         (only-in "support/primitive-synchronization-cases.rkt" synchronization-names synchronization-arities)
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -53,7 +54,8 @@
   (define not-id #'not))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [values renamed-values] [vector->values renamed-vector->values]
-                  [print-box renamed-print-box] [read-accept-box native-read-accept-box])
+                  [print-box renamed-print-box] [read-accept-box native-read-accept-box]
+                  [sync/timeout renamed-sync-timeout])
          (only-in "../pkgs/webracket/primitives.rkt"
                   [apply renamed-apply] [identity renamed-identity]
                   [make-date* renamed-make-date*] [seconds->date renamed-seconds->date]
@@ -92,8 +94,8 @@
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
             procedure-primitives date-time-primitives boolean-parameter-primitives dynamic-parameter-names
             '(current-parameterization parameter? parameterization? call-with-parameterization)
-            runtime-resource-names))
-  (check-equal? (hash-count arities) 771)
+            runtime-resource-names synchronization-names))
+  (check-equal? (hash-count arities) 795)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -256,6 +258,15 @@
                  (compiler:primitive-arity (quote-syntax make-thread-cell #:local))))
   (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-thread-cell)])
     (check-false (compiler:primitive-arity reference))))
+
+(test-case "synchronization arities use verified core bindings"
+  (for ([entry (in-list synchronization-arities)])
+    (check-equal? (hash-ref arities (list 'core (car entry))) (cdr entry)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (compiler:primitive-arity #'renamed-sync-timeout) (arity-at-least 1))))
+  (check-false (let ([sync/timeout void])
+                 (compiler:primitive-arity (quote-syntax sync/timeout #:local)))))
 
 (test-case "renaming preserves ownership, while lexical and foreign bindings do not acquire core arities"
   ;; key : identifier? -> (or/c list? #f)

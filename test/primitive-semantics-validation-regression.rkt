@@ -56,6 +56,7 @@
          "support/primitive-boolean-parameter-cases.rkt"
          "support/primitive-dynamic-parameter-cases.rkt"
          "support/primitive-runtime-resource-cases.rkt"
+         "support/primitive-synchronization-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -93,6 +94,13 @@
   (append runtime-resource-cases
           (if module? runtime-resource-module-cases '())
           (if native? '() runtime-resource-target-cases)))
+
+;; synchronization-contexts-for : boolean? boolean? -> list?
+;;   Add binding and single-threaded polling checks for the relevant modes.
+(define (synchronization-contexts-for native? module?)
+  (append synchronization-cases
+          (if module? synchronization-module-cases '())
+          (if native? '() synchronization-target-cases)))
 
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
@@ -387,6 +395,9 @@
       (define runtime-resource-results-expression
         `(list ,@(for/list ([row (in-list (runtime-resource-contexts-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define synchronization-results-expression
+        `(list ,@(for/list ([row (in-list (synchronization-contexts-for native? module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -420,6 +431,7 @@
          (if module? boolean-parameter-module-imports '())
          (if module? dynamic-parameter-module-imports '())
          (cond [native? runtime-resource-native-imports] [module? runtime-resource-imports] [else '()])
+         (if module? '((require (only-in racket/base [sync/timeout renamed-sync-timeout]))) '())
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -462,7 +474,7 @@
                        ,source-location-results-expression ,structure-results-expression
                        ,procedure-results-expression ,date-time-results-expression
                        ,boolean-parameter-results-expression ,dynamic-parameter-results-expression
-                       ,runtime-resource-results-expression)))))
+                       ,runtime-resource-results-expression ,synchronization-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -497,7 +509,7 @@
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
           structure-results procedure-results date-time-results boolean-parameter-results dynamic-parameter-results
-          runtime-resource-results)
+          runtime-resource-results synchronization-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -663,6 +675,9 @@
   (check-equal? runtime-resource-results
                 (map (lambda (row) (list (car row) (caddr row))) (runtime-resource-contexts-for native? module?)) label)
   (printf "~a runtime resource contexts: ~s\n" label runtime-resource-results)
+  (check-equal? synchronization-results
+                (map (lambda (row) (list (car row) (caddr row))) (synchronization-contexts-for native? module?)) label)
+  (printf "~a synchronization contexts: ~s\n" label synchronization-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -695,7 +710,7 @@
                         source-location-arity-checks structure-arity-checks procedure-arity-checks
                         date-time-arity-checks (boolean-parameter-arity-checks ordinary-module?)
                         (dynamic-parameter-arity-checks ordinary-module?)
-                        runtime-resource-arity-checks) label)
+                        runtime-resource-arity-checks synchronization-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -745,6 +760,7 @@
                                 'booleanParameterChecks (length boolean-parameter-results)
                                 'dynamicParameterChecks (length dynamic-parameter-results)
                                 'runtimeResourceChecks (length runtime-resource-results)
+                                'synchronizationChecks (length synchronization-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

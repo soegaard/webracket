@@ -2192,9 +2192,54 @@ against the published artifacts. Deleting the library Wasm recovered
 `arity/library` from its expansion artifact and rebuilt it with the
 consumer. Both runs printed `(10 #t initial #t updated live #t #f #t published)`.
 
+## Channels, semaphores, events, and will executors
+
+Racket 9.3.0.2 and both Wasm runtimes were used to reproduce the event
+cases. A nested handler lost a ready `#f` value. A later invalid argument
+let both `sync` and `sync/timeout` consume a ready semaphore. The Wasm
+timeout path skipped a thunk that supplies two values and returned `#f`.
+
+The shared event poll now validates all candidates before consuming a
+ready event. An internal null Wasm reference denotes an unready event,
+so a Scheme `#f` can pass through a handler. The timeout thunk runs once
+when the poll finds no ready candidate and passes its result values
+through. The two primitive database minima now agree with reflection
+and Wasm argument packaging, including `(sync/timeout 0)` through
+`apply`.
+
+The four adoption stages add 24 arity decisions, 19 single-result
+proofs, and eight boolean-result proofs. Each stage compared the
+legacy, comparison, and metadata modes. Nine single-result proofs use
+the checked Wasm return paths to refine the legacy decisions. Five
+operations keep an unknown result count because the public call can
+forward a callback's results.
+
+The archived `5be5e3f59d` baseline passed 100,984 observations and 34,335
+first-class arity checks. The updated matrix passed 102,955 observations,
+35,415 first-class arity checks, and 172 named synchronization checks.
+All nine configurations reported zero metadata failures, spanning native
+Racket and both Wasm runtimes with and without modules and simplification.
+
+The event and will-executor error fixtures returned 46 true results
+across both Wasm runtimes. Chromium produced the same synchronization
+result in combined, split, and separate builds, with one, two, and four
+successful Wasm responses, respectively.
+
+The focused cache run produced 36 identical Node outputs. Six isolated
+edits to the primitive database, declarations, adapters, and event
+runtime missed the ordinary output cache and rebuilt two separate Wasm
+artifacts per edit. A comment-only façade edit expanded the two modules
+and reused their Wasm. Ten warm separate builds performed zero expansions,
+compilations, assemblies, and links.
+
+After the library source was removed, only the consumer compiled against
+the published library. Removing its published Wasm recovered the library
+from the expansion artifact and rebuilt it with the consumer. Both
+programs printed `((handled #f) (contract #t) (contract #t) (a b))`.
+
 ## Before further adoption
 
-All 771 argument arities, 753 single-result proofs, 206 boolean-result proofs,
+All 795 argument arities, 772 single-result proofs, 214 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

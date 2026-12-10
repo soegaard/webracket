@@ -59,7 +59,11 @@
     pseudo-random-generator?
     thread-group? thread-cell?
     custodian? custodian-shut-down? custodian-box? security-guard?
-    logger? log-level? log-receiver?))
+    logger? log-level? log-receiver?
+    channel? channel-put-evt?
+    semaphore? semaphore-peek-evt? semaphore-try-wait?
+    evt? handle-evt?
+    will-executor?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.

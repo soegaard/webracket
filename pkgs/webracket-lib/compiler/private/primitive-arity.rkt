@@ -163,6 +163,11 @@
     make-custodian custodian? custodian-shutdown-all custodian-shut-down?
     make-custodian-box custodian-box? custodian-box-value make-security-guard security-guard?
     make-logger logger? logger-name log-level? log-max-level log-message make-log-receiver log-receiver?
+    make-channel channel? channel-put-evt? channel-put channel-get channel-try-get channel-put-evt
+    make-semaphore semaphore? semaphore-peek-evt? semaphore-post semaphore-try-wait?
+    call-with-semaphore semaphore-peek-evt
+    evt? handle-evt? handle-evt sync sync/timeout
+    make-will-executor will-executor? will-register will-try-execute will-execute
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

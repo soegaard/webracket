@@ -165,6 +165,10 @@
     make-custodian custodian? custodian-shutdown-all custodian-shut-down?
     make-custodian-box custodian-box? custodian-box-value make-security-guard security-guard?
     make-logger logger? logger-name log-level? log-max-level log-message make-log-receiver log-receiver?
+    make-channel channel? channel-put-evt? channel-put channel-get channel-try-get channel-put-evt
+    make-semaphore semaphore? semaphore-peek-evt? semaphore-post semaphore-try-wait? semaphore-peek-evt
+    evt? handle-evt? handle-evt
+    make-will-executor will-executor? will-register
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -334,6 +338,10 @@
                           (core make-logger) (core log-message)
                           (core custodian-shutdown-all)
                           (core random) (core flrandom)
+                          (core channel-put) (core channel-get) (core channel-try-get) (core channel-put-evt)
+                          (core semaphore-post) (core semaphore-try-wait?)
+                          (core evt?) (core handle-evt?)
+                          (core will-register)
                           (core load-on-demand-enabled) (core use-user-specific-search-paths)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))

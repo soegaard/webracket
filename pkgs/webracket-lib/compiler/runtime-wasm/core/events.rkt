@@ -296,8 +296,8 @@
                          (local.get $evt-raw)
                          (ref.cast (ref $Procedure) (local.get $proc-raw))))))
 
-   ;; $sync-one : evt? boolean? -> any/c
-   ;;   Return the selected event value, or #f when it is not ready.
+   ;; $sync-one : evt? boolean? -> (ref null eq)
+   ;;   Return the selected event value, using a null Wasm reference for an unready event.
    ;;   Semaphore events consume when requested; peek events do not.
    (core-runtime-helper
     '$sync-one
@@ -306,7 +306,7 @@
       `(func $sync-one
              (param $evt      (ref eq)) ;; event candidate
              (param $consume? i32)      ;; non-zero consumes semaphore counts
-             (result          (ref eq))
+             (result          (ref null eq))
        
              (local $sema (ref $Semaphore))
              (local $peek (ref $SemaphorePeekEvt))
@@ -315,16 +315,16 @@
              (local $handle (ref $HandleEvt))
              (local $proc   (ref $Procedure))
              (local $inv    (ref $ProcedureInvoker))
-             (local $r      (ref eq))
+             (local $r      (ref null eq))
        
              (if (ref.test (ref $AlwaysEvt) (local.get $evt))
                  (then (return (local.get $evt))))
              (if (ref.test (ref $NeverEvt) (local.get $evt))
-                 (then (return (global.get $false))))
+                 (then (return (ref.null eq))))
              ;; Threads are synchronizable in Racket when they terminate. The
              ;; single WebRacket thread never terminates while user code runs.
              (if (ref.test (ref $Thread) (local.get $evt))
-                 (then (return (global.get $false))))
+                 (then (return (ref.null eq))))
              (if (ref.test (ref $Semaphore) (local.get $evt))
                  (then
                   (local.set $sema (ref.cast (ref $Semaphore) (local.get $evt)))
@@ -339,7 +339,7 @@
                                          (struct.get $Semaphore $count (local.get $sema))
                                          (i32.const 1)))))
                        (return (local.get $evt))))
-                  (return (global.get $false))))
+                  (return (ref.null eq))))
              (if (ref.test (ref $SemaphorePeekEvt) (local.get $evt))
                  (then
                   (local.set $peek (ref.cast (ref $SemaphorePeekEvt) (local.get $evt)))
@@ -347,12 +347,12 @@
                   (if (i32.gt_s (struct.get $Semaphore $count (local.get $sema))
                                 (i32.const 0))
                       (then (return (local.get $evt))))
-                  (return (global.get $false))))
+                  (return (ref.null eq))))
              (if (ref.test (ref $Channel) (local.get $evt))
                  (then
                   (local.set $ch (ref.cast (ref $Channel) (local.get $evt)))
                   (if (i32.eqz (struct.get $Channel $ready (local.get $ch)))
-                      (then (return (global.get $false))))
+                      (then (return (ref.null eq))))
                   (if (local.get $consume?)
                       (then (struct.set $Channel $ready
                                         (local.get $ch)
@@ -374,30 +374,74 @@
                              (call $sync-one
                                    (struct.get $HandleEvt $evt (local.get $handle))
                                    (local.get $consume?)))
-                  (if (ref.eq (local.get $r) (global.get $false))
-                      (then (return (global.get $false))))
+                  (if (ref.is_null (local.get $r))
+                      (then (return (ref.null eq))))
                   (local.set $proc (struct.get $HandleEvt $proc (local.get $handle)))
                   (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
                   (return_call_ref $ProcedureInvoker
                                    (local.get $proc)
-                                   (array.new_fixed $Args 1 (local.get $r))
+                                   (array.new_fixed $Args 1 (ref.as_non_null (local.get $r)))
                                    (local.get $inv))))
              ;; Log receivers are synchronizable events, but the current
              ;; inert logger substrate never queues events.
              (if (ref.test (ref $LogReceiver) (local.get $evt))
-                 (then (return (global.get $false))))
+                 (then (return (ref.null eq))))
              ;; Will executors are events when a GC-discovered will is ready.
              ;; WebRacket does not expose finalization yet.
              (if (ref.test (ref $WillExecutor) (local.get $evt))
-                 (then (return (global.get $false))))
+                 (then (return (ref.null eq))))
              ;; Keep the first event layer permissive: other event kinds from
              ;; imported linklets can be added here as they become reachable.
-             (global.get $false))))
+             (ref.null eq))))
 
 
-   ;; sync : evt? evt? ... -> any/c
-   ;;   Select the first ready event. WebRacket has no scheduler yet, so
-   ;;   an otherwise-blocking sync currently returns #f instead of waiting.
+   ;; $poll-events : symbol? list? -> (ref null eq)
+   ;;   Validate all candidates, then select and consume the first ready event.
+   (core-runtime-helper
+    '$poll-events
+    "$poll-events"
+    (lambda ()
+      `(func $poll-events
+             (param $who    (ref eq)) ;; public primitive name
+             (param $events (ref eq)) ;; list of event candidates
+             (result        (ref null eq))
+             (local $r    (ref null eq))
+             (local $evt  (ref eq))
+             (local $node (ref eq))
+             (local $p    (ref $Pair))
+
+             (local.set $node (local.get $events))
+             (loop $check
+               (if (ref.test (ref $Pair) (local.get $node))
+                   (then
+                    (local.set $p (ref.cast (ref $Pair) (local.get $node)))
+                    (local.set $evt (struct.get $Pair $a (local.get $p)))
+                    (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
+                        (then (call $raise-argument-error1
+                                    (local.get $who)
+                                    (global.get $string:evt?)
+                                    (local.get $evt))
+                              (unreachable)))
+                    (local.set $node (struct.get $Pair $d (local.get $p)))
+                    (br $check))))
+             (local.set $node (local.get $events))
+             (loop $poll
+               (if (ref.test (ref $Pair) (local.get $node))
+                   (then
+                    (local.set $p (ref.cast (ref $Pair) (local.get $node)))
+                    (local.set $r
+                               (call $sync-one
+                                     (struct.get $Pair $a (local.get $p))
+                                     (i32.const 1)))
+                    (if (i32.eqz (ref.is_null (local.get $r)))
+                        (then (return (local.get $r))))
+                    (local.set $node (struct.get $Pair $d (local.get $p)))
+                    (br $poll))))
+             (ref.null eq))))
+
+
+   ;; sync : evt? ... -> any
+   ;;   Poll for the first ready event, returning #f if a wait would block.
    (core-runtime-helper
     '$sync
     "$sync"
@@ -405,38 +449,16 @@
       `(func $sync (type $Prim>=0)
              (param $events (ref eq)) ;; event candidates
              (result        (ref eq))
-
-             (local $r    (ref eq))
-             (local $evt  (ref eq))
-             (local $node (ref eq))
-             (local $p    (ref $Pair))
-
-             (local.set $node (local.get $events))
-             (loop $again
-               (if (ref.test (ref $Pair) (local.get $node))
-                   (then
-                    (local.set $p (ref.cast (ref $Pair) (local.get $node)))
-                    (local.set $evt (struct.get $Pair $a (local.get $p)))
-                    (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
-                        (then (call $raise-argument-error1
-                                    (global.get $symbol:sync)
-                                    (global.get $string:evt?)
-                                    (local.get $evt))
-                              (unreachable)))
-                    (local.set $r
-                               (call $sync-one
-                                     (local.get $evt)
-                                     (i32.const 1)))
-                    (if (i32.eqz (ref.eq (local.get $r) (global.get $false)))
-                        (then (return (local.get $r))))
-                    (local.set $node (struct.get $Pair $d (local.get $p)))
-                    (br $again))))
-             (global.get $false))))
+             (local $r (ref null eq))
+             (local.set $r (call $poll-events (global.get $symbol:sync) (local.get $events)))
+             (if (result (ref eq))
+                 (ref.is_null (local.get $r))
+                 (then (global.get $false))
+                 (else (ref.as_non_null (local.get $r)))))))
 
 
-   ;; sync/timeout : (or/c real? #f) evt? ... -> any/c
-   ;;   Poll ready events. The timeout value is accepted but not used
-   ;;   until WebRacket has a scheduler/timer queue.
+   ;; sync/timeout : (or/c nonnegative-real? #f (-> any)) evt? ... -> any
+   ;;   Poll once and invoke a timeout thunk if no candidate is ready.
    (core-runtime-helper
     '$sync/timeout
     "$sync/timeout"
@@ -446,10 +468,7 @@
              (param $events  (ref eq)) ;; rest event candidates
              (result         (ref eq))
 
-             (local $r    (ref eq))
-             (local $evt  (ref eq))
-             (local $node (ref eq))
-             (local $p    (ref $Pair))
+             (local $r (ref null eq))
              (local $timeout-procedure? i32)
 
              (if (i32.eqz (ref.eq (local.get $timeout) (global.get $false)))
@@ -483,27 +502,13 @@
                                        (local.get $timeout))
                                  (unreachable)))))))
 
-             (local.set $node (local.get $events))
-             (loop $again
-               (if (ref.test (ref $Pair) (local.get $node))
-                   (then
-                    (local.set $p (ref.cast (ref $Pair) (local.get $node)))
-                    (local.set $evt (struct.get $Pair $a (local.get $p)))
-                    (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
-                        (then (call $raise-argument-error1
-                                    (global.get $symbol:sync/timeout)
-                                    (global.get $string:evt?)
-                                    (local.get $evt))
-                              (unreachable)))
-                    (local.set $r
-                               (call $sync-one
-                                     (local.get $evt)
-                                     (i32.const 1)))
-                    (if (i32.eqz (ref.eq (local.get $r) (global.get $false)))
-                        (then (return (local.get $r))))
-                    (local.set $node (struct.get $Pair $d (local.get $p)))
-                    (br $again))))
-             (global.get $false))))
+             (local.set $r (call $poll-events (global.get $symbol:sync/timeout) (local.get $events)))
+             (if (i32.eqz (ref.is_null (local.get $r)))
+                 (then (return (ref.as_non_null (local.get $r)))))
+             (if (result (ref eq))
+                 (local.get $timeout-procedure?)
+                 (then (call $call-thunk (local.get $timeout)))
+                 (else (global.get $false))))))
 ))
 
 ;; event-core-runtime-helpers : (listof core-runtime-helper?)
@@ -538,6 +543,7 @@
 ;;   Preserve the full runtime emission order for synchronization helpers.
 (define event-sync-runtime-helper-names
   '($sync-one
+    $poll-events
     $sync
     $sync/timeout))
 
