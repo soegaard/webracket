@@ -1554,9 +1554,8 @@
        (not (ffi-primitive? sym))
        (not (primitive-has-property? sym 'multi))
        (let ()
-         ;; Missing `multi` metadata is not proof: apply and other callback
-         ;; wrappers use the database's generic `ordered` classification.
-         ;; Only trust reflected built-ins, not bootstrap wrapper descriptions.
+         ;; Callback wrappers such as apply can forward multiple results.
+         ;; Require a reflected built-in with exactly one normal result.
          (define desc
            (with-handlers ([exn:fail? (lambda (_) #f)])
              (primitive->description sym)))
