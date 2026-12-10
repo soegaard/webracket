@@ -4,7 +4,7 @@
 arities for all 1,443 registered core primitives. The compiler also consumes
 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+62 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
 permissions, 40 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 53 comparison-repeatability decisions, and
@@ -550,9 +550,9 @@ their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` adopts 57 existing constant folds for unary predicates,
-arithmetic operators, comparisons, and `zero?`.
-The compiler supplies explicit host evaluators and the target evaluator
+`private/primitive-fold.rkt` adopts 62 existing constant folds, including
+predicate, arithmetic, comparison, identity, and stencil calls.
+The compiler supplies explicit host and target evaluators, including
 `wr-signed-fixnum?`. The metadata parser records symbolic evaluator names.
 The fold adapter selects the reviewed descriptor for each adopted binding.
 
@@ -569,7 +569,8 @@ exceptions and results that fail the reviewed count or type check decline the fo
 fold retains the original application for normal compilation and runtime checks.
 Successful results pass through the existing constant normalizer. Predicate
 and comparison evaluators return one immediate boolean. Arithmetic evaluators
-return one number.
+return one number. The `identity` evaluator returns the operand itself, and
+the stencil mask-width evaluator returns the target's exact width, `26`.
 
 The simplifier requires a verified core reference and operands it can extract as
 quoted datums. The extractor declines syntax quotes and keeps literal `#f` as a
@@ -578,8 +579,8 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-The reviewed evaluator inventory supplies legacy permission for the 57 adopted
-folds. The 12 remaining `foldable` flags in `primitives-db.rkt` supply permission
+The reviewed evaluator inventory supplies legacy permission for the 62 adopted
+folds. The seven remaining `foldable` flags in `primitives-db.rkt` supply permission
 for the legacy fallback, which evaluates calls through `webracket/primitives`.
 Discardability and repeatability have their own adapters.
 
@@ -613,6 +614,15 @@ The fourteen type and resource predicates fold quoted datums to booleans.
 Constructing live resource values and applying the predicates to them remain
 runtime operations. The `treelist?` evaluator uses the WebRacket façade to
 preserve support for the host treelist compatibility implementation.
+
+The stencil folds use target evaluators for ordinary and system stencil
+vectors. The `identity` fold checks that its evaluator returns the same
+object, including `#f`. It applies to core references while imports of
+`webracket/function` use the provider binding.
+
+The remaining flags cover `eq?`, `eqv?`, `equal?`, `fxvector?`,
+`chaperone?`, `continuation?`, and `subprocess?`.
+[Reproductions and proposed fixes](primitive-semantics-validation.md#remaining-foldable-flags)
 
 ### Constant folding and repeatability for the reviewed unary predicates
 

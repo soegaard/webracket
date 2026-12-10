@@ -47,6 +47,11 @@
           'procedure? '(portable host-procedure?)
           'thread? '(portable host-thread?) 'thread-group? '(portable host-thread-group?)
           'treelist? '(portable host-treelist?) 'will-executor? '(portable host-will-executor?)
+          'identity '(portable host-identity)
+          '$stencil-vector? '(target wr-any-stencil-vector?)
+          '$system-stencil-vector? '(target wr-system-stencil-vector?)
+          'stencil-vector? '(target wr-stencil-vector?)
+          'stencil-vector-mask-width '(target wr-stencil-vector-mask-width)
           '+ '(portable host-add) '- '(portable host-subtract)
           '* '(portable host-multiply) '/ '(portable host-divide)
           'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
@@ -65,9 +70,9 @@
 
 (define numeric-fold-names '(+ * - /))
 
-;; Reviewed operand types and arities for boolean folds with explicit signatures.
-;; Variadic comparisons require at least one operand.
-(define typed-boolean-fold-shapes
+;; A shape gives the operand type, arity, and optional result type (boolean
+;; by default). Variadic comparisons require at least one operand.
+(define typed-fold-shapes
   (hasheq 'boolean=? '(boolean 2) 'char=? '(char variadic)
           'string=? '(string variadic) 'symbol=? '(symbol 2) 'zero? '(number 1)
           'complex? '(any 1) 'flonum? '(any 1)
@@ -78,7 +83,8 @@
           'string<? '(string variadic) 'string<=? '(string variadic)
           'string>? '(string variadic) 'string>=? '(string variadic)
           '= '(number variadic) '< '(real variadic) '<= '(real variadic)
-          '> '(real variadic) '>= '(real variadic)))
+          '> '(real variadic) '>= '(real variadic)
+          'identity '(any 1 any) 'stencil-vector-mask-width '(any 0 (literal 26))))
 
 (define primitive-typed-comparison-rewrite-names '(boolean=? char=? string=? symbol=?))
 
@@ -96,10 +102,11 @@
           signature)]
     [_ #f]))
 
-;; reviewed-typed-boolean-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
-;;   Require the reviewed core binding, operand types, arity, and boolean result.
-(define (reviewed-typed-boolean-signature name entry)
-  (match-define (list type arity) (hash-ref typed-boolean-fold-shapes name))
+;; reviewed-typed-fold-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
+;;   Require the reviewed core binding, operand types, arity, and result.
+(define (reviewed-typed-fold-signature name entry)
+  (match-define (list* type arity result-types) (hash-ref typed-fold-shapes name))
+  (define results (if (null? result-types) '(values boolean) (cons 'values result-types)))
   (define variadic? (eq? arity 'variadic))
   (match (primitive-semantics-signatures entry)
     [(list signature)
@@ -113,7 +120,7 @@
           (not (primitive-signature-last signature))
           (null? (primitive-signature-keywords signature))
           (null? (primitive-signature-requirements signature))
-          (equal? (primitive-signature-results signature) '(values boolean))
+          (equal? (primitive-signature-results signature) results)
           signature)]
     [_ #f]))
 
@@ -128,7 +135,7 @@
     (define signature
       (cond
         [(memq name numeric-fold-names) (reviewed-arithmetic-signature name entry)]
-        [(hash-has-key? typed-boolean-fold-shapes name) (reviewed-typed-boolean-signature name entry)]
+        [(hash-has-key? typed-fold-shapes name) (reviewed-typed-fold-signature name entry)]
         [else
          (and (equal? (primitive-semantics-binding entry) key)
               (eq? (primitive-semantics-lowering entry) name)
@@ -173,7 +180,7 @@
     (define plan (hash-ref folds key #f))
     (define name (match key [(list 'core name) name] [_ #f]))
     (define expected (hash-ref approved-evaluators name #f))
-    (define shape (hash-ref typed-boolean-fold-shapes name #f))
+    (define shape (hash-ref typed-fold-shapes name #f))
     (define arity-ok?
       (cond
         [shape
@@ -187,7 +194,15 @@
     (cond
       [(and expected (equal? plan expected) arity-ok?)
        (define evaluator (hash-ref evaluators (cadr plan) #f))
-       (define result? (if (memq name numeric-fold-names) number? boolean?))
+       ;; result? : any/c -> boolean?
+       ;;   Check the returned literal or that identity returned its operand itself.
+       (define (result? value)
+         (match shape
+           [(list _ _ (list 'literal expected)) (eqv? value expected)]
+           [_ (case name
+                [(identity) (eq? value (car arguments))]
+                [(+ - * /) (number? value)]
+                [else (boolean? value)])]))
        (cond
          [(procedure? evaluator)
           (with-handlers ([exn:fail? (lambda (_) (primitive-fold-declined))])
@@ -271,9 +286,9 @@
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
     (values key
-            (and (reviewed-typed-boolean-signature name entry)
+            (and (reviewed-typed-fold-signature name entry)
                  (memq 'same-typed-operands (primitive-semantics-rewrites entry))
-                 (car (hash-ref typed-boolean-fold-shapes name))))))
+                 (car (hash-ref typed-fold-shapes name))))))
 
 (define literal-accessor-shapes
   '((vector-length (vector) exact-nonnegative-integer #f)

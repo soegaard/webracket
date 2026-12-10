@@ -5,27 +5,31 @@
 ;; Each group supplies the same declaration clauses for the listed bindings.
 ;; The catalog parser checks the clauses and their positional arities.
 (define reviewed-primitive-behavior-clauses
-  `(,@(for/list ([entry (in-list '([regexp? host-regexp?]
-                                  [pregexp? host-pregexp?]
-                                  [byte-regexp? host-byte-regexp?]
-                                  [byte-pregexp? host-byte-pregexp?]
-                                  [flvector? host-flvector?]
-                                  [bytes-converter? host-bytes-converter?]
-                                  [continuation-mark-key? host-continuation-mark-key?]
-                                  [continuation-mark-set? host-continuation-mark-set?]
-                                  [continuation-prompt-tag? host-continuation-prompt-tag?]
-                                  [thread? host-thread?]))])
-        `[(,(car entry))
+  `(,@(for/list ([entry (in-list '([regexp? portable host-regexp?]
+                                  [pregexp? portable host-pregexp?]
+                                  [byte-regexp? portable host-byte-regexp?]
+                                  [byte-pregexp? portable host-byte-pregexp?]
+                                  [flvector? portable host-flvector?]
+                                  [bytes-converter? portable host-bytes-converter?]
+                                  [continuation-mark-key? portable host-continuation-mark-key?]
+                                  [continuation-mark-set? portable host-continuation-mark-set?]
+                                  [continuation-prompt-tag? portable host-continuation-prompt-tag?]
+                                  [thread? portable host-thread?]
+                                  [$stencil-vector? target wr-any-stencil-vector?]
+                                  [$system-stencil-vector? target wr-system-stencil-vector?]
+                                  [stencil-vector? target wr-stencil-vector?]))])
+        (define name (car entry))
+        `[(,name)
           [signatures [([v any]) -> (values boolean)]]
           [effects none] [allocation none] [raises checks-only] [termination guaranteed]
-          [fold (portable ,(cadr entry))]])
+          [lowering ,name] [fold ,(cdr entry)]])
 
     [(boxed? cons?
       environment-variables? ephemeron? external? hash-placeholder?
       impersonator-property? instance? linklet-bundle? linklet-directory? linklet?
       module-path-index? module-variable-reference? module-variable? mpair?
       placeholder? resolved-module-path? struct? unquoted-printing-string?
-      variable-reference? weak-box? $stencil-vector? $system-stencil-vector? stencil-vector?)
+      variable-reference? weak-box?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -172,7 +176,8 @@
 
     [(stencil-vector-mask-width)
      [signatures [() -> (values (literal 26))]]
-     [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
+     [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+     [lowering stencil-vector-mask-width] [fold (target wr-stencil-vector-mask-width)]]
 
     [(system-path-convention-type)
      [signatures [() -> (values symbol)]]

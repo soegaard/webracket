@@ -2,7 +2,9 @@
 
 (require rackunit file/sha1 (only-in racket/flonum flvector?)
          "support/primitive-fold-cases.rkt"
-         (only-in "support/primitive-remaining-fold-cases.rkt" remaining-fold-resource-predicates)
+         (only-in "support/primitive-remaining-fold-cases.rkt"
+                  remaining-fold-resource-predicates remaining-fold-stencil-policies)
+         (prefix-in provider: (only-in "../pkgs/webracket/function.rkt" identity))
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-fold.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -128,11 +130,15 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the fifty-seven reviewed folds use descriptors without database flags"
+(test-case "the sixty-two reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
+  (define stencil-policies
+    (for/hash ([row (in-list remaining-fold-stencil-policies)])
+      (values (list 'core (car row)) (cadr row))))
   (check-equal?
    projection
-   (for/fold ([plans (hash '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)
+   (for/fold ([plans (hash-set* stencil-policies
+                          '(core not) '(portable host-not) '(core fixnum?) '(target wr-signed-fixnum?)
                           '(core +) '(portable host-add) '(core -) '(portable host-subtract)
                           '(core *) '(portable host-multiply) '(core /) '(portable host-divide)
                           '(core boolean=?) '(portable host-boolean=?) '(core string=?) '(portable host-string=?)
@@ -140,11 +146,12 @@
                           '(core string>?) '(portable host-string>?) '(core string>=?) '(portable host-string>=?)
                           '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
                           '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
-                          '(core >) '(portable host->) '(core >=) '(portable host->=))])
+                          '(core >) '(portable host->) '(core >=) '(portable host->=)
+                          '(core identity) '(portable host-identity))])
              ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names
                                      remaining-fold-resource-predicates))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 57)
+  (check-equal? (hash-count projection) 62)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -238,10 +245,56 @@
         (check-false (compiler:foldable? name))
         (check-equal? (simplified (datum->syntax #f form) mode) form)))))
 
-(test-case "legacy permissions and evaluation still cover fallback folds"
+(test-case "identity preserves the operand and verified binding"
+  (define operand (vector 'sample))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (define result (compiler:evaluate-primitive-fold 'identity (list operand)))
+      (check-eq? (primitive-fold-success-value result) operand)
+      (check-equal? (compiler:evaluate-primitive-fold 'identity '(#f)) (primitive-fold-success #f))
+      (for ([args '(() (#f #t))])
+        (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold 'identity args))))
+      (check-equal? (simplified (datum->syntax #f '(identity (quote (1 . 2)))) mode) '(quote (1 . 2)))
+      (check-equal? (simplified (datum->syntax #f '(identity (quote-syntax marker))) mode)
+                    '(identity (quote-syntax marker)))
+      (check-false (compiler:foldable? #'provider:identity))
+      (check-false (primitive-fold-binding-key #'provider:identity compiler:simplify-primitive-identifier))))
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    (check-true
+     (primitive-fold-declined?
+      (primitive-fold-evaluate '(core identity) (list operand)
+                               (lambda () (error 'identity "unexpected fallback"))
+                               #:evaluators (hasheq 'host-identity (lambda (v) (vector (vector-ref v 0)))))))))
+
+(test-case "stencil folds use WebRacket's target predicates and exact mask width"
+  (define plain ((compiler:primitive-value/ref 'stencil-vector) 1 'sample))
+  (define system ((compiler:primitive-value/ref '$system-stencil-vector) 1 'sample))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (for ([row '([$stencil-vector? #t #t]
+                   [$system-stencil-vector? #f #t]
+                   [stencil-vector? #t #f])])
+        (match-define (list name plain? system?) row)
+        (for ([input (in-list (list plain system #f))]
+              [answer (in-list (list plain? system? #f))])
+          (check-equal? (compiler:evaluate-primitive-fold name (list input)) (primitive-fold-success answer)))
+        (check-equal? (simplified (datum->syntax #f `(,name (quote #f))) mode) '(quote #f))
+        (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold name '()))))
+      (check-equal? (compiler:evaluate-primitive-fold 'stencil-vector-mask-width '()) (primitive-fold-success 26))
+      (check-equal? (simplified (datum->syntax #f '(stencil-vector-mask-width)) mode) '(quote 26))
+      (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold 'stencil-vector-mask-width '(0))))))
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    (for ([wrong '(58 26.0 #f)])
+      (check-true
+       (primitive-fold-declined?
+        (primitive-fold-evaluate '(core stencil-vector-mask-width) '()
+                                 (lambda () (error 'stencil-vector-mask-width "unexpected fallback"))
+                                 #:evaluators (hasheq 'wr-stencil-vector-mask-width (lambda () wrong))))))))
+
+(test-case "the seven blocked policies still use the legacy fallback"
   (define projection (make-primitive-fold-table primitive-semantics-table))
-  (for ([row '((identity ((1 . 2)) (1 . 2))
-               (stencil-vector-mask-width () 26))])
+  (for ([row '((eq? (1 1) #t) (eqv? (1 1) #t) (equal? (1 1) #t)
+               (chaperone? (#f) #f) (continuation? (#f) #f) (fxvector? (#f) #f) (subprocess? (#f) #f))])
     (match-define (list name arguments result) row)
     (check-false (hash-has-key? projection (list 'core name)))
     (check-not-false (compiler:primitive-has-property? name 'foldable))

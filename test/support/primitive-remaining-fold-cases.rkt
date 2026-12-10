@@ -1,8 +1,9 @@
 #lang racket/base
 
-(provide remaining-fold-resource-predicates
+(provide remaining-fold-resource-predicates remaining-fold-stencil-policies
          remaining-fold-predicate-cases remaining-fold-general-cases remaining-fold-equality-probes
-         remaining-fold-provider-imports remaining-fold-provider-form remaining-fold-provider-expected)
+         remaining-fold-provider-imports remaining-fold-provider-form remaining-fold-provider-expected
+         remaining-fold-cache-cases)
 
 ;; The third column is the answer for the constructed value. The literal
 ;; controls use representations shared by all these predicates.
@@ -34,6 +35,12 @@
              #:unless (memq (car witness) '($stencil-vector? $system-stencil-vector? stencil-vector?
                                             chaperone? continuation? fxvector? subprocess?)))
     (car witness)))
+
+(define remaining-fold-stencil-policies
+  '([$stencil-vector? (target wr-any-stencil-vector?)]
+    [$system-stencil-vector? (target wr-system-stencil-vector?)]
+    [stencil-vector? (target wr-stencil-vector?)]
+    [stencil-vector-mask-width (target wr-stencil-vector-mask-width)]))
 
 (define remaining-fold-predicate-cases
   (for/list ([witness (in-list predicate-witnesses)])
@@ -115,3 +122,14 @@
            (let ([identity (lambda (v) (list 'shadow v))]) (identity #f)))))
 
 (define remaining-fold-provider-expected '(#f #f #(1 2) #(1 2) value value (provider core) core provider (shadow #f)))
+
+;; The published dependency contains every migrated fold. A source-free
+;; consumer can execute the folded results after the dependency is removed.
+(define remaining-fold-cache-cases
+  (let ([unary-names (append remaining-fold-resource-predicates
+                             '($stencil-vector? $system-stencil-vector? stencil-vector?))])
+    (list
+     (list 'remaining-folds
+           `(list ,@(for/list ([name (in-list unary-names)]) `(,name #f))
+                  (identity '(1 . 2)) (stencil-vector-mask-width))
+           `(returned (,@(for/list ([name (in-list unary-names)]) #f) (1 . 2) 26))))))

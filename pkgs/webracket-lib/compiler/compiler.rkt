@@ -1614,6 +1614,12 @@
           ;; The host façade also supports Racket versions without native treelists.
           'host-treelist? (lambda (value) ((primitive-value/ref 'treelist?) value))
           'host-will-executor? will-executor?
+          'host-identity identity
+          ;; Use the façade's WebRacket stencil representation and mask width.
+          'wr-any-stencil-vector? (lambda (value) ((primitive-value/ref '$stencil-vector?) value))
+          'wr-system-stencil-vector? (lambda (value) ((primitive-value/ref '$system-stencil-vector?) value))
+          'wr-stencil-vector? (lambda (value) ((primitive-value/ref 'stencil-vector?) value))
+          'wr-stencil-vector-mask-width (lambda () ((primitive-value/ref 'stencil-vector-mask-width)))
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
           'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?

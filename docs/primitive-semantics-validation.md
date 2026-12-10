@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+62 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2434,11 +2434,54 @@ controls with constructed values and first-class calls. It checks operand
 effects and arity errors in both Wasm runtimes with simplification on and off.
 [Runtime regression](../test/primitive-remaining-fold-regression.rkt)
 
+## Identity and stencil constant-fold policies
+
+The portable `identity` fold returns the same input datum, and its result guard
+declines replacement objects. The target stencil evaluators distinguish plain
+and system stencils and return the exact 26-bit mask width. The regression
+exercises core and provider `identity` imports, stencil constructors and
+first-class calls in both Wasm runtimes. The cache fixture publishes a library
+that exercises all 19 migrated folds and then runs new consumers without that
+library's source.
+[Runtime regression](../test/primitive-remaining-fold-regression.rkt)
+[Source-free and cache regression](../test/primitive-arity-cache-regression.rkt)
+
+## Remaining foldable flags
+
+Seven existing flags still supply legacy folding permission. Each has a
+reproducible difference between host folding and ordinary target evaluation.
+
+| Flag | Reproduction and cause |
+| --- | --- |
+| `eq?` | Two literals of `536870912` are host fixnums. WebRacket allocates separate bignums, so reference equality is false. |
+| `eqv?` | Two literals of `#"same"` share a host interned value. The runtime compares the two byte strings by reference. |
+| `equal?` | Two literal `hasheq` tables with the same byte-string key use shared keys on the host. Their Wasm keys are distinct references. |
+| `fxvector?` | A quoted host `(fxvector 1 2)` folds to `#t`. Quotation lowering rejects the fxvector when the predicate call is retained. |
+| `chaperone?` | A quoted host chaperoned procedure folds to `#t`. Quotation lowering rejects the procedure when the call is retained. |
+| `continuation?` | A quoted host escape continuation folds to `#t`. Quotation lowering rejects the continuation when the call is retained. |
+| `subprocess?` | A quoted host subprocess handle folds to `#t`. Quotation lowering rejects the handle when the call is retained. |
+
+Compile the quoted equality probe through the normal Node CLI in either Wasm
+runtime. Its three results are `(#f #f #f)` with simplification off and
+`(#t #t #t)` with `--enable-simplify`. Run the host-literal probe with
+Racket 9.3.0.2 and this checkout's collections on `PLTCOLLECTS`. It prints the
+quotation error with simplification off and the actual Wasm output `#t` with
+simplification on, separately for each host object.
+[Quoted equality probe](../test/repro-primitive-fold-blockers/quoted-equality.rkt)
+[Host literal probe](../test/repro-primitive-fold-blockers/host-literals.rkt)
+
+For equality, review a target-aware fold that handles values whose equality
+is known after lowering and leaves other calls to the runtime. The check must
+cover reference-sensitive hash keys as well as root operands. For the other
+four predicates, validate the target's supported quotation domain before
+folding, so erased operands and ordinary calls follow the same admission rule.
+Then review the target false-result policies for supported inputs.
+
 ## Before further adoption
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+62 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

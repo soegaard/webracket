@@ -95,6 +95,8 @@
            'host-date? 'portable 'host-date*? 'portable 'host-procedure? 'portable
            'host-thread? 'portable 'host-thread-group? 'portable
            'host-treelist? 'portable 'host-will-executor? 'portable
+           'host-identity 'portable 'wr-stencil-vector-mask-width 'target
+           'wr-any-stencil-vector? 'target 'wr-system-stencil-vector? 'target 'wr-stencil-vector? 'target
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
@@ -432,6 +434,8 @@
                                  (read-single-flonum . (0 1)) (read-decimal-as-inexact . (0 1))
                                  (read-case-sensitive . (0 1)) (error-print-source-location . (0 1))
                                  (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))
+                                 ($stencil-vector? . 1) ($system-stencil-vector? . 1)
+                                 (stencil-vector? . 1) (stencil-vector-mask-width . 0)
                                  ,@(for/list ([name (in-list primitive-positional-predicate-pilot-names)])
                                      (cons name 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
@@ -1976,6 +1980,7 @@
 (define-primitive-semantics identity
   [binding (core identity)]
   [signatures [([value any]) -> (values any)]]
+  [fold (portable host-identity)]
   [lowering identity])
 
 (define-syntax-rule (define-date-constructor-semantics name result-type extra-field ...)
@@ -3356,9 +3361,13 @@
   (build-primitive-semantics-table
    (for*/list ([group (in-list reviewed-primitive-behavior-clauses)]
                [name (in-list (car group))])
+     (define clauses (cdr group))
      (define lowering
-       (if (memq name primitive-positional-predicate-pilot-names) `([lowering ,name]) '()))
-     (parse-primitive-semantics name `([binding (core ,name)] ,@lowering ,@(cdr group))))))
+       (if (and (memq name primitive-positional-predicate-pilot-names)
+                (not (assq 'lowering clauses)))
+           `([lowering ,name])
+           '()))
+     (parse-primitive-semantics name `([binding (core ,name)] ,@lowering ,@clauses)))))
 
 (define reviewed-primitive-behavior-names
   (sort (map cadr (hash-keys reviewed-primitive-behavior-table)) symbol<?))
