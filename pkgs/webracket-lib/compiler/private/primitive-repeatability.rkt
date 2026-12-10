@@ -10,8 +10,9 @@
 
 ;; These lowerings were absent from the legacy comparison whitelist.
 (define primitive-repeatability-refinement-names
-  '(fixnum? null? void? eof-object? pair? bytes? keyword? vector? box?
-    number? real? rational? integer? exact-integer?))
+  (append '(fixnum? null? void? eof-object? pair? bytes? keyword? vector? box?
+            number? real? rational? integer? exact-integer?)
+          primitive-positional-predicate-pilot-names))
 
 (define predicate-pilot-names
   (append '(not boolean? char? string? symbol?) primitive-repeatability-refinement-names))

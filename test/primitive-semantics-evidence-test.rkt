@@ -3,6 +3,7 @@
 ;; A review aid, not an optimizer or a proof of effect absence. Full transitive
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
+         (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/primitive-fold-cases.rkt" unary-fold-names unary-fold-evaluator-name)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
@@ -455,11 +456,14 @@
 (test-case "catalog behavior declarations provide evidence independently of optimizer permissions"
   (define reviewed-names (list->seteq reviewed-primitive-behavior-names))
   (check-true (set=? reviewed-names arity-only-names))
+  (check-equal? (length positional-predicate-names) 21)
+  (check-equal? primitive-positional-predicate-pilot-names positional-predicate-names)
   (for ([name (in-list primitive-arity-only-names)])
     (define label (symbol->string name))
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (check-eq? (primitive-semantics-predicate entry) 'unknown label)
-    (check-eq? (primitive-semantics-lowering entry) 'unknown label)
+    (check-eq? (primitive-semantics-lowering entry)
+               (if (memq name positional-predicate-names) name 'unknown) label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)
     (define signatures (primitive-semantics-signatures entry))
     (for ([signature (in-list signatures)])
@@ -511,6 +515,10 @@
                  (equal? behavior (primitive-behavior 'none 'none 'checks-only 'guaranteed 'never)))
         (define label (symbol->string name))
         (define root (helper-form (string->symbol (format "$~a" name))))
+        (when (memq name positional-predicate-names)
+          (check-equal? (assoc 'type (filter pair? (cddr root))) '(type $Prim1) label)
+          (check-equal? (primitive-signature-arity signature) 1 label)
+          (check-equal? results '(values boolean) label))
         (define function
           (cond
             [(eq? name 'empty?)

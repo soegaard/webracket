@@ -3,6 +3,7 @@
 (require rackunit file/sha1
          (prefix-in unary: racket/base)
          "support/primitive-result-count-cases.rkt"
+         (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-result-count.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -71,8 +72,8 @@
 (test-case "the projection adopts the reviewed rest relation and fixed predicate signatures"
   (define projection (make-primitive-result-count-table primitive-semantics-table))
   (check-equal? (sort (map cadr (hash-keys projection)) symbol<?)
-                (sort (cons 'values counted-predicate-names) symbol<?))
-  (check-equal? (hash-count projection) 20)
+                (sort (cons 'values (append counted-predicate-names positional-predicate-names)) symbol<?))
+  (check-equal? (hash-count projection) 41)
   (check-true (immutable? projection))
   (check-exn #rx"missing approved declaration"
              (lambda () (make-primitive-result-count-table (hash-remove primitive-semantics-table '(core values)))))
@@ -150,6 +151,22 @@
         (check-false (compiler:pruning-primitive-result-count name argc)))))
   (printf "predicate count migration: ~a fixed count decisions agree at the approved arity\n"
           (length counted-predicate-names)))
+
+(test-case "all 21 positional predicate counts agree with the independent SCC result"
+  (for ([name (in-list positional-predicate-names)])
+    (define key (list 'core name))
+    (define previous (compiler:pruning-primitive-result-count/legacy name 1))
+    (check-equal? previous 1)
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-result-count-mode mode])
+        (check-equal? (primitive-result-count-ref key 1 (lambda () previous)) previous)
+        (check-equal? (compiler:pruning-primitive-result-count name 1) previous)))
+    (parameterize ([current-primitive-result-count-mode 'metadata])
+      (define (unexpected-fallback) (error 'legacy "unexpected fallback"))
+      (check-equal? (primitive-result-count-ref key 1 unexpected-fallback) 1)
+      (for ([argc '(0 2 6)])
+        (check-false (primitive-result-count-ref key argc unexpected-fallback))
+        (check-false (compiler:pruning-primitive-result-count name argc))))))
 
 (test-case "unsupported predicate signatures do not supply a pruning count"
   (define key '(core pair?))

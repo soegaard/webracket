@@ -58,6 +58,7 @@
          "support/primitive-runtime-resource-cases.rkt"
          "support/primitive-synchronization-cases.rkt"
          "support/primitive-reviewed-single-result-cases.rkt"
+         "support/primitive-positional-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -294,7 +295,7 @@
 ;; boolean-cases-for : boolean? -> list?
 ;;   Include the renamed and foreign comparison cases for module programs.
 (define (boolean-cases-for module?)
-  (append boolean-result-cases unary-comparison-cases
+  (append boolean-result-cases unary-comparison-cases positional-predicate-cases
           (if module? module-unary-comparison-cases '())))
 
 ;; single-result-cases-for : boolean? -> list?
@@ -589,6 +590,7 @@
         (append
          (if module? module-imports '())
          (if module? reviewed-single-result-imports '())
+         (if module? positional-predicate-imports '())
          (if module? unary-predicate-imports '())
          (if module? typed-comparison-imports '())
          (if module? arithmetic-imports '())

@@ -2,13 +2,13 @@
 
 This review covers the metadata in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 1,443 positional arities, 913 single-result proofs, 214
+The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call permissions,
-19 fixed result counts, and the call-specific result count and unary identity rules for `values`,
-32 comparison-repeatability decisions, and the mutable normal result
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
+40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
+53 comparison-repeatability decisions, and the mutable normal result
 of `make-vector`, including three predicates of that result, and the existing
 `box?`, `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus the existing `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?`
@@ -2387,14 +2387,35 @@ the same cases through an isolated result-adapter edit, warm reuse, and
 recovery from the published expansion artifacts with the dependency source
 unavailable. [Runtime and cache fixtures](../test/support/primitive-reviewed-single-result-cases.rkt)
 
+## Positional predicate adoption
+
+The evidence test checks 21 explicit unary lowerings against the rendered
+`$Prim1` functions. These helpers return Boolean immediates after inspecting
+tags, immutable fields, or stable compatibility values. The runtime baseline
+checks matching and nonmatching operands through both direct and first-class
+calls. The prompt-tag check uses the supported root tag.
+
+The first stage adopts 21 Boolean-result proofs and 21 repeatability proofs.
+The `mpair?` comparison repro requires both proofs to fold and preserves the
+two evaluations at that stage. The second stage adopts 21 unary discard
+permissions and 21 SCC result counts. The valid unary counts agree with the
+legacy calculation. The discard comparison returns the old answer while
+recognizing the approved unary refinements.
+
+The matrix runs both repros, operand effects, zero and multiple operand values,
+shadowed calls, `box-cas!` mutations, and recursive binding checks. The same
+cases run through cache invalidation and recovery from published artifacts
+with dependency source unavailable.
+[Runtime and cache fixtures](../test/support/primitive-positional-predicate-cases.rkt)
+
 ## Before further adoption
 
-All 1,443 positional arities, 913 single-result proofs, 214 boolean-result proofs,
+All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
-32 comparison-repeatability decisions and result mutability for
+53 comparison-repeatability decisions and result mutability for
 `make-vector`, three vector predicates of its result, and the `box?`,
 `mutable-box?`, `immutable-box?` and `immutable?` facts around core `box` and `box-immutable`,
 plus `vector?`, `mutable-vector?`, `immutable-vector?` and `immutable?` around core

@@ -2,10 +2,13 @@
 
 (require rackunit file/sha1
          "support/unary-predicate-cases.rkt"
+         (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
                   current-primitive-arity-mode)
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
                   current-primitive-single-result-mode)
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-result-count.rkt"
+                  current-primitive-result-count-mode)
          "../pkgs/webracket-lib/compiler/private/primitive-discard.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -38,7 +41,7 @@
   (define (pair? value) (values value value))
   (define pair-id #'pair?))
 (require (submod "." foreign-provider)
-         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?])
+         (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [mpair? renamed-mpair?])
          (prefix-in unary: racket/base))
 
 ;; simplified : syntax? symbol? -> datum?
@@ -157,9 +160,9 @@
 
 (test-case "only the reviewed unary declarations are projected"
   (define projection (make-primitive-discard-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 19)
+  (check-equal? (hash-count projection) 40)
   (check-equal? projection
-                (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names))])
+                (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names positional-predicate-names))])
                   (values (list 'core name) 1)))
   (check-true (immutable? projection))
   (for ([key '((core not) (core fixnum?) (core pair?))])
@@ -410,6 +413,82 @@
   (parameterize ([current-primitive-discard-mode 'metadata])
     (check-true (primitive-discard-ref '(core fixnum?) 1 (lambda () (error 'legacy "unexpected fallback")))))
   (printf "fixnum? discard comparison: only the unary false-to-true refinement is allowed\n"))
+
+(test-case "positional predicate discard permission requires the exact unary arity"
+  (for* ([name (in-list positional-predicate-names)] [argc '(0 1 2 6)])
+    (define key (list 'core name))
+    (check-false (compiler:discardable-primitive-call?/legacy name argc))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-discard-mode mode])
+        (define expected (and (eq? mode 'metadata) (= argc 1)))
+        (check-equal? (primitive-discard-ref key argc (lambda () #f)) expected)
+        (check-equal? (compiler:discardable-primitive-call? name argc) expected))))
+  (parameterize ([current-primitive-discard-mode 'compare])
+    (check-exn #rx"permission disagreement"
+               (lambda () (primitive-discard-ref '(core mpair?) 2 (lambda () #f)
+                                                  #:arities (hash '(core mpair?) 2))))
+    (check-exn #rx"permission disagreement"
+               (lambda () (primitive-discard-ref '(core mpair?) 1 (lambda () #t)
+                                                  #:arities (hash '(core mpair?) #f)))))
+  (parameterize ([current-primitive-discard-mode 'metadata])
+    (check-true (compiler:discardable-primitive-call? #'renamed-mpair? 1))
+    (parameterize ([current-provider-owned-primitive-aliases (seteq 'mpair?)])
+      (check-false (compiler:discardable-primitive-call? #'renamed-mpair? 1)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (parameterize ([current-ffi-foreigns (list (foreign 'mpair? "probe" "foreignPair" '(value) '(value value)))])
+          (compiler:reset-ffi-primitives)
+          (check-false (compiler:discardable-primitive-call? #'renamed-mpair? 1))))
+      compiler:reset-ffi-primitives)))
+
+(test-case "mpair? simplification removes only safe unused calls"
+  (define source #'(lambda (x) (if x (begin (mpair? x) 'done) 'other)))
+  (define before (simplified source 'legacy))
+  (define after (simplified source 'metadata))
+  (check-equal? before '(#%expression (λ (x) (if x (begin (mpair? x) (quote done)) (quote other)))))
+  (check-equal? (simplified source 'compare) before)
+  (check-equal? after '(#%expression (λ (x) (if x (quote done) (quote other)))))
+  (printf "unused mpair? legacy ~s, metadata ~s\n" before after)
+  (define unused-binding #'(lambda (x) (let ([unused (mpair? x)]) 'done)))
+  (define before-binding (simplified unused-binding 'legacy))
+  (check-not-false (memq 'mpair? (flatten before-binding)))
+  (check-equal? (simplified unused-binding 'compare) before-binding)
+  (check-equal? (simplified unused-binding 'metadata) '(#%expression (λ (x) (quote done))))
+  (for ([source (in-list (list #'(lambda (x) (if x (begin (mpair? (begin (display x) x)) 'done) 'other))
+                               #'(lambda (x) (if x (begin (mpair? (values)) 'done) 'other))
+                               #'(lambda (x) (if x (begin (mpair? (values 1 2)) 'done) 'other))
+                               #'(lambda (x) (if x (begin (mpair? x x) 'done) 'other))
+                               #'(lambda (mpair? x) (if x (begin (mpair? x) 'done) 'other))
+                               #'(lambda (b) (if b (begin (box-cas! b #f 'new) 'done) 'other))))])
+    (define previous (simplified source 'legacy))
+    (check-equal? (simplified source 'compare) previous)
+    (check-equal? (simplified source 'metadata) previous)))
+
+(test-case "SCC prunes safe unused mpair? bindings after checking result count and readiness"
+  (define safe #'(letrec-values ([(unused) (mpair? #f)]) 'done))
+  (define retained
+    (list #'(letrec-values ([() (mpair? #f)]) 'done)
+          #'(letrec-values ([(first second) (mpair? #f)]) 'done)
+          #'(letrec-values ([(unused) (mpair? later)] [(later) 'other]) 'done)
+          #'(letrec-values ([(unused) (mpair? (values))]) 'done)
+          #'(letrec-values ([(unused) (mpair? (values 1 2))]) 'done)))
+  (for ([strategy '(basic waddell scc)])
+    (define before (parameterize ([current-primitive-result-count-mode 'legacy])
+                     (lowered safe 'legacy strategy #f)))
+    (check-true (string-contains? before "mpair?"))
+    (parameterize ([current-primitive-result-count-mode 'compare])
+      (check-equal? (lowered safe 'compare strategy #f) before))
+    (parameterize ([current-primitive-result-count-mode 'metadata])
+      (define after (lowered safe 'metadata strategy #f))
+      (check-equal? after (if (eq? strategy 'scc) "(topbegin (quote done))" before))
+      (when (eq? strategy 'scc) (printf "unused mpair? SCC legacy ~a, metadata ~a\n" before after)))
+    (for ([source (in-list retained)])
+      (define previous (parameterize ([current-primitive-result-count-mode 'legacy])
+                         (lowered source 'legacy strategy #f)))
+      (for ([mode '(compare metadata)])
+        (parameterize ([current-primitive-result-count-mode mode])
+          (check-equal? (lowered source mode strategy #f) previous))))))
 
 (test-case "fixnum? ownership excludes shadows, providers and FFI overrides"
   (for ([mode '(legacy compare metadata)])

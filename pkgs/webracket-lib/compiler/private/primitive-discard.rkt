@@ -10,8 +10,13 @@
 
 ;; New declarations never opt in to deletion automatically.
 (define primitive-discard-pilot-names
-  '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
-    number? real? rational? integer? exact-integer?))
+  (append '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
+            number? real? rational? integer? exact-integer?)
+          primitive-positional-predicate-pilot-names))
+
+(define discard-refinement-keys
+  (for/list ([name (in-list (cons 'fixnum? primitive-positional-predicate-pilot-names))])
+    (list 'core name)))
 
 ;; make-primitive-discard-table : hash? -> immutable-hash?
 ;;   Project a reviewed call arity or #f when any required safety fact is absent.
@@ -51,7 +56,7 @@
       mode)))
 
 ;; primitive-discard-ref : any/c exact-nonnegative-integer? (-> boolean?) [#:arities hash?] -> boolean?
-;;   Allow only the reviewed fixnum? refinement; fall back only for other keys.
+;;   Allow the reviewed unary refinements and fall back for other keys.
 ;; Optional arities defaults to the live projection and supports negative controls.
 (define (primitive-discard-ref key argc legacy #:arities [arities pilot-discard-arities])
   (define adopted? (hash-has-key? arities key))
@@ -61,10 +66,9 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     ;; The old whitelist omitted fixnum?. Only its unrestricted unary call is
-     ;; newly discardable; comparison still returns the independent old answer.
+     ;; The old whitelist omitted these predicates. Comparison keeps its answer.
      (define reviewed-refinement?
-       (and (equal? key '(core fixnum?)) (equal? argc 1)
+       (and (member key discard-refinement-keys) (equal? argc 1)
             (eq? previous #f) (eq? proposed #t)))
      (when (and adopted? (not (equal? previous proposed)) (not reviewed-refinement?))
        (error 'primitive-discard "permission disagreement for ~s at arity ~s: legacy ~s, metadata ~s"

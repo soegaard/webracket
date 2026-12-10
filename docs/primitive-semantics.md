@@ -2,12 +2,12 @@
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` supplies positional
 arities for all 1,443 registered core primitives. The compiler also consumes
-913 single-result proofs, 214 boolean-result proofs,
+913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
-partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
-permissions, 19 fixed result counts and the call-specific count for `values`, its unary
-identity simplification, 32 comparison-repeatability decisions, and
+partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
+permissions, 40 fixed result counts and the call-specific count for `values`, its unary
+identity simplification, 53 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
@@ -607,9 +607,8 @@ renamed bindings, foreign bindings, and calls with observable operand evaluation
 
 ## Fifth compiler consumer: unused-call elimination
 
-`private/primitive-discard.rkt` adopts deletion permissions for `not`, `fixnum?`,
-and seventeen other core predicates. Before migration, the old whitelist
-already covered the other eighteen entries. The projection requires exactly
+`private/primitive-discard.rkt` adopts deletion permissions for 40 core
+predicates, including the 21 positional predicates below. The projection requires exactly
 one `any` argument, no rest/last or keyword
 arguments, no dependent requirements, and one known normal result. It also
 requires all four behavior facts: `effects none`, `allocation none`,
@@ -634,9 +633,9 @@ the independent whitelist decision.
 
 The internal `current-primitive-discard-mode` parameter provides `legacy`,
 `compare` and `metadata` (the default). Comparison returns the independent old
-whitelist decision and permits only one disagreement: a verified unary core
-`fixnum?` call may change from denied to permitted. Reverse changes and changes at
-other arities are rejected. Each other adopted entry requires exact agreement.
+whitelist decision. It permits a change from denied to permitted for a verified
+unary call to `fixnum?` or one of the 21 positional predicates. It requires
+exact agreement for all other queries.
 The simplifier and all three recursive-lowering strategies run in comparison mode
 before enabling metadata by default. The metadata lookup for a resolved
 primitive ID is constant-time.
@@ -704,7 +703,7 @@ the same independently specified results for ordinary and recursive contexts.
 ## Sixth compiler consumer: call-specific result counts
 
 `private/primitive-result-count.rkt` adopts the normal result counts of core
-`values` and the nineteen unary predicates in the unused-call adapter. The
+`values` and the 40 unary predicates in the unused-call adapter. The
 `values` signature has no fixed, keyword or last arguments, one
 unrestricted rest argument, and `(same-values rest-name)` as its result relation.
 The adapter passes that projected signature and the positional argument count to
@@ -727,12 +726,10 @@ count must match the number of binders. For example:
 (letrec-values ([() (pair? #f)]) 42)       ; result-count error: retain
 ```
 
-This migrates the former `(if (eq? sym 'values) argc 1)` calculation without
-changing pruning decisions. `pruning-primitive-result-count/legacy` retains the
-old formula. Its default answer of one for other primitives is valid only after
-SCC's existing safety checks; this is not a general result-count analysis.
-The primitive-wide single-result query still does not classify `values` as
-single-valued, and the simplifier gains no new rule.
+`pruning-primitive-result-count/legacy` retains the former
+`(if (eq? sym 'values) argc 1)` formula. Its default answer of one for
+other primitives is valid after SCC's safety checks. The new positional
+predicates become eligible for pruning through the separate deletion permission.
 
 Unknown, `never`, variadic, mismatched or unsupported result descriptions produce
 `#f`, never zero. A present unsupported entry cannot fall back to a stronger
@@ -814,7 +811,7 @@ no-ops. This preserves existing optimization behavior; no speedup is claimed.
 ## Eighth compiler consumer: comparison repeatability
 
 `private/primitive-repeatability.rkt` reads existing repeatability decisions
-for five core predicates and supplies reviewed refinements for fourteen more.
+for five core predicates and supplies reviewed refinements for 35 more.
 It also projects the thirteen existing typed comparison decisions below.
 A repeatable predicate returns the same boolean on normally returning calls
 given the same operand value. The comparison rule separately checks whether the
@@ -827,7 +824,7 @@ operand is repeatable and initially preserves both evaluations:
   (let* ([first (not x)] [second (not x)]) #t))
 ```
 
-The projection admits nineteen reviewed predicate lowerings with one unrestricted
+The projection admits 40 reviewed predicate lowerings with one unrestricted
 argument, one boolean result, no additional requirements, no effects or
 allocation, checked argument errors, and guaranteed normal termination. The
 reviewed implementations inspect tags, types, or immutable value data and
@@ -841,8 +838,9 @@ scaffolding retains effects, exceptions and recursive reads. Later deletion
 requires its own independent proof. The expression proof keeps its existing
 per-pass memoization; the adapter adds no recursive analysis or decision cache.
 
-The predicate projection covers `not`, `fixnum?`, and the seventeen unary
-predicates listed under unused-call elimination. Unsupported or incomplete
+The predicate projection covers `not`, `fixnum?`, the seventeen unary
+predicates listed under unused-call elimination, and the 21 positional
+predicates below. Unsupported or incomplete
 declarations yield `#f` without a stronger legacy fallback, and a missing adopted
 declaration is an error. Source queries require binding identity and exclude
 provider-owned aliases and FFI names. Unadopted comparisons retain the independent
@@ -851,7 +849,7 @@ legacy decision.
 `current-primitive-repeatability-mode` provides `legacy`, `compare` and
 `metadata` (the default). Comparison returns the old decision and requires exact
 agreement for existing permissions. It accepts false to true for the explicit
-list of fourteen reviewed refinements. Reverse changes and differences for
+list of reviewed refinements. Reverse changes and differences for
 other adopted bindings are rejected.
 
 Before enabling that refinement, the default simplifier retained this comparison:
@@ -905,6 +903,26 @@ All twenty-five decisions require agreement in this migration. The proofs
 describe normally returning calls even when the operand expression can raise.
 Wrong-arity calls continue through the existing call validation in the
 preserved operand evaluations.
+
+### Positional predicate adoption
+
+The compiler adopts four decisions for each of 21 reviewed core predicates,
+including `mpair?`, `flvector?`, `placeholder?`, and `regexp?`. Their
+records describe a single Boolean result for one unrestricted operand.
+Each approved lowering uses the unary Wasm calling convention and checks a
+tag, immutable field, or stable compatibility value.
+
+The Boolean and repeatability proofs reduce
+`(boolean=? (mpair? x) (mpair? x))` to a true result after the original
+predicate evaluations. Unused-call elimination can also remove a safe
+`(mpair? x)` from a `begin` expression or an unused `let` binding.
+The `begin` repro places the sequence in an `if` branch to keep it intact
+through expansion. SCC uses the corresponding one-result proof when
+pruning an unused recursive binding.
+
+All three rewrites still require verified core ownership and the appropriate
+operand and binding checks. The [validation review](primitive-semantics-validation.md#positional-predicate-adoption)
+describes the direct and first-class checks and the regression cases.
 
 ## Ninth compiler consumer: constructor result mutability
 

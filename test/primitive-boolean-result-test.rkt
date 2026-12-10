@@ -3,6 +3,7 @@
 (require rackunit
          "support/unary-predicate-cases.rkt"
          "support/unary-comparison-cases.rkt"
+         (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/primitive-comparison-call-cases.rkt" comparison-primitives)
          (only-in "support/primitive-mutability-predicate-cases.rkt" mutability-predicate-primitives)
          (only-in "support/primitive-hash-cases.rkt" hash-boolean-result-primitives)
@@ -31,6 +32,8 @@
                   [srcloc? renamed-srcloc?] [identifier? renamed-identifier?])
          "../pkgs/webracket-lib/compiler/private/primitive-boolean-result.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-discard.rkt"
+                  current-primitive-discard-mode)
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-repeatability.rkt"
                   current-primitive-repeatability-mode)
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
@@ -52,7 +55,7 @@
   (define pair-id #'pair?))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [path? renamed-path?]
-                  [procedure? renamed-procedure?])
+                  [procedure? renamed-procedure?] [mpair? renamed-mpair?])
          (prefix-in unary: racket/base))
 
 ;; simplify-datum : syntax? [symbol?] [boolean?] -> datum?
@@ -75,7 +78,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 214)
+  (check-equal? (hash-count projection) 235)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives
@@ -96,6 +99,7 @@
                                                  date-time-boolean-primitives
                                                  runtime-resource-boolean-names
                                                  synchronization-boolean-names
+                                                 positional-predicate-names
                                                  '(bitwise-bit-set? vector-empty? parameter? parameterization?)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
@@ -159,6 +163,7 @@
                               date-time-boolean-primitives
                               runtime-resource-boolean-names
                               synchronization-boolean-names
+                              positional-predicate-names
                               '(bitwise-bit-set? vector-empty? parameter? parameterization?)))])
     (define key (list 'core name))
     (parameterize ([current-primitive-boolean-result-mode 'compare])
@@ -273,6 +278,29 @@
         (check-false (member 'boolean=? (flatten (simplify-comparison source 'metadata 'metadata #t))) (~a name))
         (unless debug? (printf "repeatability removes ~a comparison: ~s\n" name candidate)))))
   (printf "repeatability stage: ~a additional comparisons simplified\n" (length new-repeatable-predicates)))
+
+(test-case "Boolean and repeatability proofs remove the redundant mpair? comparison"
+  (define source #'(lambda (x) (boolean=? (mpair? x) (mpair? x))))
+  (parameterize ([current-primitive-discard-mode 'legacy])
+    (define before (simplify-comparison source 'legacy 'legacy))
+    (check-equal? before '(#%expression (λ (x) (boolean=? (mpair? x) (mpair? x)))))
+    (check-equal? (simplify-comparison source 'compare 'compare) before)
+    (check-equal? (simplify-comparison source 'metadata 'compare) before)
+    (check-equal? (simplify-comparison source 'compare 'metadata) before)
+    (define after (simplify-comparison source 'metadata 'metadata))
+    (check-repeated-predicate-fold after 'mpair?)
+    (printf "mpair? comparison legacy ~s, Boolean/repeatability metadata ~s\n" before after))
+  (check-equal? (primitive-boolean-result-binding-key #'renamed-mpair? simplify-primitive-identifier) '(core mpair?))
+  (for ([source (in-list
+                 (list #'(lambda (f) (boolean=? (mpair? (f)) (mpair? (f))))
+                       #'(lambda () (boolean=? (mpair? (values)) (mpair? (values))))
+                       #'(lambda () (boolean=? (mpair? (values 1 2)) (mpair? (values 1 2))))
+                       #'(lambda (mpair? x) (boolean=? (mpair? x) (mpair? x)))
+                       #'(lambda (b) (boolean=? (box-cas! b #f 'new) (box-cas! b #f 'new)))))])
+    (define before (simplify-comparison source 'legacy 'legacy))
+    (check-not-false (memq 'boolean=? (flatten before)))
+    (check-equal? (simplify-comparison source 'compare 'compare) before)
+    (check-equal? (simplify-comparison source 'metadata 'metadata) before)))
 
 (test-case "both proofs preserve operand checks, distinct bindings, and unknown calls"
   (define sources

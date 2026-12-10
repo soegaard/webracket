@@ -24,6 +24,7 @@
          primitive-semantics-entries primitive-semantics-table
          primitive-arity-only-groups primitive-arity-only-names
          reviewed-primitive-behavior-names
+         primitive-positional-predicate-pilot-names
          primitive-direct-only-arity-groups primitive-direct-only-arity-names
          primitive-legacy-abi-arity-groups primitive-legacy-abi-arity-names
          default-primitive-semantics-registry
@@ -43,6 +44,15 @@
 (struct primitive-semantics-registry
   (types requirements result-rules evaluators fold-guards rewrites lowerings) #:transparent)
 (struct primitive-lowering-interface (arity required-keywords allowed-keywords) #:transparent)
+
+;; Explicit adoption cohort for the positional predicates with audited unary
+;; entry points, Boolean results and repeatability/discard facts.
+(define primitive-positional-predicate-pilot-names
+  '(byte-pregexp? byte-regexp? bytes-converter?
+    continuation-mark-key? continuation-mark-set? continuation-prompt-tag?
+    environment-variables? ephemeron? flvector? hash-placeholder?
+    impersonator-property? inspector? instance? mpair? placeholder? pregexp? regexp?
+    struct? thread? unquoted-printing-string? variable-reference?))
 
 (define default-primitive-semantics-registry
   (primitive-semantics-registry
@@ -409,7 +419,9 @@
                                  (read-accept-quasiquote . (0 1)) (read-cdot . (0 1))
                                  (read-single-flonum . (0 1)) (read-decimal-as-inexact . (0 1))
                                  (read-case-sensitive . (0 1)) (error-print-source-location . (0 1))
-                                 (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))))])
+                                 (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))
+                                 ,@(for/list ([name (in-list primitive-positional-predicate-pilot-names)])
+                                     (cons name 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
@@ -3332,7 +3344,9 @@
   (build-primitive-semantics-table
    (for*/list ([group (in-list reviewed-primitive-behavior-clauses)]
                [name (in-list (car group))])
-     (parse-primitive-semantics name `([binding (core ,name)] ,@(cdr group))))))
+     (define lowering
+       (if (memq name primitive-positional-predicate-pilot-names) `([lowering ,name]) '()))
+     (parse-primitive-semantics name `([binding (core ,name)] ,@lowering ,@(cdr group))))))
 
 (define reviewed-primitive-behavior-names
   (sort (map cadr (hash-keys reviewed-primitive-behavior-table)) symbol<?))

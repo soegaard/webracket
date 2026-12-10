@@ -4,6 +4,7 @@
 ;; crosses this boundary. Argument checks, effects and repeatability are separate.
 (require (only-in "primitive-semantics.rkt"
                   primitive-semantics-table primitive-semantics-ref
+                  primitive-positional-predicate-pilot-names
                   primitive-semantics-signatures primitive-signature-results))
 
 (provide primitive-boolean-result-pilot-names
@@ -12,7 +13,8 @@
 
 ;; Explicit adoption: a new declaration cannot enable a result-type consumer.
 (define primitive-boolean-result-pilot-names
-  '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
+  (append
+   '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol?
     keyword? vector? box? number? real? rational? integer? exact-integer?
     boolean=? char=? string=? symbol=? bytes=? string-ci=? = < <= > >= zero?
     char<? char<=? char>? char>=? char-ci=? char-ci<? char-ci<=? char-ci>? char-ci>=?
@@ -63,7 +65,8 @@
     channel? channel-put-evt?
     semaphore? semaphore-peek-evt? semaphore-try-wait?
     evt? handle-evt?
-    will-executor?))
+    will-executor?)
+   primitive-positional-predicate-pilot-names))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.

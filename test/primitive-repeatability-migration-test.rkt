@@ -2,6 +2,7 @@
 
 (require rackunit file/sha1
          "support/primitive-repeatability-cases.rkt"
+         (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/unary-comparison-cases.rkt" new-repeatable-predicates)
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          (only-in "support/typed-comparison-cases.rkt" typed-comparison-examples)
@@ -110,7 +111,7 @@
         #'(lambda (not x) (boolean=? (not x) (not x)))))
 
 (test-case "independent whitelist agrees except for the reviewed repeatability refinements"
-  (define refinements (cons 'fixnum? new-repeatable-predicates))
+  (define refinements (append '(fixnum?) new-repeatable-predicates positional-predicate-names))
   (for ([name (append original-whitelist refinements '(vector-ref box values call-with-values current-output-port #f))])
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-repeatability-mode mode])
@@ -132,8 +133,10 @@
 
 (test-case "not projection ignores unrelated annotations while retaining the fixnum proof"
   (define projection (make-primitive-repeatability-table primitive-semantics-table))
+  (check-equal? (hash-count projection) 53)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-repeatability-names new-repeatable-predicates
+                                                 positional-predicate-names
                                                  (map car typed-comparison-examples)))])
                   (values (list 'core name) #t)))
   (check-true (immutable? projection))
