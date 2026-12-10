@@ -17,7 +17,7 @@
                                       parse unexpand simplify-LFE unparse-all unparse-LFE reset-counter!
                                       primitive-arity primitive-arity/legacy
                                       single-valued-primitive? single-valued-primitive?/legacy
-                                      boolean-valued-primitive? foldable? foldable?/legacy partial-foldable?
+                                      boolean-valued-primitive? foldable? foldable?/legacy
                                       evaluate-primitive-fold evaluate-primitive-fold/legacy primitive-fold-evaluators
                                       reset-ffi-primitives))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
@@ -54,18 +54,16 @@
     (define arity (compiler:primitive-arity/legacy name))
     (define one? (compiler:single-valued-primitive?/legacy name))
     (define full? (and (compiler:foldable?/legacy name) #t))
-    (define partial? (and (compiler:partial-foldable? name) #t))
     (check-equal? arity (cdr row))
     (check-equal? one? (not (memq name comparison-result-refinements)))
     (parameterize ([current-primitive-boolean-result-mode 'legacy])
       (check-false (compiler:boolean-valued-primitive? name)))
     (check-equal? full? (and (memq name full-names) #t))
-    (check-false partial?)
-    (printf "comparison baseline ~s: arity ~s, one result ~s, full ~s, partial ~s\n"
-            name arity one? full? partial?)
+    (printf "comparison baseline ~s: arity ~s, one result ~s, full fold ~s\n"
+            name arity one? full?)
     (when (memq name ordered-comparison-primitives)
-      (printf "ordered baseline ~s: arity ~s, one result ~s, boolean #f, full fold ~s, partial fold ~s\n"
-              name arity one? full? partial?))))
+      (printf "ordered baseline ~s: arity ~s, one result ~s, boolean #f, full fold ~s\n"
+              name arity one? full?))))
 
 (test-case "the original folds and retained bindings have observable IR"
   (check-equal? (length comparison-literal-examples) 13)

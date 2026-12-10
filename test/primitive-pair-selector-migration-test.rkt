@@ -13,7 +13,7 @@
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       parse unexpand simplify-LFE unparse-all unparse-LFE reset-counter!
                                       primitive-arity primitive-arity/legacy single-valued-primitive?
-                                      single-valued-primitive?/legacy partial-foldable? reset-ffi-primitives))
+                                      single-valued-primitive?/legacy reset-ffi-primitives))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 ;; simplify : datum? positive-integer? [symbol?] -> datum?
@@ -35,7 +35,6 @@
     (define one? (compiler:single-valued-primitive?/legacy name))
     (check-equal? arity 1 (symbol->string name))
     (check-true one? (symbol->string name))
-    (check-false (compiler:partial-foldable? name))
     (printf "pair selector baseline ~s: arity ~s, one result ~s\n" name arity one?)))
 
 (test-case "metadata arity agrees with the legacy path for all 21 selectors"
@@ -67,8 +66,7 @@
 (test-case "the independent literal folds retain their answers and refusals"
   (check-equal? (length pair-literal-accessor-examples) 10)
   (for ([entry (in-list pair-literal-accessor-examples)])
-    (match-define (list name expr result) entry)
-    (check-false (compiler:partial-foldable? name))
+    (match-define (list _ expr result) entry)
     (define actual (simplify `(lambda () ,expr) 1))
     (check-equal? actual `(#%expression (λ () (quote ,result))) (format "~s" expr))
     (printf "pair literal baseline ~s: ~s\n" expr actual))

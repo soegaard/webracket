@@ -3,7 +3,7 @@
 (require nanopass rackunit
          (only-in racket/base [+ addition])
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                  LFE datum same-LFE-expression? parse unexpand simplify-LFE
+                  LFE datum same-LFE-expression? parse reset-counter! unexpand simplify-LFE
                   unparse-all unparse-LFE current-simplify-profile-stats)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" variable variable-id)
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
@@ -131,6 +131,20 @@
   (define b (with-output-language (LFE Expr) `(quote-syntax ,source-b ,data)))
   (check-true (same-LFE-expression? a a))
   (check-false (same-LFE-expression? a b)))
+
+(test-case "core equality keeps the same-reference and false-operand rewrites"
+  (for* ([name '(eq? eqv? equal? equal-always?)]
+         [row '(((x x) (let-values ([(pf0) x]) (let-values ([(pf1) x]) '#t)))
+                ((#f (x)) (if (x) '#f '#t))
+                (((x) #f) (if (x) '#f '#t))
+                (((x) (x)) #f))])
+    (match-define (list operands rewritten) row)
+    (define call (cons name operands))
+    (define source (datum->syntax #f `(lambda (x) ,call)))
+    (reset-counter!)
+    (define actual
+      (unparse-all (unparse-LFE (simplify-LFE (parse (unexpand (topexpand source)))))))
+    (check-equal? actual `(#%expression (λ (x) ,(or rewritten call))) (format "~s" call))))
 
 (for* ([profile? '(#f #t)]
        [entry (list (list #'(lambda (flag x) (if flag x x)) 'if)

@@ -9,7 +9,7 @@
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       parse unexpand simplify-LFE unparse-all unparse-LFE
-                                      primitive-value/ref foldable? foldable?/legacy partial-foldable?
+                                      primitive-value/ref foldable? foldable?/legacy
                                       evaluate-primitive-fold evaluate-primitive-fold/legacy
                                       reset-ffi-primitives))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
@@ -29,7 +29,6 @@
   (check-equal? (length arithmetic-partial-fold-examples) 21)
   (check-equal? (length arithmetic-constant-fold-examples) 4)
   (for ([name '(+ * - / bitwise-and bitwise-ior bitwise-xor)])
-    (check-false (compiler:partial-foldable? name))
     (check-equal? (and (compiler:foldable?/legacy name) #t) (hash-has-key? constant-operators name))
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-fold-mode mode])

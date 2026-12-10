@@ -18,7 +18,7 @@
                                       primitive-direct-call-args primitive-inline-spec-ref
                                       primitive-inline-spec-kind primitive-inline-spec-covers-arity? single-valued-primitive?
                                       single-valued-primitive?/legacy boolean-valued-primitive?
-                                      partial-foldable? reset-ffi-primitives))
+                                      reset-ffi-primitives))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
 ;; simplify : datum? positive-integer? symbol? symbol? -> datum?
@@ -69,8 +69,7 @@
 (test-case "the independent literal folds retain their answers and refusals"
   (check-equal? (length literal-accessor-examples) 7)
   (for ([row (in-list literal-accessor-examples)])
-    (match-define (list name call result) row)
-    (check-false (compiler:partial-foldable? name))
+    (match-define (list _ call result) row)
     (define actual (simplify `(lambda () ,call) 1))
     (check-equal? actual `(#%expression (λ () (quote ,result))) (format "~s" call))
     (printf "collection literal ~s: ~s\n" call actual))

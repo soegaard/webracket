@@ -88,7 +88,7 @@
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-accepted-counts
                                  primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
-                                 single-valued-primitive?/legacy boolean-valued-primitive? foldable?/legacy partial-foldable?
+                                 single-valued-primitive?/legacy boolean-valued-primitive? foldable?/legacy
                                  discardable-primitive-call?/legacy simplify-primitive-identifier)))
 
 (module foreign-provider racket/base
@@ -339,7 +339,6 @@
    'oldSingleValued (and (old:single-valued-primitive?/legacy name) #t)
    'hostResultArity (~s (primitive-description-result-arity reflected))
    'oldFoldable (and (old:foldable?/legacy name) #t)
-   'oldPartialFoldable (and (old:partial-foldable? name) #t)
    'oldDiscardableAtCounts0To3 (for/list ([n (in-range 4)]) (and (old:discardable-primitive-call?/legacy name n) #t))
    'inlineShape (if inline (list (~a (old:primitive-inline-spec-kind inline))
                                 (old:primitive-inline-spec-min inline) (old:primitive-inline-spec-max inline)) #f)
@@ -375,11 +374,6 @@
                                                complex? flonum? positive? negative? exact? inexact? treelist?
                                                string<? string<=? string>? string>=? eq? eqv? equal?
                                                thread-group? custodian? custodian-box? security-guard? will-executor?)) #t) (~a name))
-    (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(null? pair? bytes? vector? box? procedure?
-                                               unbox
-                                               eq? eqv? equal? equal-always?)) #t)
-                  (~a name))
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
@@ -1316,7 +1310,7 @@
                                   'reviewedCatalog reviewed-catalog-evidence
                                   'scope "debug instrumentation disabled; transitive inventories include error paths and are not effect proofs") out)))
 (for ([row (in-list comparison)])
-  (printf "~a: arity ~a; single result ~a; fold ~a; partial fold ~a; classification ~a\n"
+  (printf "~a: arity ~a; single result ~a; fold ~a; classification ~a\n"
           (hash-ref row 'name) (hash-ref row 'declaredArity) (hash-ref row 'oldSingleValued)
-          (hash-ref row 'oldFoldable) (hash-ref row 'oldPartialFoldable) (hash-ref row 'classification)))
+          (hash-ref row 'oldFoldable) (hash-ref row 'classification)))
 (printf "EVIDENCE ~a\n" (build-path work "evidence.json"))

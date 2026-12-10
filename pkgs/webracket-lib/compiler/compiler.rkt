@@ -64,7 +64,7 @@
                   primitive-fold-binding-key primitive-fold-permitted? primitive-fold-evaluate
                   primitive-arithmetic-rewrite-names primitive-arithmetic-rewrite-ref
                   primitive-typed-comparison-rewrite-names primitive-typed-comparison-rewrite-ref
-                  primitive-literal-accessor-rewrite-names primitive-literal-accessor-rewrite?
+                  primitive-literal-accessor-rewrite?
                   primitive-literal-predicate-rewrite-names primitive-literal-predicate-rewrite?
                   primitive-fold-success primitive-fold-success? primitive-fold-success-value primitive-fold-declined)
          (only-in "private/primitive-discard.rkt"
@@ -1228,20 +1228,6 @@
      (and (compiler-primitive? v)
           (not (ffi-primitive? sym))
           (primitive-fold-permitted? (list 'core sym) (lambda () (and (foldable?/legacy sym) #t))))]))
-
-;; partial-foldable? : (or/c syntax? variable? symbol?) -> boolean?
-;;   Check whether `v` names a primitive with local algebraic folds.
-(define (partial-foldable? v)
-  (cond
-    [(syntax? v)
-     (and (primitive? v)
-          (primitive-has-property? (syntax-e v) 'partial-foldable))]
-    [(variable? v)
-     (and (primitive? v)
-          (primitive-has-property? (syntax-e (variable-id v)) 'partial-foldable))]
-    [else
-     (and (primitive? v)
-          (primitive-has-property? v 'partial-foldable))]))
 
 ;; discardable-primitive-call?/legacy : (or/c symbol? #f) exact-nonnegative-integer? -> boolean?
 ;;   Retain the independent pre-migration whitelist for comparison and fallback.
@@ -6983,14 +6969,23 @@
                     [else no-partial-fold])]
                  [else no-partial-fold])))]
         [_ #f]))
-    ;; partial-fold-primitive-application : syntax? variable? (listof LFE Expr) exact-nonnegative-integer?
+    ;; partial-fold-primitive-application : syntax? variable? symbol? (listof LFE Expr)
     ;;                                      -> (or/c LFE Expr #f)
-    ;;   Apply cheap local algebraic simplifications for selected primitives.
-    (define (partial-fold-primitive-application s x e* argc)
-      (define sym (syntax-e (variable-id x)))
-      (match (list sym e*)
-        [(list (? (λ (sym) (memq sym '(eq? eqv? equal? equal-always?))))
-               (list e0 e1))
+    ;;   Match a local rewrite for a verified core call and check its arity.
+    (define (partial-fold-primitive-application s x sym e*)
+      ;; Check arity only after a rule matches the operator and operand shape.
+      ;; A literal predicate proof gets the first chance before its constructor rule.
+      (define-syntax-rule (match-rewrite argc [pattern body ...] ...)
+        (match* (sym e*)
+          [pattern
+           (let ([argc (length e*)])
+             (and (primitive-arity-accepts? sym argc)
+                  (or (and (memq sym primitive-literal-predicate-rewrite-names)
+                           (fold-literal-predicate s sym e*))
+                      (let () body ...))))] ...
+          [(_ _) #f]))
+      (match-rewrite argc
+        [((or 'eq? 'eqv? 'equal? 'equal-always?) (list e0 e1))
          ; (eq? x x) => #t
          ; (eqv? x x) => #t
          ; (equal? x x) => #t
@@ -7004,7 +6999,7 @@
                   (negate-truthiness-expression s e1))
              (and (false-constant-expression? e1)
                   (negate-truthiness-expression s e0)))]
-        [(list (? (λ (name) (memq name primitive-typed-comparison-rewrite-names))) _)
+        [((? (λ (name) (memq name primitive-typed-comparison-rewrite-names))) _)
          (define type
            (primitive-typed-comparison-rewrite-ref
             (list 'core sym)
@@ -7024,7 +7019,7 @@
               (andmap repeatable-comparison-expression? e*)
               (andmap known-type? e*)
               (constructor-constant-result s e* #t))]
-        [(list 'procedure? (list e0))
+        [('procedure? (list e0))
          ; (procedure? (lambda (...) ...)) => #t
          (or (nanopass-case (LFE Expr) e0
                [(λ ,s0 ,f ,e0 ,e1 ...)
@@ -7037,7 +7032,7 @@
                      (Quote s #t))]
                [else
                 #f]))]
-        [(list 'immutable? (list e0))
+        [('immutable? (list e0))
          ; (immutable? (box x)) => #f
          ; (immutable? (box-immutable x)) => #t
          ; (immutable? (vector ...)) => #f
@@ -7086,7 +7081,7 @@
              (retained-constructor-predicate-result s e0 'string-append-immutable 'immutable?)
              (retained-constructor-predicate-result s e0 'symbol->immutable-string 'immutable? #:unary? #t)
              (retained-constructor-predicate-result s e0 'keyword->immutable-string 'immutable? #:unary? #t))]
-        [(list (or 'pair? 'null? 'empty? 'list?) (list e0))
+        [((or 'pair? 'null? 'empty? 'list?) (list e0))
          (define quoted
            (case sym
              [(pair?) (quoted-pair? e0)]
@@ -7098,7 +7093,7 @@
                     [(cons (list 'constant value) operands)
                      (constructor-constant-result s operands value)]
                     [#f #f])))]
-        [(list 'box? (list e0))
+        [('box? (list e0))
          ; (box? (box x)) => #t
          ; (box? (box-immutable x)) => #t
          (or (match (quoted-box? e0)
@@ -7118,7 +7113,7 @@
                   [(list 'constant value) (constructor-constant-result s (list a) value)]
                   [#f #f])]
                [_ #f]))]
-        [(list 'immutable-box? (list e0))
+        [('immutable-box? (list e0))
          ; (immutable-box? (box x)) => #f
          ; (immutable-box? (box-immutable x)) => #t
          (or (match (primitive-application-arguments e0 'box)
@@ -7133,7 +7128,7 @@
                   [(list 'constant value) (constructor-constant-result s (list a) value)]
                   [#f #f])]
                [_ #f]))]
-        [(list 'mutable-box? (list e0))
+        [('mutable-box? (list e0))
          ; (mutable-box? (box x)) => #t
          ; (mutable-box? (box-immutable x)) => #f
          (or (match (primitive-application-arguments e0 'box)
@@ -7148,7 +7143,7 @@
                   [(list 'constant value) (constructor-constant-result s (list a) value)]
                   [#f #f])]
                [_ #f]))]
-        [(list 'vector? (list e0))
+        [('vector? (list e0))
          ; (vector? '#(...)) => #t/#f
          ; (vector? (vector ...)) => #t
          ; (vector? (make-vector ...)) => #t after retaining the constructor
@@ -7161,7 +7156,7 @@
                      [(list 'constant value) (constructor-constant-result s es value)]
                      [#f #f])])
              (make-vector-predicate-result s e0 'vector?))]
-        [(list 'immutable-vector? (list e0))
+        [('immutable-vector? (list e0))
          ; (immutable-vector? (vector ...)) => #f
          ; (immutable-vector? (make-vector ...)) => #f after retaining the constructor
          (or (match (primitive-application-arguments e0 'vector)
@@ -7170,7 +7165,7 @@
                      [(list 'constant value) (constructor-constant-result s es value)]
                      [#f #f])])
              (make-vector-predicate-result s e0 'immutable-vector?))]
-        [(list 'mutable-vector? (list e0))
+        [('mutable-vector? (list e0))
          ; (mutable-vector? (vector ...)) => #t
          ; (mutable-vector? (make-vector ...)) => #t after retaining the constructor
          (or (match (primitive-application-arguments e0 'vector)
@@ -7179,7 +7174,7 @@
                      [(list 'constant value) (constructor-constant-result s es value)]
                      [#f #f])])
              (make-vector-predicate-result s e0 'mutable-vector?))]
-        [(list 'immutable-string? (list e0))
+        [('immutable-string? (list e0))
          ; (immutable-string? (string ...)) => #f
          ; (immutable-string? (make-string ...)) => #f
          ; (immutable-string? (string-copy s)) => #f
@@ -7188,7 +7183,7 @@
              (retained-constructor-predicate-result s e0 'make-string 'immutable-string?)
              (retained-constructor-predicate-result s e0 'string-copy 'immutable-string? #:unary? #t)
              (retained-constructor-predicate-result s e0 'string->immutable-string 'immutable-string? #:unary? #t))]
-        [(list 'mutable-string? (list e0))
+        [('mutable-string? (list e0))
          ; (mutable-string? (string ...)) => #t
          ; (mutable-string? (make-string ...)) => #t
          ; (mutable-string? (string-copy s)) => #t
@@ -7197,11 +7192,11 @@
              (retained-constructor-predicate-result s e0 'make-string 'mutable-string?)
              (retained-constructor-predicate-result s e0 'string-copy 'mutable-string? #:unary? #t)
              (retained-constructor-predicate-result s e0 'string->immutable-string 'mutable-string? #:unary? #t))]
-        [(list 'unbox (list e0))
+        [('unbox (list e0))
          ; (unbox (box x)) => x
          ; (unbox (box-immutable x)) => x
          (constructor-accessor-result s e0 'unbox)]
-        [(list 'car (list e0))
+        [('car (list e0))
          ; (car '(a . d)) => 'a
          ; (car (cons x y)) => x
          ; (car (list x ...)) => x
@@ -7209,13 +7204,13 @@
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-pair-car e0)))
              (constructor-accessor-result s e0 'car))]
-        [(list 'caar (list e0))
+        [('caar (list e0))
          ; (caar '((a . b) . d)) => 'a
          ; (caar (cons (cons a b) d)) => a
          ; (caar (list (cons a b) ...)) => a
          ; (caar (list* (cons a b) ...)) => a
          (nested-pair-access-result s e0 sym 'car)]
-        [(list 'cdr (list e0))
+        [('cdr (list e0))
          ; (cdr '(a . d)) => 'd
          ; (cdr (cons x y)) => y
          ; (cdr (list x ...)) => (list ...)
@@ -7223,22 +7218,22 @@
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-pair-cdr e0)))
              (constructor-accessor-result s e0 'cdr))]
-        [(list 'cdar (list e0))
+        [('cdar (list e0))
          ; (cdar '((a . b) . d)) => 'b
          ; (cdar (cons (cons a b) d)) => b
          ; (cdar (list (cons a b) ...)) => b
          ; (cdar (list* (cons a b) ...)) => b
          (nested-pair-access-result s e0 sym 'cdr)]
-        [(list (or 'cadr 'caddr 'cadddr 'first 'second 'third 'fourth 'fifth
-                   'sixth 'seventh 'eighth 'ninth 'tenth) (list e0))
+        [((or 'cadr 'caddr 'cadddr 'first 'second 'third 'fourth 'fifth
+              'sixth 'seventh 'eighth 'ninth 'tenth) (list e0))
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-list-element e0 (fixed-list-element-index sym))))
              (constructor-accessor-result s e0 sym))]
-        [(list (or 'cddr 'cdddr) (list e0))
+        [((or 'cddr 'cdddr) (list e0))
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-list-tail e0 (if (eq? sym 'cddr) 2 3))))
              (constructor-accessor-result s e0 sym))]
-        [(list 'rest (list e0))
+        [('rest (list e0))
          ; Unlike cdr, rest requires a proper, nonempty list.
          ; (rest '(a b ...)) => '(b ...)
          ; (rest (cons x y)) => y, when y is known to be a proper list
@@ -7247,13 +7242,13 @@
          (define proper? (eq? (known-proper-list-result? e0) #t))
          (or (and proper? (quote-when-found s (quoted-list-tail e0 1)))
              (constructor-accessor-result s e0 'rest #:proper? proper?))]
-        [(list 'vector-length (list e0))
+        [('vector-length (list e0))
          ; (vector-length '#(...)) => 'n
          ; (vector-length (vector ...)) => 'n
          (or (and (literal-accessor-fold-permitted? sym)
                   (quote-when-found s (quoted-vector-length e0)))
              (constructor-accessor-result s e0 'vector-length))]
-        [(list 'vector-empty? (list e0))
+        [('vector-empty? (list e0))
          ; (vector-empty? '#(...)) => #t/#f
          ; (vector-empty? (vector ...)) => #t/#f
          (or (and (literal-accessor-fold-permitted? sym)
@@ -7261,7 +7256,7 @@
                     [#:no-partial-fold #f]
                     [n (Quote s (zero? n))]))
              (constructor-accessor-result s e0 'vector-empty?))]
-        [(list 'vector-ref (list e0 e1))
+        [('vector-ref (list e0 e1))
          ; (vector-ref '#(...) i) => 'v
          ; (vector-ref (vector ...) i) => v
          (match (quoted-exact-nonnegative-integer e1)
@@ -7270,13 +7265,13 @@
             (or (and (literal-accessor-fold-permitted? sym)
                      (quote-when-found s (quoted-vector-element e0 i)))
                 (constructor-accessor-result s e0 'vector-ref #:index i))])]
-        [(list 'string-ref (list e0 e1))
+        [('string-ref (list e0 e1))
          ; (string-ref "..." i) => '#\c
          (and (literal-accessor-fold-permitted? sym)
               (match (quoted-exact-nonnegative-integer e1)
                 [#f #f]
                 [i (quote-when-found s (quoted-string-character e0 i))]))]
-        [(list 'string-length (list e0))
+        [('string-length (list e0))
          ; (string-length "...") => 'n
          (and (literal-accessor-fold-permitted? sym)
               (nanopass-case (LFE Expr) e0
@@ -7284,7 +7279,7 @@
                  (define v (datum-value d0))
                  (and (string? v) (Quote s (string-length v)))]
                 [else #f]))]
-        [(list 'bytes? (list e0))
+        [('bytes? (list e0))
          ; (bytes? #"...") => #t
          (nanopass-case (LFE Expr) e0
            [(quote ,s0 ,d0)
@@ -7293,23 +7288,23 @@
                  (Quote s #t))]
            [else
             #f])]
-        [(list 'immutable-bytes? (list e0))
+        [('immutable-bytes? (list e0))
          ; (immutable-bytes? (bytes ...)) => #f
          (retained-constructor-predicate-result s e0 'bytes 'immutable-bytes?)]
-        [(list 'mutable-bytes? (list e0))
+        [('mutable-bytes? (list e0))
          ; (mutable-bytes? (bytes ...)) => #t
          (retained-constructor-predicate-result s e0 'bytes 'mutable-bytes?)]
-        [(list 'bytes-length (list e0))
+        [('bytes-length (list e0))
          ; (bytes-length #"...") => 'n
          (and (literal-accessor-fold-permitted? sym)
               (quote-when-found s (quoted-bytes-length e0)))]
-        [(list 'bytes-ref (list e0 e1))
+        [('bytes-ref (list e0 e1))
          ; (bytes-ref #"..."" i) => 'b
          (and (literal-accessor-fold-permitted? sym)
               (match (quoted-exact-nonnegative-integer e1)
                 [#f #f]
                 [i (quote-when-found s (quoted-bytes-element e0 i))]))]
-        [(list 'list-ref (list e0 e1))
+        [('list-ref (list e0 e1))
          ; (list-ref '(...) i) => 'v
          ; (list-ref (list ...) i) => v
          ; (list-ref (list* ...) i) => v
@@ -7319,11 +7314,11 @@
             (or (and (literal-accessor-fold-permitted? sym)
                      (quote-when-found s (quoted-list-element e0 i)))
                 (constructor-accessor-result s e0 'list-ref #:index i))])]
-        [(list 'values (list e0))
+        [('values (list e0))
          ; (values x) => x
          (and (unary-values-identity? 'values 1)
               (keep-valued obviously-single-valued-expression? e0))]
-        [(list (? (λ (name) (memq name primitive-list-call-names))) _)
+        [((? (λ (name) (memq name primitive-list-call-names))) _)
          ;; A supplied comparator still requires the runtime checks, even for '().
          (define empty? (and (= argc 2) (null? (quoted-constant-value (cadr e*)))))
          (match (primitive-list-call-result-ref (list 'core sym) argc empty?
@@ -7335,9 +7330,8 @@
                 (Quote s result)
                 (sequence-then-quote s e* result obviously-single-valued-expression?))]
            [#f #f])]
-        [(list (? (λ (name) (memq name primitive-arithmetic-rewrite-names))) _)
-         (fold-arithmetic-application s x sym e* argc)]
-        [_ #f]))
+        [((? (λ (name) (memq name primitive-arithmetic-rewrite-names))) _)
+         (fold-arithmetic-application s x sym e* argc)]))
     ;; constant-binding : variable? LFE Expr -> (or/c (cons/c variable? LFE Expr) #f)
     ;;   Return a constant binding for a single-variable clause when possible.
     (define (constant-binding x e)
@@ -7744,19 +7738,7 @@
          (define partially-folded
            (and (not folded)
                 primitive-sym
-                (let ([literal-predicate? (memq primitive-sym primitive-literal-predicate-rewrite-names)])
-                  (and (or literal-predicate?
-                           (memq primitive-sym primitive-arithmetic-rewrite-names)
-                           (memq primitive-sym primitive-typed-comparison-rewrite-names)
-                           (memq primitive-sym primitive-literal-accessor-rewrite-names)
-                           (memq primitive-sym primitive-list-call-names)
-                           (fixed-list-element-index primitive-sym)
-                           (eq? primitive-sym 'values)
-                           (partial-foldable? primitive-sym))
-                       (let ([argc (length e1)])
-                         (and (primitive-arity-accepts? primitive-sym argc)
-                              (or (and literal-predicate? (fold-literal-predicate s primitive-sym e1))
-                                  (partial-fold-primitive-application s e0 e1 argc))))))))
+                (partial-fold-primitive-application s e0 primitive-sym e1)))
          (when folded
            (simplify-profile-note! 'primitive-constant-fold
                                    `(app ,s ,e0 ,e1 ...)

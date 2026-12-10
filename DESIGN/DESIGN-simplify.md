@@ -520,25 +520,11 @@ After the Twobit-style control-flow and sequencing rewrites were in
 place, `simplify-LFE` also gained a small Chez-inspired partial-folding
 layer.
 
-This layer is deliberately separate from ordinary constant folding:
-
-- `foldable`
-  means an application may be evaluated immediately when all arguments
-  are known constants.
-
-- `partial-foldable`
-  means an application may be simplified algebraically even when only
-  some arguments are constants.
-
-- `multi`
-  marks the exceptional primitives that may produce multiple values.
-  Primitive applications are otherwise treated as single-valued by
-  default when used by the local value-count predicates.
-
-The current partial folders are intentionally small and local. They are
-implemented directly in `simplify-LFE` rather than through a more
-general `define-inline`-style registration framework like Chez uses in
-`cp0`.
+Ordinary constant folding uses the primitive's fold policy when all operands
+are known constants. For partial folding, `simplify-LFE` matches the operator
+and operand shape of a verified core call and checks the primitive's arity.
+Each local rule supplies its own proof and preserves the required operand
+evaluation and value-count checks.
 
 ### Arithmetic Families
 

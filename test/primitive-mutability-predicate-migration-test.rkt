@@ -16,7 +16,7 @@
                                       parse unexpand simplify-LFE unparse-all unparse-LFE reset-counter!
                                       primitive-arity primitive-arity/legacy
                                       single-valued-primitive? single-valued-primitive?/legacy
-                                      boolean-valued-primitive? foldable?/legacy partial-foldable?
+                                      boolean-valued-primitive? foldable?/legacy
                                       discardable-primitive-call? repeatable-comparison-primitive? reset-ffi-primitives))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
 
@@ -41,14 +41,12 @@
     (define boolean?
       (parameterize ([current-primitive-boolean-result-mode 'legacy])
         (compiler:boolean-valued-primitive? name)))
-    (define partial? (and (compiler:partial-foldable? name) #t))
     (check-equal? arity 1 (symbol->string name))
     (check-true single? (symbol->string name))
     (check-false boolean? (symbol->string name))
     (check-false (compiler:foldable?/legacy name))
-    (check-false partial?)
-    (printf "mutability baseline ~s: arity ~s, one result ~s, boolean ~s, partial ~s\n"
-            name arity single? boolean? partial?)))
+    (printf "mutability baseline ~s: arity ~s, one result ~s, boolean ~s\n"
+            name arity single? boolean?)))
 
 (define renamed-predicates (list #'renamed-mutable-box? #'renamed-immutable-hash? #'renamed-hash-eq?))
 
