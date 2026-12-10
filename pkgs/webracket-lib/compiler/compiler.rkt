@@ -5936,17 +5936,21 @@
          (cons e0 e1)]
         [else
          #f]))
-    ;; live-begin-expressions : (listof LFE Expr) -> (listof LFE Expr)
+    ;; live-begin-expressions : syntax? (listof LFE Expr) -> (listof LFE Expr)
     ;;   Drop non-final expressions proven safe to discard from a begin sequence.
-    (define (live-begin-expressions es)
-      (match es
-        [(list e)
-         (list e)]
-        [(cons e0 e1)
-         (define rest (live-begin-expressions e1))
-         (if (discardable-expression? e0)
-             rest
-             (cons e0 rest))]))
+    (define (live-begin-expressions s es)
+      (define live
+        (let collect-live ([remaining es])
+          (match remaining
+            [(list _) remaining]
+            [(cons first rest)
+             (define live-rest (collect-live rest))
+             (if (discardable-expression? first)
+                 live-rest
+                 (cons first live-rest))])))
+      (when (and simplify-profile-enabled? (< (length live) (length es)))
+        (simplify-profile-note! 'dead-pure-begin (Begin s es) (Begin s live)))
+      live)
     ;; live-begin0-tail-expressions : (listof LFE Expr) -> (listof LFE Expr)
     ;;   Drop expressions proven safe to discard from a begin0 tail.
     (define (live-begin0-tail-expressions es)
@@ -7390,10 +7394,7 @@
       (define κ-body (κ-block* (κ-block-all κ) (formals->variables f)))
       (letv ((es ignored-κ) (Expr* body κ-body))
         ;; Expansion can splice begin expressions into the procedure body.
-        (define live (live-begin-expressions es))
-        (when (and simplify-profile-enabled? (< (length live) (length es)))
-          (simplify-profile-note! 'dead-pure-begin (Begin s es) (Begin s live)))
-        live)))
+        (live-begin-expressions s es))))
 
   (TopLevelForm : TopLevelForm (T κ) -> TopLevelForm (κ)
     [(topbegin ,s ,t ...)
@@ -7557,7 +7558,7 @@
     ;; Empty Binding Elimination
     [(let-values ,s () ,e0 ,e1 ...)
      (letv ((es κ) (Expr* (cons e0 e1) κ))
-       (match es
+       (match (live-begin-expressions s es)
          [(list e)
           (simplify-profile-note! 'let-empty `(let-values ,s () ,e0 ,e1 ...) e)
           (values e κ)]
@@ -7630,7 +7631,8 @@
      (letv ((e* κ-rhs) (Expr* e* κ))
        (define κ-body-start
          (extend-κ/let-values κ-rhs x* e*))
-       (letv ((body κ-body-end) (Expr* (cons e0 e1) κ-body-start))
+       (letv ((es κ-body-end) (Expr* (cons e0 e1) κ-body-start))
+         (define body (live-begin-expressions s es))
          (define κ-out
            (κ-pop* κ-body-end (bindings->variables x*)))
          (when simplify-profile-enabled?
@@ -7670,10 +7672,10 @@
      (for ([x (in-list xs)])
        (free-id-table-set! recursive-binding-ids (variable-id x) #t))
       (letv ((e* κ-rhs) (Expr* e* κ-rec))
-        (letv ((body κ-body-end) (Expr* (cons e0 e1) κ-rhs))
+        (letv ((es κ-body-end) (Expr* (cons e0 e1) κ-rhs))
          (define κ-out
            (κ-pop* κ-body-end xs))
-         (match body
+         (match (live-begin-expressions s es)
            [(cons e0 e1)
             (values `(letrec-values ,s ([(,x* ...) ,e*] ...) ,e0 ,e1 ...) κ-out)])))]
 
@@ -7812,12 +7814,9 @@
     [(begin ,s ,e0 ,e1 ...)
      (letv ((es κ) (Expr* (cons e0 e1) κ))
        (define flattened (append-map begin-expressions es))
-       (define live      (live-begin-expressions flattened))
        (when (> (length flattened) (length es))
          (simplify-profile-note! 'begin-flatten `(begin ,s ,e0 ,e1 ...) (Begin s flattened)))
-       (when (< (length live) (length flattened))
-         (simplify-profile-note! 'dead-pure-begin (Begin s flattened) (Begin s live)))
-       (values (Begin s live)
+       (values (Begin s (live-begin-expressions s flattened))
                κ))]
 
     [(begin0 ,s ,e0 ,e1 ...)

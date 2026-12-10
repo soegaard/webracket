@@ -464,6 +464,19 @@
     (check-equal? (simplified source 'compare) previous)
     (check-equal? (simplified source 'metadata) previous)))
 
+(test-case "discarding a let body prefix can make its initializer unused"
+  (for ([source (in-list
+                 (list #'(lambda (x) (let-values () (mpair? x) 'done))
+                       #'(lambda (x)
+                           (let ([temporary (mpair? x)])
+                             (mpair? temporary)
+                             'done))))]
+        [expected-calls '(1 2)])
+    (define before (simplified source 'legacy))
+    (check-equal? (count (lambda (item) (eq? item 'mpair?)) (flatten before)) expected-calls)
+    (check-equal? (simplified source 'compare) before)
+    (check-equal? (simplified source 'metadata) '(#%expression (λ (x) (quote done))))))
+
 (test-case "SCC prunes safe unused mpair? bindings after checking result count and readiness"
   (define safe #'(letrec-values ([(unused) (mpair? #f)]) 'done))
   (define retained

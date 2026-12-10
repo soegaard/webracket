@@ -99,6 +99,64 @@
     (set! value 'after)
     dispatch))
 
+(define (let-prefix x)
+  (let ([temporary (mpair? x)])
+    (mpair? temporary)
+    'let-done))
+
+(define (letrec-prefix x)
+  (letrec ([result (lambda () 'letrec-done)])
+    (mpair? x)
+    (result)))
+
+(define (empty-bindings x)
+  (let-values ()
+    (pair? x)
+    (values 'empty 'let)))
+
+(define (binding-effects)
+  (let ([first (record! 'first-init)] [second (record! 'second-init)])
+    (pair? first)
+    (pair? second)
+    (values (record! 'left) (record! 'right))))
+
+(define (recursive-effects x)
+  (letrec ([first (record! 'recursive-first)] [second (record! 'recursive-second)])
+    (pair? x)
+    (values)))
+
+(define (zero-initializer)
+  (let-values ([(one) (values)])
+    (pair? one)
+    'unreachable))
+
+(define (many-initializer)
+  (let-values ([(one) (values #t #f)])
+    (pair? one)
+    'unreachable))
+
+(define (wrong-binding-count x)
+  (let-values ([(first second) (pair? x)])
+    (pair? first)
+    'unreachable))
+
+(define (wrong-recursive-count x)
+  (letrec-values ([(first second) (pair? x)])
+    (pair? x)
+    'unreachable))
+
+(define (uninitialized-let-body)
+  (letrec ([pending (let ([ready (not #f)])
+                      (pair? pending)
+                      'unreachable)])
+    pending))
+
+(define (uninitialized-letrec-body)
+  (letrec ([pending (letrec ([finish (lambda () 'unreachable)])
+                      (pair? pending)
+                      (finish))])
+    pending))
+
 (define x (mcons 'a 'b))
 (displayln
  (list (body-prefix x) (body-begin x) (branch-prefix x) (single-clause x)
@@ -122,12 +180,30 @@
        (list 'captured (captured) (captured 'argument) (captured 'ignored 'later) (captured))
        (list 'events (reverse events))))
 
-(with-handlers ([exn:fail:contract?
-                 (lambda (e)
-                   (displayln (if (exn:fail:contract:variable? e) 'variable 'contract))
-                   (displayln (exn-message e)))])
-  (uninitialized-prefix)
-  (displayln 'missed-initialization-error))
+(set! events '())
+(displayln
+ (list (list 'local-prefixes (let-prefix x) (letrec-prefix x))
+       (list 'empty-bindings (observe (lambda () (empty-bindings x))))
+       (list 'binding-effects (observe binding-effects))
+       (list 'recursive-effects (observe (lambda () (recursive-effects x))))
+       (list 'zero-initializer (observe zero-initializer))
+       (list 'many-initializer (observe many-initializer))
+       (list 'wrong-binding-count (observe (lambda () (wrong-binding-count x))))
+       (list 'wrong-recursive-count (observe (lambda () (wrong-recursive-count x))))
+       (list 'events (reverse events))))
+
+(define (report-initialization label thunk)
+  (with-handlers ([exn:fail:contract?
+                   (lambda (e)
+                     (displayln (list label (if (exn:fail:contract:variable? e) 'variable 'contract)))
+                     (displayln (exn-message e)))])
+    (thunk)
+    (displayln 'missed-initialization-error))
+  (displayln 'end-diagnostic))
+
+(report-initialization 'procedure-body uninitialized-prefix)
+(report-initialization 'let-body uninitialized-let-body)
+(report-initialization 'letrec-body uninitialized-letrec-body)
 PROGRAM
   )
 
@@ -147,16 +223,34 @@ PROGRAM
     (captured after (local argument) later later)
     (events (rest-first fixed-first rest-fallback))))
 
+(define expected-bindings
+  '((local-prefixes let-done letrec-done)
+    (empty-bindings (returned empty let))
+    (binding-effects (returned left right))
+    (recursive-effects (returned))
+    (zero-initializer arity)
+    (many-initializer arity)
+    (wrong-binding-count arity)
+    (wrong-recursive-count arity)
+    (events (first-init second-init left right recursive-first recursive-second))))
+
 ;; check-output : string? (listof symbol?) boolean? -> void?
-;;   Check the returned values and the diagnostic from the eager recursive read.
+;;   Check the returned values and each diagnostic from an eager recursive read.
 (define (check-output stdout error-kinds wasm?)
   (define in (open-input-string stdout))
   (check-equal? (read in) expected)
   (check-equal? (read in) expected-clauses)
-  (check-not-false (memq (read in) error-kinds))
-  (define diagnostic (port->string in))
-  (check-regexp-match #rx"before initialization" diagnostic)
-  (check-equal? (string-suffix? diagnostic "#<void>\n") wasm?))
+  (check-equal? (read in) expected-bindings)
+  (match-define (list procedure-error let-error letrec-error trailing)
+    (string-split (port->string in) "\nend-diagnostic\n" #:trim? #f))
+  (for ([diagnostic (in-list (list procedure-error let-error letrec-error))]
+        [expected-label '(procedure-body let-body letrec-body)])
+    (define error-in (open-input-string diagnostic))
+    (match-define (list label kind) (read error-in))
+    (check-eq? label expected-label)
+    (check-not-false (memq kind error-kinds))
+    (check-regexp-match #rx"before initialization" (port->string error-in)))
+  (check-equal? trailing (if wasm? "#<void>\n" "")))
 
 ;; invoke! : path? list? -> string?
 ;;   Capture the actual command output and include diagnostics on failure.
@@ -206,5 +300,5 @@ PROGRAM
             (define calls
               (length (regexp-match* #rx"\\((call|return_call) \\$mpair\\?([ )])" (file->string wat))))
             (printf "~a Wasm mpair? calls ~a\n" label calls)
-            (check-equal? calls (if simplify? 1 7)))))))
+            (check-equal? calls (if simplify? 1 10)))))))
   (lambda () (delete-directory/files work)))
