@@ -97,6 +97,7 @@
            'host-treelist? 'portable 'host-will-executor? 'portable
            'host-identity 'portable 'wr-stencil-vector-mask-width 'target
            'wr-any-stencil-vector? 'target 'wr-system-stencil-vector? 'target 'wr-stencil-vector? 'target
+           'wr-eq? 'target 'wr-eqv? 'target 'wr-equal? 'target
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
@@ -1614,19 +1615,21 @@
 (define-hash-lookup-semantics hash-ref)
 (define-hash-lookup-semantics hash-ref-key)
 
-(define-syntax-rule (define-hash-traversal-semantics name signatures)
+(define-syntax-rule (define-hash-traversal-semantics name signatures clause ...)
   (define-primitive-semantics name
     [binding (core name)]
     signatures
-    [lowering name]))
+    [lowering name]
+    clause ...))
 
-(define-syntax-rule (define-equality-semantics name)
+(define-syntax-rule (define-equality-semantics name clause ...)
   (define-hash-traversal-semantics name
-    [signatures [([left any] [right any]) -> (values boolean)]]))
+    [signatures [([left any] [right any]) -> (values boolean)]]
+    clause ...))
 
-(define-equality-semantics eq?)
-(define-equality-semantics eqv?)
-(define-equality-semantics equal?)
+(define-equality-semantics eq? [fold (target wr-eq?)])
+(define-equality-semantics eqv? [fold (target wr-eqv?)])
+(define-equality-semantics equal? [fold (target wr-equal?)])
 (define-equality-semantics equal-always?)
 
 (define-syntax-rule (define-hash-code-semantics name)

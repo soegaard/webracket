@@ -33,7 +33,8 @@
   (define fixnum-id #'fixnum?))
 (require (submod "." foreign-provider)
          (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?]
-                  [exact? renamed-exact?] [positive? renamed-positive?])
+                  [exact? renamed-exact?] [positive? renamed-positive?]
+                  [eq? renamed-eq?] [eqv? renamed-eqv?] [equal? renamed-equal?])
          (prefix-in unary: racket/base))
 
 ;; simplified : syntax? [symbol?] -> datum?
@@ -130,7 +131,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the sixty-two reviewed folds use descriptors without database flags"
+(test-case "the sixty-five reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (define stencil-policies
     (for/hash ([row (in-list remaining-fold-stencil-policies)])
@@ -147,11 +148,13 @@
                           '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
                           '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
                           '(core >) '(portable host->) '(core >=) '(portable host->=)
-                          '(core identity) '(portable host-identity))])
+                          '(core identity) '(portable host-identity)
+                          '(core eq?) '(target wr-eq?) '(core eqv?) '(target wr-eqv?)
+                          '(core equal?) '(target wr-equal?))])
              ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names
                                      remaining-fold-resource-predicates))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 62)
+  (check-equal? (hash-count projection) 65)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -291,10 +294,67 @@
                                  (lambda () (error 'stencil-vector-mask-width "unexpected fallback"))
                                  #:evaluators (hasheq 'wr-stencil-vector-mask-width (lambda () wrong))))))))
 
-(test-case "the seven blocked policies still use the legacy fallback"
+(test-case "equality folds preserve target results and keep identity-sensitive calls"
+  (define cases
+    '((eq? (42 42) #t)
+      (eq? (42 43) #f)
+      (eq? (536870911 536870911) #t)
+      (eq? (-536870912 -536870912) #t)
+      (eq? (536870912 536870912) runtime)
+      (eq? (-536870913 -536870913) runtime)
+      (eq? (#:token #:token) #t)
+      (eqv? (536870912 536870912) #t)
+      (eqv? (536870912 536870911) #f)
+      (eqv? (#"same" #"same") runtime)
+      (eqv? (0.0 -0.0) runtime)
+      (eqv? (+nan.0 +nan.0) runtime)
+      (equal? (#"same" #"same") #t)
+      (equal? ((1 . #(#&2)) (1 . #(#&2))) #t)
+      (equal? (#(#&1) #(#&2)) #f)
+      (equal? (#hasheq((#"same" . 1)) #hasheq((#"same" . 1))) runtime)
+      (equal? (#(#hasheqv((#"same" . 1))) #(#hasheqv((#"same" . 1)))) runtime)))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (for ([row (in-list cases)])
+        (match-define (list name args expected) row)
+        (define source (constant-source name args))
+        (define ir (simplified source mode))
+        (define label (~s (list mode name args)))
+        (cond
+          [(eq? expected 'runtime)
+           (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold name args)) label)
+           ;; Printed form compares identity-keyed hashes independently of
+           ;; the references that the expander associates with their keys.
+           (check-equal? (~s ir) (~s (syntax->datum source)) label)]
+          [else
+           (check-equal? (compiler:evaluate-primitive-fold name args) (primitive-fold-success expected) label)
+           (check-equal? ir `(quote ,expected) label)]))
+      (for ([name '(eq? eqv? equal?)])
+        (for ([args '(() (1) (1 1 1))])
+          (define source (constant-source name args))
+          (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold name args)))
+          (check-equal? (simplified source mode) (syntax->datum source)))
+        (define syntax-quote `(,name (quote-syntax marker) (quote-syntax marker)))
+        (check-equal? (simplified (datum->syntax #f syntax-quote) mode) syntax-quote)))))
+
+(test-case "structural folds decline wrapped values and graphs outside the walk budget"
+  (define reads 0)
+  (define wrapped
+    (chaperone-vector (vector 1)
+                      (lambda (_ index value) (set! reads (add1 reads)) value)
+                      (lambda (_ index value) value)))
+  (define cyclic (make-vector 1))
+  (vector-set! cyclic 0 cyclic)
+  (define large (make-vector 1024 1))
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (for ([value (in-list (list wrapped cyclic large))])
+        (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold 'equal? (list value value)))))))
+  (check-equal? reads 0))
+
+(test-case "the four blocked policies still use the legacy fallback"
   (define projection (make-primitive-fold-table primitive-semantics-table))
-  (for ([row '((eq? (1 1) #t) (eqv? (1 1) #t) (equal? (1 1) #t)
-               (chaperone? (#f) #f) (continuation? (#f) #f) (fxvector? (#f) #f) (subprocess? (#f) #f))])
+  (for ([row '((chaperone? (#f) #f) (continuation? (#f) #f) (fxvector? (#f) #f) (subprocess? (#f) #f))])
     (match-define (list name arguments result) row)
     (check-false (hash-has-key? projection (list 'core name)))
     (check-not-false (compiler:primitive-has-property? name 'foldable))
@@ -353,13 +413,16 @@
 (test-case "core binding identity, provider and FFI exclusions precede folding"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-fold-mode mode])
-      (for ([name (in-list (append '(not fixnum? exact? positive?) unary-fold-names))])
+      (for ([name (in-list (append '(not fixnum? exact? positive? eq? eqv? equal?) unary-fold-names))])
         (define id
           (case name
             [(not) #'renamed-not]
             [(fixnum?) #'renamed-fixnum?]
             [(exact?) #'renamed-exact?]
             [(positive?) #'renamed-positive?]
+            [(eq?) #'renamed-eq?]
+            [(eqv?) #'renamed-eqv?]
+            [(equal?) #'renamed-equal?]
             [else (datum->syntax #'not (unary-predicate-alias name))]))
         (check-equal? (primitive-fold-binding-key id compiler:simplify-primitive-identifier) (list 'core name))
         (check-true (compiler:foldable? id))

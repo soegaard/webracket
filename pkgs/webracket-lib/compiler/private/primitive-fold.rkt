@@ -58,6 +58,7 @@
           'string<? '(portable host-string<?) 'string<=? '(portable host-string<=?)
           'string>? '(portable host-string>?) 'string>=? '(portable host-string>=?)
           'symbol=? '(portable host-symbol=?) 'zero? '(portable host-zero?)
+          'eq? '(target wr-eq?) 'eqv? '(target wr-eqv?) 'equal? '(target wr-equal?)
           '= '(portable host-=) '< '(portable host-<) '<= '(portable host-<=)
           '> '(portable host->) '>= '(portable host->=)))
 
@@ -82,6 +83,7 @@
           'byte-regexp? '(any 1) 'byte-pregexp? '(any 1) 'flvector? '(any 1)
           'string<? '(string variadic) 'string<=? '(string variadic)
           'string>? '(string variadic) 'string>=? '(string variadic)
+          'eq? '(any 2) 'eqv? '(any 2) 'equal? '(any 2)
           '= '(number variadic) '< '(real variadic) '<= '(real variadic)
           '> '(real variadic) '>= '(real variadic)
           'identity '(any 1 any) 'stencil-vector-mask-width '(any 0 (literal 26))))

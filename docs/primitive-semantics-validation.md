@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-62 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+65 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2446,34 +2446,51 @@ library's source.
 [Runtime regression](../test/primitive-remaining-fold-regression.rkt)
 [Source-free and cache regression](../test/primitive-arity-cache-regression.rkt)
 
+## Equality constant-fold policies
+
+The original repro compares target bignums with `eq?`, byte literals with
+`eqv?`, and `hasheq` tables with byte-string keys using `equal?`.
+Host folding returned `(#t #t #t)` because the host fixnums and interned byte
+literals have different identity from the values that the target allocates.
+The corrected compiler produces `(#f #f #f)` in both Wasm runtimes with
+simplification on and off.
+[Original equality repro](../test/repro-primitive-fold-blockers/quoted-equality.rkt)
+
+The corrected legacy evaluator and the target policies agree on both boolean
+results and refusals. The `eq?` policy admits canonical atoms and signed target
+fixnums, and `eqv?` admits exact integers as well. The `equal?` policy also
+admits string and byte contents and checks nested pair, vector, and box
+contents with a budget of 256 visits per operand. This preserves runtime
+comparison for identity-sensitive literals, hashes at any depth, wrapped
+objects, and graphs that exceed the budget.
+
+The compiler tests check permissions, simplified forms, and refused calls in
+all three folding modes. The runtime matrix asserts direct and first-class
+results for the original repros, both fixnum boundaries, signed zero, NaN,
+nested hashes, and ordinary structural literals. It also checks repeated
+references, operand evaluation order, arity errors, and lexical shadowing.
+[Compiler regression](../test/primitive-fold-migration-test.rkt)
+[Runtime regression](../test/primitive-remaining-fold-regression.rkt)
+
 ## Remaining foldable flags
 
-Seven existing flags still supply legacy folding permission. Each has a
-reproducible difference between host folding and ordinary target evaluation.
+Four existing flags still supply legacy folding permission. In each repro,
+host folding hides a quoted value the target cannot represent.
 
 | Flag | Reproduction and cause |
 | --- | --- |
-| `eq?` | Two literals of `536870912` are host fixnums. WebRacket allocates separate bignums, so reference equality is false. |
-| `eqv?` | Two literals of `#"same"` share a host interned value. The runtime compares the two byte strings by reference. |
-| `equal?` | Two literal `hasheq` tables with the same byte-string key use shared keys on the host. Their Wasm keys are distinct references. |
 | `fxvector?` | A quoted host `(fxvector 1 2)` folds to `#t`. Quotation lowering rejects the fxvector when the predicate call is retained. |
 | `chaperone?` | A quoted host chaperoned procedure folds to `#t`. Quotation lowering rejects the procedure when the call is retained. |
 | `continuation?` | A quoted host escape continuation folds to `#t`. Quotation lowering rejects the continuation when the call is retained. |
 | `subprocess?` | A quoted host subprocess handle folds to `#t`. Quotation lowering rejects the handle when the call is retained. |
 
-Compile the quoted equality probe through the normal Node CLI in either Wasm
-runtime. Its three results are `(#f #f #f)` with simplification off and
-`(#t #t #t)` with `--enable-simplify`. Run the host-literal probe with
-Racket 9.3.0.2 and this checkout's collections on `PLTCOLLECTS`. It prints the
+Run the host-literal probe with Racket 9.3.0.2 and this checkout's collections
+on `PLTCOLLECTS`. It prints the
 quotation error with simplification off and the actual Wasm output `#t` with
 simplification on, separately for each host object.
-[Quoted equality probe](../test/repro-primitive-fold-blockers/quoted-equality.rkt)
 [Host literal probe](../test/repro-primitive-fold-blockers/host-literals.rkt)
 
-For equality, review a target-aware fold that handles values whose equality
-is known after lowering and leaves other calls to the runtime. The check must
-cover reference-sensitive hash keys as well as root operands. For the other
-four predicates, validate the target's supported quotation domain before
+For these four predicates, validate the target's supported quotation domain before
 folding, so erased operands and ordinary calls follow the same admission rule.
 Then review the target false-result policies for supported inputs.
 
@@ -2481,7 +2498,7 @@ Then review the target false-result policies for supported inputs.
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-62 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+65 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

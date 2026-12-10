@@ -2,6 +2,7 @@
 
 (provide remaining-fold-resource-predicates remaining-fold-stencil-policies
          remaining-fold-predicate-cases remaining-fold-general-cases remaining-fold-equality-probes
+         remaining-fold-equality-context-cases
          remaining-fold-provider-imports remaining-fold-provider-form remaining-fold-provider-expected
          remaining-fold-cache-cases)
 
@@ -83,28 +84,53 @@
              ($system-stencil-vector? plain) ($system-stencil-vector? system)))
      (#t #t #t #f #f #t))))
 
-;; Compare the actual two-literal invocation with independent runtime dispatch.
+;; The last column gives the Wasm answers for eq?, eqv?, and equal?, in order.
+;; The bignum, bytes, and identity-keyed hashes retain the original repros.
 (define remaining-fold-equality-probes
-  '((small-fixnum 42 42)
-    (target-bignum 536870912 536870912)
-    (large-bignum 1208925819614629174706176 1208925819614629174706176)
-    (different-kinds 1 1.0)
-    (same-flonum 1.5 1.5)
-    (signed-zero 0.0 -0.0)
-    (nan +nan.0 +nan.0)
-    (symbol same same)
-    (keyword #:same #:same)
-    (string "same" "same")
-    (bytes #"same" #"same")
-    (pair (1 . 2) (1 . 2))
-    (vector #(1 2) #(1 2))
-    (box #&1 #&1)
-    (prefab #s(fold-probe 1) #s(fold-probe 1))
-    (hash #hash((key . 1)) #hash((key . 1)))
-    (hash-eq-bytes #hasheq((#"same" . 1)) #hasheq((#"same" . 1)))
-    (hash-eqv-bytes #hasheqv((#"same" . 1)) #hasheqv((#"same" . 1)))
-    (rational 1/2 1/2)
-    (complex 1+2i 1+2i)))
+  '((small-fixnum 42 42 (#t #t #t))
+    (unequal-fixnums 42 43 (#f #f #f))
+    (maximum-fixnum 536870911 536870911 (#t #t #t))
+    (minimum-fixnum -536870912 -536870912 (#t #t #t))
+    (target-bignum 536870912 536870912 (#f #t #t))
+    (negative-target-bignum -536870913 -536870913 (#f #t #t))
+    (large-bignum 1208925819614629174706176 1208925819614629174706176 (#f #t #t))
+    (different-kinds 1 1.0 (#f #f #f))
+    (same-flonum 1.5 1.5 (#f #t #t))
+    (signed-zero 0.0 -0.0 (#f #f #f))
+    (nan +nan.0 +nan.0 (#f #t #t))
+    (symbol same same (#t #t #t))
+    (keyword #:same #:same (#t #t #t))
+    (character #\a #\a (#t #t #t))
+    (empty-list () () (#t #t #t))
+    (boolean #f #f (#t #t #t))
+    (string "same" "same" (#t #t #t))
+    (bytes #"same" #"same" (#f #f #t))
+    (pair (1 . 2) (1 . 2) (#f #f #t))
+    (vector #(1 2) #(1 2) (#f #f #t))
+    (box #&1 #&1 (#f #f #t))
+    (nested-difference #(#&1) #(#&2) (#f #f #f))
+    (prefab #s(fold-probe 1) #s(fold-probe 1) (#f #f #t))
+    (hash #hash((key . 1)) #hash((key . 1)) (#f #f #t))
+    (hash-eq-bytes #hasheq((#"same" . 1)) #hasheq((#"same" . 1)) (#f #f #f))
+    (hash-eqv-bytes #hasheqv((#"same" . 1)) #hasheqv((#"same" . 1)) (#f #f #f))
+    (nested-identity-hash #(#hasheq((#"same" . 1))) #(#hasheq((#"same" . 1))) (#f #f #f))
+    (rational 1/2 1/2 (#f #t #t))
+    (complex 1+2i 1+2i (#f #t #t))))
+
+(define remaining-fold-equality-context-cases
+  (for/list ([name '(eq? eqv? equal?)])
+    (list
+     (string->symbol (format "~a-context" name))
+     `(let ([v (bytes 1)] [trace '()])
+        (list (,name v v)
+              (,name (begin (set! trace (cons 'left trace)) #f)
+                     (begin (set! trace (cons 'right trace)) #f))
+              (,name #f (begin (set! trace (cons 'false-test trace)) v))
+              trace
+              (wrong-arity (lambda () (apply ,name '(1))))
+              (wrong-arity (lambda () (apply ,name '(1 1 1))))
+              (let ([,name (lambda (x y) 'shadow)]) (,name 1 1))))
+     '(#t #t #f (false-test right left) arity arity shadow))))
 
 (define remaining-fold-provider-imports
   '((require (only-in webracket/primitives [identity core-identity])

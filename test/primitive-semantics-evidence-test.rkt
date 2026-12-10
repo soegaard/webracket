@@ -1071,13 +1071,19 @@
     (define result-count (if (eq? name 'hash-iterate-key+value) 2 1))
     (check-equal? (and (old:single-valued-primitive?/legacy name) #t)
                   (and (= result-count 1) (not (memq name hash-traversal-single-refinements))) label)
+    (define expected-fold
+      (case name
+        [(eq?) '(target wr-eq?)]
+        [(eqv?) '(target wr-eqv?)]
+        [(equal?) '(target wr-equal?)]
+        [else 'never]))
     (for ([signature (in-list (primitive-semantics-signatures entry))])
       (define argc (primitive-signature-arity signature))
       (check-equal? (primitive-signature-result-arity signature argc) result-count label)
       (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
                     (and (memq name hash-traversal-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
-                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown expected-fold) label))))
 
 (test-case "exception declarations agree with legacy arities and checked Wasm entry points"
   (for ([spec (in-list exception-arities)])

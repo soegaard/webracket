@@ -10,15 +10,17 @@
     (define (runtime-compare proc left right) (proc left right))
     (define (wrong-arity thunk)
       (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)]) (thunk)))))
-(define core-cases (append remaining-fold-predicate-cases remaining-fold-general-cases))
-(define equality-expressions
-  (for*/list ([name '(eq? eqv? equal?)]
+(define core-cases
+  (append remaining-fold-predicate-cases remaining-fold-general-cases remaining-fold-equality-context-cases))
+(define equality-cases
+  (for*/list ([(name column) (in-indexed '(eq? eqv? equal?))]
               [probe (in-list remaining-fold-equality-probes)])
     (define tag (car probe))
     (define left (cadr probe))
     (define right (caddr probe))
-    `(list ',name ',tag (,name ',left ',right)
-           (runtime-compare ,name ',left ',right))))
+    (define expected (list-ref (cadddr probe) column))
+    (list `(list ',name ',tag (,name ',left ',right) (runtime-compare ,name ',left ',right))
+          (list name tag expected expected))))
 
 ;; invoke! : string? path? list? -> string?
 ;;   Capture stdout and require successful execution and empty stderr.
@@ -50,7 +52,7 @@
          (writeln `(displayln (list ,@(for/list ([row (in-list core-cases)])
                                         `(list ',(car row) ,(cadr row)))))
                   out)
-         (writeln `(displayln (list ,@equality-expressions)) out)]))))
+         (writeln `(displayln (list ,@(map car equality-cases))) out)]))))
 
 (for* ([provider? '(#f #t)] [split? '(#f #t)] [simplify? '(#f #t)])
   (define label (format "~a ~a simplify=~a" (if provider? 'provider 'core)
@@ -78,6 +80,9 @@
            (for ([row (in-list core-cases)] [observed (in-list observations)])
              (check-equal? (cadr observed) (caddr row) (format "~a ~a" label (car row))))
            (define equality (read results))
-           (check-equal? (length equality) (length equality-expressions) label)])
+           (check-equal? (length equality) (length equality-cases) label)
+           (for ([row (in-list equality-cases)] [observed (in-list equality)])
+             (define expected (cadr row))
+             (check-equal? observed expected (format "~a ~a ~a" label (car expected) (cadr expected))))])
         (check-equal? (port->string results) "\n#<void>\n" label))
       (lambda () (delete-directory/files dest)))))

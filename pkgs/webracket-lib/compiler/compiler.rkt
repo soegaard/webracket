@@ -1590,6 +1590,52 @@
   (hash-ref! primitive-value-cache sym
              (λ () (dynamic-require primitives-module-path sym))))
 
+;; canonical-equality-atom? : any/c -> boolean?
+;;   Recognize nonnumeric literals with canonical tagged or interned Wasm values.
+(define (canonical-equality-atom? value)
+  (or (boolean? value)
+      (null? value)
+      (char? value)
+      (and (symbol? value) (symbol-interned? value))
+      (keyword? value)))
+
+;; structural-equality-fold-operand? : any/c -> boolean?
+;;   Recognize quoted data with the same structural equality on the host and target.
+(define (structural-equality-fold-operand? operand)
+  ;; Bound the number of visits so cyclic and heavily shared graphs stay on
+  ;; the runtime path without an unbounded walk in the simplifier.
+  (define remaining 256)
+  (let admit? ([value operand])
+    (cond
+      [(or (zero? remaining) (impersonator? value)) #f]
+      [else
+       (set! remaining (sub1 remaining))
+       (cond
+         [(or (canonical-equality-atom? value) (exact-integer? value)
+              (string? value) (bytes? value)) #t]
+         [(pair? value) (and (admit? (car value)) (admit? (cdr value)))]
+         [(vector? value) (for/and ([entry (in-vector value)]) (admit? entry))]
+         [(box? value) (admit? (unbox value))]
+         ;; A hash can depend on the target identity of any key.
+         [else #f])])))
+
+;; equality-fold-operand? : symbol? any/c -> boolean?
+;;   Check that the selected host comparison can model this Wasm literal.
+(define (equality-fold-operand? sym value)
+  (case sym
+    [(eq?) (or (canonical-equality-atom? value) (wr-signed-fixnum? value))]
+    [(eqv?) (or (canonical-equality-atom? value) (exact-integer? value))]
+    [(equal?) (structural-equality-fold-operand? value)]
+    [else #f]))
+
+;; target-equality-fold-evaluator : symbol? (-> any/c any/c boolean?) -> procedure?
+;;   Wrap the evaluator so it can decline operands outside the target's proven domain.
+(define ((target-equality-fold-evaluator sym same?) left right)
+  (cond
+    [(and (equality-fold-operand? sym left) (equality-fold-operand? sym right))
+     (same? left right)]
+    [else (primitive-fold-declined)]))
+
 ;; Metadata names select only these explicit, reviewed evaluators. In particular,
 ;; host fixnum? must never implement WebRacket's signed 30-bit predicate.
 (define primitive-fold-evaluators
@@ -1623,13 +1669,19 @@
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
           'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?
+          'wr-eq? (target-equality-fold-evaluator 'eq? eq?)
+          'wr-eqv? (target-equality-fold-evaluator 'eqv? eqv?)
+          'wr-equal? (target-equality-fold-evaluator 'equal? equal?)
           'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
-;;   Preserve the old evaluator, arity guard and failure behavior independently.
+;;   Use the independent host evaluator after checking arity and target equality operands.
 (define (evaluate-primitive-fold/legacy sym vals)
   (cond
-    [(primitive-arity-accepts? sym (length vals))
+    [(and (primitive-arity-accepts? sym (length vals))
+          (case sym
+            [(eq? eqv? equal?) (andmap (lambda (value) (equality-fold-operand? sym value)) vals)]
+            [else #t]))
      (with-handlers ([exn:fail? (lambda (_) (primitive-fold-declined))])
        (call-with-values
         (lambda () (apply (if (eq? sym 'fixnum?) wr-signed-fixnum? (primitive-value/ref sym)) vals))
