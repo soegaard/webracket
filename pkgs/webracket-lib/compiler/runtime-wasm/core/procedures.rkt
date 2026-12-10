@@ -303,7 +303,8 @@
     (call-with-output-file 2 6 34)
     (call-with-output-file* 2 6 34)
     (with-output-to-file 2 6 34)
-    (do-raise-syntax-error 8 8 35)))
+    (do-raise-syntax-error 8 8 35)
+    (log-message 3 6 38)))
 
 ;; primitive-finite-rest-list-shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Return the specialized finite-arity rest-list invoker shape, if any.
@@ -318,7 +319,7 @@
 ;; primitive-shapes : (listof exact-nonnegative-integer?)
 ;;   Enumerate primitive invoker shapes emitted by the runtime.
 (define primitive-shapes
-  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37))
+  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38))
 
 ;; primitive-arity->shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Select the primitive invoker shape for a primitive name and arity.
@@ -384,6 +385,7 @@
     [35 'primitive-invoke:shape-35]
     [36 'primitive-invoke:shape-36]
     [37 'primitive-invoke:shape-37]
+    [38 'primitive-invoke:shape-38]
     [_  'primitive-invoke]))
 
 ;; procedure-primitive-global-forms : (listof symbol?) -> (listof datum?)
@@ -1110,6 +1112,20 @@
        (unreachable))]
     [36 (padded-optional-primitive-tail 4 11 '$Prim4-11)]
     [37 (padded-optional-primitive-tail 1 7 '$Prim17)]
+    [38 ; between 3 and 6 arguments, rest list after three mandatory arguments
+     `((if (i32.or (i32.lt_u (local.get $argc) (i32.const 3))
+                   (i32.gt_u (local.get $argc) (i32.const 6)))
+           (then (return (call $primitive-invoke:raise-arity-error
+                               (local.get $pproc) (local.get $argc)))))
+       (if (ref.test (ref $Prim>=3) (local.get $code))
+           (then (return_call_ref $Prim>=3
+                                  (local.get $a0)
+                                  (local.get $a1)
+                                  (local.get $a2)
+                                  (call $rest-arguments->list (local.get $args) (i32.const 3))
+                                  (ref.cast (ref $Prim>=3) (local.get $code))))
+           (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
+       (unreachable))]
     [_ (error 'primitive-invoker-tail "unknown shape: ~a" shape)]))
 
 ;; primitive-invoker : exact-nonnegative-integer? -> datum?

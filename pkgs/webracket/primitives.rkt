@@ -6,7 +6,7 @@
          racket/date
          racket/fasl
          racket/fixnum
-         racket/flonum
+         (rename-in racket/flonum [flrandom racket:flrandom])
          racket/hash
          racket/include
          racket/keyword
@@ -1920,7 +1920,8 @@ current-parameterization    ; poor-man dynamic parameterization overlay
   (case-lambda
     [()        (racket:random)]
     [(k)       (racket:random k)]
-    [(min max) (racket:random min max)]))
+    [(min max) (racket:random min max)]
+    [(min max generator) (racket:random min max generator)]))
 
 ; The "real" apply is a macro (due to keyword arguments)
 ; This defines a plain apply as a procedure.
@@ -2864,15 +2865,17 @@ current-parameterization    ; poor-man dynamic parameterization overlay
   (racket:vector-sort! vec less-than? #:key key #:cache-keys? cache-keys?))
 
 
-; This simplified version of flrandom ignores the random generator argument.
-(define flrandom
-  ;; Mirrors the WebAssembly primitive's semantics by always using the
-  ;; shared generator.
-  (case-lambda
-    [()  (random)]
-    [(_) (random)]))
+;; flrandom : [pseudo-random-generator?] -> flonum?
+;;   Use the supplied generator, defaulting to the current generator.
+(define (flrandom [generator (current-pseudo-random-generator)])
+  (racket:flrandom generator))
 
-(define unsafe-flrandom flrandom)
+;; unsafe-flrandom : [any/c] -> flonum?
+;;   Draw from a supplied generator or the current one.
+(define (unsafe-flrandom [generator #f])
+  (if (pseudo-random-generator? generator)
+      (racket:flrandom generator)
+      (random)))
 
 
 ; A simplified no-keywords version 

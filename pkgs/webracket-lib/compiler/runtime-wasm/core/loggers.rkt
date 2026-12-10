@@ -217,21 +217,42 @@
                           (br $loop))))))
 
 
-   ;; check-log-message : symbol? any/c -> void?
-   ;;   Raise a Racket contract error unless message is a string or symbol.
+   ;; check-log-message : any/c list? -> void?
+   ;;   Validate the message and the topic when the optional topic is supplied.
    (core-runtime-helper
     '$check-log-message
     "$check-log-message"
     (lambda ()
       `(func $check-log-message
-             (param $who     (ref eq)) ;; symbol
-             (param $message (ref eq)) ;; (or/c string? symbol?)
-             (if (i32.eqz (i32.or
-                           (ref.test (ref $String) (local.get $message))
-                           (ref.test (ref $Symbol) (local.get $message))))
+             (param $topic-or-message (ref eq)) ;; topic or string message
+             (param $rest (ref eq))             ;; remaining arguments
+             (local $message (ref eq))
+             (local $rest-count i32)
+             (local.set $message (local.get $topic-or-message))
+             (if (ref.test (ref $Pair) (local.get $rest))
+                 (then
+                  (local.set $rest-count (call $length/i32 (local.get $rest)))
+                  (if (i32.eq (local.get $rest-count) (i32.const 3))
+                      (then (call $check-log-topic
+                                  (global.get $symbol:log-message)
+                                  (local.get $topic-or-message)))
+                      (else
+                       (if (ref.test (ref $String) (local.get $topic-or-message))
+                           (then (return)))
+                       (if (i32.eqz (i32.or
+                                     (ref.eq (local.get $topic-or-message) (global.get $false))
+                                     (ref.test (ref $Symbol) (local.get $topic-or-message))))
+                           (then (call $raise-argument-error1
+                                       (global.get $symbol:log-message)
+                                       (global.get $string:string-or-symbol)
+                                       (local.get $topic-or-message))
+                                 (unreachable)))))
+                  (local.set $message
+                             (struct.get $Pair $a (ref.cast (ref $Pair) (local.get $rest))))))
+             (if (i32.eqz (ref.test (ref $String) (local.get $message)))
                  (then (call $raise-argument-error1
-                             (local.get $who)
-                             (global.get $string:string-or-symbol)
+                             (global.get $symbol:log-message)
+                             (global.get $string:string?)
                              (local.get $message))
                        (unreachable))))))
 
@@ -387,7 +408,7 @@
              (global.get $false))))
 
 
-   ;; log-message : logger? log-level/c any/c ... -> void?
+   ;; log-message : logger? log-level/c [topic] string? [data] [prefix-message?] -> void?
    ;;   Accept and discard log messages for the inert logger substrate.
    (core-runtime-helper
     '$log-message
@@ -396,7 +417,7 @@
       `(func $log-message (type $Prim>=3)
              (param $logger-raw (ref eq)) ;; logger?
              (param $level      (ref eq)) ;; log-level/c, currently ignored
-             (param $message    (ref eq)) ;; any/c, currently ignored
+             (param $topic-or-message (ref eq)) ;; topic or string message
              (param $rest       (ref eq)) ;; remaining optional args
              (result            (ref eq))
              (if (i32.eqz (ref.test (ref $Logger) (local.get $logger-raw)))
@@ -409,8 +430,8 @@
                    (global.get $symbol:log-message)
                    (local.get $level))
              (call $check-log-message
-                   (global.get $symbol:log-message)
-                   (local.get $message))
+                   (local.get $topic-or-message)
+                   (local.get $rest))
              (global.get $void))))
 ))
 

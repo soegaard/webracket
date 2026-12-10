@@ -52,6 +52,8 @@
                   boolean-parameter-primitives boolean-parameter-single-refinements boolean-parameter-reader-provider-names)
          (only-in "support/primitive-dynamic-parameter-cases.rkt"
                   dynamic-parameter-primitives dynamic-parameter-names dynamic-parameter-single-refinements)
+         (only-in "support/primitive-runtime-resource-cases.rkt"
+                  runtime-resource-groups runtime-resource-names runtime-resource-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [make-treelist host-make-treelist] [treelist->list host-treelist->list]
                   [hash-keys-subset? host-hash-keys-subset?])
@@ -106,7 +108,8 @@
                                     path-primitives treelist-primitives vector-operation-primitives
                                     hash-traversal-primitives exception-primitives source-location-primitives
                                     structure-primitives procedure-primitives date-time-primitives
-                                    boolean-parameter-primitives dynamic-parameter-primitives))])
+                                    boolean-parameter-primitives dynamic-parameter-primitives
+                                    runtime-resource-names))])
      (cons name (string->symbol (format "$~a" name))))))
 (define forms (make-hasheq))
 
@@ -284,6 +287,7 @@
                                  [(memq name date-time-primitives) '(date-time-call-shape normal-result)]
                                  [(memq name boolean-parameter-primitives) '(parameter-call-shape normal-result)]
                                  [(memq name dynamic-parameter-primitives) '(parameter-call-shape normal-result)]
+                                 [(memq name runtime-resource-names) '(arity normal-result)]
                                  [(memq name pair-selector-primitives) '(single-normal-result pair-selector-contracts)]
                                  [else (hash-ref classifications name)]))
    'oldDatabaseArity (and info (~s (primitive-info-arity info)))
@@ -332,7 +336,8 @@
                                                date? date*? vector? box? number? real? rational? integer? + - * /
                                                boolean=? string=? symbol=? = < <= > >= zero?
                                                complex? flonum? positive? negative? exact? inexact? treelist?
-                                               string<? string<=? string>? string>=? eq? eqv? equal?)) #t) (~a name))
+                                               string<? string<=? string>? string>=? eq? eqv? equal?
+                                               thread-group? custodian? custodian-box? security-guard?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
                   (and (memq name '(vector-ref string-ref values null? pair? bytes? vector? box? procedure?
                                                + - * / bitwise-and bitwise-ior bitwise-xor
@@ -1000,6 +1005,24 @@
     (check-equal? (old:primitive-arity/legacy name) arity (~a name))
     (check-equal? (primitive-signature-result-arity (car (primitive-semantics-signatures entry)) arity)
                   result-count (~a name))))
+
+(test-case "runtime resource declarations match checked entry points and return counts"
+  (for* ([group (in-list runtime-resource-groups)] [row (in-list (cdr group))])
+    (match-define (list name arity type) row)
+    (define label (~a name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define form (helper-form (cdr (assq name roots))))
+    (match-define `(func ,_ (type ,actual-type) ,body ...) form)
+    (check-eq? actual-type type label)
+    (check-equal? (filter (lambda (item) (and (pair? item) (eq? (car item) 'result))) body)
+                  '((result (ref eq))) label)
+    (check-equal? (primitive-semantics-arity entry) arity label)
+    (check-not-false (primitive-arity->shape name arity) label)
+    (check-equal? (old:single-valued-primitive?/legacy name)
+                  (not (memq name runtime-resource-single-refinements)) label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

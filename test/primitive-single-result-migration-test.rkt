@@ -45,6 +45,8 @@
                   boolean-parameter-primitives boolean-parameter-single-refinements)
          (only-in "support/primitive-dynamic-parameter-cases.rkt"
                   dynamic-parameter-names dynamic-parameter-single-refinements)
+         (only-in "support/primitive-runtime-resource-cases.rkt"
+                  runtime-resource-names runtime-resource-single-refinements)
          (only-in "../pkgs/webracket/primitives.rkt"
                   [treelist-ref renamed-treelist-ref] [treelist-split-at renamed-treelist-split-at]
                   [hash->list renamed-hash->list] [hash-iterate-key+value renamed-hash-iterate-key+value]
@@ -114,8 +116,9 @@
             exception-primitives source-location-primitives
             (remove* (map car structure-multiple-results) structure-primitives)
             procedure-single-primitives date-time-primitives boolean-parameter-primitives
-            dynamic-parameter-names '(current-parameterization parameter? parameterization?)))
-  (check-equal? (hash-count results) 725)
+            dynamic-parameter-names '(current-parameterization parameter? parameterization?)
+            runtime-resource-names))
+  (check-equal? (hash-count results) 753)
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? results))
@@ -141,7 +144,8 @@
                                     hash-traversal-single-refinements exception-single-refinements
                                     source-location-single-refinements structure-single-refinements
                                     procedure-single-refinements date-time-single-refinements
-                                    boolean-parameter-single-refinements dynamic-parameter-single-refinements)))
+                                    boolean-parameter-single-refinements dynamic-parameter-single-refinements
+                                    runtime-resource-single-refinements)))
     (define legacy (compiler:single-valued-primitive?/legacy name))
     (check-true legacy)
     (for ([mode '(legacy compare metadata)])
@@ -151,6 +155,13 @@
     (parameterize ([current-primitive-single-result-mode 'metadata])
       (check-true (primitive-single-result-ref (list 'core name) (lambda () (error 'legacy "unexpected reflection")))))
     (printf "single-result agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref results (list 'core name)))))
+
+(test-case "runtime resource refinements only establish one normal result"
+  (for ([name (in-list runtime-resource-single-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata))))))
 
 (test-case "false, unknown, conditional, and partial-signature claims cannot become proofs"
   (for ([result '((values) (values any any) unknown never (same-values xs) (values #:rest any))])

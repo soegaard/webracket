@@ -847,14 +847,19 @@
                          (f64.const 4294967298.0))))
 
       (func $unsafe-flrandom (type $Prim01)
-            ;; Unsafe variant: skip generator validation and use shared generator.
-            ;; rand-gen : pseudo-random-generator? (optional, ignored)
+            ;; The checked Racket wrapper forwards its generator to this entry.
+            ;; rand-gen : pseudo-random-generator? (optional, default: current generator)
             (param $rg (ref eq))
             (result    (ref eq))
 
             (local $r i32)
 
-            (local.set $r (call $random-u32))
+            (local.set $r
+                       (if (result i32)
+                           (ref.test (ref $PseudoRandomGenerator) (local.get $rg))
+                           (then (call $random-u32/generator
+                                       (ref.cast (ref $PseudoRandomGenerator) (local.get $rg))))
+                           (else (call $random-u32))))
             (struct.new $Flonum
                         (i32.const 0)
                         (f64.div

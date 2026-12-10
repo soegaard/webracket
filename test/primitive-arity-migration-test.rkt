@@ -35,6 +35,7 @@
          (only-in "support/primitive-date-time-cases.rkt" date-time-arities date-time-primitives)
          (only-in "support/primitive-boolean-parameter-cases.rkt" boolean-parameter-primitives)
          (only-in "support/primitive-dynamic-parameter-cases.rkt" dynamic-parameter-names)
+         (only-in "support/primitive-runtime-resource-cases.rkt" runtime-resource-names runtime-resource-arities)
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
@@ -90,8 +91,9 @@
             port-primitives bulk-port-primitives path-primitives treelist-primitives vector-operation-primitives
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
             procedure-primitives date-time-primitives boolean-parameter-primitives dynamic-parameter-names
-            '(current-parameterization parameter? parameterization? call-with-parameterization)))
-  (check-equal? (hash-count arities) 743)
+            '(current-parameterization parameter? parameterization? call-with-parameterization)
+            runtime-resource-names))
+  (check-equal? (hash-count arities) 771)
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -244,6 +246,16 @@
       (for ([key '(not (provider elsewhere not) (core future) (lexical not))])
         (check-eq? (primitive-arity-ref key (lambda () 'fallback)) 'fallback))))
   (check-exn exn:fail:contract? (lambda () (current-primitive-arity-mode 'typo))))
+
+(test-case "runtime resource arities use verified core bindings"
+  (for ([entry (in-list runtime-resource-arities)])
+    (check-equal? (hash-ref arities (list 'core (car entry))) (cdr entry)))
+  (define reference #'make-thread-cell)
+  (check-equal? (compiler:primitive-arity reference) '(1 2))
+  (check-false (let ([make-thread-cell void])
+                 (compiler:primitive-arity (quote-syntax make-thread-cell #:local))))
+  (parameterize ([current-provider-owned-primitive-aliases (seteq 'make-thread-cell)])
+    (check-false (compiler:primitive-arity reference))))
 
 (test-case "renaming preserves ownership, while lexical and foreign bindings do not acquire core arities"
   ;; key : identifier? -> (or/c list? #f)

@@ -134,4 +134,4 @@
               (equal? (log-max-level logger) #f)
               (equal? (log-max-level logger 'topic) #f)
               (equal? (log-message logger 'info "hello" 1) (void))
-              (equal? (log-message logger 'warning 'hello 1 #f 42) (void))))))
+              (equal? (log-message logger 'warning 'topic "hello" #f 42) (void))))))

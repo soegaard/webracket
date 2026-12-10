@@ -42,6 +42,8 @@
                   dynamic-parameter-primitives dynamic-parameter-names dynamic-parameter-core-names dynamic-parameter-operation-names
                   dynamic-parameter-arguments
                   dynamic-parameter-scope-value)
+         (only-in "primitive-runtime-resource-cases.rkt"
+                  runtime-resource-names runtime-resource-arguments)
          "unary-predicate-cases.rkt"
          "vector-ref-single-result-cases.rkt")
 
@@ -229,6 +231,7 @@
        [(memq name date-time-primitives) (date-time-arguments name)]
        [(memq name boolean-parameter-primitives) boolean-parameter-arguments]
        [(memq name dynamic-parameter-primitives) (dynamic-parameter-arguments name)]
+       [(memq name runtime-resource-names) (runtime-resource-arguments name)]
        [else
         (define example (assq name unary-predicate-examples))
         (unless example (error 'argument-lists "no independent input pool for ~s" name))
@@ -400,6 +403,9 @@
                          '((any number real exact-integer) clock-sample)]
                         [(and (eq? primitive 'current-inexact-milliseconds) (flonum? value))
                          (list (car description) 'clock-sample)]
+                        ;; Compare the range of floating draws across generator algorithms.
+                        [(and (memq primitive '(random flrandom)) (flonum? value))
+                         (list (car description) (list 'random-sample (< 0.0 value 1.0)))]
                         ;; The initial stdout is an output port in either runtime.
                         ;; WebRacket backs it with a string port.
                         [(and (eq? primitive 'current-output-port) (null? args))
@@ -560,7 +566,8 @@
                     [(compose1) 'core-compose1]
                     [else name]))
               ,@date-time-primitives ,@(boolean-parameter-core-names ordinary-module?)
-              ,@(dynamic-parameter-core-names ordinary-module?) ,@dynamic-parameter-operation-names)))
+              ,@(dynamic-parameter-core-names ordinary-module?) ,@dynamic-parameter-operation-names
+              ,@runtime-resource-names)))
 
 ;; Each row supplies a name, expression and independent expected observation.
 ;; These deliberately put the adopted calls in the trivial-let consumer's path.

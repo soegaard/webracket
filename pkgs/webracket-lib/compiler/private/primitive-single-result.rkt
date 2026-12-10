@@ -160,6 +160,11 @@
     current-pseudo-random-generator
     current-logger current-thread-group current-custodian current-security-guard
     current-parameterization parameter? parameterization?
+    make-pseudo-random-generator pseudo-random-generator? random random-seed flrandom
+    make-thread-group thread-group? make-thread-cell thread-cell? thread-cell-ref thread-cell-set!
+    make-custodian custodian? custodian-shutdown-all custodian-shut-down?
+    make-custodian-box custodian-box? custodian-box-value make-security-guard security-guard?
+    make-logger logger? logger-name log-level? log-max-level log-message make-log-receiver log-receiver?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
@@ -326,6 +331,9 @@
                           (core current-namespace) (core current-directory) (core current-directory-for-user)
                           (core current-load-relative-directory)
                           (core current-parameterization) (core parameterization?)
+                          (core make-logger) (core log-message)
+                          (core custodian-shutdown-all)
+                          (core random) (core flrandom)
                           (core load-on-demand-enabled) (core use-user-specific-search-paths)))
             (eq? previous #f) (eq? single? #t)))
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))

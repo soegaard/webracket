@@ -2248,7 +2248,7 @@
          [(make-semaphore) 1]
          [(get-installation-name) 1]
          [(module-path-index-join) 3]
-         [(random) 2]
+         [(random) 3]
          [(current-pseudo-random-generator) 1]
          [(current-logger) 1]
          [(current-thread-group make-thread-group) 1]

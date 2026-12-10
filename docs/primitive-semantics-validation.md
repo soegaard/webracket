@@ -2130,9 +2130,71 @@ The standalone core assembly suite has a pre-existing missing
 `$procedure-arity-value->mask` helper, confirmed on `5d577f9f70` and the
 parameter runtime changes.
 
+## Random generators, thread state, custodians, and logging
+
+With Racket 9.3.0.2, the isolated `5a2ad330ae` baseline passed 98,455
+observations and 33,075 first-class arity checks. Focused controls then
+confirmed the calling and generator-state gaps. Both Wasm runtimes
+rejected three-argument `random` at compile time. First-class
+`make-thread-cell` reported a call-type mismatch, and first-class
+`log-message` trapped. A direct `log-message` call with a false topic
+raised a contract error.
+
+The host `flrandom` advanced the current generator when given a separate
+one. Racket's checked wrapper also lost its supplied generator when it
+called WebRacket's unchecked Wasm entry. The regressions compare generator
+state or repeated draws under the same seed within each runtime.
+
+The ordinary module bridge resolved both `flrandom` imports to
+`racket/flonum` when they appeared together. The compiled linklet
+records their distinct owners. The bridge now uses the recorded
+`webracket/primitives` owner for the core import before searching
+provider exports. The mixed-import regression checks both procedure
+arities and calls both procedures with zero arguments.
+
+The four adoption stages add 11 random-generator decisions, 14 thread
+state decisions, 22 custodian and guard decisions, and 19 logging
+decisions. Twenty-eight positional arities agree with the corrected
+legacy path and checked Wasm entry points. The five single-result
+refinements cover `random`, `flrandom`, `custodian-shutdown-all`,
+`make-logger`, and `log-message`. The ten boolean proofs describe normal
+results. The compiler tests compare legacy, comparison, and metadata
+modes, including first-class argument packaging.
+
+The full Racket 9.3.0.2 matrix passed 100,984 observations, 34,335
+first-class arity checks, and 181 named resource checks. It ran native
+Racket and both Wasm runtimes with and without modules and simplification.
+All nine configurations reported zero metadata failures.
+
+The four bootstrap fixtures returned 40 true results across both Wasm
+runtimes. The invalid-input check for `custodian-shut-down?` uses the
+Wasm contract result because Racket 9.3.0.2 reports an invalid memory
+reference for that argument.
+
+Chromium verified the runtime resource fixture in combined, split, and
+separate builds. The expected output arrived after one, two, and four
+successful Wasm requests, respectively. All three primitive policy modes
+agreed on the 18 focused runtime checks. The independent mixed-import
+probe also produced `((0 1) 1 #t arity)` in a separate build, and its
+unchanged rebuild performed no expansion, compilation, assembly, or
+linking.
+
+The two focused cache runs produced 68 identical Node results. Edits to
+the compiler, declarations, adapters, runtime components, and module
+extractor triggered ordinary cache misses and rebuilt two separate
+artifacts per edit. The extractor edit also invalidated the ordinary
+bridge result. A comment-only façade edit expanded both modules and
+reused their Wasm. All 19 warm separate builds performed zero expansions,
+compilations, assemblies, and links.
+
+With the library source removed, the build compiled just the consumer
+against the published artifacts. Deleting the library Wasm recovered
+`arity/library` from its expansion artifact and rebuilt it with the
+consumer. Both runs printed `(10 #t initial #t updated live #t #f #t published)`.
+
 ## Before further adoption
 
-All 743 argument arities, 725 single-result proofs, 196 boolean-result proofs,
+All 771 argument arities, 753 single-result proofs, 206 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

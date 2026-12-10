@@ -332,13 +332,14 @@
               (global.get $void))
 
 
-        (func $random (type $Prim02) ; two optional arguments
+        (func $random (type $Prim03)
               ;; (random)         -> flonum in (0,1)
               ;; (random k)       -> exact integer in [0,k)
               ;; (random min max) -> exact integer in [min,max)
-              ;; (random gen) and (random k gen) are supported.
-              (param $a (ref eq))
-              (param $b (ref eq))
+              ;; An explicit generator may follow zero, one, or two bounds.
+              (param $a (ref eq))          ;; optional lower/upper bound or generator
+              (param $b (ref eq))          ;; optional upper bound or generator
+              (param $generator (ref eq))  ;; optional generator when both bounds are supplied
               (result   (ref eq))
 
               (local $k     i32)
@@ -347,6 +348,7 @@
               (local $range i32)
               (local $r     i32)
               (local $gen   (ref $PseudoRandomGenerator))
+              (local $count-and-generator? i32)
 
               (local.set $gen (call $current-random-generator))
 
@@ -388,12 +390,16 @@
                                                   (local.get $gen))
                                             (local.get $k)))
                              (return (ref.i31 (i32.shl (local.get $r) (i32.const 1)))))
-                       (else (if (ref.test (ref $PseudoRandomGenerator) (local.get $b))
+                       (else (local.set $count-and-generator?
+                                        (i32.and
+                                         (ref.eq (local.get $generator) (global.get $missing))
+                                         (ref.test (ref $PseudoRandomGenerator) (local.get $b))))
+                             (if (local.get $count-and-generator?)
                                  (then (local.set $gen
                                                   (ref.cast (ref $PseudoRandomGenerator)
                                                             (local.get $b)))))
                              (if (i32.eqz (call $fx?/i32 (local.get $a)))
-                                 (then (if (ref.test (ref $PseudoRandomGenerator) (local.get $b))
+                                 (then (if (local.get $count-and-generator?)
                                            (then (call $raise-random:argument-error2
                                                        (global.get $string:random:generator-count-contract)
                                                        (local.get $a)
@@ -405,17 +411,20 @@
                                                        (global.get $string:random:argument-position-1st)
                                                        (local.get $b))))
                                        (unreachable)))
-                             (if (i32.eqz (ref.test (ref $PseudoRandomGenerator) (local.get $b)))
+                             (if (i32.eqz (local.get $count-and-generator?))
                                  (then
                                   (if (i32.eqz (call $fx?/i32 (local.get $b)))
                                       (then (call $raise-random:argument-error2
-                                                  (global.get $string:random:second-argument-contract)
+                                                  (if (result (ref eq))
+                                                      (ref.eq (local.get $generator) (global.get $missing))
+                                                      (then (global.get $string:random:second-argument-contract))
+                                                      (else (global.get $string:random:fixnum?)))
                                                   (local.get $b)
                                                   (global.get $string:random:argument-position-2nd)
                                                   (local.get $a))
                                             (unreachable)))))
                              (local.set $min ,(Half `(i31.get_s (ref.cast i31ref (local.get $a)))))
-                             (if (ref.test (ref $PseudoRandomGenerator) (local.get $b))
+                             (if (local.get $count-and-generator?)
                                  (then (local.set $max (local.get $min))
                                        (local.set $min (i32.const 0)))
                                  (else
@@ -424,7 +433,7 @@
                                                                      (local.get $b)))))))
                              (local.set $range (i32.sub (local.get $max) (local.get $min)))
                              (if (i32.le_s (local.get $range) (i32.const 0))
-                                 (then (if (ref.test (ref $PseudoRandomGenerator) (local.get $b))
+                                 (then (if (local.get $count-and-generator?)
                                            (then (call $raise-random:argument-error2
                                                        (global.get $string:random:generator-count-contract)
                                                        (local.get $a)
@@ -434,6 +443,17 @@
                                                        (local.get $a)
                                                        (local.get $b))))
                                        (unreachable)))
+                             (if (i32.eqz (ref.eq (local.get $generator) (global.get $missing)))
+                                 (then
+                                  (if (i32.eqz (ref.test (ref $PseudoRandomGenerator) (local.get $generator)))
+                                      (then (call $raise-argument-error1
+                                                  (global.get $symbol:random)
+                                                  (global.get $string:pseudo-random-generator?)
+                                                  (local.get $generator))
+                                            (unreachable)))
+                                  (local.set $gen
+                                             (ref.cast (ref $PseudoRandomGenerator)
+                                                       (local.get $generator)))))
                              (local.set $r (i32.add (local.get $min)
                                                     (i32.rem_u
                                                      (call $random-u32/generator

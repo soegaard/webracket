@@ -3704,10 +3704,15 @@
              [(list local _dependency _export) local]
              [(list _importer local _dependency _export) local])))
        (define explicit-locals (map car dependencies))
-       (define core-path-hints
+       (define core-import-hints
          (for/list ([row (in-list linked-imports)]
                     #:do [(match-define (list local provider external) row)]
-                    #:when (and (core-path-import? provider external)
+                    #:when (and (or (core-path-import? provider external)
+                                    ;; The facade and racket/flonum export different
+                                    ;; procedures. Keep the facade's core binding
+                                    ;; ahead of the provider's same-name export.
+                                    (and (eq? provider 'webracket/primitives)
+                                         (eq? external 'flrandom)))
                                 (assq local module-bindings))
                     #:unless (or (memq local explicit-locals)
                                  (memq local reflection-hint-locals)))
@@ -3729,7 +3734,7 @@
        (define known-aliases
          (append import-aliases resolved-require-rename-aliases))
        (define known-locals
-         (append explicit-locals reflection-hint-locals (map car core-path-hints) (map car known-aliases)))
+         (append explicit-locals reflection-hint-locals (map car core-import-hints) (map car known-aliases)))
        (define phase-link-aliases
          (import-groups->phase-link-aliases
           unresolved-groups
@@ -4433,7 +4438,7 @@
         dependency-exports
         #:module-name module-name
         #:dependencies (append dependencies inferred-dependencies)
-        #:reflection-hints (append reflection-hints core-path-hints)
+        #:reflection-hints (append reflection-hints core-import-hints)
         #:import-aliases
         (append ordered-aliases
                 alias-complement-aliases

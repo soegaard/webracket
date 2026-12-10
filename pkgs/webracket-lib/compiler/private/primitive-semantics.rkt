@@ -359,6 +359,16 @@
                                  (current-security-guard . (0 1))
                                  (current-parameterization . 0) (parameter? . 1) (parameterization? . 1)
                                  (call-with-parameterization . 2)
+                                 (make-pseudo-random-generator . 0) (pseudo-random-generator? . 1)
+                                 (random . (0 1 2 3)) (random-seed . 1) (flrandom . (0 1))
+                                 (make-thread-group . (0 1)) (thread-group? . 1) (make-thread-cell . (1 2))
+                                 (thread-cell? . 1) (thread-cell-ref . 1) (thread-cell-set! . 2)
+                                 (make-custodian . (0 1)) (custodian? . 1) (custodian-shutdown-all . 1)
+                                 (custodian-shut-down? . 1) (make-custodian-box . 2) (custodian-box? . 1) (custodian-box-value . 1)
+                                 (make-security-guard . (3 4)) (security-guard? . 1)
+                                 (make-logger . ,(arity-at-least 0)) (logger? . 1) (logger-name . 1)
+                                 (log-level? . (2 3)) (log-max-level . (1 2)) (log-message . (3 4 5 6))
+                                 (make-log-receiver . ,(arity-at-least 2)) (log-receiver? . 1)
                                  (seconds->date . (1 2)) (current-date . 0)
                                  (print-pair-curly-braces . (0 1)) (print-mpair-curly-braces . (0 1))
                                  (print-unreadable . (0 1)) (print-graph . (0 1))
@@ -2066,6 +2076,134 @@
   [effects (read parameters) (write parameters) (invoke thunk)]
   [lowering call-with-parameterization])
 
+(define-syntax-rule (define-runtime-resource-semantics name clause ...)
+  (define-primitive-semantics name
+    [binding (core name)]
+    clause ...
+    [lowering name]))
+
+(define-runtime-resource-semantics make-pseudo-random-generator
+  [signatures [() -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics pseudo-random-generator? any)
+
+(define-runtime-resource-semantics random
+  [signatures
+   [() -> (values flonum)]
+   [([count-or-generator any]) -> (values (or exact-integer flonum))]
+   [([first exact-integer] [bound-or-generator any]) -> (values exact-integer)]
+   [([min exact-integer] [max exact-integer] [generator any]) -> (values exact-integer)]]
+  [effects (read parameters) (read heap) (write heap)]
+  [allocation may]
+  [notes "Explicit generators receive the state update. WebRacket uses its own generator and fixnum bounds."])
+
+(define-runtime-resource-semantics random-seed
+  [signatures [([seed exact-nonnegative-integer]) -> (values void)]]
+  [effects (read parameters) (write heap)])
+
+(define-runtime-resource-semantics flrandom
+  [signatures [() -> (values flonum)]
+              [([generator any]) -> (values flonum)]]
+  [effects (read parameters) (read heap) (write heap)]
+  [allocation may])
+
+(define-runtime-resource-semantics make-thread-group
+  [signatures [() -> (values any) [effects (read parameters)]]
+              [([parent any]) -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics thread-group? any)
+
+(define-runtime-resource-semantics make-thread-cell
+  [signatures [([value any]) -> (values any)]
+              [([value any] [preserved? any]) -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics thread-cell? any)
+
+(define-runtime-resource-semantics thread-cell-ref
+  [signatures [([cell any]) -> (values any)]]
+  [effects (read heap)])
+
+(define-runtime-resource-semantics thread-cell-set!
+  [signatures [([cell any] [value any]) -> (values void)]]
+  [effects (write heap)])
+
+(define-runtime-resource-semantics make-custodian
+  [signatures [() -> (values any) [effects (read parameters)]]
+              [([parent any]) -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics custodian? any)
+
+(define-runtime-resource-semantics custodian-shutdown-all
+  [signatures [([custodian any]) -> (values void)]]
+  [effects (read heap) (write heap)]
+  [notes "Marks the WebRacket custodian as shut down."])
+
+(define-runtime-resource-semantics custodian-shut-down?
+  [signatures [([custodian any]) -> (values boolean)]]
+  [effects (read heap)])
+
+(define-runtime-resource-semantics make-custodian-box
+  [signatures [([custodian any] [value any]) -> (values any)]]
+  [effects (read heap)]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics custodian-box? any)
+
+(define-runtime-resource-semantics custodian-box-value
+  [signatures [([box any]) -> (values any)]]
+  [effects (read heap)])
+
+(define-runtime-resource-semantics make-security-guard
+  [signatures [([parent any] [file-check procedure] [network-check procedure]) -> (values any)]
+              [([parent any] [file-check procedure] [network-check procedure]
+                [link-check (or procedure false)]) -> (values any)]]
+  [allocation may]
+  [notes "Validates and stores hooks with the required arities."])
+
+(define-typed-unary-predicate-semantics security-guard? any)
+
+(define-runtime-resource-semantics make-logger
+  [signatures [(#:rest [options any]) -> (values any)]]
+  [allocation may]
+  [notes "The minimal logger retains its optional name."])
+
+(define-typed-unary-predicate-semantics logger? any)
+
+(define-runtime-resource-semantics logger-name
+  [signatures [([logger any]) -> (values (or symbol false))]]
+  [effects (read heap)])
+
+(define-runtime-resource-semantics log-level?
+  [signatures [([logger any] [level symbol]) -> (values boolean)]
+              [([logger any] [level symbol] [topic (or symbol false)]) -> (values boolean)]]
+  [effects (read runtime-state)]
+  [notes "The inert logger reports no enabled levels."])
+
+(define-runtime-resource-semantics log-max-level
+  [signatures [([logger any]) -> (values (or symbol false))]
+              [([logger any] [topic (or symbol false)]) -> (values (or symbol false))]]
+  [effects (read runtime-state)])
+
+(define-runtime-resource-semantics log-message
+  [signatures [([logger any] [level symbol] [message string]) -> (values void)]
+              [([logger any] [level symbol] [topic-or-message (or symbol false string)]
+                [message-or-data any]) -> (values void)]
+              [([logger any] [level symbol] [topic-or-message (or symbol false string)]
+                [message-or-data any] [data-or-prefix any]) -> (values void)]
+              [([logger any] [level symbol] [topic (or symbol false)] [message string]
+                [data any] [prefix-message? any]) -> (values void)]]
+  [notes "Validates the level, optional topic, and message. Event delivery is inert."])
+
+(define-runtime-resource-semantics make-log-receiver
+  [signatures [([logger any] [level symbol] #:rest [filters any]) -> (values any)]]
+  [allocation may])
+
+(define-typed-unary-predicate-semantics log-receiver? any)
+
 (define-syntax-rule (define-character-query-semantics name type)
   (define-primitive-semantics name
     [binding (core name)]
@@ -3068,5 +3206,14 @@
         current-security-guard:semantics
         current-parameterization:semantics parameter?:semantics parameterization?:semantics
         call-with-parameterization:semantics
+        make-pseudo-random-generator:semantics pseudo-random-generator?:semantics
+        random:semantics random-seed:semantics flrandom:semantics
+        make-thread-group:semantics thread-group?:semantics
+        make-thread-cell:semantics thread-cell?:semantics thread-cell-ref:semantics thread-cell-set!:semantics
+        make-custodian:semantics custodian?:semantics custodian-shutdown-all:semantics custodian-shut-down?:semantics
+        make-custodian-box:semantics custodian-box?:semantics custodian-box-value:semantics
+        make-security-guard:semantics security-guard?:semantics
+        make-logger:semantics logger?:semantics logger-name:semantics log-level?:semantics log-max-level:semantics
+        log-message:semantics make-log-receiver:semantics log-receiver?:semantics
         vector-member:semantics))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))

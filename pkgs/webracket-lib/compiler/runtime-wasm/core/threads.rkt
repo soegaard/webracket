@@ -129,7 +129,7 @@
     '$make-thread-cell
     "$make-thread-cell"
     (lambda ()
-      `(func $make-thread-cell (type $Prim2)
+      `(func $make-thread-cell (type $Prim12)
              (param $v (ref eq))           ;; initial value
              (param $preserved? (ref eq))  ;; optional, default #f
              (result (ref eq))

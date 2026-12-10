@@ -2096,3 +2096,32 @@ boolean. `call-with-parameterization` contributes arity two and its
 result count is unknown because the thunk can return any number of
 values. The declarations preserve the parameter reads, writes,
 validation, and callback invocations.
+
+## Random generators, thread state, custodians, and logging
+
+| Group | Arity | Single result | Boolean result |
+| --- | ---: | ---: | ---: |
+| Pseudo-random generators and draws | 5 | 5 | 1 |
+| Thread groups and cells | 6 | 6 | 2 |
+| Custodians, custodian boxes, and security guards | 9 | 9 | 4 |
+| Loggers and receivers | 8 | 8 | 3 |
+
+These 66 decisions provide positional arities and normal-result proofs for
+28 core bindings. Random draws update the explicit or current generator.
+The three-argument `random` uses both integer bounds and the supplied
+generator. WebRacket retains its generator algorithm and target fixnum
+bounds. The module wrapper for `flrandom` forwards a checked generator
+through the same Wasm state update as a direct call. The WebRacket
+primitive accepts zero or one argument. The distinct procedure imported
+from `racket/flonum` requires one argument.
+
+Thread cells use the optional-argument Wasm entry for both direct and
+first-class calls. Reads observe writes to the cell, and a custodian box
+returns false after its custodian shuts down. Guard construction validates
+the hook arities and stores the hooks. These facts cover the single-threaded
+runtime's cell and resource records.
+
+The inert logger validates the supported call shapes and returns void from
+`log-message`. Its three- through six-argument calls use a rest list in
+Wasm. The first-class dispatcher checks the same finite range, and the
+message check accounts for an optional explicit topic, including false.

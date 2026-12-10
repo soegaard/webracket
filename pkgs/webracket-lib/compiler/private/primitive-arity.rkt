@@ -158,6 +158,11 @@
     current-pseudo-random-generator
     current-logger current-thread-group current-custodian current-security-guard
     current-parameterization parameter? parameterization? call-with-parameterization
+    make-pseudo-random-generator pseudo-random-generator? random random-seed flrandom
+    make-thread-group thread-group? make-thread-cell thread-cell? thread-cell-ref thread-cell-set!
+    make-custodian custodian? custodian-shutdown-all custodian-shut-down?
+    make-custodian-box custodian-box? custodian-box-value make-security-guard security-guard?
+    make-logger logger? logger-name log-level? log-max-level log-message make-log-receiver log-receiver?
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 

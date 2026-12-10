@@ -55,7 +55,11 @@
     absolute-path? relative-path? complete-path? path-has-extension?
     treelist? treelist-empty? treelist-member?
     bitwise-bit-set? vector-empty?
-    parameter? parameterization?))
+    parameter? parameterization?
+    pseudo-random-generator?
+    thread-group? thread-cell?
+    custodian? custodian-shut-down? custodian-box? security-guard?
+    logger? log-level? log-receiver?))
 
 ;; make-primitive-boolean-result-table : hash? -> immutable-hash?
 ;;   Project whether every signature returns exactly one boolean normally.

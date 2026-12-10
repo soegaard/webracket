@@ -55,6 +55,7 @@
          "support/primitive-date-time-cases.rkt"
          "support/primitive-boolean-parameter-cases.rkt"
          "support/primitive-dynamic-parameter-cases.rkt"
+         "support/primitive-runtime-resource-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" wr-signed-fixnum?))
 
@@ -85,6 +86,13 @@
 (define (dynamic-parameter-contexts-for native? module?)
   (append (dynamic-parameter-cases-for (and module? (not native?)))
           (if module? dynamic-parameter-module-cases '())))
+
+;; runtime-resource-contexts-for : boolean? boolean? -> list?
+;;   Add module binding checks and exercise the target's custodian contract.
+(define (runtime-resource-contexts-for native? module?)
+  (append runtime-resource-cases
+          (if module? runtime-resource-module-cases '())
+          (if native? '() runtime-resource-target-cases)))
 
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
@@ -154,7 +162,8 @@
   '((require (only-in racket/base [not renamed-not] [fixnum? renamed-fixnum?] [values renamed-values]
                      [vector-ref renamed-vector-ref] [vector renamed-vector] [make-vector renamed-make-vector] [vector? renamed-vector?]
                      [box renamed-box] [box-immutable renamed-box-immutable]
-                     [box? renamed-box?] [immutable? renamed-immutable?])
+                     [box? renamed-box?] [immutable? renamed-immutable?]
+                     [make-thread-cell renamed-resource-cell])
              (prefix-in foreign: "provider.rkt")
              (prefix-in discard-provider: "discard-provider.rkt")
              (prefix-in count-provider: "count-provider.rkt")
@@ -375,6 +384,9 @@
       (define dynamic-parameter-results-expression
         `(list ,@(for/list ([row (in-list (dynamic-parameter-contexts-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define runtime-resource-results-expression
+        `(list ,@(for/list ([row (in-list (runtime-resource-contexts-for native? module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -407,6 +419,7 @@
          (cond [native? native-date-time-imports] [module? date-time-imports] [else '()])
          (if module? boolean-parameter-module-imports '())
          (if module? dynamic-parameter-module-imports '())
+         (cond [native? runtime-resource-native-imports] [module? runtime-resource-imports] [else '()])
          (if module? (mutability-predicate-imports native?) '())
          (if module?
              `((require (only-in ,(if native? 'racket/vector 'webracket/primitives) vector-copy)
@@ -448,7 +461,8 @@
                        ,hash-traversal-results-expression ,exception-results-expression
                        ,source-location-results-expression ,structure-results-expression
                        ,procedure-results-expression ,date-time-results-expression
-                       ,boolean-parameter-results-expression ,dynamic-parameter-results-expression)))))
+                       ,boolean-parameter-results-expression ,dynamic-parameter-results-expression
+                       ,runtime-resource-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -482,7 +496,8 @@
           hash-results unicode-results numeric-results numeric-operation-results elementary-math-results
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
-          structure-results procedure-results date-time-results boolean-parameter-results dynamic-parameter-results)
+          structure-results procedure-results date-time-results boolean-parameter-results dynamic-parameter-results
+          runtime-resource-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -645,6 +660,9 @@
   (check-equal? dynamic-parameter-results
                 (map (lambda (row) (list (car row) (caddr row))) (dynamic-parameter-contexts-for native? module?)) label)
   (printf "~a dynamic parameter contexts: ~s\n" label dynamic-parameter-results)
+  (check-equal? runtime-resource-results
+                (map (lambda (row) (list (car row) (caddr row))) (runtime-resource-contexts-for native? module?)) label)
+  (printf "~a runtime resource contexts: ~s\n" label runtime-resource-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -676,7 +694,8 @@
                         vector-operation-arity-checks hash-traversal-arity-checks exception-arity-checks
                         source-location-arity-checks structure-arity-checks procedure-arity-checks
                         date-time-arity-checks (boolean-parameter-arity-checks ordinary-module?)
-                        (dynamic-parameter-arity-checks ordinary-module?)) label)
+                        (dynamic-parameter-arity-checks ordinary-module?)
+                        runtime-resource-arity-checks) label)
   (define failures (validate-semantic-observations primitive-semantics-entries observations witnesses evaluators))
   (check-equal? failures '() label)
   (define returned (count (lambda (row) (eq? (car (last row)) 'returned)) observations))
@@ -725,6 +744,7 @@
                                 'dateTimeChecks (length date-time-results)
                                 'booleanParameterChecks (length boolean-parameter-results)
                                 'dynamicParameterChecks (length dynamic-parameter-results)
+                                'runtimeResourceChecks (length runtime-resource-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))
