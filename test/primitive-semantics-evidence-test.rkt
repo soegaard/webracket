@@ -376,9 +376,7 @@
                                                string<? string<=? string>? string>=? eq? eqv? equal?
                                                thread-group? custodian? custodian-box? security-guard? will-executor?)) #t) (~a name))
     (check-equal? (hash-ref row 'oldPartialFoldable)
-                  (and (memq name '(values null? pair? bytes? vector? box? procedure?
-                                               list list*
-                                               append member memq memv assoc assq assv remove remq remv
+                  (and (memq name '(null? pair? bytes? vector? box? procedure?
                                                unbox
                                                eq? eqv? equal? equal-always?)) #t)
                   (~a name))
