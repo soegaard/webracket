@@ -21,6 +21,7 @@
          runtime-ffi-primitive-initializer-forms)
 
 (require "../private/priminfo.rkt"
+         (only-in "../private/primitive-arity.rkt" primitive-arity-ref)
          "../private/structs.rkt"
          "../private/wasm-utils.rkt"
          (only-in "../private/define-foreign.rkt" ffi-global-name)
@@ -128,7 +129,7 @@
   (for/list ([pr (in-list active-described-primitives)]
              #:do [(define desc (primitive->description pr))])
     (list pr
-          (primitive-description-arity desc)
+          (primitive-arity-ref (list 'core pr) (lambda () (primitive-description-arity desc)))
           (primitive-description-result-arity desc))))
 
 ;; runtime-ffi-primitive-initializer-bindings : (listof foreign?) -> (listof list?)

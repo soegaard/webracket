@@ -37,7 +37,8 @@
   (check-true (not #f))
   (check-equal? (primitive-semantics-name not:semantics) 'not)
   (check-equal? (primitive-semantics-binding not:semantics) '(core not))
-(check-equal? (hash-count primitive-semantics-table) 795)
+  (check-equal? (hash-count primitive-semantics-table)
+                (+ 795 (length primitive-arity-only-names)))
   (check-true (immutable? primitive-semantics-table)))
 
 (test-case "the compiler loads restricted adapters without exposing general semantic facts"
@@ -60,12 +61,19 @@
     (define legacy-arity (dynamic-require compiler 'primitive-arity/legacy))
     (define inline-ref (dynamic-require compiler 'primitive-inline-spec-ref))
     (define inline-covers? (dynamic-require compiler 'primitive-inline-spec-covers-arity?))
+    (define inline-skips
+      ((dynamic-require 'racket/set 'set->list)
+       (dynamic-require compiler 'primitive-inline-priminfo-skip-set)))
     (for ([description (in-list primitive-semantics-entries)])
       (define name (primitive-semantics-name description))
       (check-equal? (primitive-semantics-arity description) (current-arity name) (symbol->string name))
-      (check-equal? (current-arity name) (legacy-arity name) (symbol->string name))
+      (if (memq name primitive-direct-only-arity-names)
+          (check-false (legacy-arity name) (symbol->string name))
+          (check-equal? (current-arity name) (legacy-arity name) (symbol->string name)))
       (define inline (inline-ref name))
-      (when inline
+      (when (and inline
+                 (not (and (memq name primitive-legacy-abi-arity-names)
+                           (memq name inline-skips))))
         (check-true (inline-covers? inline (primitive-semantics-arity description)) (symbol->string name))))
     ;; No metadata records, behavior accessors, or general result queries are
     ;; exported from compiler.rkt; metadata is accessed through the adapters.

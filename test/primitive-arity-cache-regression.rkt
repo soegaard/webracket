@@ -121,7 +121,7 @@
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
                 procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected
                 dynamic-parameter-consumer-expected runtime-resource-consumer-expected
-                synchronization-consumer-expected)))
+                synchronization-consumer-expected '(5 7))))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -150,7 +150,7 @@
         (newline)))))
 (define main-text
   (format (string-append "#lang webracket/base\n(require \"library.rkt\" (only-in webracket/primitives syntax-srcloc))\n"
-                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s ~s ~s ~s)))\n")
+                         "(displayln (append (answer) (list ~s ~s ~s ~s ~s ~s ~s ~s ~s (catalog-result))))\n")
           exception-consumer-check source-location-consumer-check structure-consumer-check procedure-consumer-check
           date-time-consumer-check boolean-parameter-consumer-check dynamic-parameter-consumer-check
           runtime-resource-consumer-check synchronization-consumer-check))
@@ -187,7 +187,8 @@
    (format "~s\n" (car procedure-imports))
    (format "~s\n" (car date-time-imports))
    "(require (only-in webracket/primitives flrandom))\n"
-   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export runtime-resource-export synchronization-export)\n"
+   "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export runtime-resource-export synchronization-export catalog-result)\n"
+   "(define (catalog-result) (list (apply string->number '(\"101\" 2)) (apply max '(1 7 2))))\n"
    (format "~s\n" procedure-library-definition)
    (format "~s\n" date-time-library-definition)
    (format "~s\n" boolean-parameter-library-definition)
@@ -426,6 +427,7 @@
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
+                    ["runtime-wasm/runtime-primitives.rkt" "runtime-primitive-initializers"]
                     ["private/primitive-list-result.rkt" "list-result-adapter"]
                     ["private/primitive-accessor-result.rkt" "accessor-adapter"]
                     ["private/define-foreign.rkt" "ffi-wrappers"]

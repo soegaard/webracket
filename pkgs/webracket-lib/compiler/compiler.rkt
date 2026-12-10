@@ -20887,6 +20887,10 @@
      ;; primapp-arity-error : symbol? (listof datum?) -> datum?
      ;;   Evaluate all operands before reporting a direct primitive arity mismatch.
      (define (primapp-arity-error sym aes)
+       ;; Direct-only helpers have no runtime procedure object for this error.
+       (unless (or (ffi-primitive? sym) (primitive->description sym))
+         (define message (format "wrong number of arguments: ~a" sym))
+         (raise-syntax-error 'primapp (primapp-arity-msg message s) s))
        `(block (result (ref eq))
                ,@(for/list ([ae aes]) `(drop ,ae))
                (call $primitive-invoke:raise-arity-error

@@ -1,8 +1,9 @@
 # Primitive semantics metadata
 
-`pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` is an experimental
-table. **The compiler consumes 623 argument arities, 609 single-result proofs,
-174 boolean-result proofs, 12 character, string and symbol result proofs, 12 arithmetic result proofs,
+`pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` supplies positional
+arities for all 1,443 registered core primitives. The compiler also consumes
+772 single-result proofs, 214 boolean-result proofs,
+12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unused-call
 permissions, 19 fixed result counts and the call-specific count for `values`, its unary
@@ -10,18 +11,20 @@ identity simplification, 32 comparison-repeatability decisions, and
 the mutable normal result of `make-vector`, three vector predicates of that
 result, and the existing `box?`, `mutable-box?`, `immutable-box?` and `immutable?`
 facts around core `box` and `box-immutable`, and four predicate facts around core
-`vector`**, plus 22 existing folds around string, byte string and immutable vector
+`vector`, plus 22 existing folds around string, byte string and immutable vector
 constructors and conversions. All uses go through
 restricted adapters. The pair and list constructors supply twelve call-specific
 predicate proofs. Box, pair, list and vector constructors also supply 36
 accessor proofs. Thirteen direct list-call folds cover empty construction,
 unary forwarding, and empty-list search or removal. Other metadata is descriptive.
 
-The pilot contains 623 entries. Its validation checks declarations against
-observed behavior, audits runtime helpers, and compares the existing compiler
-tables. Module and module-free programs run in both runtimes, with simplification
+The 795 individually reviewed entries can carry result, effect, and rewrite
+facts. The remaining 648 entries record positional arities, with `unknown`
+results and effects and a `never` fold policy. The validation checks observed
+behavior, audits runtime helpers, and compares the existing compiler tables.
+Module and module-free programs run in both runtimes, with simplification
 enabled and disabled. See the [validation review](primitive-semantics-validation.md)
-for the entries, source evidence, and negative controls.
+for the source evidence, dispatch limits, and negative controls.
 
 ## Declaration syntax
 
@@ -252,11 +255,13 @@ The host suite checks malformed declarations, scoped references, call-shape
 overlaps, conservative defaults, result counts, ownership keys, lowering
 interfaces, and the compiler's restricted adapter boundaries. The original
 runtime suite retains its 18 named regression groups. The additional validation
-suite generates calls for all 623 entries, captures observations independently
+suite generates calls for the 795 individually reviewed entries, captures observations independently
 of metadata, then interprets the declarations against those observations. It
 checks result counts/types, input requirements, exceptions, mutations, identity,
 callbacks, parameterization and the declared fold evaluators. Structurally valid
-false declarations must produce counterexamples.
+false declarations must produce counterexamples. The arity-only tests check all
+648 declarations against the registry, runtime functions, and existing direct
+or first-class argument handling. Representative calls also run in the full matrix.
 
 Each Wasm transcript must agree with the native control, including its exception
 categories and ordered callback events. The native control models the signed
@@ -274,17 +279,21 @@ sources and receipts remain. These Node checks do not claim browser qualificatio
 
 ## First compiler consumer: argument arity
 
-`private/primitive-arity.rkt` projects argument counts for 623 explicitly approved
+`private/primitive-arity.rkt` projects argument counts for 1,443 explicitly approved
 core entries. The projection drops every other fact. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
 name)` keys. FFI declarations and provider-owned aliases retain their existing
-handling, and primitives outside the adoption list use the legacy lookup.
+handling, and references outside the adoption list use the legacy lookup.
+Existing runtime primitive objects use the same arity projection as the compiler.
+Their result-count metadata comes from `priminfo.rkt`, which also determines
+whether the runtime creates a first-class object for a primitive.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and
-raises on disagreement with a pilot declaration. Metadata mode uses the declared
-arity without consulting host reflection for adopted entries. This is a
+raises on disagreement with a declaration. For 17 direct-only helpers, comparison
+accepts the audited target shape when the legacy lookup returns `#f`. Metadata
+mode uses the declared arity without consulting host reflection. This is a
 verification interface, not a CLI option. Arity memoization distinguishes modes
 and ownership exclusions, and the existing per-parse FFI reset clears the cache.
 Comparison checks apply when queries execute; verification must not bypass those

@@ -1,8 +1,8 @@
 # Review of the primitive semantics entries
 
-This review covers the descriptive pilot in
+This review covers the metadata in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 623 argument arities, 609 single-result proofs, 174
+The compiler uses 1,443 positional arities, 772 single-result proofs, 214
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -2237,9 +2237,39 @@ the published library. Removing its published Wasm recovered the library
 from the expansion artifact and rebuilt it with the consumer. Both
 programs printed `((handled #f) (contract #t) (contract #t) (a b))`.
 
+## Positional arities for the rest of the registry
+
+The catalog adds 648 arity-only entries. Each uses an explicit core binding and
+records fixed, optional, or rest argument counts. Result types and counts,
+effects, allocation, raising, and termination are `unknown`. The fold policy is
+`never` and the rewrite list is empty. Positional evidence describes the call
+shape of both complete implementations and runtime stubs.
+
+| Entries | Positional evidence |
+| ---: | --- |
+| 603 | The compiler's previous arity and the Wasm invoker agree with the function type. The check includes 15 functions emitted by the linklet and FFI generators. Where the compiler has an inline specification, it covers the recorded arity. |
+| 17 | A direct Wasm entry point establishes the argument count. `inclusive-range` and `s-exp->fasl` have explicit inline rules for their optional arguments. These entries have no first-class runtime descriptor. |
+| 28 | The same positional count is reported before and after the migration. The audit found 20 mismatched Wasm dispatch types, six missing type annotations, and two port constructors whose arities lack specialized invokers. |
+
+For example, `struct->vector` accepts one or two arguments and its direct call
+works. The runtime function uses `$Prim02` while first-class dispatch expects
+`$Prim12`, so applying the procedure raises an arity-shape error. The legacy ABI
+rows record gaps like this so their arities are usable without promising successful
+first-class invocation. Runtime primitive initializer records are compared in
+legacy, comparison, and metadata modes. The test also checks that the 17
+direct-only entries have no first-class descriptors and that the table contains
+exactly the compiler's registered names. A malformed direct call to
+`string-take` produces a source-level arity diagnostic before Wasm assembly.
+
+The regression matrix exercises fixed, optional, and variadic calls, including
+first-class `current-thread`, `string->number`, `max`, and `map`. The module-free
+cases also exercise direct-only range, string, and FASL helpers. Cache and
+source-free checks include first-class calls to `string->number` and `max` in a
+published dependency.
+
 ## Before further adoption
 
-All 795 argument arities, 772 single-result proofs, 214 boolean-result proofs,
+All 1,443 positional arities, 772 single-result proofs, 214 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 32 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 19 unary unused-call permissions, 19 fixed result counts and the

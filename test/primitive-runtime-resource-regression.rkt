@@ -19,6 +19,12 @@
   (append runtime-resource-cases runtime-resource-target-cases
           synchronization-cases synchronization-target-cases))
 
+(define browser-arity-calls
+  '(list (procedure-arity current-thread)
+         (thread? (apply current-thread '()))
+         (apply string->number '("101" 2))
+         (apply max '(1 7 2))))
+
 ;; invoke! : symbol? path? (listof path-string?) -> string?
 ;;   Check the process status and preserve its actual output for inspection.
 (define (invoke! label executable args)
@@ -104,7 +110,8 @@
   (lambda (out)
     (displayln "#lang webracket/base" out)
     (writeln '(require "library.rkt") out)
-    (writeln `(displayln (list 'runtime-resources ,runtime-resource-consumer-check ,synchronization-consumer-check))
+    (writeln `(displayln (list 'runtime-resources ,runtime-resource-consumer-check
+                              ,synchronization-consumer-check ,browser-arity-calls))
              out)))
 
 ;; build-browser! : symbol? (listof path-string?) -> void?
@@ -119,7 +126,8 @@
   (define wasm-count (count (lambda (path) (equal? (path-get-extension path) #".wasm")) (directory-list dest)))
   (check-true (positive? wasm-count))
   (define output
-    (format "~s\n#<void>" (list 'runtime-resources runtime-resource-consumer-expected synchronization-consumer-expected)))
+    (format "~s\n#<void>" (list 'runtime-resources runtime-resource-consumer-expected
+                               synchronization-consumer-expected '(0 #t 5 7))))
   (set! browsers
         (cons (hasheq 'case (format "runtime-resources-~a" mode) 'host (path->string host)
                       'expected (list output) 'wasmRequests wasm-count)

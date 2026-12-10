@@ -65,7 +65,13 @@
 (define runtime-cache (build-path work "runtime-cache"))
 (define frozen-clock (build-path work "frozen-clock.cjs"))
 (display-to-file (format "Date.now = () => ~a;\n" date-time-clock-milliseconds) frozen-clock)
-(define probes (make-semantic-probes primitive-semantics-entries))
+(define arity-only-names (list->seteq primitive-arity-only-names))
+;; These entries have a separate ABI check in the evidence suite. The value
+;; matrix exercises independently specified arguments for the typed entries.
+(define value-probe-entries
+  (filter (lambda (entry) (not (set-member? arity-only-names (primitive-semantics-name entry))))
+          primitive-semantics-entries))
+(define probes (make-semantic-probes value-probe-entries))
 (define operations '())
 (define validations '())
 (define native-observations #f)
@@ -101,6 +107,43 @@
   (append synchronization-cases
           (if module? synchronization-module-cases '())
           (if native? '() synchronization-target-cases)))
+
+(define arity-catalog-cases
+  '((fixed-arity-direct-and-first-class-calls
+     (let ([cell (mcons 'head 'tail)])
+       (list (procedure-arity current-thread)
+             (thread? (current-thread))
+             (thread? (apply current-thread '()))
+             (mcar cell) (apply mcar (list cell))
+             (mcdr (mcons 'a 'b)) (mcdr (apply mcons '(c d)))
+             (dynamic-wind void (lambda () 'direct) void)
+             (apply dynamic-wind (list void (lambda () 'indirect) void))))
+     (returned (0 #t #t head head b d direct indirect)))
+    (optional-and-variadic-direct-and-first-class-calls
+     (list (procedure-arity make-continuation-mark-key)
+           (continuation-mark-key? (make-continuation-mark-key))
+           (continuation-mark-key? (apply make-continuation-mark-key '(name)))
+           (string->number "111" 2)
+           (apply string->number '("111" 2))
+           (arity-at-least-value (procedure-arity max))
+           (max -3 8 2) (apply max '(5 -1 9))
+           (map + '(1 2) '(3 4)) (apply map (list + '(1 2) '(3 4))))
+     (returned ((0 1) #t #t 7 7 1 8 9 (4 6) (4 6))))))
+
+;; arity-catalog-cases-for : boolean? -> list?
+;;   Add bootstrap coverage for direct helpers outside the native module interface.
+(define (arity-catalog-cases-for module?)
+  (if module?
+      arity-catalog-cases
+      (append arity-catalog-cases
+              '((direct-only-fixed-and-optional-calls
+                 (list (list (inclusive-range 3 6) (inclusive-range 6 2 -2))
+                       (equal? (list (string-take "abcd" 2) (string-take-right "abcd" 2)
+                                     (string-drop "abcd" 2) (string-drop-right "abcd" 2))
+                               '("ab" "cd" "cd" "ab"))
+                       (fasl->s-exp (s-exp->fasl '(one . 2)))
+                       (fasl->s-exp (s-exp->fasl '(three . 4) #f)))
+                 (returned (((3 4 5 6) (6 4 2)) #t (one . 2) (three . 4))))))))
 
 (define evaluators
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
@@ -398,6 +441,9 @@
       (define synchronization-results-expression
         `(list ,@(for/list ([row (in-list (synchronization-contexts-for native? module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
+      (define arity-catalog-results-expression
+        `(list ,@(for/list ([row (in-list (arity-catalog-cases-for module?))])
+                   `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define forms
         (append
          (if module? module-imports '())
@@ -474,7 +520,8 @@
                        ,source-location-results-expression ,structure-results-expression
                        ,procedure-results-expression ,date-time-results-expression
                        ,boolean-parameter-results-expression ,dynamic-parameter-results-expression
-                       ,runtime-resource-results-expression ,synchronization-results-expression)))))
+                       ,runtime-resource-results-expression ,synchronization-results-expression
+                       ,arity-catalog-results-expression)))))
       (for ([form (in-list forms)]) (write form out) (newline out)))))
 
 ;; expected-wasm-observation : datum? -> datum?
@@ -509,7 +556,7 @@
           fixnum-results flonum-results text-results port-results bulk-port-results path-results
           treelist-results vector-operation-results hash-traversal-results exception-results source-location-results
           structure-results procedure-results date-time-results boolean-parameter-results dynamic-parameter-results
-          runtime-resource-results synchronization-results)
+          runtime-resource-results synchronization-results arity-catalog-results)
     (read in))
   ;; Both CLI forms use the bootstrap top-level printer with these flags.
   (check-equal? (port->string in) (if native? "\n" "\n#<void>\n") label)
@@ -518,7 +565,7 @@
                            #:when (observe-primitive? (semantic-probe-name probe) ordinary-module?))
                   (semantic-probe-id probe)) label)
   (check-equal? (sort (remove-duplicates (map caddr observations)) symbol<?)
-                (sort (for/list ([entry (in-list primitive-semantics-entries)]
+                (sort (for/list ([entry (in-list value-probe-entries)]
                                  #:when (observe-primitive? (primitive-semantics-name entry) ordinary-module?))
                         (primitive-semantics-name entry)) symbol<?))
   (check-equal? (map car witnesses) '(vector-read box-fresh port-read port-setter-scope))
@@ -678,6 +725,9 @@
   (check-equal? synchronization-results
                 (map (lambda (row) (list (car row) (caddr row))) (synchronization-contexts-for native? module?)) label)
   (printf "~a synchronization contexts: ~s\n" label synchronization-results)
+  (check-equal? arity-catalog-results
+                (map (lambda (row) (list (car row) (caddr row))) (arity-catalog-cases-for module?)) label)
+  (printf "~a arity catalog contexts: ~s\n" label arity-catalog-results)
   (cond
     [native? (set! native-observations observations) (set! native-witnesses witnesses)]
     [else
@@ -761,6 +811,7 @@
                                 'dynamicParameterChecks (length dynamic-parameter-results)
                                 'runtimeResourceChecks (length runtime-resource-results)
                                 'synchronizationChecks (length synchronization-results)
+                                'arityCatalogChecks (length arity-catalog-results)
                                 'metadataFailures (length failures)) validations))
   (printf "~a: ~a observations (~a returned, ~a raised), ~a state/identity witnesses, ~a first-class arity checks; metadata failures ~a\n"
           label (length observations) returned raised (length witnesses) (* 5 (length arities)) (length failures)))

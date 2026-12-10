@@ -63,17 +63,27 @@
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt" current-primitive-arity-mode)
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
          "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
-         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt" primitive-arity->shape)
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-primitives.rkt"
+                  runtime-described-primitives runtime-primitive-initializer-bindings)
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/ffi.rkt"
+                  unsafe-ffi-runtime-only-helper-forms)
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/linklets.rkt"
+                  linklet-runtime-only-helper-forms linklet-primitive-table-runtime-only-helper-forms)
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt"
+                  primitive-arity->shape procedure-primitive-invoker-forms)
          (only-in "../pkgs/webracket-lib/compiler/webify/read-provider.rkt" webify-read-public-alias-symbols)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-debug-allocations? current-debug-procedures?)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                                 primitive-arity/legacy primitive-inline-spec-ref
-                                 primitive-inline-spec-covers-arity? primitive-inline-spec-kind
+                                 primitives primitive-arity/legacy primitive-inline-spec-ref
+                                 primitive-inline-priminfo-skip-set
+                                 primitive-inline-spec-covers-arity? primitive-inline-spec-accepted-counts
+                                 primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
                                  single-valued-primitive?/legacy boolean-valued-primitive? foldable?/legacy partial-foldable?
                                  discardable-primitive-call?/legacy simplify-primitive-identifier)))
@@ -317,9 +327,13 @@
              'termination (~s (primitive-behavior-termination behavior))
              'fold (~s (primitive-behavior-fold behavior))))))
 
-(define comparison (map comparison-row primitive-semantics-entries))
+(define arity-only-names (list->seteq primitive-arity-only-names))
+(define typed-entries
+  (filter (lambda (entry) (not (set-member? arity-only-names (primitive-semantics-name entry))))
+          primitive-semantics-entries))
+(define comparison (map comparison-row typed-entries))
 (test-case "comparison with existing arity, results, folding and lowering tables"
-  (for ([entry (in-list primitive-semantics-entries)] [row (in-list comparison)])
+  (for ([entry (in-list typed-entries)] [row (in-list comparison)])
     (define name (primitive-semantics-name entry))
     (check-equal? (hash-ref row 'oldEffectiveArity) (hash-ref row 'declaredArity) (~a name))
     (check-eq? (primitive-semantics-lowering entry) name)
@@ -356,8 +370,98 @@
     (define inline (old:primitive-inline-spec-ref name))
     (when inline (check-true (old:primitive-inline-spec-covers-arity? inline (primitive-semantics-arity entry))))))
 
-(test-case "all declared roots and reviewed support helpers are in the runtime inventory"
-  (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?))
+(test-case "the arity-only catalog matches first-class and inline calling conventions"
+  (define local-functions
+    (for/hasheq ([form (in-list (append (linklet-runtime-only-helper-forms '())
+                                      (linklet-primitive-table-runtime-only-helper-forms '() '())
+                                      (unsafe-ffi-runtime-only-helper-forms '())))]
+                 #:when (eq? (car form) 'func))
+      (values (cadr form) form)))
+  (for* ([group (in-list primitive-arity-only-groups)] [name (in-list (cddr group))])
+    (define label (symbol->string name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define arity (primitive-semantics-arity entry))
+    (define type (cadr group))
+    (define wasm-name (string->symbol (format "$~a" name)))
+    (define function (hash-ref local-functions wasm-name (lambda () (helper-form wasm-name))))
+    (check-eq? (car function) 'func label)
+    (check-equal? (assoc 'type (filter pair? (cddr function))) (list 'type type) label)
+    (check-equal? arity (old:primitive-arity/legacy name) label)
+    (define invoker (first (procedure-primitive-invoker-forms (list (primitive-arity->shape name arity)))))
+    (check-not-false (member type (map cadr (instructions invoker '(call_ref return_call_ref)))) label)
+    (define inline (old:primitive-inline-spec-ref name))
+    (when inline
+      (check-true (old:primitive-inline-spec-covers-arity? inline arity) label))))
+
+(test-case "direct-only arities agree with the helper parameters and optional padding"
+  (check-equal? (length primitive-direct-only-arity-names) 17)
+  (check-equal? (runtime-described-primitives primitive-direct-only-arity-names) '())
+  (for* ([group (in-list primitive-direct-only-arity-groups)] [name (in-list (cddr group))])
+    (define label (symbol->string name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define arity (primitive-semantics-arity entry))
+    (define function (helper-form (string->symbol (format "$~a" name))))
+    (define fields (filter pair? (cddr function)))
+    (define parameter-count (count (lambda (item) (eq? (car item) 'param)) fields))
+    (define inline (old:primitive-inline-spec-ref name))
+    (check-eq? (car function) 'func label)
+    (check-equal? (assoc 'type fields) (list 'type (cadr group)) label)
+    (check-false (old:primitive-arity/legacy name) label)
+    (if inline
+        (let ([counts (old:primitive-inline-spec-accepted-counts inline)])
+          (check-equal? counts (if (list? arity) arity (list arity)) label)
+          (check-equal? (last counts) parameter-count label))
+        (check-equal? arity parameter-count label))))
+
+(test-case "legacy dispatch gaps retain the existing reported arities"
+  (check-equal? (length primitive-legacy-abi-arity-names) 28)
+  (for* ([group (in-list primitive-legacy-abi-arity-groups)] [name (in-list (cddr group))])
+    (define label (symbol->string name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (define arity (primitive-semantics-arity entry))
+    (define type (cadr group))
+    (define function (helper-form (string->symbol (format "$~a" name))))
+    (define shape (primitive-arity->shape name arity))
+    (check-eq? (car function) 'func label)
+    (check-equal? (assoc 'type (filter pair? (cddr function))) (and type (list 'type type)) label)
+    (check-equal? arity (old:primitive-arity/legacy name) label)
+    (cond
+      [(and type shape)
+       (define invoker (first (procedure-primitive-invoker-forms (list shape))))
+       (check-false (member type (map cadr (instructions invoker '(call_ref return_call_ref)))) label)]
+      [type (check-not-false (memq name '(make-input-port make-output-port)) label)])
+    (define inline (old:primitive-inline-spec-ref name))
+    (when (and inline (not (old:primitive-inline-spec-covers-arity? inline arity)))
+      (check-true (set-member? old:primitive-inline-priminfo-skip-set name) label))))
+
+(test-case "the metadata table covers every registered compiler primitive"
+  (check-equal? (length primitive-arity-only-names) 648)
+  (check-equal? (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?)
+                (sort (remove-duplicates old:primitives) symbol<?)))
+
+(test-case "arity-only entries offer no optimizer facts"
+  (for ([name (in-list primitive-arity-only-names)])
+    (define label (symbol->string name))
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (check-eq? (primitive-semantics-predicate entry) 'unknown label)
+    (check-eq? (primitive-semantics-lowering entry) 'unknown label)
+    (check-equal? (primitive-semantics-rewrites entry) '() label)
+    (for ([signature (in-list (primitive-semantics-signatures entry))])
+      (check-eq? (primitive-signature-results signature) 'unknown label)
+      (check-equal? (primitive-signature-behavior signature)
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label))))
+
+(test-case "runtime primitive objects retain their legacy initialization data"
+  (define names (runtime-described-primitives (map primitive-semantics-name primitive-semantics-entries)))
+  (define legacy
+    (parameterize ([current-primitive-arity-mode 'legacy])
+      (runtime-primitive-initializer-bindings names)))
+  (for ([mode '(compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-equal? (runtime-primitive-initializer-bindings names) legacy (symbol->string mode)))))
+
+(test-case "all typed roots and reviewed support helpers are in the runtime inventory"
+  (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name typed-entries) symbol<?))
   (for ([item '((vector-ref $vector-ref/who $vector-index/i32)
                (list-ref $list-index/i32/who $list-ref/checked)
                (list-tail $list-index/i32/who $list-tail/checked/who)

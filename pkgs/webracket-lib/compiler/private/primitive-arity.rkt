@@ -4,14 +4,15 @@
 ;; exposes argument counts only; no result, effect, fold, or lowering facts.
 (require racket/list
          (only-in "primitive-semantics.rkt"
-                  primitive-semantics-table primitive-semantics-ref primitive-semantics-arity))
+                  primitive-semantics-table primitive-semantics-ref primitive-semantics-arity
+                  primitive-arity-only-names primitive-direct-only-arity-names))
 
 (provide primitive-arity-pilot-names
          make-primitive-arity-table primitive-arity-ref primitive-arity-binding-key
          current-primitive-arity-mode)
 
 ;; Deliberate adoption list: adding a descriptive entry does not opt it in.
-(define primitive-arity-pilot-names
+(define typed-primitive-arity-names
   '(not fixnum? vector-ref make-vector box values call-with-values current-output-port
     box-immutable vector vector-immutable vector->immutable-vector
     string make-string string-copy string->immutable-string string-append-immutable
@@ -171,6 +172,10 @@
     boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
     number? real? rational? integer? exact-integer?))
 
+;; The arity-only catalog is an explicit opt-in for this adapter.
+(define primitive-arity-pilot-names
+  (append typed-primitive-arity-names primitive-arity-only-names))
+
 ;; make-primitive-arity-table : hash? -> immutable-hash?
 ;;   Project only the approved core arities from an ownership-keyed table.
 (define (make-primitive-arity-table table)
@@ -181,6 +186,12 @@
     (values key (primitive-semantics-arity entry))))
 
 (define pilot-arities (make-primitive-arity-table primitive-semantics-table))
+
+;; Only these target-verified arities fill an intentional gap in the old path.
+(define direct-only-arities
+  (for/hash ([name (in-list primitive-direct-only-arity-names)])
+    (define key (list 'core name))
+    (values key (hash-ref pilot-arities key))))
 
 ;; current-primitive-arity-mode : (parameter/c (or/c 'legacy 'compare 'metadata))
 ;;   Select the migration path for verification; this is not a user-facing flag.
@@ -202,7 +213,8 @@
     [(legacy) (legacy)]
     [(compare)
      (define previous (legacy))
-     (when (and declared (not (equal? declared previous)))
+     (when (and declared
+                (not (equal? declared (or previous (hash-ref direct-only-arities key #f)))))
        (error 'primitive-arity "arity disagreement for ~s: legacy ~s, metadata ~s" key previous declared))
      previous]
     [(metadata) (or declared (legacy))]))

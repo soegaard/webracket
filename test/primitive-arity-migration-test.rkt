@@ -45,7 +45,7 @@
                   current-ffi-foreigns current-provider-owned-primitive-aliases)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                                      compiler-primitive? primitive-arity primitive-arity/legacy reset-ffi-primitives
+                                      comp compiler-primitive? primitive-arity primitive-arity/legacy reset-ffi-primitives
                                       simplify-primitive-identifier primitive-direct-call-args)))
 
 (module foreign-provider racket/base
@@ -94,8 +94,8 @@
             hash-traversal-primitives exception-primitives source-location-primitives structure-primitives
             procedure-primitives date-time-primitives boolean-parameter-primitives dynamic-parameter-names
             '(current-parameterization parameter? parameterization? call-with-parameterization)
-            runtime-resource-names synchronization-names))
-  (check-equal? (hash-count arities) 795)
+            runtime-resource-names synchronization-names primitive-arity-only-names))
+  (check-equal? (hash-count arities) (+ 795 (length primitive-arity-only-names)))
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))
@@ -112,13 +112,18 @@
   (for ([name (in-list primitive-arity-pilot-names)])
     (define legacy (compiler:primitive-arity/legacy name))
     (define key (list 'core name))
+    (define declared (hash-ref arities key))
+    (if (memq name primitive-direct-only-arity-names)
+        (check-false legacy (symbol->string name))
+        (check-equal? declared legacy (symbol->string name)))
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-arity-mode mode])
-        (check-equal? (primitive-arity-ref key (lambda () legacy)) legacy)
-        (check-equal? (compiler:primitive-arity name) legacy)))
+        (define expected (if (eq? mode 'metadata) declared legacy))
+        (check-equal? (primitive-arity-ref key (lambda () legacy)) expected)
+        (check-equal? (compiler:primitive-arity name) expected)))
     (parameterize ([current-primitive-arity-mode 'metadata])
-      (check-equal? (primitive-arity-ref key (lambda () (error 'legacy "unexpected lookup"))) legacy))
-    (printf "arity agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref arities key))))
+      (check-equal? (primitive-arity-ref key (lambda () (error 'legacy "unexpected lookup"))) declared))
+    (printf "arity ~s: legacy ~s, metadata ~s\n" name legacy declared)))
 
 (test-case "WebRacket treelist arities follow the core binding through renaming"
   (for ([mode '(legacy compare metadata)])
@@ -237,7 +242,10 @@
   (define changed (make-primitive-arity-table (hash-set primitive-semantics-table '(core not) wrong)))
   (parameterize ([current-primitive-arity-mode 'compare])
     (check-exn #rx"arity disagreement.*core not.*legacy 1, metadata 2"
-               (lambda () (primitive-arity-ref '(core not) (lambda () 1) #:arities changed))))
+               (lambda () (primitive-arity-ref '(core not) (lambda () 1) #:arities changed)))
+    (check-exn #rx"arity disagreement.*core boxed.*legacy #f, metadata 2"
+               (lambda () (primitive-arity-ref '(core boxed) (lambda () #f)
+                                               #:arities (hash-set arities '(core boxed) 2)))))
   (parameterize ([current-primitive-arity-mode 'metadata])
     (check-equal? (primitive-arity-ref '(core not) (lambda () (error 'legacy "unexpected lookup"))) 1)
     (check-equal? (primitive-arity-ref '(core not) (lambda () (error 'legacy "unexpected lookup")) #:arities changed) 2))
@@ -323,3 +331,7 @@
       (check-equal? (compiler:primitive-direct-call-args 'make-vector '(n fill)) '(n fill))
       (check-equal? (compiler:primitive-direct-call-args 'current-output-port '()) '((global.get $missing)))
       (check-equal? (compiler:primitive-direct-call-args 'current-output-port '(port)) '(port)))))
+
+(test-case "a direct-only helper reports a source error for the wrong argument count"
+  (check-exn #rx"wrong number of arguments: string-take"
+             (lambda () (compiler:comp (datum->syntax #f '(string-take "abcd"))))))
