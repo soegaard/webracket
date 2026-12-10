@@ -2,6 +2,7 @@
 
 (require rackunit file/sha1 (only-in racket/flonum flvector?)
          "support/primitive-fold-cases.rkt"
+         (only-in "support/primitive-remaining-fold-cases.rkt" remaining-fold-resource-predicates)
          (only-in "support/unary-predicate-cases.rkt" unary-predicate-alias)
          "../pkgs/webracket-lib/compiler/private/primitive-fold.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -127,7 +128,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the forty-three reviewed folds use descriptors without database flags"
+(test-case "the fifty-seven reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (check-equal?
    projection
@@ -140,9 +141,10 @@
                           '(core symbol=?) '(portable host-symbol=?) '(core zero?) '(portable host-zero?)
                           '(core =) '(portable host-=) '(core <) '(portable host-<) '(core <=) '(portable host-<=)
                           '(core >) '(portable host->) '(core >=) '(portable host->=))])
-             ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names))])
+             ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names
+                                     remaining-fold-resource-predicates))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 43)
+  (check-equal? (hash-count projection) 57)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -218,10 +220,27 @@
           (check-false (compiler:foldable? name) (~s name mode))
           (check-equal? (simplified source mode) (syntax->datum source) (~s name mode)))))))
 
+(test-case "resource predicates fold ordinary datums and decline wrong arities"
+  (for* ([mode '(legacy compare metadata)]
+         [name (in-list remaining-fold-resource-predicates)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (for ([args '((#f) (token) (#"bytes") (#(1 2)) (#s(fold-probe 1)) () (#t #f))])
+        (define expected (if (= (length args) 1) (primitive-fold-success #f) (primitive-fold-declined)))
+        (define form `(,name ,@(for/list ([arg (in-list args)]) `(quote ,arg))))
+        (define label (~s (list name mode args)))
+        (check-equal? (compiler:evaluate-primitive-fold name args) expected label)
+        (check-equal? (simplified (datum->syntax #f form) mode)
+                      (if (primitive-fold-success? expected) '(quote #f) form) label))
+      (define syntax-quote `(,name (quote-syntax marker)))
+      (check-equal? (simplified (datum->syntax #f syntax-quote) mode) syntax-quote)
+      (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+        (define form `(,name (quote #f)))
+        (check-false (compiler:foldable? name))
+        (check-equal? (simplified (datum->syntax #f form) mode) form)))))
+
 (test-case "legacy permissions and evaluation still cover fallback folds"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (for ([row '((identity ((1 . 2)) (1 . 2))
-               (procedure? (#f) #f)
                (stencil-vector-mask-width () 26))])
     (match-define (list name arguments result) row)
     (check-false (hash-has-key? projection (list 'core name)))

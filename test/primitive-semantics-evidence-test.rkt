@@ -6,6 +6,7 @@
          (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/primitive-fold-cases.rkt"
                   literal-type-fold-names numeric-fold-names unary-fold-names unary-fold-evaluator-name)
+         (only-in "support/primitive-remaining-fold-cases.rkt" remaining-fold-resource-predicates)
          (only-in "support/primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "support/primitive-pair-list-cases.rkt" pair-list-primitives)
          (only-in "support/primitive-list-call-cases.rkt" list-call-primitives)
@@ -441,6 +442,13 @@
   (check-equal? (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?)
                 (sort (remove-duplicates old:primitives) symbol<?)))
 
+;; expected-resource-fold : symbol? -> datum?
+;;   Keep the fold policy distinct from the independent resource behavior facts.
+(define (expected-resource-fold name)
+  (if (memq name remaining-fold-resource-predicates)
+      (list 'portable (unary-fold-evaluator-name name))
+      'never))
+
 (test-case "catalog behavior declarations provide evidence independently of optimizer permissions"
   (define reviewed-names (list->seteq reviewed-primitive-behavior-names))
   (check-true (set=? reviewed-names arity-only-names))
@@ -457,7 +465,7 @@
     (define expected-fold
       (if (memq name literal-type-fold-names)
           (list 'portable (unary-fold-evaluator-name name))
-          'never))
+          (expected-resource-fold name)))
     (for ([signature (in-list signatures)])
       (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) expected-fold label))
     (define has-facts?
@@ -989,7 +997,7 @@
       (check-equal? (equal? (primitive-signature-results signature) '(values boolean))
                     (and (memq name treelist-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
-                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never) label)))
+                    (primitive-behavior 'unknown 'unknown 'unknown 'unknown (expected-resource-fold name)) label)))
   (check-equal? (map (lambda (packing) (take packing 3))
                      (instructions (helper-form '$treelist-split-at/checked) '(array.new_fixed)))
                 (make-list 3 '(array.new_fixed $Values 2))))
@@ -1173,7 +1181,7 @@
                     (and (memq name procedure-boolean-primitives) #t) label)
       (check-equal? (primitive-signature-behavior signature)
                     (primitive-behavior (if (eq? name 'apply) '((invoke proc)) 'unknown)
-                                        'unknown 'unknown 'unknown 'never) label))))
+                                        'unknown 'unknown 'unknown (expected-resource-fold name)) label))))
 
 (test-case "date and time declarations match public arities and Wasm call shapes"
   (for ([spec (in-list date-time-arities)])
@@ -1206,7 +1214,7 @@
             '((read external))
             'unknown))
       (check-equal? (primitive-signature-behavior signature)
-                    (primitive-behavior effects 'unknown 'unknown 'unknown 'never) label))))
+                    (primitive-behavior effects 'unknown 'unknown 'unknown (expected-resource-fold name)) label))))
 
 (test-case "boolean policy declarations match their Wasm entry points and effects"
   (check-equal?
@@ -1281,7 +1289,8 @@
                   (not (memq name runtime-resource-single-refinements)) label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)
     (for ([signature (in-list (primitive-semantics-signatures entry))])
-      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))))
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature))
+                    (expected-resource-fold name) label))))
 
 (test-case "synchronization declarations match the checked Wasm call shapes"
   (for* ([group (in-list synchronization-groups)] [row (in-list (cdr group))])
@@ -1301,7 +1310,8 @@
     (check-equal? (primitive-semantics-rewrites entry) '() label)
     (for ([signature (in-list (primitive-semantics-signatures entry))])
       (check-equal? (eq? (primitive-signature-results signature) 'unknown) (and callback-results? #t) label)
-      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature)) 'never label))))
+      (check-equal? (primitive-behavior-fold (primitive-signature-behavior signature))
+                    (expected-resource-fold name) label))))
 
 (test-case "list calls use single-result helpers and keep comparator invocations inside the helper"
   (for ([name (in-list list-call-primitives)])

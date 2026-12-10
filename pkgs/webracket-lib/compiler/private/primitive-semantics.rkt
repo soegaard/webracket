@@ -88,6 +88,13 @@
            'host-positive? 'portable 'host-negative? 'portable
            'host-regexp? 'portable 'host-pregexp? 'portable
            'host-byte-regexp? 'portable 'host-byte-pregexp? 'portable 'host-flvector? 'portable
+           'host-bytes-converter? 'portable
+           'host-continuation-mark-key? 'portable 'host-continuation-mark-set? 'portable
+           'host-continuation-prompt-tag? 'portable 'host-security-guard? 'portable
+           'host-custodian? 'portable 'host-custodian-box? 'portable
+           'host-date? 'portable 'host-date*? 'portable 'host-procedure? 'portable
+           'host-thread? 'portable 'host-thread-group? 'portable
+           'host-treelist? 'portable 'host-will-executor? 'portable
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
@@ -1899,7 +1906,7 @@
   [lowering arity-at-least-value])
 
 (define-typed-unary-predicate-semantics arity-at-least? any)
-(define-typed-unary-predicate-semantics procedure? any)
+(define-typed-unary-predicate-semantics procedure? any [fold (portable host-procedure?)])
 (define-typed-unary-predicate-semantics procedure-arity? any)
 (define-typed-unary-predicate-semantics primitive? any)
 (define-typed-unary-predicate-semantics primitive-closure? any)
@@ -1985,8 +1992,8 @@
 (define-date-constructor-semantics make-date date)
 (define-date-constructor-semantics date* date* [nanosecond exact-nonnegative-integer] [zone-name string])
 (define-date-constructor-semantics make-date* date* [nanosecond exact-nonnegative-integer] [zone-name string])
-(define-typed-unary-predicate-semantics date? any)
-(define-typed-unary-predicate-semantics date*? any)
+(define-typed-unary-predicate-semantics date? any [fold (portable host-date?)])
+(define-typed-unary-predicate-semantics date*? any [fold (portable host-date*?)])
 
 (define-syntax-rule (define-date-field-semantics name record-type result-type)
   (define-primitive-semantics name
@@ -2158,7 +2165,7 @@
               [([parent any]) -> (values any)]]
   [allocation may])
 
-(define-typed-unary-predicate-semantics thread-group? any)
+(define-typed-unary-predicate-semantics thread-group? any [fold (portable host-thread-group?)])
 
 (define-runtime-resource-semantics make-thread-cell
   [signatures [([value any]) -> (values any)]
@@ -2180,7 +2187,7 @@
               [([parent any]) -> (values any)]]
   [allocation may])
 
-(define-typed-unary-predicate-semantics custodian? any)
+(define-typed-unary-predicate-semantics custodian? any [fold (portable host-custodian?)])
 
 (define-runtime-resource-semantics custodian-shutdown-all
   [signatures [([custodian any]) -> (values void)]]
@@ -2196,7 +2203,7 @@
   [effects (read heap)]
   [allocation may])
 
-(define-typed-unary-predicate-semantics custodian-box? any)
+(define-typed-unary-predicate-semantics custodian-box? any [fold (portable host-custodian-box?)])
 
 (define-runtime-resource-semantics custodian-box-value
   [signatures [([box any]) -> (values any)]]
@@ -2209,7 +2216,7 @@
   [allocation may]
   [notes "Validates and stores hooks with the required arities."])
 
-(define-typed-unary-predicate-semantics security-guard? any)
+(define-typed-unary-predicate-semantics security-guard? any [fold (portable host-security-guard?)])
 
 (define-runtime-resource-semantics make-logger
   [signatures [(#:rest [options any]) -> (values any)]]
@@ -2322,7 +2329,7 @@
   [signatures [() -> (values any)]]
   [allocation may])
 
-(define-typed-unary-predicate-semantics will-executor? any)
+(define-typed-unary-predicate-semantics will-executor? any [fold (portable host-will-executor?)])
 
 (define-runtime-resource-semantics will-register
   [signatures [([executor any] [value any] [handler procedure]) -> (values void)]]
@@ -2991,7 +2998,7 @@
     signatures
     [lowering name]))
 
-(define-treelist-semantics treelist?     [signatures [([v any]) -> (values boolean)]])
+(define-typed-unary-predicate-semantics treelist? any [fold (portable host-treelist?)])
 (define-treelist-semantics treelist      [signatures [(#:rest [elements any]) -> (values treelist)]])
 (define-treelist-semantics make-treelist
   [signatures [([size exact-nonnegative-integer]) -> (values treelist)]

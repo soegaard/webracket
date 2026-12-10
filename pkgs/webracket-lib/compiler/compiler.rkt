@@ -1603,6 +1603,17 @@
           'host-positive? positive? 'host-negative? negative?
           'host-regexp? regexp? 'host-pregexp? pregexp?
           'host-byte-regexp? byte-regexp? 'host-byte-pregexp? byte-pregexp? 'host-flvector? flvector?
+          'host-bytes-converter? bytes-converter?
+          'host-continuation-mark-key? continuation-mark-key?
+          'host-continuation-mark-set? continuation-mark-set?
+          'host-continuation-prompt-tag? continuation-prompt-tag?
+          'host-security-guard? security-guard?
+          'host-custodian? custodian? 'host-custodian-box? custodian-box?
+          'host-date? date? 'host-date*? date*? 'host-procedure? procedure?
+          'host-thread? thread? 'host-thread-group? thread-group?
+          ;; The host façade also supports Racket versions without native treelists.
+          'host-treelist? (lambda (value) ((primitive-value/ref 'treelist?) value))
+          'host-will-executor? will-executor?
           'host-add + 'host-subtract - 'host-multiply * 'host-divide /
           'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
           'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?

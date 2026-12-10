@@ -4,7 +4,7 @@
 arities for all 1,443 registered core primitives. The compiler also consumes
 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-43 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
 permissions, 40 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 53 comparison-repeatability decisions, and
@@ -550,7 +550,7 @@ their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` adopts 43 existing constant folds for unary predicates,
+`private/primitive-fold.rkt` adopts 57 existing constant folds for unary predicates,
 arithmetic operators, comparisons, and `zero?`.
 The compiler supplies explicit host evaluators and the target evaluator
 `wr-signed-fixnum?`. The metadata parser records symbolic evaluator names.
@@ -578,8 +578,8 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-The reviewed evaluator inventory supplies legacy permission for the 43 adopted
-folds. The 26 remaining `foldable` flags in `primitives-db.rkt` supply permission
+The reviewed evaluator inventory supplies legacy permission for the 57 adopted
+folds. The 12 remaining `foldable` flags in `primitives-db.rkt` supply permission
 for the legacy fallback, which evaluates calls through `webracket/primitives`.
 Discardability and repeatability have their own adapters.
 
@@ -608,6 +608,11 @@ The literal-type policies cover `regexp?`, `pregexp?`, `byte-regexp?`,
 `byte-pregexp?`, and `flvector?`. The portable evaluators give the same
 answers as the core on quoted datums, including character and byte pregexps.
 When the regexp provider owns a predicate alias, its calls reach the provider.
+
+The fourteen type and resource predicates fold quoted datums to booleans.
+Constructing live resource values and applying the predicates to them remain
+runtime operations. The `treelist?` evaluator uses the WebRacket façade to
+preserve support for the host treelist compatibility implementation.
 
 ### Constant folding and repeatability for the reviewed unary predicates
 

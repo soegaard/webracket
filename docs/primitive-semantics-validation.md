@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-43 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2422,11 +2422,23 @@ the regexp provider. Each path runs with split and monolithic runtimes, with
 simplification on and off.
 [Runtime regression](../test/primitive-literal-type-fold-regression.rkt)
 
+## Type and resource predicate constant-fold policies
+
+The fourteen portable policies cover `bytes-converter?`,
+`continuation-mark-key?`, `continuation-mark-set?`, `continuation-prompt-tag?`,
+`security-guard?`, `custodian?`, `custodian-box?`, `date?`, `date*?`,
+`procedure?`, `thread?`, `thread-group?`, `treelist?`, and `will-executor?`.
+The three folding modes compare permission, refusal, and simplified output for
+quoted operands and rejected call shapes. The runtime matrix pairs literal
+controls with constructed values and first-class calls. It checks operand
+effects and arity errors in both Wasm runtimes with simplification on and off.
+[Runtime regression](../test/primitive-remaining-fold-regression.rkt)
+
 ## Before further adoption
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-43 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+57 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

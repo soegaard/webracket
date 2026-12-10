@@ -9,22 +9,27 @@
                                   [pregexp? host-pregexp?]
                                   [byte-regexp? host-byte-regexp?]
                                   [byte-pregexp? host-byte-pregexp?]
-                                  [flvector? host-flvector?]))])
+                                  [flvector? host-flvector?]
+                                  [bytes-converter? host-bytes-converter?]
+                                  [continuation-mark-key? host-continuation-mark-key?]
+                                  [continuation-mark-set? host-continuation-mark-set?]
+                                  [continuation-prompt-tag? host-continuation-prompt-tag?]
+                                  [thread? host-thread?]))])
         `[(,(car entry))
           [signatures [([v any]) -> (values boolean)]]
           [effects none] [allocation none] [raises checks-only] [termination guaranteed]
           [fold (portable ,(cadr entry))]])
 
-    [(boxed? bytes-converter? cons? continuation-mark-key? continuation-mark-set?
+    [(boxed? cons?
       environment-variables? ephemeron? external? hash-placeholder?
       impersonator-property? instance? linklet-bundle? linklet-directory? linklet?
       module-path-index? module-variable-reference? module-variable? mpair?
-      placeholder? resolved-module-path? struct? thread? unquoted-printing-string?
+      placeholder? resolved-module-path? struct? unquoted-printing-string?
       variable-reference? weak-box? $stencil-vector? $system-stencil-vector? stencil-vector?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(false? inspector? continuation-prompt-tag? empty?)
+    [(false? inspector? empty?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 

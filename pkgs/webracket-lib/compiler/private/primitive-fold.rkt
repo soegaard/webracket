@@ -37,6 +37,16 @@
           'regexp? '(portable host-regexp?) 'pregexp? '(portable host-pregexp?)
           'byte-regexp? '(portable host-byte-regexp?) 'byte-pregexp? '(portable host-byte-pregexp?)
           'flvector? '(portable host-flvector?)
+          'bytes-converter? '(portable host-bytes-converter?)
+          'continuation-mark-key? '(portable host-continuation-mark-key?)
+          'continuation-mark-set? '(portable host-continuation-mark-set?)
+          'continuation-prompt-tag? '(portable host-continuation-prompt-tag?)
+          'security-guard? '(portable host-security-guard?)
+          'custodian? '(portable host-custodian?) 'custodian-box? '(portable host-custodian-box?)
+          'date? '(portable host-date?) 'date*? '(portable host-date*?)
+          'procedure? '(portable host-procedure?)
+          'thread? '(portable host-thread?) 'thread-group? '(portable host-thread-group?)
+          'treelist? '(portable host-treelist?) 'will-executor? '(portable host-will-executor?)
           '+ '(portable host-add) '- '(portable host-subtract)
           '* '(portable host-multiply) '/ '(portable host-divide)
           'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
@@ -119,7 +129,10 @@
       (cond
         [(memq name numeric-fold-names) (reviewed-arithmetic-signature name entry)]
         [(hash-has-key? typed-boolean-fold-shapes name) (reviewed-typed-boolean-signature name entry)]
-        [else (reviewed-predicate-signature entry)]))
+        [else
+         (and (equal? (primitive-semantics-binding entry) key)
+              (eq? (primitive-semantics-lowering entry) name)
+              (reviewed-predicate-signature entry))]))
     (values key
             (and signature
                  (equal? (primitive-behavior-fold (primitive-signature-behavior signature)) expected)
