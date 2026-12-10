@@ -7848,7 +7848,11 @@
     [(λ ,s ,f ,e0 ,e1 ...)
      (define κ-body (κ-block* (κ-block-all κ) (formals->variables f)))
      (letv ((es ignored-κ) (Expr* (cons e0 e1) κ-body))
-       (match es
+       ;; Expansion can splice begin expressions into the procedure body.
+       (define live (live-begin-expressions es))
+       (when (and simplify-profile-enabled? (< (length live) (length es)))
+         (simplify-profile-note! 'dead-pure-begin (Begin s es) (Begin s live)))
+       (match live
          [(cons e0 e1)
           (values `(λ ,s ,f ,e0 ,e1 ...)
                   (κ-block-all κ))]))]

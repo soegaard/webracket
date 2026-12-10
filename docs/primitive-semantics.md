@@ -915,10 +915,11 @@ tag, immutable field, or stable compatibility value.
 The Boolean and repeatability proofs reduce
 `(boolean=? (mpair? x) (mpair? x))` to a true result after the original
 predicate evaluations. Unused-call elimination can also remove a safe
-`(mpair? x)` from a `begin` expression or an unused `let` binding.
-The `begin` repro places the sequence in an `if` branch to keep it intact
-through expansion. SCC uses the corresponding one-result proof when
-pruning an unused recursive binding.
+`(mpair? x)` from a `begin` expression, an unused `let` binding, or a
+nonfinal expression in a `lambda` body. The last case covers a body-level
+`begin` that expansion splices into the body. The final body expression
+still supplies the procedure's result values. SCC uses the corresponding
+one-result proof when pruning an unused recursive binding.
 
 All three rewrites still require verified core ownership and the appropriate
 operand and binding checks. The [validation review](primitive-semantics-validation.md#positional-predicate-adoption)
