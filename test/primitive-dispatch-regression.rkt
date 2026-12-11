@@ -257,6 +257,55 @@
        (lambda ()
          (observe-custom-write-errors (lambda (p) (write-bytes #"AB" p))
                                       '(0 -1 3 #t 1.0 1208925819614629174706176))))
+
+(define (observe-custom-flush delegate? flush)
+  (define pending #"")
+  (define sink (open-output-bytes))
+  (define flush-calls '())
+  (define (receive bs start end nonblock? breakable?)
+    (cond
+      [(= start end)
+       (set! flush-calls
+             (cons (list (bytes-length bs) start end nonblock? breakable? (immutable? bs)) flush-calls))
+       (write-bytes pending sink)
+       (set! pending #"")
+       0]
+      [else
+       (set! pending (bytes-append pending (subbytes bs start end)))
+       (- end start)]))
+  (define p (make-output-port 'buffered always-evt receive void))
+  (define out (if delegate? (make-output-port 'delegate always-evt p void) p))
+  (define wrote (write-bytes #"ABC" out))
+  (define before (bytes->list (get-output-bytes sink)))
+  (define result (flush out))
+  (list wrote before (void? result) (bytes->list (get-output-bytes sink))
+        (reverse flush-calls) (file-position* p) (file-position* out)))
+
+(probe 'flush-output-callback
+       (lambda () (observe-custom-flush #f (lambda (p) (flush-output p)))))
+(probe 'flush-output-delegate
+       (lambda () (observe-custom-flush #t (lambda (p) (apply flush-output (list p))))))
+(probe 'flush-output-current-port
+       (lambda ()
+         (observe-custom-flush #f
+                               (lambda (p)
+                                 (parameterize ([current-output-port p]) (flush-output))))))
+(probe 'flush-output-closed-port
+       (lambda ()
+         (define events '())
+         (define (receive bs start end nonblock? breakable?)
+           (set! events (cons (if (= start end) 'flush 'write) events))
+           (- end start))
+         (define p (make-output-port 'callback always-evt receive
+                                     (lambda () (set! events (cons 'close events)))))
+         (define outer (make-output-port 'delegate always-evt p void))
+         (define (rejected? target)
+           (catch exn:fail? (lambda (_) #t) (lambda () (flush-output target) #f)))
+         (write-bytes #"ABC" p)
+         (close-output-port p)
+         (list (rejected? p) (rejected? outer) (reverse events))))
+(probe 'flush-output-callback-errors
+       (lambda () (observe-custom-write-errors flush-output '(1 -1 #t 0.0))))
 RKT
   )
 
@@ -301,7 +350,13 @@ RKT
     (write-bytes-delegated-progress ((3 (65 66 67) 3 3) (after-prefix (65) 1 1)))
     (custom-empty-writes ((0 0 0) 0 0 0))
     (write-bytes-callback-errors (((#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0))
-                                  (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))))
+                                  (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))
+    (flush-output-callback (3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3 3))
+    (flush-output-delegate (3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3 3))
+    (flush-output-current-port (3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3 3))
+    (flush-output-closed-port (#t #t (write close)))
+    (flush-output-callback-errors (((#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0))
+                                   (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))))
 
 (define module-header
   #<<RKT

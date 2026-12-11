@@ -133,6 +133,7 @@
     (get-output-bytes:output-port-suffix         ">")
     (write-byte:custom-write-count              "1")
     (write-bytes:custom-write-count             "an exact integer between 1 and the number of bytes offered")
+    (flush-output:custom-write-count            "0")
     (custom-output-write:deferred-suffix        ": deferred custom-port writes are unsupported")))
 
 ;; port-closed-error-runtime-string-constants : (listof (list/c symbol? string?))
@@ -870,13 +871,15 @@
            (global.get $void))
 
      ;; flush-output : [output-port?] -> void?
-     ;;   Flush a VFS output file port; string and bytes output ports are no-ops.
+     ;;   Flush buffered output from a custom or VFS file output port.
      (func $flush-output (type $Prim01)
            (param $p (ref eq)) ;; optional output-port?, default = current output port
            (result   (ref eq))
 
            (local $port      (ref $OutputPort))
            (local $file-port (ref $OutputFilePort))
+           (local $writer    (ref eq))
+           (local $result    (ref eq))
 
            (if (ref.eq (local.get $p) (global.get $missing))
                (then (local.set $p (call $current-output-port
@@ -892,6 +895,26 @@
                (then (call $raise-output-port-closed
                            (global.get $string:flush-output:output-port-closed))
                      (unreachable)))
+           (if (ref.test (ref $CustomOutputPort) (local.get $port))
+               (then
+                (local.set $writer
+                           (struct.get $CustomOutputPort $write-proc
+                                       (ref.cast (ref $CustomOutputPort) (local.get $port))))
+                (if (ref.test (ref $OutputPort) (local.get $writer))
+                    (then (return_call $flush-output (local.get $writer))))
+                (local.set $result
+                           (call $invoke-custom-output-port-writer
+                                 (ref.cast (ref $Procedure) (local.get $writer))
+                                 (ref.cast (ref $Bytes) (global.get $bytes:empty))
+                                 (i32.const 0)
+                                 (i32.const 0)))
+                (if (i32.eqz (ref.eq (local.get $result) (ref.i31 (i32.const 0))))
+                    (then (call $raise-custom-output-write-result
+                                (global.get $symbol:flush-output)
+                                (global.get $string:flush-output:custom-write-count)
+                                (local.get $result))
+                          (unreachable)))
+                (return (global.get $void))))
            (if (ref.test (ref $OutputFilePort) (local.get $p))
                (then
                 (local.set $file-port (ref.cast (ref $OutputFilePort) (local.get $p)))
@@ -905,7 +928,7 @@
            (global.get $void))
 
      ;; close-output-port : output-port? -> void?
-     ;;   Flush a VFS file output port if needed, then mark the port closed.
+     ;;   Flush a VFS file or call a custom closer, then mark the port closed.
      (func $close-output-port (type $Prim1)
            (param $p (ref eq)) ;; output-port?
            (result   (ref eq))
@@ -925,7 +948,8 @@
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (return (global.get $void))))
-           (drop (call $flush-output (local.get $p)))
+           (if (ref.test (ref $OutputFilePort) (local.get $port))
+               (then (drop (call $flush-output (local.get $port)))))
            (if (ref.test (ref $CustomOutputPort) (local.get $p))
                (then
                 (local.set $custom (ref.cast (ref $CustomOutputPort) (local.get $p)))
