@@ -56,6 +56,7 @@
          "assembler.rkt"
          (only-in racket/set [set-add symbol-set-add])
          (only-in "private/primitive-inventory.rkt" core-primitive-procedure-object?)
+         (only-in "private/primitive-optional-call.rkt" primitive-padded-call-arities)
          (only-in "private/primitive-arity.rkt"
                   core-primitive-arity primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
          (only-in "private/primitive-single-result.rkt"
@@ -2079,6 +2080,8 @@
 
 (define primitive-inline-specs
   (append
+   (for/list ([(name counts) (in-hash primitive-padded-call-arities)])
+     (primitive-inline-spec name 'optional (first counts) (last counts) #f #f))
    (make-inline-specs
     '(error list* symbol<? keyword<? path<? string=? string<? string<=? string>? string>=?
       string-ci=? string-ci<? string-ci<=? string-ci>? string-ci>=? + * - /
@@ -2126,8 +2129,8 @@
       peek-bytes peek-string bytes-convert-end port-write-handler port-display-handler
       port-print-handler current-logger current-thread-group make-thread-group
       current-security-guard make-security-guard current-custodian make-custodian log-level?
-      log-max-level progress-evt? port-progress-evt port-commit-peeked make-semaphore will-try-execute
-      current-pseudo-random-generator write-byte write-char get-output-bytes write-bytes
+      log-max-level progress-evt? make-semaphore will-try-execute
+      current-pseudo-random-generator write-byte write-char get-output-bytes
       write-bytes-avail-evt write-bytes-avail/enable-break
       write-string make-thread-cell make-vector make-flvector make-string make-bytes
       get-installation-name module-path-index-join syntax-source-module
@@ -19568,6 +19571,8 @@
        [`(call ,callee ,args ...)
           (define args*
             (cond
+              ;; The optional inliner already filled every Wasm slot in this call.
+              [(and (hash-has-key? primitive-padded-call-arities sym) (eq? callee ($ sym))) args]
               [(hash-ref primitive-func->symbol callee #f)
                => (lambda (sym)
                     (primitive-tail-call-args sym args))]

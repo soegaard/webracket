@@ -16,18 +16,21 @@
     (read-line . (0 1 2)) (read-bytes-line . (0 1 2))
     (write-bytes . (1 2 3 4)) (write-string . (1 2 3 4))
     (newline . (0 1)) (flush-output . (0 1))
-    (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
+    (progress-evt? . (1 2)) (port-progress-evt . (0 1)) (port-commit-peeked . (3 4))
+    (write-bytes-avail-evt . (1 2 3 4)) (write-bytes-avail/enable-break . (1 2 3 4))
+    (port-provides-progress-evts? . 1)
     (port-writes-atomic? . 1) (port-writes-special? . 1)
     (file-stream-port? . 1) (terminal-port? . 1)))
 
 (define bulk-port-primitives (map car bulk-port-arities))
 (define bulk-port-boolean-primitives
-  '(progress-evt? port-provides-progress-evts? port-writes-atomic? port-writes-special?
+  '(progress-evt? port-commit-peeked port-provides-progress-evts? port-writes-atomic? port-writes-special?
     file-stream-port? terminal-port?))
 (define bulk-port-single-refinements
   '(read-bytes read-string read-bytes! read-string! read-bytes-avail! read-bytes-avail!*
     peek-bytes peek-string peek-bytes! peek-string! peek-bytes-avail! peek-bytes-avail!*
-    read-line read-bytes-line write-bytes write-string flush-output terminal-port?))
+    read-line read-bytes-line write-bytes write-string flush-output terminal-port?
+    port-commit-peeked write-bytes-avail-evt write-bytes-avail/enable-break))
 
 (define bulk-port-arity-checks
   (for/list ([entry (in-list bulk-port-arities)])
@@ -81,7 +84,7 @@
     [(read-line read-bytes-line)
      '(() ((open-input-string "")) ((open-input-string "x\r\ny") 'any)
        ((open-input-string "x") 'no-such-mode) (#f))]
-    [(write-bytes)
+    [(write-bytes write-bytes-avail-evt write-bytes-avail/enable-break)
      '((#"A") (#"xy" (open-output-bytes)) (#"xy" (open-output-bytes) 1)
        (#"xy" (open-output-bytes) 0 1) (#"xy" (open-output-bytes) 0 3) (#f))]
     [(write-string)
@@ -89,6 +92,11 @@
        ("λx" (open-output-string) 0 1) ("λx" (open-output-string) 0 3) (#f))]
     [(newline flush-output) '(() ((open-output-string)) (#f))]
     [(progress-evt?) '((#f) (#f (open-input-string "")) (#t 42))]
+    [(port-progress-evt) '(() ((open-input-bytes #"A")) (#f))]
+    [(port-commit-peeked)
+     '((1 (begin (peek-byte) (port-progress-evt)) always-evt)
+       (1 (begin (peek-byte) (port-progress-evt)) always-evt (current-input-port))
+       (1 #f always-evt) (1 #f always-evt #f))]
     [(port-provides-progress-evts?) '(((open-input-string "")) (#f))]
     [(port-writes-atomic? port-writes-special?) '(((open-output-bytes)) (#f))]
     [(file-stream-port? terminal-port?) '(((open-input-bytes #"")) ((open-output-string)) (#f))]
@@ -262,7 +270,7 @@
        '())))
 
 ;; bulk-port-wasm-observation : datum? -> datum?
-;;   Model shared empty results and the target's existing line and event behavior.
+;;   Model shared empty results and the target's immutable line strings.
 (define (bulk-port-wasm-observation observation)
   (match observation
     [(list 'observation id name style before after same-port? events
@@ -274,10 +282,7 @@
          [(or (and (memq name '(read-string peek-string)) (equal? payload '(string)))
               (and (eq? name 'read-line) (memq 'string tags)))
           '(any string immutable-string)]
-         [(and (memq name '(port-provides-progress-evts? port-writes-atomic?)) (eq? payload #t))
-          '(any boolean false)]
          [else tags]))
-     (define target-payload (if (equal? target-tags '(any boolean false)) #f payload))
      (list 'observation id name style before after same-port? events
-           (list 'returned (list (list target-tags target-payload)) aliases))]
+           (list 'returned (list (list target-tags payload)) aliases))]
     [_ observation]))

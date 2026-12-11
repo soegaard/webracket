@@ -37,13 +37,13 @@
   (define foreign-byte-ready? #'byte-ready?))
 (require (submod "." foreign-provider))
 
-(test-case "50 arities agree, 49 calls return one value and 14 of those return a boolean"
+(test-case "54 arities agree, 53 calls return one value and 15 of those return a boolean"
   (check-equal? (length port-arities) 26)
   (check-equal? (length port-single-refinements) 16)
   (check-equal? (length port-boolean-primitives) 8)
-  (check-equal? (length bulk-port-arities) 24)
-  (check-equal? (length bulk-port-single-refinements) 18)
-  (check-equal? (length bulk-port-boolean-primitives) 6)
+  (check-equal? (length bulk-port-arities) 28)
+  (check-equal? (length bulk-port-single-refinements) 21)
+  (check-equal? (length bulk-port-boolean-primitives) 7)
   (define single-refinements (append port-single-refinements bulk-port-single-refinements))
   (define boolean-primitives (append port-boolean-primitives bulk-port-boolean-primitives))
   (for ([spec (in-list (append port-arities bulk-port-arities))])
@@ -79,6 +79,15 @@
     (printf "port ~a: arity ~s, single ~s -> ~s, boolean #f -> ~s\n"
             name arity legacy-single? single? boolean?)))
 
+(test-case "the port result refinements only allow an unknown legacy result to become known"
+  (parameterize ([current-primitive-single-result-mode 'compare])
+    (for ([name '(port-commit-peeked write-bytes-avail-evt write-bytes-avail/enable-break)])
+      (define key (list 'core name))
+      (check-false (compiler:single-valued-primitive?/legacy name))
+      (check-false (primitive-single-result-ref key (lambda () #f)))
+      (check-exn #rx"result disagreement"
+                 (lambda () (primitive-single-result-ref key (lambda () #t) #:results (hash key #f)))))))
+
 ;; simplify : datum? symbol? -> datum?
 ;;   Observe one simplifier pass under the selected result policy.
 (define (simplify source mode)
@@ -92,7 +101,7 @@
   (for ([name (in-list (append port-single-refinements bulk-port-single-refinements))])
     (define bulk (assq name bulk-port-arities))
     (define arity (and bulk (cdr bulk)))
-    (define args (take '(p q) (cond [(pair? arity) (car arity)] [arity arity] [else 1])))
+    (define args (take '(p q r) (cond [(pair? arity) (car arity)] [arity arity] [else 1])))
     (define source `(lambda ,args (let ([result (,name ,@args)]) result)))
     (define prior (simplify source 'legacy))
     (define label (symbol->string name))

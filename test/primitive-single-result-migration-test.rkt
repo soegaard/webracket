@@ -165,7 +165,7 @@
             reviewed-positional-agreements reviewed-positional-refinements
             reviewed-reflection-fallback-proofs))
   (check-equal? (length reviewed-positional-agreements) 139)
-  (check-equal? (hash-count results) (+ 913 19 22))
+  (check-equal? (hash-count results) (+ (length expected) (length reviewed-refusal-names)))
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) (append expected reviewed-refusal-names))
                       symbol<? #:key cadr))

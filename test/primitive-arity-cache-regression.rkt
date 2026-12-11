@@ -107,7 +107,7 @@
         (fixnum-cases-for #t)
         (flonum-cases-for #t)
         (text-cases-for #t)
-        (port-cases-for #f #t)
+        (port-cases-for #t)
         (bulk-port-cases-for #t)
         (path-cases-for #t)
         (treelist-cases-for #t)
@@ -125,7 +125,7 @@
           (list exception-consumer-expected source-location-consumer-expected structure-consumer-expected
                 procedure-consumer-expected date-time-consumer-expected boolean-parameter-consumer-expected
                 dynamic-parameter-consumer-expected runtime-resource-consumer-expected
-                synchronization-consumer-expected '(5 7))))
+                synchronization-consumer-expected '(5 7 #t 66 2 (67 68)))))
 ;; reused-library-text : string?
 ;;   Reuse the matrix cases in the source-free and cache-invalidated libraries.
 (define reused-library-text
@@ -196,7 +196,15 @@
    "(require (only-in webracket/primitives $stencil-vector? $system-stencil-vector? stencil-vector? stencil-vector-mask-width))\n"
    "(require (only-in webracket/primitives flrandom))\n"
    "(provide answer raise-library-exception published-located-syntax published-arity-procedure date-time-export boolean-parameter-export dynamic-parameter-export runtime-resource-export synchronization-export catalog-result)\n"
-   "(define (catalog-result) (list (apply string->number '(\"101\" 2)) (apply max '(1 7 2))))\n"
+   "(define (catalog-result)\n"
+   "  (define in (open-input-bytes #\"AB\"))\n"
+   "  (define out (open-output-bytes))\n"
+   "  (parameterize ([current-input-port in])\n"
+   "    (define progress (port-progress-evt))\n"
+   "    (peek-byte)\n"
+   "    (list (apply string->number '(\"101\" 2)) (apply max '(1 7 2))\n"
+   "          (apply port-commit-peeked (list 1 progress always-evt)) (read-byte)\n"
+   "          (write-bytes #\"CD\" out) (bytes->list (get-output-bytes out)))))\n"
    (format "~s\n" procedure-library-definition)
    (format "~s\n" date-time-library-definition)
    (format "~s\n" boolean-parameter-library-definition)
@@ -400,8 +408,18 @@
   (define path (build-path installation "pkgs/webracket-lib/compiler" name))
   (define old-time (file-or-directory-modify-seconds path))
   (define comment (if (equal? (path-get-extension path) #".js") "//" ";;"))
-  (call-with-output-file path (lambda (out) (fprintf out "\n~a Isolated arity cache invalidation probe.\n" comment))
-    #:exists 'append)
+  (cond
+    [(equal? name "private/primitive-semantics.rkt")
+     ;; Reorder two real cases of the padded call. The same calls must still work
+     ;; after both caches rebuild against the edited description.
+     (define original (file->string path))
+     (define old "(define-port-semantics port-progress-evt\n  [signatures [() -> (values any)] [([p input-port]) -> (values any)]]")
+     (define new "(define-port-semantics port-progress-evt\n  [signatures [([p input-port]) -> (values any)]\n              [() -> (values any)]]")
+     (unless (string-contains? original old) (error 'change-implementation! "missing port-progress-evt cases"))
+     (put! path (string-replace original old new))]
+    [else
+     (call-with-output-file path (lambda (out) (fprintf out "\n~a Isolated arity cache invalidation probe.\n" comment))
+       #:exists 'append)])
   (file-or-directory-modify-seconds path (max (add1 old-time) (current-seconds))))
 
 ;; remove-scratch! : path? -> void?
@@ -410,6 +428,19 @@
   (with-handlers ([exn:fail:filesystem?
                    (lambda (_) (delete-directory/files path #:must-exist? #f))])
     (delete-directory/files path #:must-exist? #f)))
+
+;; selected-cache-edits : (listof (list/c string? string?)) -> (listof (list/c string? string?))
+;;   Run all edits by default, or select individual edits for a focused migration check.
+(define (selected-cache-edits edits)
+  (define focus (getenv "WEBRACKET_TEST_CACHE_EDITS"))
+  (cond
+    [(not focus) edits]
+    [else
+     (define labels (string-split focus ","))
+     (when (null? labels) (error 'selected-cache-edits "expected at least one edit label"))
+     (for/list ([label (in-list labels)])
+       (or (findf (lambda (edit) (equal? label (cadr edit))) edits)
+           (error 'selected-cache-edits "unknown edit label: ~s" label)))]))
 
 (test-case "metadata and adapter edits invalidate caches; unchanged and source-free builds reuse them"
   (dynamic-wind
@@ -436,11 +467,13 @@
       (separate! "separate-primitive-facade-warm" 'warm)
       (ordinary! "ordinary-primitive-facade-edit" #f)
       (ordinary! "ordinary-primitive-facade-warm" #t)
-      (for ([edit '(["compiler.rkt" "compiler"]
+      (for ([edit (selected-cache-edits
+                   '(["compiler.rkt" "compiler"]
                     ["private/primitive-inventory.rkt" "primitive-inventory"]
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-behavior-facts.rkt" "behavior-catalog"]
                     ["private/primitive-arity.rkt" "arity-adapter"]
+                    ["private/primitive-optional-call.rkt" "optional-call-adapter"]
                     ["private/primitive-single-result.rkt" "result-adapter"]
                     ["runtime-wasm/runtime-primitives.rkt" "runtime-primitive-initializers"]
                     ["private/primitive-list-result.rkt" "list-result-adapter"]
@@ -490,7 +523,7 @@
                     ["private/primitive-comparison-result.rkt" "comparison-result-adapter"]
                     ["private/primitive-result-mutability.rkt" "mutability-adapter"]
                     ["private/primitive-result-predicate.rkt" "predicate-adapter"]
-                    ["private/primitive-constructor-result.rkt" "constructor-result-adapter"])])
+                    ["private/primitive-constructor-result.rkt" "constructor-result-adapter"]))])
         (define label (cadr edit))
         (change-implementation! (car edit))
         (ordinary! (string-append "ordinary-" label "-edit") #f

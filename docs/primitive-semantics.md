@@ -1,7 +1,8 @@
 # Primitive semantics metadata
 
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` supplies positional
-arities for all 1,443 registered core primitives. The compiler also consumes
+arities for every registered core primitive. Three core port operations also
+declare how to pass omitted arguments to Wasm. The compiler consumes
 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -48,6 +49,7 @@ for the source evidence, dispatch limits, and negative controls.
   [rewrites rule-id ...]
   [approvals approval-id ...]
   [lowering lowering-id]
+  [wasm-call pad-missing]
   [notes string ...])
 ```
 
@@ -131,6 +133,7 @@ return `#f` from this query; neither is treated as zero or one result.
 | `rewrites` | No rules by default |
 | `approvals` | No optimizer permissions by default |
 | `lowering` | `unknown` by default |
+| `wasm-call` | `unknown` by default. `pad-missing` passes a missing-value marker in each omitted trailing slot. |
 
 Effects include `(read region)`, `(write region)`, `(io region)`,
 `(invoke argument)`, `(invoke-host)`, `(invoke-stored-procedure)`, and
@@ -191,10 +194,10 @@ Validation clients can supply a `primitive-semantics-registry` to
 `parse-primitive-semantics` with `#:registry`; macro declarations use the default
 pilot registry.
 
-Lowering interfaces specify positional arity plus required and accepted keyword
-sets. Declarations must agree with those interfaces. The pilot's interface arities
-are cross-checked against the current compiler. Emitted Wasm and argument padding
-remain in their existing implementation.
+Symbolic lowering interfaces specify positional arity plus required and accepted
+keyword sets. For a core primitive with `[wasm-call pad-missing]`, its signatures
+provide the lowering arity directly. The runtime validates these entries against
+the Wasm function definitions when it constructs the helper index.
 
 Before enabling another folding consumer, executable handlers need a reviewed protocol
 for input eligibility, target agreement, cost limits, exceptions, result counts,
@@ -214,6 +217,7 @@ python3 tools/verify-separate.py tests \
   test/primitive-semantics-evidence-test.rkt \
   test/primitive-semantics-validation-regression.rkt \
   test/primitive-arity-migration-test.rkt \
+  test/primitive-optional-call-test.rkt \
   test/primitive-single-result-migration-test.rkt \
   test/primitive-arithmetic-migration-test.rkt \
   test/primitive-arithmetic-fold-migration-test.rkt \
@@ -329,7 +333,7 @@ removed.
 
 ## Argument arity and Wasm call shapes
 
-`private/primitive-arity.rkt` projects argument counts by walking all 1,443 core
+`private/primitive-arity.rkt` projects argument counts by walking the core
 registrations and requiring a semantics declaration for each. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
@@ -343,6 +347,38 @@ The Wasm generator uses the same arity projection for each procedure object.
 Core objects carry `#f` in the guest-visible result-arity field. The inlining
 table derives argument ranges from the declarations. Explicit direct-call ranges
 remain for `bytes-convert`, `peek-bytes`, and `peek-string`.
+
+`port-progress-evt`, `port-commit-peeked`, and `write-bytes` opt into padded
+Wasm calls. For example, the port commit declaration has the following form.
+
+```racket
+(define-port-semantics port-commit-peeked
+  [signatures
+    [([count exact-nonnegative-integer] [progress any] [event any]) -> (values boolean)]
+    [([count exact-nonnegative-integer] [progress any] [event any] [p input-port]) -> (values boolean)]]
+  [wasm-call pad-missing])
+```
+
+The declaration must name its own core lowering. Its positional signatures
+cover consecutive counts and extend the same named, typed prefix one slot at a
+time. Both the direct inliner and the first-class invoker use these counts.
+The direct inliner appends `$missing` once, including for a tail call. The
+three-argument commit thus reaches the four-slot `$Prim34` entry. The runtime
+reads the current input port when it sees the marker. The
+three-argument `instance-set-variable-value!` takes an empty rest list in its
+fourth slot and uses its bounded rest-list invoker.
+
+The runtime checks the entry's named function type, its parameter and result
+types, and the typed call in the selected invoker. The regression also checks
+the program's split import and executes direct and first-class calls at each
+supported arity. The byte and port observations exercise the meaning of the
+slots even where two Wasm types have identical parameters.
+
+Racket 9.3.0.2 reports an unknown result count for `port-commit-peeked`,
+`write-bytes-avail-evt`, and `write-bytes-avail/enable-break`. Each Wasm
+entry returns one value on success. The single-result comparison accepts
+that refinement and continues to return the host's conservative answer in
+comparison mode.
 
 The bounded rest-list invokers check the full arity range before packing the
 optional arguments. The custom port constructors, the two wraparound subtraction
@@ -377,6 +413,10 @@ the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
+For the optional-call pilot and the related result comparison, set
+`WEBRACKET_TEST_CACHE_EDITS=metadata,optional-call-adapter,result-adapter`
+when running `test/primitive-arity-cache-regression.rkt`. This selects those
+three source edits and runs the same cold, warm and source-free assertions.
 The compiler-source fingerprints include the inventory, metadata, and adapters.
 Editing only the independent reflection reference yields an ordinary cache hit
 and a separate-compilation no-op.
@@ -1987,8 +2027,8 @@ The port batch adopts 59 decisions for 26 primitives.
 | `read-byte`, `read-char`, `peek-byte`, `peek-char`, `write-byte`, `write-char` | Six arities and six single-result proofs |
 
 `port-next-location` returns the line, column and position as three values.
-The arity adapter consumes its argument count. WebRacket tracks locations on
-in-memory ports from creation and uses bytes for the absolute position.
+The arity adapter consumes its argument count. On a line-counted input string
+port, reading one multibyte character advances the reported position by one.
 
 Readiness is true at EOF on open in-memory ports. An omitted port uses the active
 `current-input-port`. Invalid arguments and closed native input ports raise.

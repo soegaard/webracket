@@ -3,6 +3,9 @@
 (provide runtime-helper-index)
 
 (require "core-helper.rkt"
+         "shared-types.rkt"
+         (only-in "../private/wasm-utils.rkt" $)
+         (only-in "../private/primitive-optional-call.rkt" primitive-padded-call-arities check-padded-wasm-entry!)
          (only-in "core-runtime.rkt"
                   core-runtime-helpers)
          (only-in "core/arrays.rkt"
@@ -81,7 +84,7 @@
          (only-in "core/ports.rkt"
                   port-runtime-only-helpers)
          (only-in "core/procedures.rkt"
-                  procedure-runtime-only-helpers)
+                  procedure-runtime-only-helpers primitive-arity->shape shape->invoker)
          (only-in "core/random.rkt"
                   random-runtime-only-helpers)
          (only-in "core/reflection.rkt"
@@ -198,6 +201,14 @@
 ;;   Index helpers available to the monolithic runtime generator.
 (define runtime-helper-index
   (make-core-runtime-helper-index runtime-helpers))
+
+;; Validate the registered Wasm forms once when building the helper index.
+(let ([types (generate-shared-types)])
+  (for ([(name arities) (in-hash primitive-padded-call-arities)])
+    (define invoker (shape->invoker (primitive-arity->shape name arities)))
+    (check-padded-wasm-entry! name arities types
+                              (core-runtime-helper-form runtime-helper-index ($ name))
+                              (core-runtime-helper-form runtime-helper-index ($ invoker)))))
 
 (module+ test
   (require rackunit)

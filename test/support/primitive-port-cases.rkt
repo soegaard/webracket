@@ -67,10 +67,10 @@
     [(write-char) '((#\λ) (#\a (open-output-string)) (#f (open-output-string)) (#\λ #f))]
     [else (error 'port-arguments "missing sample inputs for ~s" name)]))
 
-;; port-cases : boolean? -> list?
-;;   Observe port behavior, including the target's byte-based absolute location.
-(define (port-cases native?)
-  `((byte-ready-eof
+;; port-cases : list?
+;;   Observe byte operations and counted character locations on ports.
+(define port-cases
+  '((byte-ready-eof
      (let ([p (open-input-bytes #"A")])
        (list (byte-ready? p) (read-byte p)
              (byte-ready? p) (runtime-apply byte-ready? (list p))
@@ -176,9 +176,7 @@
        (read-char p)
        (let-values ([(line column position) (port-next-location p)])
          (list (port-counts-lines? p) start after-character (list line column position))))
-     ,(if native?
-          '(returned (#t (1 0 1) (1 1 2) (2 8 4)))
-          '(returned (#t (1 0 1) (1 1 3) (2 8 5)))))
+     (returned (#t (1 0 1) (1 1 2) (2 8 4))))
     (next-location-single-binder
      (let ([loc (port-next-location (open-input-string ""))]) loc) arity)
     (shadowed-port-predicate
@@ -193,11 +191,11 @@
                       [port-next-location renamed-port-next-location]
                       [get-output-bytes renamed-get-output-bytes]))))
 
-;; port-cases-for : boolean? boolean? -> list?
+;; port-cases-for : boolean? -> list?
 ;;   Reuse named runtime regressions and cover renamed bindings in modules.
-(define (port-cases-for native? module?)
+(define (port-cases-for module?)
   (append
-   (port-cases native?)
+   port-cases
    (if module?
        '((renamed-readiness (boolean=? (renamed-byte-ready? (open-input-bytes #"")) #t)
            (returned #t))

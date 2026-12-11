@@ -7,6 +7,7 @@
 (define-runtime-path compiler "../pkgs/webracket-lib/compiler/compiler.rkt")
 (define-runtime-path semantics "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
 (define-runtime-path arity-adapter "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt")
+(define-runtime-path optional-adapter "../pkgs/webracket-lib/compiler/private/primitive-optional-call.rkt")
 (define-runtime-path result-adapter "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt")
 (define-runtime-path initializer-adapter "../pkgs/webracket-lib/compiler/private/primitive-initializer.rkt")
 (define-runtime-path reflection-reference "support/primitive-reflection-reference.rkt")
@@ -57,6 +58,7 @@
                    #:when (path? name))
         (simplify-path name)))
     (check-not-false (member (simplify-path arity-adapter) direct-imports) (format "~s" direct-imports))
+    (check-not-false (member (simplify-path optional-adapter) direct-imports))
     (check-not-false (member (simplify-path result-adapter) direct-imports) (format "~s" direct-imports))
     (check-not-false (member (simplify-path initializer-adapter) direct-imports) (format "~s" direct-imports))
     (check-false (member (simplify-path semantics) direct-imports))
@@ -253,6 +255,22 @@
     '([binding (core probe)]
       [signatures [([x any]) -> unknown]
                   [([x any]) -> unknown [keywords [#:key key procedure optional]]]])))
+
+(test-case "a supplied lowering interface must also agree with a padded call"
+  (define registry
+    (struct-copy primitive-semantics-registry default-primitive-semantics-registry
+      [lowerings (hasheq 'probe (primitive-lowering-interface 1 '() '())
+                         'unknown (primitive-lowering-interface 1 '() '()))]))
+  (check-not-exn
+   (lambda ()
+     (parse-primitive-semantics 'probe '([binding (core probe)] [signatures [() -> unknown]])
+                                #:registry registry)))
+  (check-exn #rx"lowering arity mismatch"
+             (lambda ()
+               (parse-primitive-semantics 'probe
+                 '([binding (core probe)] [lowering probe] [wasm-call pad-missing]
+                   [signatures [() -> unknown] [([v any]) -> unknown]])
+                 #:registry registry))))
 
 (test-case "additional registry interfaces are data, never executed by the parser"
   (define registry

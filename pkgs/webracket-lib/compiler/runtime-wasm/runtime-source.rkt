@@ -10,6 +10,7 @@
 (define-runtime-path ffi-declarations-path "../private/define-foreign.rkt")
 (define-runtime-path primitive-inventory-path "../private/primitive-inventory.rkt")
 (define-runtime-path primitive-arity-path "../private/primitive-arity.rkt")
+(define-runtime-path primitive-optional-call-path "../private/primitive-optional-call.rkt")
 (define-runtime-path primitive-semantics-path "../private/primitive-semantics.rkt")
 (define-runtime-path primitive-behavior-facts-path "../private/primitive-behavior-facts.rkt")
 (define-runtime-path parameters-path "../private/parameters.rkt")
@@ -127,6 +128,7 @@
           ffi-declarations-path
           primitive-inventory-path
           primitive-arity-path
+          primitive-optional-call-path
           primitive-semantics-path
           primitive-behavior-facts-path
           parameters-path

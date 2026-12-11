@@ -83,7 +83,7 @@
 ;;   Remove every non-arity claim, leaving the positional call shapes untouched.
 (define (without-facts entry)
   (struct-copy primitive-semantics entry
-    [predicate 'unknown] [rewrites '()] [lowering 'unknown] [notes '()]
+    [predicate 'unknown] [rewrites '()] [lowering 'unknown] [wasm-call 'unknown] [notes '()]
     [signatures
      (for/list ([signature (in-list (primitive-semantics-signatures entry))])
        (struct-copy primitive-signature signature
@@ -103,7 +103,7 @@
             procedure-primitives date-time-primitives boolean-parameter-primitives dynamic-parameter-names
             '(current-parameterization parameter? parameterization? call-with-parameterization)
             runtime-resource-names synchronization-names primitive-arity-only-names))
-  (check-equal? (hash-count arities) (+ 795 (length primitive-arity-only-names)))
+  (check-equal? (hash-count arities) (length expected))
   (check-equal? (sort (hash-keys arities) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) expected) symbol<? #:key cadr))
   (check-true (immutable? arities))

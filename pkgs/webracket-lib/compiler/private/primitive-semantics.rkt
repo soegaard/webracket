@@ -37,7 +37,7 @@
          (struct-out primitive-semantics-registry)
          (struct-out primitive-lowering-interface))
 
-(struct primitive-semantics (name binding signatures predicate rewrites lowering notes approvals) #:transparent)
+(struct primitive-semantics (name binding signatures predicate rewrites lowering wasm-call notes approvals) #:transparent)
 (struct primitive-signature (arguments rest last keywords results requirements behavior) #:transparent)
 (struct primitive-argument (name type) #:transparent)
 (struct primitive-keyword (keyword argument required?) #:transparent)
@@ -260,10 +260,9 @@
                                  (peek-bytes! . (2 3 4 5)) (peek-string! . (2 3 4 5))
                                  (peek-bytes-avail! . (2 3 4 5 6)) (peek-bytes-avail!* . (2 3 4 5 6))
                                  (read-line . (0 1 2)) (read-bytes-line . (0 1 2))
-                                 (write-bytes . (1 2 3 4)) (write-string . (1 2 3 4))
+                                 (write-string . (1 2 3 4))
                                  (newline . (0 1)) (flush-output . (0 1))
                                  (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
-                                 (port-progress-evt . (0 1)) (port-commit-peeked . (3 4))
                                  (write-bytes-avail-evt . (1 2 3 4))
                                  (write-bytes-avail/enable-break . (1 2 3 4))
                                  (port-writes-atomic? . 1) (port-writes-special? . 1)
@@ -448,7 +447,7 @@
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
-(define entry-keys (append '(binding signatures predicate rewrites lowering notes approvals) behavior-keys))
+(define entry-keys (append '(binding signatures predicate rewrites lowering wasm-call notes approvals) behavior-keys))
 (define case-keys (append '(requires keywords) behavior-keys))
 
 ;; bad : symbol? string? any/c ... -> nothing
@@ -773,6 +772,22 @@
      signature]
     [_ (bad name "expected [formals -> results clauses ...]: ~s" datum)]))
 
+;; check-padded-call : symbol? list? symbol? (listof primitive-signature?) -> void?
+;;   Require one core entry whose positional signatures add one trailing slot at a time.
+(define (check-padded-call name binding lowering signatures)
+  (unless (and (equal? binding (list 'core name)) (eq? lowering name))
+    (bad name "pad-missing requires the matching core binding and lowering"))
+  (unless (and (pair? (cdr signatures))
+               (for/and ([sig (in-list signatures)])
+                 (and (null? (primitive-signature-keywords sig))
+                      (not (primitive-signature-rest sig))
+                      (not (primitive-signature-last sig)))))
+    (bad name "pad-missing requires multiple fixed positional signatures"))
+  (define formals (sort (map primitive-signature-arguments signatures) < #:key length))
+  (for ([short (in-list formals)] [long (in-list (cdr formals))])
+    (unless (and (= (add1 (length short)) (length long)) (equal? short (drop-right long 1)))
+      (bad name "pad-missing signatures must extend the same prefix by one argument"))))
+
 ;; parse-primitive-semantics : symbol? list? [#:registry primitive-semantics-registry?] -> primitive-semantics?
 ;;   Validate descriptive metadata; the optional registry defaults to the pilot vocabulary.
 (define (parse-primitive-semantics name clauses #:registry [registry default-primitive-semantics-registry])
@@ -798,16 +813,24 @@
   (for ([rule (in-list rewrites)])
     (checked-member name 'rewrite rule (primitive-semantics-registry-rewrites registry)))
   (define lowering (one name fields 'lowering 'unknown))
+  (define wasm-call (one name fields 'wasm-call 'unknown))
+  (case wasm-call
+    [(pad-missing) (check-padded-call name binding lowering signatures)]
+    [(unknown) (void)]
+    [else (bad name "unknown Wasm calling convention: ~s" wasm-call)])
   (define notes (hash-ref fields 'notes '()))
   (unless (andmap string? notes) (bad name "notes must be strings"))
   (define entry
     (with-optimizer-approvals
      (primitive-semantics name (copy-datum binding) signatures (copy-datum predicate)
-                          rewrites lowering (map string->immutable-string notes) '())
+                          rewrites lowering wasm-call (map string->immutable-string notes) '())
      (hash-ref fields 'approvals '())))
-  (unless (eq? lowering 'unknown)
-    (define interface (hash-ref (primitive-semantics-registry-lowerings registry) lowering #f))
-    (unless interface (bad name "unknown lowering: ~s" lowering))
+  (define interface
+    (and (not (eq? lowering 'unknown))
+         (hash-ref (primitive-semantics-registry-lowerings registry) lowering #f)))
+  (when (and (not interface) (not (eq? lowering 'unknown)) (not (eq? wasm-call 'pad-missing)))
+    (bad name "unknown lowering: ~s" lowering))
+  (when interface
     (define arity (primitive-lowering-interface-arity interface))
     (unless (equal? (primitive-semantics-arity entry) (normalize-arity (if (list? arity) arity (list arity))))
       (bad name "lowering arity mismatch: ~s" lowering))
@@ -2929,7 +2952,7 @@
 (define-line-read-semantics read-bytes-line mutable-bytes
   "Reads raw bytes with no decoding. The omitted mode is linefeed.")
 
-(define-syntax-rule (define-port-range-write-semantics name type result note)
+(define-syntax-rule (define-port-range-write-semantics name type result note extra ...)
   (define-port-semantics name
     [signatures
       [([data type]) -> (values result)]
@@ -2937,10 +2960,12 @@
       [([data type] [p output-port] [start exact-nonnegative-integer]) -> (values result)]
       [([data type] [p output-port] [start exact-nonnegative-integer]
         [end exact-nonnegative-integer]) -> (values result)]]
-    [notes note]))
+    [notes note]
+    extra ...))
 
 (define-port-range-write-semantics write-bytes bytes any
-  "The in-memory path returns a byte count. Custom writers deliver one checked value.")
+  "The in-memory path returns a byte count. Custom writers deliver one checked value."
+  [wasm-call pad-missing])
 (define-port-range-write-semantics write-string string (or exact-nonnegative-integer false)
   "Range and result counts refer to characters.")
 
@@ -2953,11 +2978,13 @@
 (define-port-semantics progress-evt?
   [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]])
 (define-port-semantics port-progress-evt
-  [signatures [() -> (values any)] [([p input-port]) -> (values any)]])
+  [signatures [() -> (values any)] [([p input-port]) -> (values any)]]
+  [wasm-call pad-missing])
 (define-port-semantics port-commit-peeked
   [signatures
     [([count exact-nonnegative-integer] [progress any] [event any]) -> (values boolean)]
-    [([count exact-nonnegative-integer] [progress any] [event any] [p input-port]) -> (values boolean)]])
+    [([count exact-nonnegative-integer] [progress any] [event any] [p input-port]) -> (values boolean)]]
+  [wasm-call pad-missing])
 (define-port-range-write-semantics write-bytes-avail-evt bytes any
   "Creates a synchronization event that writes or flushes a byte range when selected.")
 (define-port-range-write-semantics write-bytes-avail/enable-break bytes exact-nonnegative-integer

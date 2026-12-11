@@ -490,11 +490,12 @@
      `(parameterize ([current-input-port (open-input-string "")]) ,expression)]
     [(read-bytes read-string read-bytes! read-string! read-bytes-avail! read-bytes-avail!*
       peek-bytes peek-string peek-bytes! peek-string! peek-bytes-avail! peek-bytes-avail!*
-      read-line read-bytes-line)
+      read-line read-bytes-line port-progress-evt port-commit-peeked)
      `(parameterize ([current-input-port (open-input-string "AB")]) ,expression)]
     [(current-error-port)
      `(parameterize ([current-error-port (open-output-string)]) ,expression)]
-    [(write-byte write-char write-bytes write-string newline flush-output)
+    [(write-byte write-char write-bytes write-string newline flush-output
+      write-bytes-avail-evt write-bytes-avail/enable-break)
      `(parameterize ([current-output-port (open-output-bytes)]) ,expression)]
     [else
      (cond

@@ -105,6 +105,7 @@
                           (core peek-bytes!) (core peek-string!) (core peek-bytes-avail!) (core peek-bytes-avail!*)
                           (core read-line) (core read-bytes-line) (core write-bytes) (core write-string)
                           (core flush-output) (core terminal-port?)
+                          (core port-commit-peeked) (core write-bytes-avail-evt) (core write-bytes-avail/enable-break)
                           (core path-string?) (core path-element?) (core path-has-extension?)
                           (core path->string) (core string->path-element) (core bytes->path-element)
                           (core path-element->string) (core explode-path) (core path-only)

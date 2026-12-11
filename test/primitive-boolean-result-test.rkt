@@ -78,7 +78,7 @@
 
 (test-case "only the reviewed fixed boolean-result declarations cross the adapter boundary"
   (define projection (make-primitive-boolean-result-table primitive-semantics-table))
-  (check-equal? (hash-count projection) 235)
+  (check-equal? (hash-count projection) 236)
   (check-equal? projection
                 (for/hash ([name (in-list (append '(not fixnum?) unary-predicate-names comparison-primitives
                                                  mutability-predicate-primitives hash-boolean-result-primitives

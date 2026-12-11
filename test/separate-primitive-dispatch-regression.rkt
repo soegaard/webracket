@@ -14,14 +14,23 @@
 (define (library-source offset)
   (format #<<RKT
 #lang webracket/base
-(require (only-in webracket/primitives module-path-index-split fx-/wraparound unsafe-fxand unsafe-fx<))
+(require (only-in webracket/primitives module-path-index-split fx-/wraparound unsafe-fxand unsafe-fx<
+                  [write-bytes emit] [port-progress-evt progress] [port-commit-peeked commit]))
 (provide answer)
 (define (answer n)
+  (define in (open-input-bytes #"AB"))
+  (define out (open-output-bytes))
+  (define observed
+    (parameterize ([current-input-port in] [current-output-port out])
+      (define evt (apply progress '()))
+      (peek-byte)
+      (list (progress-evt? evt in) (commit 1 evt always-evt) (read-byte)
+            (emit #"C") (apply emit (list #"XYZ" out 1 2)) (bytes->list (get-output-bytes out)))))
   (list (call-with-values
          (lambda () (apply module-path-index-split (list (module-path-index-join 'sample #f)))) list)
         (apply fx-/wraparound (list n ~a))
         (apply unsafe-fxand '())
-        (apply unsafe-fx< '(1 2 3))))
+        (apply unsafe-fx< '(1 2 3)) observed))
 RKT
           offset))
 
@@ -63,7 +72,7 @@ RKT
 (define (check-output! result subtraction)
   (define out (invoke! (find-executable-path "node") (list (hash-ref result 'host))))
   (printf "actual output ~s\n" out)
-  (check-equal? out (format "((sample #f) ~a -1 #t)\n#<void>\n" subtraction)))
+  (check-equal? out (format "((sample #f) ~a -1 #t (#t #t 66 1 1 (67 89)))\n#<void>\n" subtraction)))
 
 (module+ test
   (test-case "primitive dispatch across published, rebuilt, and recovered modules"
@@ -123,5 +132,5 @@ RKT
     (define receipt (build-path work "results.json"))
     (call-with-output-file receipt
       (lambda (out)
-        (write-json (hasheq 'browser browser 'expectedBrowser (list "((sample #f) 6 -1 #t)\n#<void>")) out)))
+        (write-json (hasheq 'browser browser 'expectedBrowser (list "((sample #f) 6 -1 #t (#t #t 66 1 1 (67 89)))\n#<void>")) out)))
     (printf "RESULTS ~a\n" receipt)))

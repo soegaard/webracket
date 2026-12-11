@@ -46,6 +46,7 @@
 
 (require "../core-helper.rkt"
          (only-in "../../private/define-foreign.rkt" ffi-global-name ffi-wrapper-name)
+         (only-in "../../private/primitive-optional-call.rkt" primitive-padded-call-arities)
          "../../private/immediates.rkt"
          "../../private/wasm-utils.rkt")
 
@@ -326,7 +327,14 @@
 ;; primitive-arity->shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Select the primitive invoker shape for a primitive name and arity.
 (define (primitive-arity->shape pr arity)
-  (or (primitive-rest-list-shape pr arity)
+  (define padded (hash-ref primitive-padded-call-arities pr #f))
+  (or (and padded
+           (begin
+             (unless (equal? arity padded)
+               (error 'primitive-arity->shape "~a: procedure arity ~s disagrees with padded call ~s" pr arity padded))
+             (or (arity->shape padded)
+                 (error 'primitive-arity->shape "~a: no padded invoker for ~s" pr padded))))
+      (primitive-rest-list-shape pr arity)
       ;; The date entry points receive one Args array and check its exact width.
       (and (or (and (memq pr '(date make-date)) (equal? arity 10))
                (and (memq pr '(date* make-date*)) (equal? arity 12)))

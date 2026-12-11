@@ -1500,9 +1500,8 @@ The baseline reproduced EOF readiness returning false and mutation of the
 `get-output-bytes` snapshot raising a contract error in both runtimes. The
 regressions exercise direct and first-class calls, invalid and closed input
 ports, incomplete UTF-8, snapshot mutation and independence, slicing and reset.
-The location probe explicitly enables line counting. Line and column agree
-with native Racket. WebRacket counts the absolute position in bytes after a
-multibyte read.
+The location probe explicitly enables line counting. Reading `λ` moves the
+position from 1 to 2 in WebRacket and Racket 9.3.0.2.
 
 The `string-port?` probes check the target's false result for a non-port and the
 native control's contract error for the same argument.
@@ -1538,9 +1537,9 @@ positive-length peeks. Zero-length peeks still return an empty result or
 zero. The line tests include all five separators, custom input ports, and
 lines long enough to grow the byte buffer.
 
-The observer accounts for WebRacket's shared empty read and peek results,
-its immutable `read-line` results, and its unsupported progress and atomic
-write events. The port tests also check destination slices, source
+The observer accounts for WebRacket's shared empty read and peek results
+and its immutable `read-line` results. Memory ports support progress
+events and atomic byte writes. The port tests also check destination slices, source
 position, first-class arities, and the one-value check on custom writers.
 
 The focused comparison produces identical output for 315 observations per

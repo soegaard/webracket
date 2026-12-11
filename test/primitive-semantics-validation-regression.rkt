@@ -541,7 +541,7 @@
         `(list ,@(for/list ([row (in-list (text-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define port-results-expression
-        `(list ,@(for/list ([row (in-list (port-cases-for native? module?))])
+        `(list ,@(for/list ([row (in-list (port-cases-for module?))])
                    `(list ',(car row) (observe-single-result (lambda () ,(cadr row)))))))
       (define bulk-port-results-expression
         `(list ,@(for/list ([row (in-list (bulk-port-cases-for module?))])
@@ -827,7 +827,7 @@
                 (map (lambda (row) (list (car row) (caddr row))) (text-cases-for module?)) label)
   (printf "~a text contexts: ~s\n" label text-results)
   (check-equal? port-results
-                (map (lambda (row) (list (car row) (caddr row))) (port-cases-for native? module?)) label)
+                (map (lambda (row) (list (car row) (caddr row))) (port-cases-for module?)) label)
   (printf "~a port contexts: ~s\n" label port-results)
   (check-equal? bulk-port-results
                 (map (lambda (row) (list (car row) (caddr row))) (bulk-port-cases-for module?)) label)
@@ -989,6 +989,7 @@
       [rewrites ,@(primitive-semantics-rewrites entry)]
       [approvals ,@(primitive-semantics-approvals entry)]
       [lowering ,(primitive-semantics-lowering entry)]
+      [wasm-call ,(primitive-semantics-wasm-call entry)]
       [notes ,@(primitive-semantics-notes entry)]))
   (parse-primitive-semantics (primitive-semantics-name entry) clauses))
 
