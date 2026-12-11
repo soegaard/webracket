@@ -321,7 +321,7 @@
                   path-manipulation-runtime-helper-forms)
          (only-in "runtime-wasm/core/ports.rkt"
                   port-call-with-output-string-runtime-helper-forms
-                  port-current-global-forms
+                  port-state-global-forms
                   port-custom-constructor-runtime-helper-forms
                   port-input-runtime-helper-forms
                   port-location-runtime-helper-forms
@@ -2114,7 +2114,7 @@
                ,@path-current-global-forms
                ,@environment-parameter-global-forms
                ,@filesystem-temporary-global-forms
-               ,@port-current-global-forms
+               ,@port-state-global-forms
                ,@print-read-parameter-global-forms
                ,@logger-current-global-forms
                ,@security-current-global-forms

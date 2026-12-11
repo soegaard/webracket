@@ -406,6 +406,43 @@
          (define b (wrapped-output a))
          (unsafe-struct-set! a 0 b)
          (list (output-port? a) (void? (flush-output a)))))
+;; observe-wrapper-close : procedure? boolean? -> list?
+;;   Close through a wrapper twice and observe the underlying port and close callback.
+(define (observe-wrapper-close wrap use-alias?)
+  (define closes 0)
+  (define p (make-output-port 'counted always-evt
+                              (lambda (bs start end nonblock? breakable?) (- end start))
+                              (lambda () (set! closes (add1 closes)))))
+  (define out (wrap p))
+  (define alias (if use-alias? (wrapped-output p) out))
+  (define (try-close target)
+    (catch exn:fail:contract? (lambda (_) 'contract)
+           (lambda () (void? (close-output-port target)))))
+  (list (output-port? out) (try-close out) (try-close alias) (port-closed? p) closes))
+
+(probe 'close-output-property-field
+       (lambda () (observe-wrapper-close wrapped-output #f)))
+(probe 'close-output-property-direct
+       (lambda () (observe-wrapper-close direct-output-wrapper #t)))
+(probe 'close-output-property-nested
+       (lambda ()
+         (observe-wrapper-close (lambda (p) (wrapped-output (direct-output-wrapper (wrapped-output p)))) #t)))
+(probe 'close-output-property-invalid
+       (lambda ()
+         (catch exn:fail:contract? (lambda (_) #t)
+                (lambda () (close-output-port #f) #f))))
+(probe 'close-output-property-file
+       (lambda ()
+         (define path "/tmp/webracket-wrapped-close.txt")
+         (define p (open-output-file path))
+         (define out (wrapped-output p))
+         (define wrote (write-bytes #"ABC" out))
+         (define before (file-size path))
+         (define closed? (void? (close-output-port out)))
+         (define in (open-input-file path))
+         (define persisted (read-bytes 4 in))
+         (close-input-port in)
+         (list wrote before closed? (port-closed? p) (bytes->list persisted))))
 RKT
   )
 
@@ -469,13 +506,46 @@ RKT
     (flush-output-property-nested (#t 3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3))
     (flush-output-property-discard (#t 3 #t))
     (flush-output-property-errors ("flush-output: output port is closed" #t ()))
-    (flush-output-property-cycle (#t #t))))
+    (flush-output-property-cycle (#t #t))
+    (close-output-property-field (#t #t #t #t 1))
+    (close-output-property-direct (#t #t #t #t 1))
+    (close-output-property-nested (#t #t #t #t 1))
+    (close-output-property-invalid #t)
+    (close-output-property-file (3 0 #t #t (65 66 67)))))
+
+(define discard-close-source
+  #<<RKT
+(struct wrapped-output (port) #:property prop:output-port 0)
+(struct another-output (port) #:property prop:output-port 0)
+
+(define (observe thunk)
+  (catch exn:fail? (lambda (e) (if (exn:fail:contract? e) 'contract 'closed)) thunk))
+
+(define a (wrapped-output #f))
+(define b (another-output 'discard))
+(define before
+  (list (output-port? a) (void? (write-byte 65 b))
+        (write-bytes #"ABC" b) (void? (flush-output b))))
+(define closed (observe (lambda () (void? (close-output-port a)))))
+(define new-alias (another-output #f))
+(define repeated (observe (lambda () (void? (close-output-port new-alias)))))
+(define after
+  (list (observe (lambda () (write-byte 65 b)))
+        (observe (lambda () (write-bytes #"A" new-alias)))
+        (observe (lambda () (write-string "λ" b)))
+        (observe (lambda () (void? (flush-output new-alias))))
+        (write-bytes #"" new-alias)
+        (write-string "" b)))
+(displayln (list 'close-output-property-discard before closed repeated after))
+RKT
+  )
 
 (define module-header
   #<<RKT
 #lang webracket/base
 (require (only-in webracket/primitives
-                  catch unsafe-struct-set! unsafe-struct-ref check-range-generic
+                  catch open-input-file open-output-file
+                  unsafe-struct-set! unsafe-struct-ref check-range-generic
                   struct->list struct->vector recompile-linklet
                   make-instance instance-variable-value instance-set-variable-value!
                   fx-/wraparound unsafe-fx-/wraparound unsafe-flmin unsafe-flmax unsafe-fl/
@@ -538,6 +608,14 @@ RKT
                      (string-append module-header "\n" source)
                      (string-append source "\n" namespace-value-source)))
     (define rows (if module? expected (append expected '((namespace-values (17 23))))))
+    (define options (cons runtime (if simplify? '("--enable-simplify") '())))
+    (define discard-label (string-append label " discard"))
+    (define discard-text (if module?
+                             (string-append "#lang webracket/base\n(require (only-in webracket/primitives catch))\n" discard-close-source)
+                             discard-close-source))
     (test-case label
-      (check-program! label text rows
-                      (cons runtime (if simplify? '("--enable-simplify") '()))))))
+      (check-program! label text rows options))
+    (test-case discard-label
+      (check-program! discard-label discard-text
+                      '((close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0)))
+                      options))))

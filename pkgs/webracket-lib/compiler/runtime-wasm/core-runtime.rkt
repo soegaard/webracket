@@ -383,7 +383,7 @@
    list-higher-order-primitive-global-names
    syntax-global-names
    flonum-global-names
-   port-current-global-names
+   port-state-global-names
    port-primitive-global-names
    path-current-global-names
    hash-seed-global-names
@@ -513,7 +513,7 @@
      ,@procedure-global-forms
      ,@list-higher-order-primitive-global-forms
      ,@syntax-global-forms
-     ,@port-current-global-forms
+     ,@port-state-global-forms
      ,@port-primitive-global-forms
      ,@path-current-global-forms
      ,@hash-seed-global-forms
@@ -599,7 +599,7 @@
      ,@(map core-runtime-global-export-form
             flonum-global-names)
      ,@(map core-runtime-global-export-form
-            port-current-global-names)
+            port-state-global-names)
      ,@(map core-runtime-global-export-form
             port-primitive-global-names)
      ,@(map core-runtime-global-export-form

@@ -15,8 +15,8 @@
          port-custom-constructor-runtime-helper-forms
          port-call-with-output-string-runtime-helper-forms
          port-input-runtime-helper-forms
-         port-current-global-forms
-         port-current-global-names
+         port-state-global-forms
+         port-state-global-names
          port-primitive-global-forms
          port-primitive-global-names
          port-output-runtime-helper-forms
@@ -145,6 +145,7 @@
     (byte-ready?:input-port-closed "byte-ready?: input port is closed")
     (char-ready?:input-port-closed "char-ready?: input port is closed")
     (write-byte:output-port-closed "write-byte: output port is closed")
+    (write-bytes:output-port-closed "write-bytes: output port is closed")
     (flush-output:output-port-closed "flush-output: output port is closed")
     (file-position*:input-port-closed "file-position*: input port is closed")
     (file-position*:output-port-closed "file-position*: output port is closed")
@@ -153,21 +154,21 @@
     (port-next-location:input-port-closed "port-next-location: input port is closed")
     (port-next-location:output-port-closed "port-next-location: output port is closed")))
 
-;; port-current-global-forms : (listof datum?)
-;;   Declare globals for current input, output, and error ports.
-(define port-current-global-forms
-  '(
-               (global $current-input-port-value  (mut (ref eq)) (ref.i31 (i32.const 0)))
-               (global $current-output-port-value (mut (ref eq)) (ref.i31 (i32.const 0)))
-               (global $current-error-port-value  (mut (ref eq)) (ref.i31 (i32.const 0)))))
+;; port-state-global-forms : (listof datum?)
+;;   Declare the current ports and the shared discard port's close state.
+(define port-state-global-forms
+  '((global $current-input-port-value   (mut (ref eq)) (ref.i31 (i32.const 0)))
+    (global $current-output-port-value  (mut (ref eq)) (ref.i31 (i32.const 0)))
+    (global $current-error-port-value   (mut (ref eq)) (ref.i31 (i32.const 0)))
+    (global $discard-output-port-closed (mut i32)      (i32.const 0))))
 
-;; port-current-global-names : (listof symbol?)
-;;   Enumerate current input, output, and error port globals.
-(define port-current-global-names
-  (for/list ([form (in-list port-current-global-forms)])
+;; port-state-global-names : (listof symbol?)
+;;   Enumerate port state globals shared by runtime modules.
+(define port-state-global-names
+  (for/list ([form (in-list port-state-global-forms)])
     (match form
       [`(global ,name . ,_) name]
-      [_ (error 'port-current-global-names
+      [_ (error 'port-state-global-names
                 "expected global form, got: ~s"
                 form)])))
 
@@ -200,6 +201,7 @@
     $input-port-like?/i32
     $output-port-like?/i32
     $prop-output-port-target
+    $resolve-output-port/who
     $port-like?/i32
     $port?
     $input-port?
@@ -218,6 +220,7 @@
     $reset-current-input-port!
     $reset-current-output-port!
     $reset-current-error-port!
+    $check-discard-output-port-open
     $flush-output
     $close-output-port))
 
@@ -226,9 +229,11 @@
 (define port-core-runtime-helper-names
   '($raise-check-string-port
     $input-port-like?/i32
+    $resolve-output-port/who
     $output-port?
     $close-input-port
     $current-input-port
+    $check-discard-output-port-open
     $flush-output
     $close-output-port
     $open-input-bytes
@@ -633,6 +638,23 @@
                  (br $resolve))
            (unreachable))
 
+     ;; resolve-output-port/who : symbol? any/c -> (or/c output-port? #f)
+     ;;   Validate the argument and resolve wrappers, returning #f for the discard port.
+     (func $resolve-output-port/who
+           (param $who (ref eq)) ;; symbol?
+           (param $p   (ref eq)) ;; any/c
+           (result     (ref eq))
+
+           (if (ref.test (ref $OutputPort) (local.get $p))
+               (then (return (local.get $p))))
+           (if (i32.eqz (call $output-port-like?/i32 (local.get $p)))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:output-port?)
+                           (local.get $p))
+                     (unreachable)))
+           (return_call $prop-output-port-target (local.get $p)))
+
      ;; port-like?/i32 : any/c -> i32
      ;;   Recognize native ports and prop:input-port/prop:output-port wrappers.
      (func $port-like?/i32
@@ -869,6 +891,15 @@
                        (call $open-output-string (global.get $missing)))
            (global.get $void))
 
+     ;; check-discard-output-port-open : string? -> void
+     ;;   Raise the operation's closed-port error if the shared discard port is closed.
+     (func $check-discard-output-port-open
+           (param $message (ref eq)) ;; string?
+
+           (if (global.get $discard-output-port-closed)
+               (then (call $raise-output-port-closed (local.get $message))
+                     (unreachable))))
+
      ;; flush-output : [output-port?] -> void?
      ;;   Flush buffered output from a custom or VFS file output port.
      (func $flush-output (type $Prim01)
@@ -883,17 +914,10 @@
            (if (ref.eq (local.get $p) (global.get $missing))
                (then (local.set $p (call $current-output-port
                                          (global.get $missing)))))
-           (if (i32.eqz (ref.test (ref $OutputPort) (local.get $p)))
-               (then
-                (if (i32.eqz (call $output-port-like?/i32 (local.get $p)))
-                    (then (call $raise-argument-error1
-                                (global.get $symbol:flush-output)
-                                (global.get $string:output-port?)
-                                (local.get $p))
-                          (unreachable)))
-                (local.set $p (call $prop-output-port-target (local.get $p)))
-                (if (ref.eq (local.get $p) (global.get $false))
-                    (then (return (global.get $void))))))
+           (local.set $p (call $resolve-output-port/who (global.get $symbol:flush-output) (local.get $p)))
+           (if (ref.eq (local.get $p) (global.get $false))
+               (then (call $check-discard-output-port-open (global.get $string:flush-output:output-port-closed))
+                     (return (global.get $void))))
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (call $raise-output-port-closed
@@ -943,12 +967,10 @@
            (local $f          (ref $Procedure))
            (local $finv       (ref $ProcedureInvoker))
 
-           (if (i32.eqz (ref.test (ref $OutputPort) (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:close-output-port)
-                           (global.get $string:output-port?)
-                           (local.get $p))
-                     (unreachable)))
+           (local.set $p (call $resolve-output-port/who (global.get $symbol:close-output-port) (local.get $p)))
+           (if (ref.eq (local.get $p) (global.get $false))
+               (then (global.set $discard-output-port-closed (i32.const 1))
+                     (return (global.get $void))))
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (return (global.get $void))))
@@ -4820,14 +4842,10 @@
            (if (ref.eq (local.get $out) (global.get $missing))
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
-           (if (i32.eqz (call $output-port-like?/i32 (local.get $out)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:write-byte)
-                           (global.get $string:output-port?)
-                           (local.get $out))))
-           (if (i32.eqz (ref.test (ref $OutputPort) (local.get $out)))
-               (then (local.set $out (call $prop-output-port-target
-                                           (local.get $out)))))
+           (local.set $out (call $resolve-output-port/who (global.get $symbol:write-byte) (local.get $out)))
+           (if (ref.eq (local.get $out) (global.get $false))
+               (then (call $check-discard-output-port-open (global.get $string:write-byte:output-port-closed))
+                     (return (global.get $void))))
            (if (ref.test (ref $CustomOutputPort) (local.get $out))
                (then (return_call $write-byte/custom
                                   (ref.cast (ref $CustomOutputPort) (local.get $out))
@@ -5316,7 +5334,6 @@
            (local $byte  i32)
            (local $i     i32)
            (local $res   (ref eq))
-           (local $discard?  i32)
 
            ;; --- Validate byte string argument ---
            (if (i32.eqz (ref.test (ref $Bytes) (local.get $bstr)))
@@ -5332,17 +5349,7 @@
            (if (ref.eq (local.get $out) (global.get $missing))
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
-           (if (i32.eqz (call $output-port-like?/i32 (local.get $out)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:write-bytes)
-                           (global.get $string:output-port?)
-                           (local.get $out))
-                     (unreachable)))
-           (if (i32.eqz (ref.test (ref $OutputPort) (local.get $out)))
-               (then (local.set $out (call $prop-output-port-target
-                                           (local.get $out)))))
-           (if (i32.eqz (ref.test (ref $OutputPort) (local.get $out)))
-               (then (local.set $discard? (i32.const 1))))
+           (local.set $out (call $resolve-output-port/who (global.get $symbol:write-bytes) (local.get $out)))
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
                (then (local.set $from (i32.const 0)))
@@ -5382,8 +5389,11 @@
                      (unreachable)))
 
            (local.set $count (i32.sub (local.get $to) (local.get $from)))
-           (if (local.get $discard?)
-               (then (return (ref.i31 (i32.shl (local.get $count) (i32.const 1))))))
+           (if (ref.eq (local.get $out) (global.get $false))
+               (then (if (local.get $count)
+                         (then (call $check-discard-output-port-open
+                                     (global.get $string:write-bytes:output-port-closed))))
+                     (return (ref.i31 (i32.shl (local.get $count) (i32.const 1))))))
            (if (ref.test (ref $CustomOutputPort) (local.get $out))
                (then
                 (return_call $write-bytes/custom
@@ -5686,10 +5696,11 @@
      (append port-core-runtime-helpers
              port-runtime-only-helpers)))
 
-  (check-equal? port-current-global-names
+  (check-equal? port-state-global-names
                 '($current-input-port-value
                   $current-output-port-value
-                  $current-error-port-value))
+                  $current-error-port-value
+                  $discard-output-port-closed))
 
   (check-equal? port-primitive-global-names
                 '($prim:make-input-port
