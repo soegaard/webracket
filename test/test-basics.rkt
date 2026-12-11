@@ -9265,16 +9265,16 @@
                     (let ([port (open-input-string "ok")])
                       (equal? (progress-evt? #f port) #f)))
 
-              (list "port-provides-progress-evts?/fallback"
+              (list "port-provides-progress-evts?/string-port"
                     (and (equal? (port-provides-progress-evts?
                                   (open-input-string "ok"))
-                                 #f)
+                                 #t)
                          (with-handlers ([exn:fail:contract? (lambda (_ex) #t)])
                            (port-provides-progress-evts? 'not-a-port)
                            #f)))
 
-              (list "port-writes-atomic?/fallback"
-                    (and (equal? (port-writes-atomic? (open-output-string)) #f)
+              (list "port-writes-atomic?/string-port"
+                    (and (equal? (port-writes-atomic? (open-output-string)) #t)
                          (with-handlers ([exn:fail:contract? (lambda (_ex) #t)])
                            (port-writes-atomic? 'not-a-port)
                            #f)))
@@ -9753,14 +9753,14 @@
 
               (list "peek-char/skip"
                     (let* ([port   (open-input-string "λx")]
-                           [value  (peek-char port 1)]
+                           [value  (peek-char port 2)]
                            [first  (read-char port)])
                       (and (char=? value #\x)
                            (char=? first #\λ))))
 
               (list "peek-char/eof"
                     (let* ([port   (open-input-string "λ")]
-                           [value  (peek-char port 1)]
+                           [value  (peek-char port 2)]
                            [first  (read-char port)])
                       (and (eof-object? value)
                            (char=? first #\λ))))
@@ -9828,7 +9828,7 @@
               (list "peek-char-or-special/basic"
                     (let* ([port     (open-input-string "λx")]
                            [peeked   (peek-char-or-special port)]
-                           [skipped  (peek-char-or-special port 1)]
+                           [skipped  (peek-char-or-special port 2)]
                            [consumed (read-char port)])
                       (and (char=? peeked #\λ)
                            (char=? skipped #\x)

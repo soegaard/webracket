@@ -475,23 +475,15 @@
           (= (peek-bytes! dst 1 in 1 3) 2)
           (bytes=? dst #"_bc_")
           (= (read-byte in) 97))))
- (list "remaining custom input-port peek backends are catchable unsupported errors"
-       (and
-        (catch-unsupported/contains?
-         (lambda ()
-           (peek-string! (make-string 2 #\_) 0 (proxy-input) 0 2))
-         "peek-string!"
-         "only string-backed ports are supported by WebRacket")
-        (catch-unsupported/contains?
-         (lambda ()
-           (peek-bytes 1 0 (proxy-input)))
-         "peek-bytes"
-         "only string-backed ports are supported by WebRacket")
-        (catch-unsupported/contains?
-         (lambda ()
-           (peek-string 1 0 (proxy-input)))
-         "peek-string"
-         "only string-backed ports are supported by WebRacket")))
+ (list "custom input-port byte and string peeks preserve the delegate position"
+       (let ([in (proxy-input)]
+             [dst (make-string 4 #\_)])
+         (and
+          (= (peek-string! dst 1 in 1 3) 2)
+          (string=? dst "_bc_")
+          (bytes=? (peek-bytes 2 0 in) #"ab")
+          (string=? (peek-string 2 2 in) "cd")
+          (= (read-byte in) 97))))
  (list "reader stubs validate input ports before unsupported errors"
        (and
         (catch-contract/contains?

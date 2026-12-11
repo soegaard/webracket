@@ -1320,6 +1320,8 @@ current-parameterization    ; poor-man dynamic parameterization overlay
  peek-bytes-avail!
  peek-bytes-avail!*
  progress-evt?
+ port-progress-evt
+ port-commit-peeked
  port-provides-progress-evts?
  port-writes-atomic?
  port-writes-special?
@@ -1342,6 +1344,8 @@ current-parameterization    ; poor-man dynamic parameterization overlay
  write-char
  newline
  write-bytes
+ write-bytes-avail-evt
+ write-bytes-avail/enable-break
  write-string
 
  ;; 13.4 Reading

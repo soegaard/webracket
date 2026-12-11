@@ -41,7 +41,7 @@
   (check-equal? (primitive-semantics-name not:semantics) 'not)
   (check-equal? (primitive-semantics-binding not:semantics) '(core not))
   (check-equal? (hash-count primitive-semantics-table)
-                (+ 795 (length primitive-arity-only-names)))
+                (+ 799 (length primitive-arity-only-names)))
   (check-true (immutable? primitive-semantics-table)))
 
 (test-case "the compiler loads restricted adapters without exposing general semantic facts"

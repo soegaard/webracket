@@ -137,6 +137,22 @@
                                   (field $hash (mut i32))
                                   (field $evt  (ref eq))
                                   (field $proc (ref $Procedure)))))
+          (type $PortProgressEvt (sub $Heap
+                                      (struct
+                                        (field $hash (mut i32))
+                                        (field $owner (ref eq))       ;; original input port argument
+                                        (field $port (ref $InputPort))
+                                        (field $progress i64)        ;; built-in input progress at creation
+                                        (field $evt (ref eq))        ;; custom event or #f
+                                        (field $ready (mut i32)))))
+          (type $PortWriteEvt (sub $Heap
+                                   (struct
+                                     (field $hash (mut i32))
+                                     (field $port (ref $OutputPort))
+                                     (field $bytes (ref $Bytes))
+                                     (field $from i32)
+                                     (field $to i32)
+                                     (field $evt (ref eq))))) ;; custom writer event or #f
           ;; Minimal will executors. WebRacket does not expose GC-driven
           ;; finalization yet, so registrations are retained to preserve
           ;; references, but no wills become ready for execution.
@@ -713,9 +729,10 @@
                        (field $loc   (mut (ref $Location)))     ; the current location
                        (field $read-handler (mut (ref eq)))      ; port-read-handler override or #f
                        ;; UTF-8 decoder state:
-                       (field $utf8-len    (mut i32))     ;; 0 = idle, 1-4 = number of bytes expected
+                       (field $utf8-len    (mut i32))     ;; 0 = idle, -1 = CR, 2–4 = sequence width
                        (field $utf8-left   (mut i32))     ;; number of continuation bytes still needed
-                       (field $utf8-bytes  (mut i32)))))  ;; current byte count seen (for column fix)
+                       (field $utf8-accum  (mut i32))     ;; accumulated code point
+                       (field $progress    (mut i64))))) ;; increments when data is read or committed
 
           (type $OutputStringPort
                 (sub $OutputPort
@@ -728,9 +745,9 @@
                        (field $idx   (mut i32))              ; the current index into the string
                        (field $loc   (mut (ref $Location)))  ; the current location
                        ;; UTF-8 decoder state:
-                       (field $utf8-len    (mut i32))     ;; 0 = idle, 1-4 = number of bytes expected
+                       (field $utf8-len    (mut i32))     ;; 0 = idle, -1 = CR, 2–4 = sequence width
                        (field $utf8-left   (mut i32))     ;; number of continuation bytes still needed
-                       (field $utf8-bytes  (mut i32)))))  ;; current byte count seen (for column fix)
+                       (field $utf8-accum  (mut i32)))))  ;; accumulated code point
 
           (type $OutputFilePort
                 (sub $OutputStringPort
@@ -744,7 +761,7 @@
                        (field $loc   (mut (ref $Location)))
                        (field $utf8-len    (mut i32))
                        (field $utf8-left   (mut i32))
-                       (field $utf8-bytes  (mut i32))
+                       (field $utf8-accum  (mut i32))
                        (field $path        (ref $Path)))))
 
           (type $CustomInputPort
@@ -766,7 +783,10 @@
                        (field $get-location-proc  (mut (ref eq)))    ; optional, default = #f
                        (field $count-lines-proc   (mut (ref eq)))    ; optional, default = void
                        (field $init-position-arg  (mut (ref eq)))    ; optional, default = 1
-                       (field $buffer-mode-arg    (mut (ref eq)))))) ; optional, default = #f
+                       (field $buffer-mode-arg    (mut (ref eq)))    ; optional, default = #f
+                       (field $lookahead          (mut (ref null $GrowableBytes)))
+                       (field $lookahead-start    (mut i32))
+                       (field $lookahead-eof?     (mut i32)))))
 
           (type $CustomOutputPort
                 (sub $OutputPort
@@ -786,7 +806,8 @@
                        (field $get-location-proc      (mut (ref eq))) ; optional
                        (field $count-lines-proc       (mut (ref eq))) ; optional, default = void
                        (field $init-position-arg      (mut (ref eq))) ; optional, default = 1
-                       (field $buffer-mode-arg        (mut (ref eq)))))) ; optional, default = #f
+                       (field $buffer-mode-arg        (mut (ref eq)))   ; optional, default = #f
+                       (field $evt                    (ref eq)))))     ; write readiness event
 
 
           (type $Hash   ; abstract super type for hashtables

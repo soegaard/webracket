@@ -63,6 +63,8 @@
 ;;   Declare symbols used by string-port modes and line-ending modes.
 (define port-runtime-symbol-constants
   '(string
+    empty
+    nowhere
     call-with-output-string
     make-input-port
     make-output-port
@@ -112,14 +114,24 @@
 (define port-event-runtime-string-constants
   '((port-writes-atomic?         "port-writes-atomic?")
     (port-writes-special?        "port-writes-special?")
-    (port-provides-progress-evts? "port-provides-progress-evts?")))
+    (port-provides-progress-evts? "port-provides-progress-evts?")
+    (progress-input-port?         "(and/c input-port? port-provides-progress-evts?)")
+    (port-progress-evt?           "progress-evt? for the given input port")
+    (commit-evt?                  "(or/c channel? channel-put-evt? semaphore? semaphore-peek-evt? always-evt never-evt)")
+    (progress-evt:paired-callbacks "make-input-port: progress and commit procedures must be supplied together with a peek procedure")
+    (atomic-output-port?          "(and/c output-port? port-writes-atomic?)")
+    (write-event:output-port-closed "write-bytes-avail-evt: output port is closed")))
 
 ;; port-event-runtime-symbol-constants : (listof symbol?)
 ;;   Declare symbols used by port event capability predicates.
 (define port-event-runtime-symbol-constants
   '(port-writes-atomic?
     port-writes-special?
-    port-provides-progress-evts?))
+    port-provides-progress-evts?
+    port-progress-evt
+    port-commit-peeked
+    write-bytes-avail-evt
+    write-bytes-avail/enable-break))
 
 ;; port-output-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare strings used by byte/string output port error messages.
@@ -134,14 +146,13 @@
     (write-byte:custom-write-count              "1")
     (write-bytes:custom-write-count             "an exact integer between 1 and the number of bytes offered")
     (flush-output:custom-write-count            "0")
-    (custom-output-write:deferred-suffix        ": deferred custom-port writes are unsupported")))
+    (custom-output-write:deferred-suffix        ": custom-port write would block or returned an event without a byte count")))
 
 ;; port-closed-error-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by closed-port error messages.
 (define port-closed-error-runtime-string-constants
   '((input-port-closed-suffix ": input port is closed")
     (read-byte:input-port-closed "read-byte: input port is closed")
-    (peek-byte:input-port-closed "peek-byte: input port is closed")
     (byte-ready?:input-port-closed "byte-ready?: input port is closed")
     (char-ready?:input-port-closed "char-ready?: input port is closed")
     (write-byte:output-port-closed "write-byte: output port is closed")
@@ -155,12 +166,13 @@
     (port-next-location:output-port-closed "port-next-location: output port is closed")))
 
 ;; port-state-global-forms : (listof datum?)
-;;   Declare the current ports and the shared discard port's close state.
+;;   Declare the current ports and the lazily created fallback ports.
 (define port-state-global-forms
   '((global $current-input-port-value   (mut (ref eq)) (ref.i31 (i32.const 0)))
     (global $current-output-port-value  (mut (ref eq)) (ref.i31 (i32.const 0)))
     (global $current-error-port-value   (mut (ref eq)) (ref.i31 (i32.const 0)))
-    (global $discard-output-port-closed (mut i32)      (i32.const 0))))
+    (global $empty-input-port-value     (mut (ref null $InputStringPort)) (ref.null $InputStringPort))
+    (global $discard-output-port-value  (mut (ref null $OutputStringPort)) (ref.null $OutputStringPort))))
 
 ;; port-state-global-names : (listof symbol?)
 ;;   Enumerate port state globals shared by runtime modules.
@@ -202,7 +214,11 @@
     $output-port-like?/i32
     $prop-port-target
     $prop-output-port-target
+    $empty-input-port
+    $discard-output-port
+    $resolve-input-port/who
     $resolve-output-port/who
+    $resolve-port/who
     $port-like?/i32
     $port?
     $input-port?
@@ -221,7 +237,7 @@
     $reset-current-input-port!
     $reset-current-output-port!
     $reset-current-error-port!
-    $check-discard-output-port-open
+    $advance-discard-output-port
     $flush-output
     $close-output-port))
 
@@ -230,15 +246,28 @@
 (define port-core-runtime-helper-names
   '($raise-check-string-port
     $input-port-like?/i32
+    $prop-port-target
+    $empty-input-port
+    $discard-output-port
+    $resolve-input-port/who
     $resolve-output-port/who
+    $resolve-port/who
+    $port-like?/i32
     $output-port?
+    $check-input-port-open
     $close-input-port
     $current-input-port
-    $check-discard-output-port-open
+    $advance-discard-output-port
     $flush-output
     $close-output-port
+    $valid-utf8-scalar?/i32
+    $advance-port-location
     $open-input-bytes
+    $advance-input-progress
+    $port-progress-ready?/i32
+    $read-byte/custom-source
     $read-byte/custom
+    $peek-byte/automatic
     $peek-byte/custom
     $read-byte
     $read-char
@@ -249,13 +278,18 @@
     $raise-port-range-index-expected
     $raise-read-line:bad-mode
     $read-line-mode-code
+    $peek-byte/offset
     $peek-byte
     $check-peek-special-wrap/who
+    $write-byte/custom
     $custom-output-port-writer
+    $custom-output-write-slice
     $invoke-custom-output-port-writer
     $raise-custom-output-write-result
     $write-bytes/custom-once
     $write-bytes/custom
+    $output-byte-range/who
+    $sync-port-write-evt
     $write-bytes
     $raise-bad-string-range
     $write-string))
@@ -263,7 +297,9 @@
 ;; port-location-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for port location helpers.
 (define port-location-runtime-only-helper-names
-  '($port-count-lines!
+  '($valid-utf8-scalar?/i32
+    $advance-port-location
+    $port-count-lines!
     $port-counts-lines?
     $file-position*
     $port-next-location))
@@ -296,15 +332,21 @@
 ;; port-event-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for port event capability predicates.
 (define port-event-runtime-only-helper-names
-  '($progress-evt?
+  '($advance-input-progress
+    $port-progress-ready?/i32
+    $progress-evt?
     $port-provides-progress-evts?
+    $port-progress-evt
+    $port-commit-peeked
     $port-writes-atomic?
     $port-writes-special?))
 
 ;; port-custom-byte-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for custom byte peek/read helpers.
 (define port-custom-byte-runtime-only-helper-names
-  '($read-byte/custom
+  '($read-byte/custom-source
+    $read-byte/custom
+    $peek-byte/automatic
     $peek-byte/custom))
 
 ;; port-byte-char-runtime-only-helper-names : (listof symbol?)
@@ -360,7 +402,6 @@
   '($peek-bytes!/custom
     $peek-bytes!/who
     $peek-bytes!
-    $peek-bytes-avail!:progress-not-supported
     $peek-bytes-avail!/who
     $peek-bytes-avail!
     $peek-bytes-avail!*))
@@ -368,7 +409,9 @@
 ;; port-peek-byte-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for byte and character peek helpers.
 (define port-peek-byte-runtime-only-helper-names
-  '($peek-byte
+  '($peek-byte/offset
+    $peek-next-codepoint
+    $peek-byte
     $peek-char
     $check-peek-progress-evt/who
     $check-peek-special-wrap/who
@@ -395,10 +438,16 @@
 ;;   Preserve the runtime emission order for byte/string output range helpers.
 (define port-write-bytes-runtime-only-helper-names
   '($custom-output-port-writer
+    $custom-output-write-slice
     $invoke-custom-output-port-writer
     $raise-custom-output-write-result
     $write-bytes/custom-once
     $write-bytes/custom
+    $output-byte-range/who
+    $make-port-write-evt
+    $sync-port-write-evt
+    $write-bytes-avail-evt
+    $write-bytes-avail/enable-break
     $write-bytes
     $raise-bad-string-range
     $write-string))
@@ -652,8 +701,73 @@
            (result   (ref eq))
            (return_call $prop-port-target (local.get $v) (i32.const 0)))
 
-     ;; resolve-output-port/who : symbol? any/c -> (or/c output-port? #f)
-     ;;   Validate the argument and resolve wrappers, returning #f for the discard port.
+     ;; empty-input-port : -> input-port?
+     ;;   Return the shared empty input used when a wrapper has no concrete target.
+     (func $empty-input-port
+           (result (ref $InputStringPort))
+           (local $port (ref null $InputStringPort))
+           (local $location (ref $Location))
+           (local.set $port (global.get $empty-input-port-value))
+           (if (ref.is_null (local.get $port))
+               (then (local.set $port
+                                (ref.cast (ref $InputStringPort)
+                                          (call $open-input-bytes
+                                                (global.get $bytes:empty)
+                                                (global.get $symbol:empty))))
+                     (local.set $location (struct.get $InputStringPort $loc (local.get $port)))
+                     (struct.set $Location $line (local.get $location) (global.get $false))
+                     (struct.set $Location $col (local.get $location) (global.get $false))
+                     (global.set $empty-input-port-value (local.get $port))))
+           (ref.as_non_null (local.get $port)))
+
+     ;; discard-output-port : -> output-port?
+     ;;   Return the shared output that tracks writes without storing their bytes.
+     (func $discard-output-port
+           (result (ref $OutputStringPort))
+           (local $port (ref null $OutputStringPort))
+           (local $location (ref $Location))
+           (local.set $port (global.get $discard-output-port-value))
+           (if (ref.is_null (local.get $port))
+               (then (local.set $location
+                                (ref.cast (ref $Location) (call $make-initial-location)))
+                     (struct.set $Location $line (local.get $location) (global.get $false))
+                     (struct.set $Location $col (local.get $location) (global.get $false))
+                     (local.set $port
+                                (struct.new $OutputStringPort
+                                            (i32.const 0) ;; hash
+                                            (global.get $symbol:nowhere)
+                                            (i32.const 0) ;; closed
+                                            (ref.cast (ref $Bytes) (global.get $bytes:empty))
+                                            (i32.const 0) ;; buffer length
+                                            (i32.const 0) ;; byte position
+                                            (local.get $location)
+                                            (i32.const 0) ;; UTF-8 length
+                                            (i32.const 0) ;; UTF-8 bytes left
+                                            (i32.const 0))) ;; UTF-8 bytes seen
+                     (global.set $discard-output-port-value (local.get $port))))
+           (ref.as_non_null (local.get $port)))
+
+     ;; resolve-input-port/who : symbol? any/c -> input-port?
+     ;;   Validate the argument and follow the input property to its target.
+     (func $resolve-input-port/who
+           (param $who (ref eq)) ;; operation name
+           (param $v   (ref eq)) ;; input port or wrapper
+           (result     (ref $InputPort))
+           (if (ref.test (ref $InputPort) (local.get $v))
+               (then (return (ref.cast (ref $InputPort) (local.get $v)))))
+           (if (i32.eqz (call $input-port-like?/i32 (local.get $v)))
+               (then (call $raise-argument-error1
+                           (local.get $who)
+                           (global.get $string:input-port?)
+                           (local.get $v))
+                     (unreachable)))
+           (local.set $v (call $prop-port-target (local.get $v) (i32.const 1)))
+           (if (ref.eq (local.get $v) (global.get $false))
+               (then (return (call $empty-input-port))))
+           (ref.cast (ref $InputPort) (local.get $v)))
+
+     ;; resolve-output-port/who : symbol? any/c -> output-port?
+     ;;   Validate the argument and follow the output property to its target.
      (func $resolve-output-port/who
            (param $who (ref eq)) ;; symbol?
            (param $p   (ref eq)) ;; any/c
@@ -667,7 +781,26 @@
                            (global.get $string:output-port?)
                            (local.get $p))
                      (unreachable)))
-           (return_call $prop-output-port-target (local.get $p)))
+           (local.set $p (call $prop-output-port-target (local.get $p)))
+           (if (ref.eq (local.get $p) (global.get $false))
+               (then (return (call $discard-output-port))))
+           (local.get $p))
+
+     ;; resolve-port/who : symbol? any/c -> port?
+     ;;   Follow a wrapper's port property, selecting input when it has both.
+     (func $resolve-port/who
+           (param $who (ref eq)) ;; operation name
+           (param $v   (ref eq)) ;; port or wrapper
+           (result     (ref $Port))
+           (if (ref.test (ref $Port) (local.get $v))
+               (then (return (ref.cast (ref $Port) (local.get $v)))))
+           (if (call $input-port-like?/i32 (local.get $v))
+               (then (return (call $resolve-input-port/who (local.get $who) (local.get $v)))))
+           (if (call $output-port-like?/i32 (local.get $v))
+               (then (return (ref.cast (ref $Port)
+                                       (call $resolve-output-port/who (local.get $who) (local.get $v))))))
+           (call $raise-argument-error1 (local.get $who) (global.get $string:port?) (local.get $v))
+           (unreachable))
 
      ;; port-like?/i32 : any/c -> i32
      ;;   Recognize native ports and prop:input-port/prop:output-port wrappers.
@@ -756,26 +889,9 @@
            (param $p (ref eq)) ;; port?
            (result   (ref eq))
 
-           (local $input? i32)
-
-           (if (i32.eqz (ref.test (ref $Port) (local.get $p)))
-               (then
-                ;; Racket selects the input side for wrappers with both properties.
-                (local.set $input? (call $input-port-like?/i32 (local.get $p)))
-                (if (i32.eqz (i32.or (local.get $input?)
-                                    (call $output-port-like?/i32 (local.get $p))))
-                    (then (call $raise-argument-error1
-                                (global.get $symbol:port-closed?)
-                                (global.get $string:port?)
-                                (local.get $p))
-                          (unreachable)))
-                (local.set $p (call $prop-port-target (local.get $p) (local.get $input?)))))
            (if (result (ref eq))
-               (if (result i32) (ref.eq (local.get $p) (global.get $false))
-                   ;; The empty-input fallback is open in this status path.
-                   (then (i32.and (i32.eqz (local.get $input?))
-                                  (global.get $discard-output-port-closed)))
-                   (else (struct.get $Port $closed (ref.cast (ref $Port) (local.get $p)))))
+               (struct.get $Port $closed
+                           (call $resolve-port/who (global.get $symbol:port-closed?) (local.get $p)))
                (then (global.get $true))
                (else (global.get $false))))
 
@@ -792,18 +908,14 @@
            (local $finv       (ref $ProcedureInvoker))
            (local $args       (ref $Args))
 
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:close-input-port)
-                           (global.get $string:input-port?)
-                           (local.get $p))
-                     (unreachable)))
-           (local.set $port (ref.cast (ref $InputPort) (local.get $p)))
+           (local.set $port
+                      (call $resolve-input-port/who
+                            (global.get $symbol:close-input-port) (local.get $p)))
            (if (struct.get $InputPort $closed (local.get $port))
                (then (return (global.get $void))))
-           (if (ref.test (ref $CustomInputPort) (local.get $p))
+           (if (ref.test (ref $CustomInputPort) (local.get $port))
                (then
-                (local.set $custom (ref.cast (ref $CustomInputPort) (local.get $p)))
+                (local.set $custom (ref.cast (ref $CustomInputPort) (local.get $port)))
                 (local.set $close-proc
                            (struct.get $CustomInputPort $close-proc
                                        (local.get $custom)))
@@ -831,7 +943,7 @@
                (then (return (call $parameter-value-or-global
                                    (global.get $prim:current-input-port)
                                    (global.get $current-input-port-value)))))
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $p)))
+           (if (i32.eqz (call $input-port-like?/i32 (local.get $p)))
                (then (call $raise-argument-error1
                            (global.get $symbol:current-input-port)
                            (global.get $string:input-port?)
@@ -916,14 +1028,23 @@
                        (call $open-output-string (global.get $missing)))
            (global.get $void))
 
-     ;; check-discard-output-port-open : string? -> void
-     ;;   Raise the operation's closed-port error if the shared discard port is closed.
-     (func $check-discard-output-port-open
-           (param $message (ref eq)) ;; string?
-
-           (if (global.get $discard-output-port-closed)
+     ;; advance-discard-output-port : output-port? i32 string? -> void
+     ;;   Count discarded bytes while line counting is off.
+     (func $advance-discard-output-port
+           (param $port (ref $OutputStringPort)) ;; shared discard port
+           (param $count i32)                   ;; byte count
+           (param $message (ref eq))            ;; closed-port error string
+           (local $idx i32)
+           (if (struct.get $OutputStringPort $closed (local.get $port))
                (then (call $raise-output-port-closed (local.get $message))
-                     (unreachable))))
+                     (unreachable)))
+           (local.set $idx
+                      (i32.add (struct.get $OutputStringPort $idx (local.get $port))
+                               (local.get $count)))
+           (struct.set $OutputStringPort $idx (local.get $port) (local.get $idx))
+           (struct.set $Location $pos
+                       (struct.get $OutputStringPort $loc (local.get $port))
+                       (call $integer-from-i64 (i64.add (i64.extend_i32_u (local.get $idx)) (i64.const 1)))))
 
      ;; flush-output : [output-port?] -> void?
      ;;   Flush buffered output from a custom or VFS file output port.
@@ -940,9 +1061,6 @@
                (then (local.set $p (call $current-output-port
                                          (global.get $missing)))))
            (local.set $p (call $resolve-output-port/who (global.get $symbol:flush-output) (local.get $p)))
-           (if (ref.eq (local.get $p) (global.get $false))
-               (then (call $check-discard-output-port-open (global.get $string:flush-output:output-port-closed))
-                     (return (global.get $void))))
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (call $raise-output-port-closed
@@ -993,9 +1111,6 @@
            (local $finv       (ref $ProcedureInvoker))
 
            (local.set $p (call $resolve-output-port/who (global.get $symbol:close-output-port) (local.get $p)))
-           (if (ref.eq (local.get $p) (global.get $false))
-               (then (global.set $discard-output-port-closed (i32.const 1))
-                     (return (global.get $void))))
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (return (global.get $void))))
@@ -1021,6 +1136,97 @@
   (function-forms->runtime-helpers
    'port-location-runtime-only-helpers
    '(
+     ;; valid-utf8-scalar?/i32 : i32 i32 -> i32
+     ;;   Check Unicode range, surrogate exclusion, and canonical UTF-8 width.
+     (func $valid-utf8-scalar?/i32
+           (param $cp i32)   ;; decoded scalar
+           (param $need i32) ;; number of continuation bytes
+           (result i32)
+           (if (i32.or (i32.gt_u (local.get $cp) (i32.const #x10FFFF))
+                       (i32.and (i32.ge_u (local.get $cp) (i32.const #xD800))
+                                (i32.lt_u (local.get $cp) (i32.const #xE000))))
+               (then (return (i32.const 0))))
+           (i32.ge_u (local.get $cp)
+                     (if (result i32) (i32.eq (local.get $need) (i32.const 1))
+                         (then (i32.const #x80))
+                         (else
+                          (if (result i32) (i32.eq (local.get $need) (i32.const 2))
+                              (then (i32.const #x800))
+                              (else (i32.const #x10000)))))))
+
+     ;; advance-port-location : location? i32 i32 i32 i32 -> (values i32 i32 i32)
+     ;;   Account for one byte and return the port's new UTF-8 and CRLF state.
+     (func $advance-port-location
+           (param $loc (ref $Location)) ;; current tracked location
+           (param $byte i32)            ;; byte read or written
+           (param $width i32)           ;; pending sequence width, or -1 after CR
+           (param $left i32)            ;; expected continuation bytes
+           (param $accum i32)           ;; partial code point
+           (result i32 i32 i32)
+           (local $advance i32)
+           (local $delta (ref eq))
+           (local $column (ref eq))
+
+           (if (i32.and (i32.eq (local.get $width) (i32.const -1))
+                        (i32.eq (local.get $byte) (i32.const 10)))
+               (then (return (i32.const 0) (i32.const 0) (i32.const 0))))
+           (local.set $advance (i32.const 1))
+           (if (i32.and (i32.gt_u (local.get $left) (i32.const 0))
+                        (i32.eq (i32.and (local.get $byte) (i32.const #xC0)) (i32.const #x80)))
+               (then
+                (local.set $left (i32.sub (local.get $left) (i32.const 1)))
+                (local.set $accum (i32.or (i32.shl (local.get $accum) (i32.const 6))
+                                          (i32.and (local.get $byte) (i32.const #x3F))))
+                (if (i32.eqz (local.get $left))
+                    (then
+                     ;; A partial sequence counts one position per byte until a
+                     ;; complete scalar lets us count it as a single character.
+                     (if (call $valid-utf8-scalar?/i32
+                               (local.get $accum)
+                               (i32.sub (local.get $width) (i32.const 1)))
+                         (then (local.set $advance (i32.sub (i32.const 2) (local.get $width)))))
+                     (local.set $width (i32.const 0))
+                     (local.set $accum (i32.const 0)))))
+               (else
+                (local.set $width (i32.const 0))
+                (local.set $left (i32.const 0))
+                (local.set $accum (i32.const 0))
+                (if (i32.and (i32.ge_u (local.get $byte) (i32.const #xC2))
+                             (i32.le_u (local.get $byte) (i32.const #xF4)))
+                    (then (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
+                          (local.set $accum)
+                          (local.set $left)
+                          (local.set $width (i32.add (local.get $left) (i32.const 1)))))))
+           (local.set $delta (ref.i31 (i32.shl (local.get $advance) (i32.const 1))))
+           (struct.set $Location $pos (local.get $loc)
+                       (call $integer-add/2 (struct.get $Location $pos (local.get $loc)) (local.get $delta)))
+           (if (i32.or (i32.eq (local.get $byte) (i32.const 13))
+                       (i32.eq (local.get $byte) (i32.const 10)))
+               (then
+                (struct.set $Location $line (local.get $loc)
+                            (call $integer-add/2 (struct.get $Location $line (local.get $loc))
+                                  (ref.i31 (i32.const 2))))
+                (struct.set $Location $col (local.get $loc) (ref.i31 (i32.const 0)))
+                (local.set $width (if (result i32) (i32.eq (local.get $byte) (i32.const 13))
+                                      (then (i32.const -1))
+                                      (else (i32.const 0)))))
+               (else
+                (local.set $column (struct.get $Location $col (local.get $loc)))
+                (if (i32.eq (local.get $byte) (i32.const 9))
+                    (then (local.set $delta
+                                     (ref.i31
+                                      (i32.shl
+                                       (i32.sub (i32.const 8)
+                                                (i32.and (call $exact-nonnegative-integer->i32/saturating
+                                                               (local.get $column))
+                                                         (i32.const 7)))
+                                       (i32.const 1))))))
+                (struct.set $Location $col (local.get $loc)
+                            (call $integer-add/2 (local.get $column) (local.get $delta)))))
+           (local.get $width)
+           (local.get $left)
+           (local.get $accum))
+
      ;; Note:
      ;;   WebRacket's current string ports always track line and column
      ;;   information, so enabling line counting is a no-op.
@@ -1029,32 +1235,26 @@
      ;;   exists to preserve compatibility with Racket
      ;;   programs that explicitly request line counting.
      ;;
-     ;;   When support for file ports is added, these functions needs
-     ;;   to be revised.
-
      (func $port-count-lines! (type $Prim1)
            (param $p (ref eq))
            (result   (ref eq))
 
            (local $port (ref $Port))
+           (local $loc (ref $Location))
 
-           (if (i32.eqz (call $port-like?/i32 (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:port-count-lines!)
-                           (global.get $string:port?)
-                           (local.get $p))
-                     (unreachable)))
-           (if (ref.test (ref $Port) (local.get $p))
+           (local.set $port (call $resolve-port/who (global.get $symbol:port-count-lines!) (local.get $p)))
+           (if (struct.get $Port $closed (local.get $port))
                (then
-                (local.set $port (ref.cast (ref $Port) (local.get $p)))
-                (if (struct.get $Port $closed (local.get $port))
-                    (then
-                     (if (ref.test (ref $OutputPort) (local.get $p))
-                         (then (call $raise-output-port-closed
-                                     (global.get $string:port-count-lines!:output-port-closed)))
-                         (else (call $raise-input-port-closed
-                                     (global.get $string:port-count-lines!:input-port-closed))))
-                     (unreachable)))))
+                (if (ref.test (ref $OutputPort) (local.get $port))
+                    (then (call $raise-output-port-closed
+                                (global.get $string:port-count-lines!:output-port-closed)))
+                    (else (call $raise-input-port-closed
+                                (global.get $string:port-count-lines!:input-port-closed))))
+                (unreachable)))
+           (local.set $loc (struct.get $Port $loc (local.get $port)))
+           (if (ref.eq (struct.get $Location $line (local.get $loc)) (global.get $false))
+               (then (struct.set $Location $line (local.get $loc) (ref.i31 (i32.const 2)))
+                     (struct.set $Location $col (local.get $loc) (ref.i31 (i32.const 0)))))
            (global.get $void))
 
      ;; Note:
@@ -1065,17 +1265,12 @@
 
            (local $port (ref $Port))
 
-           (if (i32.eqz (call $port-like?/i32 (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:port-counts-lines?)
-                           (global.get $string:port?)
-                           (local.get $p))
-                     (unreachable)))
-           (if (ref.test (ref $Port) (local.get $p))
-               (then
-                (local.set $port (ref.cast (ref $Port) (local.get $p)))
-                (if (struct.get $Port $closed (local.get $port))
-                    (then (return (global.get $false))))))
+           (local.set $port (call $resolve-port/who (global.get $symbol:port-counts-lines?) (local.get $p)))
+           (if (i32.or (struct.get $Port $closed (local.get $port))
+                       (ref.eq (struct.get $Location $line
+                                           (struct.get $Port $loc (local.get $port)))
+                               (global.get $false)))
+               (then (return (global.get $false))))
            (global.get $true))
 
      ;; file-position* : port? -> (or/c exact-nonnegative-integer? #f)
@@ -1088,60 +1283,25 @@
 
            (local $port (ref $Port))
 
-           (if (i32.eqz (ref.test (ref $Port) (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:file-position*)
-                           (global.get $string:port?)
-                           (local.get $p))
-                     (unreachable)))
-           (local.set $port (ref.cast (ref $Port) (local.get $p)))
+           (local.set $port (call $resolve-port/who (global.get $symbol:file-position*) (local.get $p)))
            (if (struct.get $Port $closed (local.get $port))
-               (then (if (ref.test (ref $OutputPort) (local.get $p))
+               (then (if (ref.test (ref $OutputPort) (local.get $port))
                          (then (call $raise-output-port-closed
                                      (global.get $string:file-position*:output-port-closed)))
                          (else (call $raise-input-port-closed
                                      (global.get $string:file-position*:input-port-closed))))
                      (unreachable)))
-           (if (ref.test (ref $InputPort) (local.get $p))
-               (then (return (ref.i31
-                              (i32.shl
-                               (struct.get $InputPort $idx
-                                           (ref.cast (ref $InputPort) (local.get $p)))
-                               (i32.const 1))))))
-           (if (ref.test (ref $OutputPort) (local.get $p))
-               (then (return (ref.i31
-                              (i32.shl
-                               (struct.get $OutputPort $idx
-                                           (ref.cast (ref $OutputPort) (local.get $p)))
-                               (i32.const 1))))))
-           (global.get $false))
+           (call $integer-from-i64 (i64.extend_i32_u (struct.get $Port $idx (local.get $port)))))
 
      (func $port-next-location (type $Prim1)
            (param $p (ref eq))
            (result   (ref eq))
 
-           (local $port (ref null $Port))
+           (local $port (ref $Port))
            (local $loc  (ref null $Location))
-           (local $original (ref eq))
-           ;; 1. Check and cast $p to (ref $Port). Some Goal 1 formatter
-           ;; paths can pass higher-level port wrappers before WebRacket
-           ;; fully models prop:input-port/prop:output-port. Preserve the
-           ;; Reference-mandated three-result shape; when possible, resolve
-           ;; prop:output-port to the underlying native port first.
-           (local.set $original (local.get $p))
-           (if (ref.test (ref $Port) (local.get $p))
-               (then (local.set $port (ref.cast (ref $Port) (local.get $p))))
-               (else
-                (local.set $p (call $prop-output-port-target (local.get $p)))
-                (if (ref.test (ref $Port) (local.get $p))
-                    (then (local.set $port (ref.cast (ref $Port) (local.get $p))))
-                    (else (call $raise-argument-error1
-                                (global.get $symbol:port-next-location)
-                                (global.get $string:port?)
-                                (local.get $original))
-                          (unreachable)))))
+           (local.set $port (call $resolve-port/who (global.get $symbol:port-next-location) (local.get $p)))
            (if (struct.get $Port $closed (local.get $port))
-               (then (if (ref.test (ref $OutputPort) (local.get $p))
+               (then (if (ref.test (ref $OutputPort) (local.get $port))
                          (then (call $raise-output-port-closed
                                      (global.get $string:port-next-location:output-port-closed)))
                          (else (call $raise-input-port-closed
@@ -1222,7 +1382,8 @@
                        (global.get $false)   ;; $read-handler
                        (i32.const 0)         ;; $utf8-len
                        (i32.const 0)         ;; $utf8-left
-                       (i32.const 0)))       ;; $utf8-bytes
+                       (i32.const 0)         ;; $utf8-accum
+                       (i64.const 0)))       ;; $progress
 
      (func $open-input-string (type $Prim12)
            (param $str-raw (ref eq)) ;; string?
@@ -1273,7 +1434,8 @@
                        (global.get $false)    ;; $read-handler
                        (i32.const 0)          ;; $utf8-len
                        (i32.const 0)          ;; $utf8-left
-                       (i32.const 0)))        ;; $utf8-bytes
+                       (i32.const 0)          ;; $utf8-accum
+                       (i64.const 0)))        ;; $progress
 
 
      (func $open-output-bytes (type $Prim01)
@@ -1310,7 +1472,7 @@
                                   (local.get $loc)              ;; $loc   : (ref $Location)
                                   (i32.const 0)                 ;; $utf8-len
                                   (i32.const 0)                 ;; $utf8-left
-                                  (i32.const 0)))               ;; $utf8-bytes
+                                  (i32.const 0)))               ;; $utf8-accum
            (local.get $port))
 
      (func $open-output-string (type $Prim01)
@@ -1505,7 +1667,7 @@
                (then (struct.set $OutputStringPort $idx (local.get $sp) (i32.const 0))
                      (struct.set $OutputStringPort $utf8-len (local.get $sp) (i32.const 0))
                      (struct.set $OutputStringPort $utf8-left (local.get $sp) (i32.const 0))
-                     (struct.set $OutputStringPort $utf8-bytes (local.get $sp) (i32.const 0))))
+                     (struct.set $OutputStringPort $utf8-accum (local.get $sp) (i32.const 0))))
            ;; 9. Return the new Bytes
            (local.get $res)))))
 
@@ -1749,7 +1911,7 @@
                         (br $loop)))
 
            ;; --- Ensure read-in is either an input port or a one-argument procedure ---
-           (if (i32.eqz (i32.or (ref.test (ref $InputPort) (local.get $read))
+           (if (i32.eqz (i32.or (call $input-port-like?/i32 (local.get $read))
                                 (ref.eq (call $procedure? (local.get $read))
                                         (global.get $true))))
                (then (call $raise-argument-error1
@@ -1768,7 +1930,7 @@
            ;; --- Ensure peek-in is #f, an input port, or a three-argument procedure ---
            (if (i32.eqz (ref.eq (local.get $peek) (global.get $false)))
                (then
-                (if (i32.eqz (i32.or (ref.test (ref $InputPort) (local.get $peek))
+                (if (i32.eqz (i32.or (call $input-port-like?/i32 (local.get $peek))
                                      (ref.eq (call $procedure? (local.get $peek))
                                              (global.get $true))))
                     (then (call $raise-argument-error1
@@ -1801,6 +1963,17 @@
                            (global.get $string:port-procedure-arity-3-or-false)
                            (local.get $commit-proc)
                            (i32.const 3))))
+           (if (i32.or
+                (i32.xor (ref.eq (local.get $progress-evt) (global.get $false))
+                         (ref.eq (local.get $commit-proc) (global.get $false)))
+                (i32.and (ref.eq (local.get $peek) (global.get $false))
+                         (i32.eqz (ref.eq (local.get $progress-evt) (global.get $false)))))
+               (then (call $raise
+                           (call $exn:fail:contract/make
+                                 (global.get $string:progress-evt:paired-callbacks)
+                                 (call $current-continuation-marks (global.get $missing)))
+                           (global.get $true))
+                     (unreachable)))
            (if (i32.ge_u (local.get $count) (i32.const 3))
                (then (call $check-port-procedure-or-false/who
                            (global.get $symbol:make-input-port)
@@ -1842,7 +2015,10 @@
                        (local.get $get-location)  ;; $get-location-proc
                        (local.get $count-lines!)  ;; $count-lines-proc
                        (local.get $init-position) ;; $init-position-arg
-                       (local.get $buffer-mode))) ;; $buffer-mode-arg
+                       (local.get $buffer-mode)   ;; $buffer-mode-arg
+                       (ref.null $GrowableBytes)  ;; automatic peek buffer
+                       (i32.const 0)              ;; lookahead start
+                       (i32.const 0)))            ;; pending EOF
 
      ;; make-output-port : any/c evt? (or/c output-port? procedure?) procedure? ... -> output-port?
      ;;   First useful custom-output-port slice: support byte/string writes
@@ -1851,7 +2027,7 @@
      ;;   by the current single-threaded runtime.
      (func $make-output-port (type $Prim>=4)
            (param $name  (ref eq)) ;; any/c
-           (param $evt   (ref eq)) ;; evt?; accepted but not used yet
+           (param $evt   (ref eq)) ;; evt?; signals write readiness
            (param $write (ref eq)) ;; output-port? or procedure?
            (param $close (ref eq)) ;; procedure?
            (param $rest  (ref eq)) ;; optional arguments
@@ -1997,7 +2173,8 @@
                        (local.get $get-location)      ;; $get-location-proc
                        (local.get $count-lines!)      ;; $count-lines-proc
                        (local.get $init-position)     ;; $init-position-arg
-                       (local.get $buffer-mode))))))  ;; $buffer-mode-arg
+                       (local.get $buffer-mode)      ;; $buffer-mode-arg
+                       (local.get $evt))))))         ;; $evt
 
 ;; port-capability-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate port progress, atomic-write, and special-write capability predicates.
@@ -2005,45 +2182,191 @@
   (function-forms->runtime-helpers
    'port-capability-runtime-only-helpers
    '(
-     ;; NOTE: WebRacket currently lacks progress events, so report #f.
+     ;; advance-input-progress : input-string-port? -> void
+     ;;   Mark pending progress events ready when input has logically advanced.
+     (func $advance-input-progress
+           (param $port (ref $InputStringPort)) ;; input port
+           (struct.set $InputStringPort $progress (local.get $port)
+                       (i64.add (struct.get $InputStringPort $progress (local.get $port)) (i64.const 1))))
+
+     ;; port-progress-ready?/i32 : progress-evt? -> i32
+     ;;   Poll progress without consuming the event supplied by a custom port.
+     (func $port-progress-ready?/i32
+           (param $event (ref $PortProgressEvt)) ;; progress event
+           (result i32)
+           (local $port (ref $InputPort))
+           (local $evt (ref eq))
+           (local $ready i32)
+           (if (struct.get $PortProgressEvt $ready (local.get $event))
+               (then (return (i32.const 1))))
+           (local.set $port (struct.get $PortProgressEvt $port (local.get $event)))
+           (local.set $evt (struct.get $PortProgressEvt $evt (local.get $event)))
+           (local.set $ready
+                      (if (result i32) (struct.get $InputPort $closed (local.get $port))
+                          (then (i32.const 1))
+                          (else
+                           (if (result i32) (ref.eq (local.get $evt) (global.get $false))
+                               (then (i64.ne (struct.get $InputStringPort $progress
+                                                        (ref.cast (ref $InputStringPort) (local.get $port)))
+                                             (struct.get $PortProgressEvt $progress (local.get $event))))
+                               (else (i32.eqz (ref.is_null (call $sync-one (local.get $evt) (i32.const 0)))))))))
+           (struct.set $PortProgressEvt $ready (local.get $event) (local.get $ready))
+           (local.get $ready))
+
+     ;; progress-evt? : any/c [any/c] -> boolean?
+     ;;   Test event provenance against the optional original input-port argument.
      (func $progress-evt? (type $Prim12)
            (param $v  (ref eq)) ;; any/c
-           (param $in (ref eq)) ;; input-port? (optional, default = (current-input-port))
+           (param $in (ref eq)) ;; optional owner, default = omitted
            (result    (ref eq))
-
+           (if (ref.test (ref $PortProgressEvt) (local.get $v))
+               (then
+                (if (i32.or (ref.eq (local.get $in) (global.get $missing))
+                            (ref.eq (local.get $in)
+                                    (struct.get $PortProgressEvt $owner
+                                                (ref.cast (ref $PortProgressEvt) (local.get $v)))))
+                    (then (return (global.get $true))))))
            (global.get $false))
 
      ;; port-provides-progress-evts? : input-port? -> boolean?
-     ;;   Racket's built-in ports normally support progress events, but
-     ;;   WebRacket has not implemented port-progress-evt yet. Report #f
-     ;;   so libraries take their no-progress-event fallback paths.
+     ;;   Recognize built-in inputs and custom inputs with a progress callback.
      (func $port-provides-progress-evts? (type $Prim1)
            (param $in (ref eq)) ;; input-port?
            (result    (ref eq))
 
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:port-provides-progress-evts?)
-                           (global.get $string:input-port?)
-                           (local.get $in))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:port-provides-progress-evts?)
+                                (local.get $in)))
+           (if (ref.test (ref $CustomInputPort) (local.get $in))
+               (then
+                (if (ref.eq (struct.get $CustomInputPort $get-progress-evt
+                                        (ref.cast (ref $CustomInputPort) (local.get $in)))
+                            (global.get $false))
+                    (then (return (global.get $false))))))
+           (global.get $true))
+
+     ;; port-progress-evt : [input-port?] -> progress-evt?
+     ;;   Capture the built-in read count or the custom port's progress event.
+     (func $port-progress-evt (type $Prim01)
+           (param $in (ref eq)) ;; optional input-port?, default = (current-input-port)
+           (result    (ref eq))
+           (local $port (ref $InputPort))
+           (local $evt (ref eq))
+           (local $get (ref eq))
+           (local $proc (ref $Procedure))
+           (local $progress i64)
+
+           (if (ref.eq (local.get $in) (global.get $missing))
+               (then (local.set $in (call $current-input-port (global.get $missing)))))
+           (local.set $port (call $resolve-input-port/who (global.get $symbol:port-progress-evt) (local.get $in)))
+           (local.set $evt (global.get $false))
+           (if (ref.test (ref $InputStringPort) (local.get $port))
+               (then (local.set $progress
+                                (struct.get $InputStringPort $progress
+                                            (ref.cast (ref $InputStringPort) (local.get $port)))))
+               (else
+                (local.set $get (struct.get $CustomInputPort $get-progress-evt
+                                            (ref.cast (ref $CustomInputPort) (local.get $port))))
+                (if (ref.eq (local.get $get) (global.get $false))
+                    (then (call $raise-argument-error1 (global.get $symbol:port-progress-evt)
+                                (global.get $string:progress-input-port?) (local.get $in))
+                          (unreachable)))
+                (local.set $proc (ref.cast (ref $Procedure) (local.get $get)))
+                (local.set $evt
+                           (call $expect-one-value
+                                 (call_ref $ProcedureInvoker (local.get $proc) (array.new_fixed $Args 0)
+                                           (struct.get $Procedure $invoke (local.get $proc)))))
+                (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
+                    (then (call $raise-result-error (global.get $symbol:port-progress-evt)
+                                (global.get $string:evt?) (local.get $evt))
+                          (unreachable)))))
+           (struct.new $PortProgressEvt (i32.const 0) (local.get $in) (local.get $port)
+                       (local.get $progress) (local.get $evt) (i32.const 0)))
+
+     ;; port-commit-peeked : exact-nonnegative-integer? progress-evt? evt? [input-port?] -> boolean?
+     ;;   Consume available input once the done event is selected, or call the custom committer.
+     (func $port-commit-peeked (type $Prim34)
+           (param $amount (ref eq)) ;; requested byte count
+           (param $progress (ref eq)) ;; progress event for in
+           (param $done (ref eq)) ;; event to select before committing
+           (param $in (ref eq)) ;; optional input-port?, default = (current-input-port)
+           (result    (ref eq))
+           (local $count i32)
+           (local $available i32)
+           (local $event (ref $PortProgressEvt))
+           (local $port (ref $InputPort))
+           (local $proc (ref $Procedure))
+
+           (local.set $count (call $exact-nonnegative-integer->i32/saturating (local.get $amount)))
+           (if (i32.lt_s (local.get $count) (i32.const 0))
+               (then (call $raise-port-bytes-index-expected
+                           (global.get $symbol:port-commit-peeked) (local.get $amount))))
+           (if (ref.eq (local.get $in) (global.get $missing))
+               (then (local.set $in (call $current-input-port (global.get $missing)))))
+           (local.set $port (call $resolve-input-port/who (global.get $symbol:port-commit-peeked) (local.get $in)))
+           (if (ref.eq (call $progress-evt? (local.get $progress) (local.get $in)) (global.get $false))
+               (then (call $raise-argument-error1 (global.get $symbol:port-commit-peeked)
+                           (global.get $string:port-progress-evt?) (local.get $progress))
                      (unreachable)))
-           (global.get $false))
+           (if (i32.eqz
+                (i32.or (i32.or (ref.test (ref $AlwaysEvt) (local.get $done))
+                                (ref.test (ref $NeverEvt) (local.get $done)))
+                        (i32.or (i32.or (ref.test (ref $Semaphore) (local.get $done))
+                                        (ref.test (ref $SemaphorePeekEvt) (local.get $done)))
+                                (i32.or (ref.test (ref $Channel) (local.get $done))
+                                        (ref.test (ref $ChannelPutEvt) (local.get $done))))))
+               (then (call $raise-argument-error1 (global.get $symbol:port-commit-peeked)
+                           (global.get $string:commit-evt?) (local.get $done))
+                     (unreachable)))
+           (local.set $event (ref.cast (ref $PortProgressEvt) (local.get $progress)))
+           (if (call $port-progress-ready?/i32 (local.get $event))
+               (then (return (global.get $false))))
+           (if (ref.test (ref $CustomInputPort) (local.get $port))
+               (then
+                (local.set $proc
+                           (ref.cast (ref $Procedure)
+                                     (struct.get $CustomInputPort $commit-proc
+                                                 (ref.cast (ref $CustomInputPort) (local.get $port)))))
+                (if (ref.eq (call $expect-one-value
+                                  (call_ref $ProcedureInvoker
+                                            (local.get $proc)
+                                            (array.new_fixed $Args 3 (local.get $amount)
+                                                             (struct.get $PortProgressEvt $evt (local.get $event))
+                                                             (local.get $done))
+                                            (struct.get $Procedure $invoke (local.get $proc))))
+                            (global.get $false))
+                    (then (return (global.get $false))))
+                (return (global.get $true))))
+           (if (ref.is_null (call $sync-one (local.get $done) (i32.const 1)))
+               (then (return (global.get $false))))
+           (local.set $available (i32.sub (struct.get $InputPort $len (local.get $port))
+                                          (struct.get $InputPort $idx (local.get $port))))
+           (if (i32.gt_u (local.get $count) (local.get $available))
+               (then (local.set $count (local.get $available))))
+           (if (i32.eqz (local.get $count))
+               (then (call $advance-input-progress (ref.cast (ref $InputStringPort) (local.get $port)))))
+           (block $committed
+                  (loop $read
+                        (br_if $committed (i32.eqz (local.get $count)))
+                        (drop (call $read-byte (local.get $port)))
+                        (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+                        (br $read)))
+           (global.get $true))
 
      ;; port-writes-atomic? : output-port? -> boolean?
-     ;;   WebRacket output writes are sequential in the current runtime,
-     ;;   but the event-based atomic write protocol is not implemented.
-     ;;   Report #f so libraries avoid atomic-write event paths.
+     ;;   Recognize built-in outputs and custom outputs with a write-event callback.
      (func $port-writes-atomic? (type $Prim1)
            (param $out (ref eq)) ;; output-port?
            (result     (ref eq))
 
-           (if (i32.eqz (call $output-port-like?/i32 (local.get $out)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:port-writes-atomic?)
-                           (global.get $string:output-port?)
-                           (local.get $out))
-                     (unreachable)))
-           (global.get $false))
+           (local.set $out (call $resolve-output-port/who (global.get $symbol:port-writes-atomic?)
+                                 (local.get $out)))
+           (if (ref.test (ref $CustomOutputPort) (local.get $out))
+               (then
+                (if (ref.eq (struct.get $CustomOutputPort $get-write-evt-proc
+                                        (ref.cast (ref $CustomOutputPort) (local.get $out)))
+                            (global.get $false))
+                    (then (return (global.get $false))))))
+           (global.get $true))
 
      ;; port-writes-special? : output-port? -> boolean?
      ;;   Racket's ordinary output ports reject special values. WebRacket
@@ -2066,7 +2389,9 @@
   (function-forms->runtime-helpers
    'port-custom-input-byte-runtime-only-helpers
    '(
-     (func $read-byte/custom  ; read byte from custom input port
+     ;; read-byte/custom-source : custom-input-port? -> (or/c byte? eof-object? #f)
+     ;;   Read a byte from the delegate or the callback's scratch buffer.
+     (func $read-byte/custom-source
            (param $port (ref $CustomInputPort))
            (result      (ref eq))
 
@@ -2090,7 +2415,7 @@
                      (unreachable)))
            (local.set $delegate (struct.get $CustomInputPort $read-proc (local.get $port)))
            ;; Delegate to another input port when provided.
-           (if (ref.test (ref $InputPort) (local.get $delegate))
+           (if (call $input-port-like?/i32 (local.get $delegate))
                (then (return (call $read-byte (local.get $delegate)))))
 
            ;; Procedure-based handler: maintain scratch buffer and cached bytes.
@@ -2108,8 +2433,14 @@
                     (then (local.set $buffer
                                      (ref.cast (ref $Bytes)
                                                (call $make-bytes
-                                                     (ref.i31 (i32.shl (i32.const 4096)
-                                                                       (i32.const 1)))
+                                                     ;; Progress-aware callbacks must advance
+                                                     ;; by exactly the byte read by the caller.
+                                                     (if (result (ref eq))
+                                                         (ref.eq (struct.get $CustomInputPort $get-progress-evt
+                                                                             (local.get $port))
+                                                                 (global.get $false))
+                                                         (then (ref.i31 (i32.const 8192)))
+                                                         (else (ref.i31 (i32.const 2))))
                                                      (global.get $missing))))
                           (struct.set $CustomInputPort $bytes (local.get $port) (local.get $buffer))
                           (local.set $arr    (struct.get $Bytes $bs (local.get $buffer)))
@@ -2174,133 +2505,152 @@
 
            (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))
 
-     (func $peek-byte/custom  ;; peek byte from custom input port
-           (param $port (ref $CustomInputPort))
-           (param $skip (ref eq))        ;; exact-nonnegative-integer?, default = 0
+     ;; read-byte/custom : custom-input-port? -> (or/c byte? eof-object? #f)
+     ;;   Consume automatic lookahead before reading from the underlying source.
+     (func $read-byte/custom
+           (param $port (ref $CustomInputPort)) ;; input port
            (result      (ref eq))
+           (local $buffer (ref null $GrowableBytes))
+           (local $start i32)
+           (local $end i32)
+           (local $byte i32)
 
-           (local $delegate  (ref eq))
-           (local $skip-arg  (ref eq))
-           (local $skip-count i32)
-           (local $buffer    (ref $Bytes))
-           (local $arr       (ref $I8Array))
-           (local $buf-len   i32)
-           (local $idx       i32)
-           (local $len       i32)
-           (local $proc      (ref $Procedure))
-           (local $inv       (ref $ProcedureInvoker))
-           (local $args      (ref $Args))
-           (local $result    (ref eq))
-           (local $count-raw i32)
-           (local $count     i32)
-           (local $byte      i32)
-
-           (if (struct.get $CustomInputPort $closed (local.get $port))
-               (then (call $raise-input-port-closed
-                           (global.get $string:peek-byte:input-port-closed))
-                     (unreachable)))
-           ;; Normalize skip argument for procedure-based handlers.
-           (local.set $skip-count (i32.const 0))
-           (local.set $skip-arg (local.get $skip))
-           (if (ref.eq (local.get $skip-arg) (global.get $missing))
-               (then (local.set $skip-arg (ref.i31 (i32.const 0))))
-               (else
-                (local.set $skip-count
-                           (call $exact-nonnegative-integer->i32/saturating
-                                 (local.get $skip-arg)))
-                (if (i32.lt_s (local.get $skip-count) (i32.const 0))
-                    (then (return (global.get $false))))))
-
-           ;; Look up delegate
-           (local.set $delegate (struct.get $CustomInputPort $peek-proc (local.get $port)))
-
-           ;; TODO: If delegate is #f, then peeking should be done via read-byte.
-           (if (ref.eq (local.get $delegate) (global.get $false))
-               (then (return (global.get $false))))
-
-           ;; If delegate is an input port, just forward to peek-byte
-           (if (ref.test (ref $InputPort) (local.get $delegate))
-               (then (return (call $peek-byte
-                                   (local.get $delegate)
-                                   (local.get $skip)))))
-
-           ;; Procedure-based handler. Only skip = 0 is currently supported.
-           (if (i32.ne (local.get $skip-count) (i32.const 0))
-               (then (return (global.get $false))))
-           (if (i32.eqz (ref.test (ref $Procedure) (local.get $delegate)))
-               (then (return (global.get $false))))
-
-           (local.set $buffer (struct.get $CustomInputPort $bytes (local.get $port)))
-           (local.set $arr    (struct.get $Bytes $bs (local.get $buffer)))
-           (local.set $buf-len (call $i8array-length (local.get $arr)))
-           (local.set $idx (struct.get $CustomInputPort $idx (local.get $port)))
-           (local.set $len (struct.get $CustomInputPort $len (local.get $port)))
-
-           ;; Use buffered data when available.
-           (if (i32.lt_u (local.get $idx) (local.get $len))
-               (then (local.set $byte (array.get_u $I8Array (local.get $arr) (local.get $idx)))
-                     (return (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))))
-
-           ;; Ensure scratch buffer exists before invoking procedure.
-           (if (i32.eqz (local.get $buf-len))
-               (then (local.set $buffer
-                                (ref.cast (ref $Bytes)
-                                          (call $make-bytes
-                                                (ref.i31 (i32.shl (i32.const 4096)
-                                                                  (i32.const 1)))
-                                                (global.get $missing))))
-                     (struct.set $CustomInputPort $bytes (local.get $port) (local.get $buffer))
-                     (local.set $arr    (struct.get $Bytes $bs (local.get $buffer)))
-                     (local.set $buf-len (call $i8array-length (local.get $arr)))))
-
-           (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
-           (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
-           (local.set $args (array.new_fixed $Args 3
-                                            (local.get $buffer)
-                                            (local.get $skip-arg)
-                                            (global.get $false)))
-           (local.set $result
-                      (call_ref $ProcedureInvoker
-                                (local.get $proc)
-                                (local.get $args)
-                                (local.get $inv)))
-
-           (if (ref.eq (local.get $result) (global.get $false))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
-                     (return (global.get $false))))
-           (if (ref.eq (local.get $result) (global.get $eof))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
+           (local.set $buffer (struct.get $CustomInputPort $lookahead (local.get $port)))
+           (if (ref.is_null (local.get $buffer))
+               (then (return_call $read-byte/custom-source (local.get $port))))
+           (call $check-input-port-open (local.get $port) (global.get $symbol:read-byte))
+           (local.set $start (struct.get $CustomInputPort $lookahead-start (local.get $port)))
+           (local.set $end (struct.get $GrowableBytes $i (local.get $buffer)))
+           (if (i32.lt_u (local.get $start) (local.get $end))
+               (then
+                (local.set $byte (array.get_u $I8Array
+                                             (struct.get $GrowableBytes $arr (local.get $buffer))
+                                             (local.get $start)))
+                (local.set $start (i32.add (local.get $start) (i32.const 1)))
+                (if (i32.eq (local.get $start) (local.get $end))
+                    (then (struct.set $GrowableBytes $i (local.get $buffer) (i32.const 0))
+                          (local.set $start (i32.const 0))))
+                (struct.set $CustomInputPort $lookahead-start (local.get $port) (local.get $start))
+                (return (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))))
+           (if (struct.get $CustomInputPort $lookahead-eof? (local.get $port))
+               (then (struct.set $CustomInputPort $lookahead-eof? (local.get $port) (i32.const 0))
                      (return (global.get $eof))))
-           (if (i32.eqz (ref.test (ref i31) (local.get $result)))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
-                     (return (global.get $false))))
+           (return_call $read-byte/custom-source (local.get $port)))
 
-           (local.set $count-raw (i31.get_s (ref.cast (ref i31) (local.get $result))))
-           (if (i32.and (local.get $count-raw) (i32.const 1))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
-                     (return (global.get $false))))
+     ;; peek-byte/automatic : custom-input-port? i32 -> (or/c byte? eof-object? #f)
+     ;;   Extend a private lookahead buffer without advancing the logical read position.
+     (func $peek-byte/automatic
+           (param $port (ref $CustomInputPort)) ;; input port
+           (param $skip i32)                    ;; byte offset
+           (result      (ref eq))
+           (local $buffer (ref null $GrowableBytes))
+           (local $array  (ref $I8Array))
+           (local $start i32)
+           (local $end i32)
+           (local $cap i32)
+           (local $available i32)
+           (local $next (ref eq))
 
-           (local.set $count (i32.shr_s (local.get $count-raw) (i32.const 1)))
-           (if (i32.lt_s (local.get $count) (i32.const 0))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
-                     (return (global.get $false))))
-           (if (i32.gt_u (local.get $count) (local.get $buf-len))
-               (then (struct.set $CustomInputPort $len (local.get $port) (i32.const 0))
-                     (struct.set $CustomInputPort $idx (local.get $port) (i32.const 0))
-                     (return (global.get $false))))
+           (local.set $buffer (struct.get $CustomInputPort $lookahead (local.get $port)))
+           (if (ref.is_null (local.get $buffer))
+               (then (local.set $buffer (call $make-growable-bytes (i32.const 32)))
+                     (struct.set $CustomInputPort $lookahead (local.get $port) (local.get $buffer))))
+           (local.set $start (struct.get $CustomInputPort $lookahead-start (local.get $port)))
+           (local.set $end (struct.get $GrowableBytes $i (local.get $buffer)))
+           (local.set $available (i32.sub (local.get $end) (local.get $start)))
+           (block $filled
+                  (loop $fill
+                        (br_if $filled (i32.lt_u (local.get $skip) (local.get $available)))
+                        (if (struct.get $CustomInputPort $lookahead-eof? (local.get $port))
+                            (then (return (global.get $eof))))
+                        (local.set $next (call $read-byte/custom-source (local.get $port)))
+                        (if (ref.eq (local.get $next) (global.get $eof))
+                            (then (struct.set $CustomInputPort $lookahead-eof? (local.get $port) (i32.const 1))
+                                  (return (global.get $eof))))
+                        (if (ref.eq (local.get $next) (global.get $false))
+                            (then (return (global.get $false))))
+                        ;; Reclaim consumed space once it occupies at least half the array.
+                        (local.set $cap (struct.get $GrowableBytes $cap (local.get $buffer)))
+                        (if (i32.and (i32.eq (local.get $end) (local.get $cap))
+                                     (i32.ge_u (local.get $start) (i32.shr_u (local.get $cap) (i32.const 1))))
+                            (then (local.set $array (struct.get $GrowableBytes $arr (local.get $buffer)))
+                                  (array.copy $I8Array $I8Array
+                                              (local.get $array) (i32.const 0)
+                                              (local.get $array) (local.get $start)
+                                              (local.get $available))
+                                  (struct.set $GrowableBytes $i (local.get $buffer) (local.get $available))
+                                  (local.set $start (i32.const 0))
+                                  (struct.set $CustomInputPort $lookahead-start (local.get $port) (i32.const 0))))
+                        (call $growable-bytes-add!
+                              (ref.as_non_null (local.get $buffer))
+                              (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $next))) (i32.const 1)))
+                        (local.set $end (struct.get $GrowableBytes $i (local.get $buffer)))
+                        (local.set $available (i32.add (local.get $available) (i32.const 1)))
+                        (br $fill)))
+           (ref.i31
+            (i32.shl (array.get_u $I8Array
+                                  (struct.get $GrowableBytes $arr (local.get $buffer))
+                                  (i32.add (local.get $start) (local.get $skip)))
+                     (i32.const 1))))
 
-           (if (i32.eqz (local.get $count))
-               (then (return (global.get $false))))
+     ;; peek-byte/custom : custom-input-port? i32 -> (or/c byte? eof-object? #f)
+     ;;   Peek through a delegate, an explicit callback, or automatic lookahead.
+     (func $peek-byte/custom
+           (param $port (ref $CustomInputPort)) ;; input port
+           (param $skip i32)                    ;; byte offset
+           (result      (ref eq))
+           (local $delegate (ref eq))
+           (local $buffer (ref $Bytes))
+           (local $idx i32)
+           (local $buffered i32)
+           (local $proc (ref $Procedure))
+           (local $result (ref eq))
 
-           (local.set $buffer (struct.get $CustomInputPort $bytes (local.get $port)))
-           (local.set $arr    (struct.get $Bytes $bs (local.get $buffer)))
-           (local.set $byte   (array.get_u $I8Array (local.get $arr) (i32.const 0)))
-           (ref.i31 (i32.shl (local.get $byte) (i32.const 1)))))))
+           (local.set $delegate (struct.get $CustomInputPort $peek-proc (local.get $port)))
+           (if (ref.eq (local.get $delegate) (global.get $false))
+               (then (return_call $peek-byte/automatic (local.get $port) (local.get $skip))))
+           (if (call $input-port-like?/i32 (local.get $delegate))
+               (then (return_call $peek-byte
+                                  (local.get $delegate)
+                                  (call $integer-from-i64 (i64.extend_i32_u (local.get $skip))))))
+
+           ;; Read-in can already have supplied bytes ahead of the logical position.
+           (local.set $idx (struct.get $CustomInputPort $idx (local.get $port)))
+           (local.set $buffered (i32.sub (struct.get $CustomInputPort $len (local.get $port))
+                                         (local.get $idx)))
+           (if (i32.lt_u (local.get $skip) (local.get $buffered))
+               (then (return
+                      (ref.i31
+                       (i32.shl
+                        (array.get_u $I8Array
+                                     (struct.get $Bytes $bs
+                                                 (struct.get $CustomInputPort $bytes (local.get $port)))
+                                     (i32.add (local.get $idx) (local.get $skip)))
+                        (i32.const 1))))))
+           (local.set $buffer
+                      (struct.new $Bytes (i32.const 0) (i32.const 0)
+                                  (array.new_fixed $I8Array 1 (i32.const 0))))
+           (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
+           (local.set $result
+                      (call $expect-one-value
+                            (call_ref $ProcedureInvoker
+                                      (local.get $proc)
+                                      (array.new_fixed $Args 3
+                                                       (local.get $buffer)
+                                                       (call $integer-from-i64
+                                                             (i64.extend_i32_u
+                                                              (i32.sub (local.get $skip) (local.get $buffered))))
+                                                       (global.get $false))
+                                      (struct.get $Procedure $invoke (local.get $proc)))))
+           (if (ref.eq (local.get $result) (ref.i31 (i32.const 2)))
+               (then (return (ref.i31
+                              (i32.shl (array.get_u $I8Array
+                                                     (struct.get $Bytes $bs (local.get $buffer))
+                                                     (i32.const 0))
+                                       (i32.const 1))))))
+           (if (ref.eq (local.get $result) (global.get $eof))
+               (then (return (global.get $eof))))
+           (global.get $false)))))
 
 ;; port-byte-char-input-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate primitive byte and character input helpers.
@@ -2311,6 +2661,9 @@
     `(func $read-byte (type $Prim01)
            (param $in (ref eq)) ;; optional input-port?, default = (current-input-port)
            (result    (ref eq))
+           (local $width i32)
+           (local $left i32)
+           (local $accum i32)
 
            (local $sp        (ref null $InputStringPort))
            (local $bs        (ref eq))
@@ -2318,30 +2671,15 @@
            (local $idx       i32)
            (local $limit     i32)
            (local $byte      i32)
-           (local $loc       (ref $Location))
 
-           (local $pos       (ref eq))
-           (local $line      (ref eq))
-           (local $col       (ref eq))
 
-           (local $int-pos   i32)
-           (local $int-line  i32)
-           (local $int-col   i32)
 
-           (local $len       i32)
-           (local $left      i32)
-           (local $seen      i32)
 
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
            ;; Ensure the input is an input port.
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:read-byte)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-byte) (local.get $in)))
            ;; Dispatch supported input-port implementations.
            (if (ref.test (ref $InputStringPort) (local.get $in))
                (then (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in))))
@@ -2367,89 +2705,19 @@
 
            (struct.set $InputStringPort $idx (local.get $sp)
                        (i32.add (local.get $idx) (i32.const 1)))
-           ;; Load the existing location information.
-           (local.set $loc  (struct.get $InputStringPort $loc  (local.get $sp)))
-           (local.set $pos  (struct.get $Location        $pos  (local.get $loc)))
-           (local.set $line (struct.get $Location        $line (local.get $loc)))
-           (local.set $col  (struct.get $Location        $col  (local.get $loc)))
-
-           (local.set $int-pos  (if (result i32)
-                                    (ref.test (ref i31) (local.get $pos))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $pos)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           (local.set $int-line (if (result i32)
-                                    (ref.test (ref i31) (local.get $line))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $line)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           (local.set $int-col  (if (result i32)
-                                    (ref.test (ref i31) (local.get $col))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $col)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           ;; Update UTF-8 state and column tracking using the read byte.
-           (local.set $len  (struct.get $InputStringPort $utf8-len   (local.get $sp)))
-           (local.set $left (struct.get $InputStringPort $utf8-left  (local.get $sp)))
-           (local.set $seen (struct.get $InputStringPort $utf8-bytes (local.get $sp)))
-           (if (i32.eqz (local.get $len))
-               (then
-                ;; Start of UTF-8 sequence
-                (if (i32.lt_u (local.get $byte) (i32.const 128))
-                    (then (local.set $int-col (i32.add (local.get $int-col) (i32.const 1))))
-                    (else
-                     (if (i32.and (i32.ge_u (local.get $byte) (i32.const 192))
-                                  (i32.le_u (local.get $byte) (i32.const 253)))
-                         (then
-                          (block
-                           (local.set $len
-                                      (i32.clz (i32.xor (i32.shl (local.get $byte) (i32.const 24))
-                                                        (i32.const 0xFF000000))))
-                           (local.set $len
-                                      (select
-                                       (local.get $len)
-                                       (i32.const 4)
-                                       (i32.lt_u (local.get $len) (i32.const 4))))
-                           (struct.set $InputStringPort $utf8-len   (local.get $sp) (local.get $len))
-                           (struct.set $InputStringPort $utf8-left  (local.get $sp)
-                                       (i32.sub (local.get $len) (i32.const 1)))
-                           (struct.set $InputStringPort $utf8-bytes (local.get $sp) (i32.const 1))))))))
-               (else
-                (block
-                 (local.set $seen (i32.add (local.get $seen) (i32.const 1)))
-                 (local.set $left (i32.sub (local.get $left) (i32.const 1)))
-                 (struct.set $InputStringPort $utf8-left  (local.get $sp) (local.get $left))
-                 (struct.set $InputStringPort $utf8-bytes (local.get $sp) (local.get $seen))
-                 (if (i32.eqz (local.get $left))
-                     (then
-                      ;; UTF-8 sequence complete: count one character column.
-                      (local.set $int-col
-                                 (i32.add (local.get $int-col) (i32.const 1)))
-                      (struct.set $InputStringPort $utf8-len   (local.get $sp) (i32.const 0))
-                      (struct.set $InputStringPort $utf8-left  (local.get $sp) (i32.const 0))
-                      (struct.set $InputStringPort $utf8-bytes (local.get $sp) (i32.const 0)))))))
-           ;; Handle newline, return, and tab characters.
-           (if (i32.eq (local.get $byte) (i32.const 10))
-               (then (local.set $int-line (i32.add (local.get $int-line) (i32.const 1)))
-                     (local.set $int-col  (i32.const 0))))
-           (if (i32.eq (local.get $byte) (i32.const 13))
-               (then (local.set $int-line (i32.add (local.get $int-line) (i32.const 1)))
-                     (local.set $int-col  (i32.const 0))))
-           (if (i32.eq (local.get $byte) (i32.const 9))
-               (then (local.set $int-col
-                           (i32.add (local.get $int-col)
-                                    (i32.sub
-                                     (i32.const 8)
-                                     (i32.rem_u (local.get $int-col) (i32.const 8)))))))
-           ;; Always advance the absolute position.
-           (local.set $int-pos (i32.add (local.get $int-pos) (i32.const 1)))
-           ;; Store updated location back into the port.
-           (struct.set $InputStringPort $loc (local.get $sp)
-                       (struct.new $Location
-                                   (i32.const 0)
-                                   (ref.i31 (i32.shl (local.get $int-line) (i32.const 1)))
-                                   (ref.i31 (i32.shl (local.get $int-col)  (i32.const 1)))
-                                   (ref.i31 (i32.shl (local.get $int-pos)  (i32.const 1)))))
+           (call $advance-input-progress (ref.as_non_null (local.get $sp)))
+           (call $advance-port-location
+                 (struct.get $InputStringPort $loc (local.get $sp))
+                 (local.get $byte)
+                 (struct.get $InputStringPort $utf8-len (local.get $sp))
+                 (struct.get $InputStringPort $utf8-left (local.get $sp))
+                 (struct.get $InputStringPort $utf8-accum (local.get $sp)))
+           (local.set $accum)
+           (local.set $left)
+           (local.set $width)
+           (struct.set $InputStringPort $utf8-len (local.get $sp) (local.get $width))
+           (struct.set $InputStringPort $utf8-left (local.get $sp) (local.get $left))
+           (struct.set $InputStringPort $utf8-accum (local.get $sp) (local.get $accum))
            ;; Return the read byte as a fixnum.
            (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))
 
@@ -2470,12 +2738,7 @@
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
            ;; Ensure the input is an input port.
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:read-char)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-char) (local.get $in)))
 
            (local.set $first (call $read-byte (local.get $in)))
            (if (ref.eq (local.get $first) (global.get $eof))
@@ -2781,12 +3044,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (local.get $who)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (local.get $who) (local.get $in)))
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
                (then (local.set $from (i32.const 0)))
@@ -2942,12 +3200,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:read-string!)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-string!) (local.get $in)))
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
                (then (local.set $from (i32.const 0)))
@@ -3039,11 +3292,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:read-bytes)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-bytes) (local.get $in)))
 
            ;; --- Allocate destination buffer ---
            (local.set $buf
@@ -3116,11 +3365,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:read-string)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-string) (local.get $in)))
 
            ;; --- Allocate destination string ---
            (local.set $buf (call $make-string/checked (local.get $count) (i32.const 0)))
@@ -3178,17 +3423,10 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (local.get $who)
-                           (global.get $string:input-port?)
-                           (local.get $in))
+           (local.set $in (call $resolve-input-port/who (local.get $who) (local.get $in)))
+           (if (struct.get $InputPort $closed (ref.cast (ref $InputPort) (local.get $in)))
+               (then (call $raise-input-port-closed (local.get $closed-message))
                      (unreachable)))
-           (if (ref.test (ref $InputPort) (local.get $in))
-               (then
-                (if (struct.get $InputPort $closed (ref.cast (ref $InputPort) (local.get $in)))
-                    (then (call $raise-input-port-closed (local.get $closed-message))
-                          (unreachable)))))
            (local.get $in))
 
      (func $byte-ready? (type $Prim01)
@@ -3479,6 +3717,7 @@
                             (global.get $symbol:read-line)
                             (local.get $mode-val)))
 
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-line) (local.get $in)))
            ;; Dispatch based on the input port type.
            (if (ref.test (ref $InputStringPort) (local.get $in))
                (then (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in)))
@@ -3490,16 +3729,10 @@
                          (then (return (call $read-line/custom
                                              (ref.cast (ref $CustomInputPort) (local.get $in))
                                              (local.get $mode-code))))
-                         (else (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-                                   (then (call $raise-argument-error1
-                                               (global.get $symbol:read-line)
-                                               (global.get $string:input-port?)
-                                               (local.get $in))
-                                         (unreachable))
-                                   (else (call $raise-check-string-port
-                                               (global.get $symbol:read-line)
-                                               (local.get $in))
-                                         (unreachable)))))))
+                         (else (call $raise-check-string-port
+                                     (global.get $symbol:read-line)
+                                     (local.get $in))
+                               (unreachable)))))
 
            (local.set $buf   (call $make-i32growable-array (i32.const 32)))
            (local.set $count (i32.const 0))
@@ -3610,17 +3843,7 @@
                       (call $read-line-mode-code
                             (global.get $symbol:read-bytes-line)
                             (local.get $mode-val)))
-           (if (i32.eqz (ref.test (ref $InputPort) (local.get $in)))
-               (then
-                (if (call $input-port-like?/i32 (local.get $in))
-                    (then (call $raise-check-string-port
-                                (global.get $symbol:read-bytes-line)
-                                (local.get $in)))
-                    (else (call $raise-argument-error1
-                                (global.get $symbol:read-bytes-line)
-                                (global.get $string:input-port?)
-                                (local.get $in))))
-                (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:read-bytes-line) (local.get $in)))
            (call $check-input-port-open
                  (ref.cast (ref $InputPort) (local.get $in))
                  (global.get $symbol:read-bytes-line))
@@ -3680,7 +3903,7 @@
   (function-forms->runtime-helpers
    'port-peek-bytes-runtime-only-helpers
    '(
-     ;; $peek-bytes!/custom : symbol? bytes? exact-nonnegative-integer? custom-input-port? exact-nonnegative-integer? exact-nonnegative-integer? -> exact-nonnegative-integer? or eof?
+     ;; peek-bytes!/custom : symbol? bytes? exact-nonnegative-integer? custom-input-port? i32 i32 (or/c #f progress-evt?) -> (or/c exact-nonnegative-integer? eof-object? #f)
      ;;   Peek through a custom input port's synchronous peek procedure.
      (func $peek-bytes!/custom
            (param $who   (ref eq))
@@ -3689,6 +3912,7 @@
            (param $port  (ref $CustomInputPort))
            (param $from  i32)
            (param $to    i32)
+           (param $progress (ref eq)) ;; optional event, #f for an ordinary peek
            (result       (ref eq))
 
            (local $delegate  (ref eq))
@@ -3700,11 +3924,15 @@
            (local $raw-count i32)
            (local $count     i32)
            (local $capacity  i32)
+           (local $lookahead (ref $GrowableBytes))
+           (local $offset i32)
+           (local $limit i32)
+           (local $callback-progress (ref eq))
 
            (local.set $delegate
                       (struct.get $CustomInputPort $peek-proc (local.get $port)))
            ;; A port delegate preserves the destination range directly.
-           (if (ref.test (ref $InputPort) (local.get $delegate))
+           (if (call $input-port-like?/i32 (local.get $delegate))
                (then (return
                       (call $peek-bytes!/who
                             (local.get $who)
@@ -3712,31 +3940,65 @@
                             (local.get $skip)
                             (local.get $delegate)
                             (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
-                            (ref.i31 (i32.shl (local.get $to) (i32.const 1)))))))
-           ;; A custom port without a peek procedure is not ready for peeking.
+                            (ref.i31 (i32.shl (local.get $to) (i32.const 1)))
+                            (global.get $false)))))
+           (local.set $capacity (i32.sub (local.get $to) (local.get $from)))
            (if (ref.eq (local.get $delegate) (global.get $false))
-               (then (return (global.get $false))))
+               (then
+                (local.set $offset (call $exact-nonnegative-integer->i32/saturating (local.get $skip)))
+                (local.set $result
+                           (call $peek-byte/automatic
+                                 (local.get $port)
+                                 (i32.add (local.get $offset)
+                                          (i32.sub (local.get $capacity) (i32.const 1)))))
+                (if (ref.eq (local.get $result) (global.get $false))
+                    (then (return (global.get $false))))
+                (local.set $lookahead
+                           (ref.as_non_null (struct.get $CustomInputPort $lookahead (local.get $port))))
+                (local.set $offset (i32.add (local.get $offset)
+                                            (struct.get $CustomInputPort $lookahead-start (local.get $port))))
+                (local.set $limit (struct.get $GrowableBytes $i (local.get $lookahead)))
+                (if (i32.ge_u (local.get $offset) (local.get $limit))
+                    (then (return (global.get $eof))))
+                (local.set $count (i32.sub (local.get $limit) (local.get $offset)))
+                (if (i32.gt_u (local.get $count) (local.get $capacity))
+                    (then (local.set $count (local.get $capacity))))
+                (array.copy $I8Array $I8Array
+                            (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bstr)))
+                            (local.get $from)
+                            (struct.get $GrowableBytes $arr (local.get $lookahead))
+                            (local.get $offset)
+                            (local.get $count))
+                (return (ref.i31 (i32.shl (local.get $count) (i32.const 1))))))
            (if (i32.eqz (ref.test (ref $Procedure) (local.get $delegate)))
                (then (return (global.get $false))))
 
            ;; The callback receives a buffer for exactly the selected range.
            ;; Copy a successful result back into the caller's byte string.
-           (local.set $capacity (i32.sub (local.get $to) (local.get $from)))
            (local.set $scratch
                       (call $make-bytes
                             (ref.i31 (i32.shl (local.get $capacity) (i32.const 1)))
                             (global.get $missing)))
            (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
            (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+           (local.set $callback-progress (global.get $false))
+           (if (ref.test (ref $PortProgressEvt) (local.get $progress))
+               (then (local.set $callback-progress
+                                (struct.get $PortProgressEvt $evt
+                                            (ref.cast (ref $PortProgressEvt) (local.get $progress))))))
            (local.set $args (array.new_fixed $Args 3
                                               (local.get $scratch)
                                               (local.get $skip)
-                                              (global.get $false)))
+                                              (local.get $callback-progress)))
            (local.set $result
                       (call_ref $ProcedureInvoker
                                 (local.get $proc)
                                 (local.get $args)
                                 (local.get $inv)))
+           (if (ref.test (ref $PortProgressEvt) (local.get $progress))
+               (then (if (call $port-progress-ready?/i32
+                               (ref.cast (ref $PortProgressEvt) (local.get $progress)))
+                         (then (return (ref.i31 (i32.const 0)))))))
            (if (ref.eq (local.get $result) (global.get $false))
                (then (return (global.get $false))))
            (if (ref.eq (local.get $result) (global.get $eof))
@@ -3758,7 +4020,7 @@
                        (ref.i31 (i32.shl (local.get $count) (i32.const 1)))))
            (local.get $result))
 
-     ;; $peek-bytes!/who : symbol? bytes? exact-nonnegative-integer? input-port? exact-nonnegative-integer? exact-nonnegative-integer? -> exact-nonnegative-integer? or eof?
+     ;; peek-bytes!/who : symbol? bytes? exact-nonnegative-integer? input-port? exact-nonnegative-integer? exact-nonnegative-integer? (or/c #f progress-evt?) -> (or/c exact-nonnegative-integer? eof-object?)
      ;;   Peek bytes without consuming a supported input port.
      (func $peek-bytes!/who
            (param $who   (ref eq))
@@ -3767,6 +4029,7 @@
            (param $in    (ref eq)) ;; input-port?               (optional, default = (current-input-port))
            (param $start (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
            (param $end   (ref eq)) ;; exact-nonnegative-integer? (optional, default = (bytes-length bstr))
+           (param $progress (ref eq)) ;; optional event, #f for an ordinary peek
            (result       (ref eq))
 
            (local $bs          (ref $Bytes))
@@ -3812,12 +4075,17 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (local.get $who)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
+           (if (i32.eqz (ref.eq (local.get $progress) (global.get $false)))
+               (then
+                (if (i32.eqz (ref.test (ref $PortProgressEvt) (local.get $progress)))
+                    (then (call $raise-argument-error1 (local.get $who)
+                                (global.get $string:progress-or-false-contract) (local.get $progress))
+                          (unreachable)))
+                (if (ref.eq (call $progress-evt? (local.get $progress) (local.get $in)) (global.get $false))
+                    (then (call $raise-argument-error1 (local.get $who)
+                                (global.get $string:port-progress-evt?) (local.get $progress))
+                          (unreachable)))))
+           (local.set $in (call $resolve-input-port/who (local.get $who) (local.get $in)))
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
                (then (local.set $from (i32.const 0)))
@@ -3860,10 +4128,12 @@
            (if (i32.eqz (local.get $count))
                (then (return (ref.i31 (i32.const 0)))))
 
-           (if (ref.test (ref $InputPort) (local.get $in))
-               (then (call $check-input-port-open
-                           (ref.cast (ref $InputPort) (local.get $in))
-                           (local.get $who))))
+           (if (ref.test (ref $PortProgressEvt) (local.get $progress))
+               (then (if (call $port-progress-ready?/i32
+                               (ref.cast (ref $PortProgressEvt) (local.get $progress)))
+                         (then (return (ref.i31 (i32.const 0)))))))
+           (call $check-input-port-open
+                 (ref.cast (ref $InputPort) (local.get $in)) (local.get $who))
            (if (ref.test (ref $CustomInputPort) (local.get $in))
                (then (return
                       (call $peek-bytes!/custom
@@ -3872,7 +4142,8 @@
                             (local.get $skip)
                             (ref.cast (ref $CustomInputPort) (local.get $in))
                             (local.get $from)
-                            (local.get $to)))))
+                            (local.get $to)
+                            (local.get $progress)))))
            (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
                (then (call $raise-check-string-port
                            (local.get $who)
@@ -3926,23 +4197,9 @@
                  (local.get $skip)
                  (local.get $in)
                  (local.get $start)
-                 (local.get $end)))
+                 (local.get $end)
+                 (global.get $false)))
 
-
-     (func $peek-bytes-avail!:progress-not-supported
-           (param $who      (ref eq))
-           (param $progress (ref eq))
-
-           (call $raise-argument-error1
-                 (local.get $who)
-                 (global.get $string:progress-or-false-contract)
-                 (local.get $progress))
-           (unreachable))
-
-     ;; NOTE: Like Racket's peek-bytes-avail!, but progress events are not supported
-     ;;       and the progress argument must be #f.
-     ;;       Takes at least 1 argument and at most 6.
-     ;;       Instead of introducing a new shaped ($Prim16) we reuse $Prim>=1
      (func $peek-bytes-avail!/who
            (param $who  (ref eq))
            (param $prim (ref $PrimitiveProcedure))
@@ -4004,14 +4261,8 @@
                            (local.get $count))
                      (unreachable)))
 
-           ;; Progress defaults to #f and must be #f
            (if (ref.eq (local.get $progress) (global.get $missing))
                (then (local.set $progress (global.get $false))))
-           (if (i32.eqz (ref.eq (local.get $progress) (global.get $false)))
-               (then (call $peek-bytes-avail!:progress-not-supported
-                           (local.get $who)
-                           (local.get $progress))
-                     (unreachable)))
 
            (call $peek-bytes!/who
                  (local.get $who)
@@ -4019,7 +4270,8 @@
                  (local.get $skip)
                  (local.get $in)
                  (local.get $start)
-                 (local.get $end)))
+                 (local.get $end)
+                 (local.get $progress)))
 
      (func $peek-bytes-avail! (type $Prim>=1)
            (param $bstr (ref eq))
@@ -4033,9 +4285,6 @@
                  (local.get $bstr)
                  (local.get $rest)))
 
-     ;; NOTE: Like Racket's peek-bytes-avail!*, but progress events are not supported
-     ;;       and the progress argument must be #f.
-     ;;       Takes at least 1 argument and at most 6.
      (func $peek-bytes-avail!* (type $Prim>=1)
            (param $bstr (ref eq))
            (param $rest (ref eq))
@@ -4072,21 +4321,10 @@
            (local $to           i32)
            (local $count        i32)
            (local $skip-count   i32)
-           (local $sp           (ref $InputStringPort))
-           (local $port-bytes   (ref $Bytes))
-           (local $src          (ref $I8Array))
-           (local $idx          i32)
-           (local $limit        i32)
-           (local $peek-start   i32)
-           (local $written      i32)
-           (local $byte         i32)
-           (local $need         i32)
-           (local $scan         i32)
-           (local $sequence-end i32)
-           (local $acc          i32)
-           (local $cp           i32)
-           (local $cont         i32)
-           (local $dest-idx     i32)
+           (local $port (ref $InputPort))
+           (local $written i32)
+           (local $cp i32)
+           (local $width i32)
 
            ;; --- Validate string argument ---
            (if (i32.eqz (ref.test (ref $String) (local.get $str)))
@@ -4112,18 +4350,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (local.get $who)
-                           (global.get $string:input-port?)
-                           (local.get $in))
-                     (unreachable)))
-           (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
-               (then (call $raise-check-string-port
-                           (local.get $who)
-                           (local.get $in))
-                     (unreachable)))
-           (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in)))
+           (local.set $port (call $resolve-input-port/who (local.get $who) (local.get $in)))
 
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
@@ -4167,74 +4394,24 @@
            (if (i32.eqz (local.get $count))
                (then (return (ref.i31 (i32.const 0)))))
 
-           (call $check-input-port-open (local.get $sp) (local.get $who))
-
-           ;; Skip bytes. Test the distance before adding a possibly large skip.
-           (local.set $idx   (struct.get $InputStringPort $idx (local.get $sp)))
-           (local.set $limit (struct.get $InputStringPort $len (local.get $sp)))
-           (if (i32.or (i32.ge_u (local.get $idx) (local.get $limit))
-                       (i32.ge_u (local.get $skip-count) (i32.sub (local.get $limit) (local.get $idx))))
-               (then (return (global.get $eof))))
-           (local.set $peek-start (i32.add (local.get $idx) (local.get $skip-count)))
-           (local.set $port-bytes (struct.get $InputStringPort $bytes (local.get $sp)))
-           (local.set $src        (struct.get $Bytes $bs (local.get $port-bytes)))
-           (local.set $written (i32.const 0))
-
+           (call $check-input-port-open (local.get $port) (local.get $who))
            (block $done
                   (loop $loop
                         (br_if $done (i32.ge_u (local.get $written) (local.get $count)))
-                        (br_if $done (i32.ge_u (local.get $peek-start) (local.get $limit)))
-                        (local.set $byte (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                        (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                        (local.set $cp (local.get $byte))
-                        (if (i32.ge_u (local.get $byte) (i32.const 128))
-                            (then
-                             ;; An invalid sequence consumes one byte. Advance past the
-                             ;; continuation bytes only after validating the whole scalar.
-                             (local.set $cp (i32.const #xFFFD))
-                             (block $invalid
-                                    (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
-                                    (local.set $acc)
-                                    (local.set $need)
-                                    (br_if $invalid (i32.lt_s (local.get $need) (i32.const 0)))
-                                    (br_if $invalid
-                                           (i32.gt_u (local.get $need)
-                                                     (i32.sub (local.get $limit) (local.get $peek-start))))
-                                    (local.set $scan (local.get $peek-start))
-                                    (local.set $sequence-end (i32.add (local.get $scan) (local.get $need)))
-                                    (block $continuations-done
-                                           (loop $continuations
-                                                 (br_if $continuations-done
-                                                        (i32.eq (local.get $scan) (local.get $sequence-end)))
-                                                 (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $scan)))
-                                                 (br_if $invalid
-                                                        (i32.ne (i32.and (local.get $cont) (i32.const #xC0))
-                                                                (i32.const #x80)))
-                                                 (local.set $acc
-                                                            (i32.or (i32.shl (local.get $acc) (i32.const 6))
-                                                                    (i32.and (local.get $cont) (i32.const #x3F))))
-                                                 (local.set $scan (i32.add (local.get $scan) (i32.const 1)))
-                                                 (br $continuations)))
-                                    (br_if $invalid (i32.gt_u (local.get $acc) (i32.const #x10FFFF)))
-                                    (br_if $invalid
-                                           (i32.and (i32.ge_u (local.get $acc) (i32.const #xD800))
-                                                    (i32.lt_u (local.get $acc) (i32.const #xE000))))
-                                    (br_if $invalid
-                                           (i32.and (i32.eq (local.get $need) (i32.const 1))
-                                                    (i32.lt_u (local.get $acc) (i32.const #x80))))
-                                    (br_if $invalid
-                                           (i32.and (i32.eq (local.get $need) (i32.const 2))
-                                                    (i32.lt_u (local.get $acc) (i32.const #x800))))
-                                    (br_if $invalid
-                                           (i32.and (i32.eq (local.get $need) (i32.const 3))
-                                                    (i32.lt_u (local.get $acc) (i32.const #x10000))))
-                                    (local.set $cp (local.get $acc))
-                                    (local.set $peek-start (local.get $sequence-end)))))
-                        (local.set $dest-idx (i32.add (local.get $from) (local.get $written)))
-                        (call $i32array-set! (local.get $arr) (local.get $dest-idx) (local.get $cp))
+                        (call $peek-next-codepoint (local.get $port) (local.get $skip-count))
+                        (local.set $width)
+                        (local.set $cp)
+                        (br_if $done (i32.eq (local.get $cp) (i32.const -1)))
+                        (if (i32.eq (local.get $cp) (i32.const -2))
+                            (then (return (global.get $false))))
+                        (call $i32array-set! (local.get $arr)
+                              (i32.add (local.get $from) (local.get $written))
+                              (local.get $cp))
+                        (local.set $skip-count (i32.add (local.get $skip-count) (local.get $width)))
                         (local.set $written (i32.add (local.get $written) (i32.const 1)))
                         (br $loop)))
-
+           (if (i32.eqz (local.get $written))
+               (then (return (global.get $eof))))
            (ref.i31 (i32.shl (local.get $written) (i32.const 1))))
 
     '(func $peek-string! (type $Prim25)
@@ -4258,223 +4435,126 @@
   (function-forms->runtime-helpers
    'port-peek-single-runtime-only-helpers
    (list
-    '(func $peek-byte (type $Prim02)
-           (param $in   (ref eq)) ;; input-port?                (optional, default = (current-input-port))
-           (param $skip (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
+    ;; peek-byte/offset : input-port? i32 -> (or/c byte? eof-object? #f)
+    ;;   Peek a validated byte offset on an open concrete input port.
+    '(func $peek-byte/offset
+           (param $port (ref $InputPort)) ;; input port
+           (param $skip i32)              ;; byte offset
            (result      (ref eq))
+           (local $offset i32)
+           (local $idx i32)
 
-           (local $sp         (ref null $InputStringPort))
-           (local $bs         (ref eq))
-           (local $arr        (ref $I8Array))
-           (local $idx        i32)
-           (local $limit      i32)
-           (local $remaining  i32)
-           (local $skip-count i32)
-           (local $peek-idx   i32)
-           (local $byte       i32)
-           (local $skip-arg   (ref eq))
+           (if (ref.test (ref $CustomInputPort) (local.get $port))
+               (then (return_call $peek-byte/custom
+                                  (ref.cast (ref $CustomInputPort) (local.get $port))
+                                  (local.get $skip))))
+           (local.set $idx (struct.get $InputPort $idx (local.get $port)))
+           (if (i32.ge_u (local.get $skip)
+                         (i32.sub (struct.get $InputPort $len (local.get $port)) (local.get $idx)))
+               (then (return (global.get $eof))))
+           (local.set $offset (i32.add (local.get $idx) (local.get $skip)))
+           (ref.i31
+            (i32.shl (array.get_u $I8Array
+                                  (struct.get $Bytes $bs (struct.get $InputPort $bytes (local.get $port)))
+                                  (local.get $offset))
+                     (i32.const 1))))
+
+    ;; peek-next-codepoint : input-port? i32 -> (values i32 i32)
+    ;;   Decode one scalar and its byte width without reading from the port.
+    ;;   Report -1 for EOF and -2 when the source has no immediate result.
+    '(func $peek-next-codepoint
+           (param $port (ref $InputPort)) ;; input port
+           (param $skip i32)              ;; byte offset
+           (result i32 i32)
+           (local $value (ref eq))
+           (local $byte i32)
+           (local $need i32)
+           (local $width i32)
+           (local $cp i32)
+           (local $i i32)
+
+           (local.set $value (call $peek-byte/offset (local.get $port) (local.get $skip)))
+           (if (ref.eq (local.get $value) (global.get $eof))
+               (then (return (i32.const -1) (i32.const 0))))
+           (if (ref.eq (local.get $value) (global.get $false))
+               (then (return (i32.const -2) (i32.const 0))))
+           (local.set $byte (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $value))) (i32.const 1)))
+           (if (i32.lt_u (local.get $byte) (i32.const #x80))
+               (then (return (local.get $byte) (i32.const 1))))
+
+           (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
+           (local.set $cp)
+           (local.set $need)
+           (block $invalid
+                  (br_if $invalid (i32.lt_s (local.get $need) (i32.const 0)))
+                  (local.set $width (i32.add (local.get $need) (i32.const 1)))
+                  (local.set $i (i32.const 1))
+                  (block $complete
+                         (loop $continuations
+                               (br_if $complete (i32.eq (local.get $i) (local.get $width)))
+                               (local.set $value
+                                          (call $peek-byte/offset
+                                                (local.get $port)
+                                                (i32.add (local.get $skip) (local.get $i))))
+                               (br_if $invalid (ref.eq (local.get $value) (global.get $eof)))
+                               (if (ref.eq (local.get $value) (global.get $false))
+                                   (then (return (i32.const -2) (i32.const 0))))
+                               (local.set $byte
+                                          (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $value)))
+                                                     (i32.const 1)))
+                               (br_if $invalid (i32.ne (i32.and (local.get $byte) (i32.const #xC0))
+                                                       (i32.const #x80)))
+                               (local.set $cp (i32.or (i32.shl (local.get $cp) (i32.const 6))
+                                                      (i32.and (local.get $byte) (i32.const #x3F))))
+                               (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                               (br $continuations)))
+                  (br_if $invalid (i32.eqz (call $valid-utf8-scalar?/i32 (local.get $cp) (local.get $need))))
+                  (return (local.get $cp) (local.get $width)))
+           (i32.const #xFFFD)
+           (i32.const 1))
+
+    '(func $peek-byte (type $Prim02)
+           (param $in   (ref eq)) ;; optional input-port?, default = (current-input-port)
+           (param $skip (ref eq)) ;; optional exact-nonnegative-integer?, default = 0
+           (result      (ref eq))
+           (local $port (ref $InputPort))
+           (local $offset i32)
 
            (if (ref.eq (local.get $in) (global.get $missing))
-               (then (local.set $in (call $current-input-port
-                                          (global.get $missing)))))
-
-           ;; Decode optional skip amount, defaulting to 0.
-           (local.set $skip-count (i32.const 0))
-           (local.set $skip-arg   (ref.i31 (i32.const 0)))
-           (if (ref.eq (local.get $skip) (global.get $missing))
-               (then)
-               (else
-                (local.set $skip-count
-                           (call $exact-nonnegative-integer->i32/saturating
-                                 (local.get $skip)))
-                (if (i32.lt_s (local.get $skip-count) (i32.const 0))
-                    (then (call $raise-port-bytes-index-expected
-                                (global.get $symbol:peek-byte)
-                                (local.get $skip))))
-                (local.set $skip-arg (local.get $skip))))
-
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:peek-byte)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
-
-           ;; Ensure the input is a supported port and dispatch accordingly.
-           (if (ref.test (ref $InputStringPort) (local.get $in))
-               (then (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in))))
-               (else
-                (if (ref.test (ref $CustomInputPort) (local.get $in))
-                    (then (return (call $peek-byte/custom
-                                         (ref.cast (ref $CustomInputPort) (local.get $in))
-                                         (local.get $skip-arg))))
-                    (else (return (global.get $false))))))
-           (if (struct.get $InputStringPort $closed (local.get $sp))
-               (then (call $raise-input-port-closed
-                           (global.get $string:peek-byte:input-port-closed))
-                     (unreachable)))
-
-           (local.set $idx       (struct.get $InputStringPort $idx (local.get $sp)))
-           (local.set $limit     (struct.get $InputStringPort $len (local.get $sp)))
-           (local.set $remaining (i32.sub (local.get $limit) (local.get $idx)))
-           (if (i32.ge_u (local.get $skip-count) (local.get $remaining))
-               (then (return (global.get $eof))))
-           (local.set $peek-idx (i32.add (local.get $idx) (local.get $skip-count)))
-
-           (local.set $bs       (struct.get $InputStringPort $bytes (local.get $sp)))
-           (local.set $arr      (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs))))
-           (local.set $byte     (array.get_u $I8Array (local.get $arr) (local.get $peek-idx)))
-
-           (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))
+               (then (local.set $in (call $current-input-port (global.get $missing)))))
+           (if (i32.eqz (ref.eq (local.get $skip) (global.get $missing)))
+               (then (local.set $offset (call $exact-nonnegative-integer->i32/saturating (local.get $skip)))
+                     (if (i32.lt_s (local.get $offset) (i32.const 0))
+                         (then (call $raise-port-bytes-index-expected
+                                     (global.get $symbol:peek-byte) (local.get $skip))))))
+           (local.set $port (call $resolve-input-port/who (global.get $symbol:peek-byte) (local.get $in)))
+           (call $check-input-port-open (local.get $port) (global.get $symbol:peek-byte))
+           (return_call $peek-byte/offset (local.get $port) (local.get $offset)))
 
     `(func $peek-char (type $Prim02)
-           (param $in   (ref eq)) ;; input-port?                (optional, default = (current-input-port))
-           (param $skip (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
+           (param $in   (ref eq)) ;; optional input-port?, default = (current-input-port)
+           (param $skip (ref eq)) ;; optional exact-nonnegative-integer?, default = 0
            (result      (ref eq))
-
-           (local $sp           (ref null $InputStringPort))
-           (local $port-bytes   (ref $Bytes))
-           (local $src          (ref $I8Array))
-           (local $idx          i32)
-           (local $limit        i32)
-           (local $skip-count   i32)
-           (local $peek-start   i32)
-           (local $skipped      i32)
-           (local $byte         i32)
-           (local $need         i32)
-           (local $initial-need i32)
-           (local $acc          i32)
-           (local $cp           i32)
-           (local $cont         i32)
+           (local $port (ref $InputPort))
+           (local $offset i32)
+           (local $cp i32)
 
            (if (ref.eq (local.get $in) (global.get $missing))
-               (then (local.set $in (call $current-input-port
-                                          (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:peek-char)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
-           ;; Ensure the input is a string port.
-           (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
-               (then (return (global.get $false))))
-           (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in)))
-
-           ;; Decode optional skip amount, defaulting to 0.
-           (local.set $skip-count (i32.const 0))
-           (if (ref.eq (local.get $skip) (global.get $missing))
-               (then)
-               (else
-                (local.set $skip-count
-                           (call $exact-nonnegative-integer->i32/saturating
-                                 (local.get $skip)))
-                (if (i32.lt_s (local.get $skip-count) (i32.const 0))
-                    (then (call $raise-port-range-index-expected
-                                (global.get $symbol:peek-char)
-                                (local.get $skip))))))
-
-           (local.set $idx        (struct.get $InputStringPort $idx   (local.get $sp)))
-           (local.set $limit      (struct.get $InputStringPort $len   (local.get $sp)))
-           (local.set $port-bytes (struct.get $InputStringPort $bytes (local.get $sp)))
-           (local.set $src        (struct.get $Bytes $bs (local.get $port-bytes)))
-           (local.set $peek-start (local.get $idx))
-           (local.set $skipped    (i32.const 0))
-
-           ;; Skip the requested number of characters without consuming the port.
-           (block $skip-done
-                  (loop $skip-loop
-                        (br_if $skip-done (i32.ge_u (local.get $skipped) (local.get $skip-count)))
-                        (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                            (then (return (global.get $eof))))
-                        (local.set $byte (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                        (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                        (if (i32.lt_u (local.get $byte) (i32.const 128))
-                            (then (local.set $skipped (i32.add (local.get $skipped) (i32.const 1))))
-                            (else
-                             (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
-                             (local.set $acc)
-                             (local.set $need)
-                             (local.set $initial-need (local.get $need))
-                             (if (i32.lt_s (local.get $need) (i32.const 0))
-                                 (then (return (global.get $false))))
-                             (local.set $cp (local.get $acc))
-                             (block $skip-cont-done
-                                    (loop $skip-cont
-                                          (br_if $skip-cont-done (i32.eqz (local.get $need)))
-                                          (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                                              (then (return (global.get $eof))))
-                                          (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                                          (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                                          (if (i32.or (i32.lt_u (local.get $cont) (i32.const 128))
-                                                      (i32.ge_u (local.get $cont) (i32.const 192)))
-                                              (then (return (global.get $false))))
-                                          (local.set $cp
-                                                     (i32.or (i32.shl (local.get $cp) (i32.const 6))
-                                                             (i32.and (local.get $cont) (i32.const 63))))
-                                          (local.set $need (i32.sub (local.get $need) (i32.const 1)))
-                                          (br $skip-cont)))
-                             (if (i32.gt_u (local.get $cp) (i32.const #x10FFFF))
-                                 (then (return (global.get $false))))
-                             (if (i32.and (i32.ge_u (local.get $cp) (i32.const #xD800))
-                                          (i32.le_u (local.get $cp) (i32.const #xDFFF)))
-                                 (then (return (global.get $false))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 1))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x80))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 2))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x800))
-                                           (then (return (global.get $false))))))
-                             (if (i32.eq (local.get $initial-need) (i32.const 3))
-                                 (then (if (i32.lt_u (local.get $cp) (i32.const #x10000))
-                                           (then (return (global.get $false))))))
-                             (local.set $skipped (i32.add (local.get $skipped) (i32.const 1)))))
-                        (br $skip-loop)))
-
-           ;; Peek the next character without consuming the port.
-           (if (i32.ge_u (local.get $peek-start) (local.get $limit))
+               (then (local.set $in (call $current-input-port (global.get $missing)))))
+           (local.set $port (call $resolve-input-port/who (global.get $symbol:peek-char) (local.get $in)))
+           (if (i32.eqz (ref.eq (local.get $skip) (global.get $missing)))
+               (then (local.set $offset (call $exact-nonnegative-integer->i32/saturating (local.get $skip)))
+                     (if (i32.lt_s (local.get $offset) (i32.const 0))
+                         (then (call $raise-port-range-index-expected
+                                     (global.get $symbol:peek-char) (local.get $skip))))))
+           (call $check-input-port-open (local.get $port) (global.get $symbol:peek-char))
+           (call $peek-next-codepoint (local.get $port) (local.get $offset))
+           (drop)
+           (local.set $cp)
+           (if (i32.eq (local.get $cp) (i32.const -1))
                (then (return (global.get $eof))))
-           (local.set $byte (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-           (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-
-           (if (i32.lt_u (local.get $byte) (i32.const 128))
-               (then (local.set $cp (local.get $byte)))
-               (else
-                (call $bytes->string/utf-8:determine-utf-8-sequence (local.get $byte))
-                (local.set $acc)
-                (local.set $need)
-                (local.set $initial-need (local.get $need))
-                (if (i32.lt_s (local.get $need) (i32.const 0))
-                    (then (return (global.get $false))))
-                (local.set $cp (local.get $acc))
-                (block $cont-done
-                       (loop $cont-loop
-                             (br_if $cont-done (i32.eqz (local.get $need)))
-                             (if (i32.ge_u (local.get $peek-start) (local.get $limit))
-                                 (then (return (global.get $eof))))
-                             (local.set $cont (array.get_u $I8Array (local.get $src) (local.get $peek-start)))
-                             (local.set $peek-start (i32.add (local.get $peek-start) (i32.const 1)))
-                             (if (i32.or (i32.lt_u (local.get $cont) (i32.const 128))
-                                         (i32.ge_u (local.get $cont) (i32.const 192)))
-                                 (then (return (global.get $false))))
-                             (local.set $cp
-                                        (i32.or (i32.shl (local.get $cp) (i32.const 6))
-                                                (i32.and (local.get $cont) (i32.const 63))))
-                             (local.set $need (i32.sub (local.get $need) (i32.const 1)))
-                             (br $cont-loop)))
-                (if (i32.gt_u (local.get $cp) (i32.const #x10FFFF))
-                    (then (return (global.get $false))))
-                (if (i32.and (i32.ge_u (local.get $cp) (i32.const #xD800))
-                             (i32.le_u (local.get $cp) (i32.const #xDFFF)))
-                    (then (return (global.get $false))))
-                (if (i32.eq (local.get $initial-need) (i32.const 1))
-                    (then (if (i32.lt_u (local.get $cp) (i32.const #x80))
-                              (then (return (global.get $false))))))
-                (if (i32.eq (local.get $initial-need) (i32.const 2))
-                    (then (if (i32.lt_u (local.get $cp) (i32.const #x800))
-                              (then (return (global.get $false))))))
-                (if (i32.eq (local.get $initial-need) (i32.const 3))
-                    (then (if (i32.lt_u (local.get $cp) (i32.const #x10000))
-                              (then (return (global.get $false))))))))
-
+           (if (i32.eq (local.get $cp) (i32.const -2))
+               (then (return (global.get $false))))
            (ref.i31 (i32.or (i32.shl (local.get $cp) (i32.const ,char-shift))
                             (i32.const ,char-tag))))
 
@@ -4513,14 +4593,16 @@
                                       (i32.const 1))))))))))
 
     ;; peek-byte-or-special : [input-port?] [exact-nonnegative-integer?] [evt-or-false?] [special-wrap/c] [any/c] -> (or/c byte? eof-object? any/c)
-    ;;   Bootstrap implementation: special values and progress events are not modeled yet.
+    ;;   Peek a byte and honor a progress event, returning zero if it cancels the peek.
     '(func $peek-byte-or-special (type $Prim5)
            (param $in           (ref eq)) ;; optional input-port?, default = (current-input-port)
            (param $skip         (ref eq)) ;; optional exact-nonnegative-integer?, default = 0
-           (param $progress-evt (ref eq)) ;; optional evt-or-false?, validated but ignored until progress events exist
+           (param $progress-evt (ref eq)) ;; optional evt-or-false?, default = #f
            (param $special-wrap (ref eq)) ;; optional procedure-or-false-or-special?, validated but ignored until special values exist
            (param $source-name  (ref eq)) ;; optional any/c, passed to special producers in full Racket
            (result              (ref eq))
+           (local $buffer (ref $Bytes))
+           (local $count (ref eq))
 
            (if (i32.and (i32.eqz (ref.eq (local.get $in) (global.get $missing)))
                         (i32.eqz (call $input-port-like?/i32 (local.get $in))))
@@ -4541,7 +4623,26 @@
            (call $check-peek-special-wrap/who
                  (global.get $symbol:peek-byte-or-special)
                  (local.get $special-wrap))
-           (call $peek-byte (local.get $in) (local.get $skip)))
+           (if (i32.or (ref.eq (local.get $progress-evt) (global.get $false))
+                       (ref.eq (local.get $progress-evt) (global.get $missing)))
+               (then (return_call $peek-byte (local.get $in) (local.get $skip))))
+           (if (ref.eq (local.get $skip) (global.get $missing))
+               (then (local.set $skip (ref.i31 (i32.const 0)))))
+           (local.set $buffer
+                      (struct.new $Bytes (i32.const 0) (i32.const 0)
+                                  (array.new_fixed $I8Array 1 (i32.const 0))))
+           (local.set $count
+                      (call $peek-bytes!/who
+                            (global.get $symbol:peek-byte-or-special)
+                            (local.get $buffer) (local.get $skip) (local.get $in)
+                            (global.get $missing) (global.get $missing) (local.get $progress-evt)))
+           (if (ref.eq (local.get $count) (ref.i31 (i32.const 2)))
+               (then (return (ref.i31
+                              (i32.shl (array.get_u $I8Array
+                                                     (struct.get $Bytes $bs (local.get $buffer))
+                                                     (i32.const 0))
+                                       (i32.const 1))))))
+           (local.get $count))
 
     ;; peek-char-or-special : [input-port?] [exact-nonnegative-integer?] [special-wrap/c] [any/c] -> (or/c char? eof-object? any/c)
     ;;   Bootstrap implementation: special values are not modeled yet.
@@ -4618,16 +4719,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:peek-bytes)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
-           (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
-               (then (call $raise-check-string-port
-                           (global.get $symbol:peek-bytes)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:peek-bytes) (local.get $in)))
 
            ;; --- Handle zero-length peek ---
            (if (i32.eqz (local.get $count))
@@ -4648,7 +4740,8 @@
                             (local.get $skip-arg)
                             (local.get $in)
                             (global.get $missing)
-                            (global.get $missing)))
+                            (global.get $missing)
+                            (global.get $false)))
 
            ;; Propagate failure conditions
            (if (ref.eq (local.get $res) (global.get $false))
@@ -4678,7 +4771,7 @@
 
            (local.get $buf))
 
-     ;; Like Racket's peek-string, but currently only string ports are supported.
+     ;; Decode characters from a byte offset without consuming the port.
      ;; The optional skip argument defaults to 0.
      (func $peek-string (type $Prim23)
            (param $amt  (ref eq)) ;; exact-nonnegative-integer?
@@ -4721,16 +4814,7 @@
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
                                           (global.get $missing)))))
-           (if (i32.eqz (call $input-port-like?/i32 (local.get $in)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:peek-string)
-                           (global.get $string:input-port?)
-                           (local.get $in))))
-           (if (i32.eqz (ref.test (ref $InputStringPort) (local.get $in)))
-               (then (call $raise-check-string-port
-                           (global.get $symbol:peek-string)
-                           (local.get $in))
-                     (unreachable)))
+           (local.set $in (call $resolve-input-port/who (global.get $symbol:peek-string) (local.get $in)))
 
            ;; --- Handle zero-length peek ---
            (if (i32.eqz (local.get $count))
@@ -4834,6 +4918,9 @@
            (param $byte (ref eq))
            (param $out  (ref eq)) ;; optional output-port?, default = current-output-port
            (result      (ref eq))
+           (local $width i32)
+           (local $left i32)
+           (local $accum i32)
 
            (local $b         i32)
            (local $sp        (ref null $OutputStringPort))
@@ -4841,20 +4928,11 @@
            (local $idx       i32)
            (local $loc       (ref $Location))
 
-           (local $pos       (ref eq))
-           (local $line      (ref eq))
-           (local $col       (ref eq))
 
-           (local $int-pos   i32)
-           (local $int-line  i32)
-           (local $int-col   i32)
 
            (local $old-len   i32)
            (local $new-len   i32)
            (local $new-bytes (ref $I8Array))
-           (local $len       i32)
-           (local $left      i32)
-           (local $seen      i32)
            ;; 1. Cast byte to i31 and extract i32
            (if (ref.eq (call $byte? (local.get $byte)) (global.get $false))
                (then (call $raise-argument-error1
@@ -4868,9 +4946,6 @@
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
            (local.set $out (call $resolve-output-port/who (global.get $symbol:write-byte) (local.get $out)))
-           (if (ref.eq (local.get $out) (global.get $false))
-               (then (call $check-discard-output-port-open (global.get $string:write-byte:output-port-closed))
-                     (return (global.get $void))))
            (if (ref.test (ref $CustomOutputPort) (local.get $out))
                (then (return_call $write-byte/custom
                                   (ref.cast (ref $CustomOutputPort) (local.get $out))
@@ -4882,120 +4957,48 @@
                (then (call $raise-output-port-closed
                            (global.get $string:write-byte:output-port-closed))
                      (unreachable)))
-           ;; 3. Get buffer and current index
-           (local.set $bs  (struct.get $OutputStringPort $bytes (local.get $sp)))
+           (local.set $loc (struct.get $OutputStringPort $loc (local.get $sp)))
            (local.set $idx (struct.get $OutputStringPort $idx   (local.get $sp)))
-           ;; 4. Resize buffer if needed
-           (local.set $old-len (struct.get $OutputStringPort $len (local.get $sp)))
-           (if (i32.eq (local.get $idx) (local.get $old-len))
-               (then (local.set $new-len (i32.shl (local.get $old-len) (i32.const 1)))
-                     (local.set $new-bytes (call $i8array-extend
-                                                 (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs)))
-                                                 (local.get $new-len)
-                                                 (i32.const 0)))
-                     (struct.set $OutputStringPort $bytes (local.get $sp)
-                                 (struct.new $Bytes
-                                             (i32.const 0)
-                                             (i32.const 0)
-                                             (local.get $new-bytes)))
-                     (struct.set $OutputStringPort $len (local.get $sp) (local.get $new-len))
-                     (local.set $bs (struct.get $OutputStringPort $bytes (local.get $sp)))))
-           ;; 5. Write byte into array
-           (call $i8array-set!
-                 (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs)))
-                 (local.get $idx)
-                 (local.get $b))
+           (if (ref.eq (local.get $sp) (global.get $discard-output-port-value))
+               (then
+                (if (ref.eq (struct.get $Location $line (local.get $loc)) (global.get $false))
+                    (then (call $advance-discard-output-port
+                                (ref.as_non_null (local.get $sp))
+                                (i32.const 1)
+                                (global.get $string:write-byte:output-port-closed))
+                          (return (global.get $void)))))
+               (else
+                (local.set $bs (struct.get $OutputStringPort $bytes (local.get $sp)))
+                (local.set $old-len (struct.get $OutputStringPort $len (local.get $sp)))
+                (if (i32.eq (local.get $idx) (local.get $old-len))
+                    (then (local.set $new-len (i32.shl (local.get $old-len) (i32.const 1)))
+                          (local.set $new-bytes
+                                     (call $i8array-extend
+                                           (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs)))
+                                           (local.get $new-len)
+                                           (i32.const 0)))
+                          (struct.set $OutputStringPort $bytes (local.get $sp)
+                                      (struct.new $Bytes (i32.const 0) (i32.const 0) (local.get $new-bytes)))
+                          (struct.set $OutputStringPort $len (local.get $sp) (local.get $new-len))
+                          (local.set $bs (struct.get $OutputStringPort $bytes (local.get $sp)))))
+                (call $i8array-set!
+                      (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $bs)))
+                      (local.get $idx)
+                      (local.get $b))))
            (struct.set $OutputStringPort $idx (local.get $sp)
                        (i32.add (local.get $idx) (i32.const 1)))
-           ;; 6. Load old location fields
-           (local.set $loc  (struct.get $OutputStringPort $loc  (local.get $sp)))
-           (local.set $pos  (struct.get $Location         $pos  (local.get $loc)))
-           (local.set $line (struct.get $Location         $line (local.get $loc)))
-           (local.set $col  (struct.get $Location         $col  (local.get $loc)))
-
-           (local.set $int-pos  (if (result i32)
-                                    (ref.test (ref i31) (local.get $pos))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $pos)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           (local.set $int-line (if (result i32)
-                                    (ref.test (ref i31) (local.get $line))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $line)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           (local.set $int-col  (if (result i32)
-                                    (ref.test (ref i31) (local.get $col))
-                                    (then (i32.shr_s (i31.get_u (ref.cast (ref i31) (local.get $col)))
-                                                     (i32.const 1)))
-                                    (else (i32.const 0))))
-           ;; 7. Decode UTF-8 byte
-           (local.set $len  (struct.get $OutputStringPort $utf8-len   (local.get $sp)))
-           (local.set $left (struct.get $OutputStringPort $utf8-left  (local.get $sp)))
-           (local.set $seen (struct.get $OutputStringPort $utf8-bytes (local.get $sp)))
-           ;; Start of UTF-8 sequence?
-           (if (i32.eqz (local.get $len))
-               (then
-                ;; Determine length from lead byte
-                (if (i32.lt_u (local.get $b) (i32.const 128))  ;; ASCII
-                    (then
-                     (local.set $int-col (i32.add (local.get $int-col) (i32.const 1))))
-                    (else
-                     (if (i32.and (i32.ge_u (local.get $b) (i32.const 192))
-                                  (i32.le_u (local.get $b) (i32.const 253)))
-                         (then
-                          (block
-                          ;; Count leading 1s to determine length
-                          (local.set $len
-                                     (i32.clz (i32.xor (i32.shl (local.get $b) (i32.const 24))
-                                                       (i32.const 0xFF000000))))
-                          ;; Limit to 4
-                          (local.set $len    ; minimum of $length and 5
-                                     (select
-                                      (local.get $len)
-                                      (i32.const 4)
-                                      (i32.lt_u (local.get $len) (i32.const 4))))
-
-                          (struct.set $OutputStringPort $utf8-len   (local.get $sp) (local.get $len))
-                          (struct.set $OutputStringPort $utf8-left  (local.get $sp)
-                                      (i32.sub (local.get $len) (i32.const 1)))
-                          (struct.set $OutputStringPort $utf8-bytes (local.get $sp) (i32.const 1)))))))
-                ;; Inside a sequence
-                (else
-                 (block
-                  (local.set $seen (i32.add (local.get $seen) (i32.const 1)))
-                  (local.set $left (i32.sub (local.get $left) (i32.const 1)))
-                  (struct.set $OutputStringPort $utf8-left  (local.get $sp) (local.get $left))
-                  (struct.set $OutputStringPort $utf8-bytes (local.get $sp) (local.get $seen))
-                  (if (i32.eqz (local.get $left))
-                      (then
-                       ;; UTF-8 sequence complete: count one character column.
-                       (local.set $int-col
-                                  (i32.add (local.get $int-col) (i32.const 1)))
-                       (struct.set $OutputStringPort $utf8-len   (local.get $sp) (i32.const 0))
-                       (struct.set $OutputStringPort $utf8-left  (local.get $sp) (i32.const 0))
-                       (struct.set $OutputStringPort $utf8-bytes (local.get $sp) (i32.const 0))))))))
-           ;; 8. Handle line/column updates
-           (if (i32.eq (local.get $b) (i32.const 10)) ;; '\n'
-               (then (local.set $int-line (i32.add (local.get $int-line) (i32.const 1)))
-                     (local.set $int-col  (i32.const 0))))
-           (if (i32.eq (local.get $b) (i32.const 13)) ;; '\r'
-               (then (local.set $int-line (i32.add (local.get $int-line) (i32.const 1)))
-                     (local.set $int-col  (i32.const 0))))
-           (if (i32.eq (local.get $b) (i32.const 9)) ;; '\t'
-               (then (local.set $int-col
-                           (i32.add (local.get $int-col)
-                                    (i32.sub
-                                     (i32.const 8)
-                                     (i32.rem_u (local.get $int-col) (i32.const 8)))))))
-           ;; Always increment position
-           (local.set $int-pos (i32.add (local.get $int-pos) (i32.const 1)))
-           ;; 9. Store new location
-           (struct.set $OutputStringPort $loc (local.get $sp)
-                       (struct.new $Location
-                                   (i32.const 0)  ;; hash
-                                   (ref.i31 (i32.shl (local.get $int-line) (i32.const 1)))
-                                   (ref.i31 (i32.shl (local.get $int-col)  (i32.const 1)))
-                                   (ref.i31 (i32.shl (local.get $int-pos)  (i32.const 1)))))
+           (call $advance-port-location
+                 (struct.get $OutputStringPort $loc (local.get $sp))
+                 (local.get $b)
+                 (struct.get $OutputStringPort $utf8-len (local.get $sp))
+                 (struct.get $OutputStringPort $utf8-left (local.get $sp))
+                 (struct.get $OutputStringPort $utf8-accum (local.get $sp)))
+           (local.set $accum)
+           (local.set $left)
+           (local.set $width)
+           (struct.set $OutputStringPort $utf8-len (local.get $sp) (local.get $width))
+           (struct.set $OutputStringPort $utf8-left (local.get $sp) (local.get $left))
+           (struct.set $OutputStringPort $utf8-accum (local.get $sp) (local.get $accum))
            ;; 10. Return void
            (global.get $void))
 
@@ -5215,16 +5218,14 @@
                      (unreachable)))
            (struct.get $CustomOutputPort $write-proc (local.get $port)))
 
-     ;; invoke-custom-output-port-writer : procedure? bytes? i32 i32 -> any/c
-     ;;   Call the writer with an immutable byte slice and require exactly one result.
-     (func $invoke-custom-output-port-writer
-           (param $proc (ref $Procedure)) ;; five-argument write procedure
+     ;; custom-output-write-slice : bytes? i32 i32 -> (values bytes? i32 i32)
+     ;;   Supply an immutable slice with offsets into the returned byte string.
+     (func $custom-output-write-slice
            (param $bstr (ref $Bytes))     ;; bytes?
            (param $from i32)              ;; start byte
            (param $to   i32)              ;; end byte
-           (result (ref eq))
+           (result (ref $Bytes) i32 i32)
 
-           ;; Each callback attempt snapshots its slice of a mutable source.
            (if (i32.ne (struct.get $Bytes $immutable (local.get $bstr)) (i32.const 1))
                (then (local.set $bstr
                                 (struct.new $Bytes
@@ -5236,16 +5237,52 @@
                                                   (local.get $to))))
                      (local.set $to (i32.sub (local.get $to) (local.get $from)))
                      (local.set $from (i32.const 0))))
-           (call $expect-one-value
-                 (call_ref $ProcedureInvoker
-                           (local.get $proc)
-                           (array.new_fixed $Args 5
-                                            (local.get $bstr)
-                                            (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
-                                            (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))
-                                            (global.get $false)
-                                            (global.get $true))
-                           (struct.get $Procedure $invoke (local.get $proc)))))
+           (local.get $bstr)
+           (local.get $from)
+           (local.get $to))
+
+     ;; invoke-custom-output-port-writer : procedure? bytes? i32 i32 -> any/c
+     ;;   Complete a write callback and its chain of ready result events.
+     (func $invoke-custom-output-port-writer
+           (param $proc (ref $Procedure)) ;; five-argument write procedure
+           (param $bstr (ref $Bytes))     ;; bytes?
+           (param $from i32)              ;; start byte
+           (param $to   i32)              ;; end byte
+           (result (ref eq))
+           (local $args (ref $Args))
+           (local $result (ref eq))
+           (local $next (ref null eq))
+
+           (call $custom-output-write-slice (local.get $bstr) (local.get $from) (local.get $to))
+           (local.set $to)
+           (local.set $from)
+           (local.set $bstr)
+           (local.set $args (array.new_fixed $Args 5
+                                             (local.get $bstr)
+                                             (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                                             (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))
+                                             (global.get $false)
+                                             (global.get $true)))
+           (loop $retry
+                 (local.set $result
+                            (call $expect-one-value
+                                  (call_ref $ProcedureInvoker
+                                            (local.get $proc) (local.get $args)
+                                            (struct.get $Procedure $invoke (local.get $proc)))))
+                 (loop $events
+                       (if (ref.eq (call $evt? (local.get $result)) (global.get $false))
+                           (then (return (local.get $result))))
+                       (local.set $next (call $sync-one (local.get $result) (i32.const 1)))
+                       (if (ref.is_null (local.get $next))
+                           (then (return (local.get $result))))
+                       ;; A plain event that always yields itself cannot supply a byte count.
+                       (if (i32.and (ref.eq (local.get $next) (local.get $result))
+                                    (i32.eqz (ref.test (ref $HandleEvt) (local.get $result))))
+                           (then (return (local.get $result))))
+                       (local.set $result (call $expect-one-value (ref.as_non_null (local.get $next))))
+                       (br_if $retry (ref.eq (local.get $result) (global.get $false)))
+                       (br $events)))
+           (unreachable))
 
      ;; raise-custom-output-write-result : symbol? string? any/c -> none
      ;;   Report a deferred write or an invalid byte count from a custom writer.
@@ -5341,40 +5378,36 @@
                         (br $write)))
            (ref.i31 (i32.shl (i32.sub (local.get $to) (local.get $from)) (i32.const 1))))
 
-     ;; Like Racket's write-bytes.
-     (func $write-bytes (type $Prim14)
+     ;; output-byte-range/who : symbol? bytes? any/c any/c any/c -> (values output-port? bytes? i32 i32)
+     ;;   Check a write request and return the resolved port, buffer, and byte offsets.
+     (func $output-byte-range/who
+           (param $who   (ref eq)) ;; operation name
            (param $bstr  (ref eq)) ;; bytes?
-           (param $out   (ref eq)) ;; output-port?               (optional, default = (current-output-port))
-           (param $start (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
-           (param $end   (ref eq)) ;; exact-nonnegative-integer? (optional, default = (bytes-length bstr))
-           (result       (ref eq))
-
-           (local $bs    (ref $Bytes))
-           (local $arr   (ref $I8Array))
-           (local $len   i32)
-           (local $from  i32)
-           (local $to    i32)
-           (local $count i32)
-           (local $idx   i32)
-           (local $byte  i32)
-           (local $i     i32)
-           (local $res   (ref eq))
+           (param $out   (ref eq)) ;; optional output-port?, default = (current-output-port)
+           (param $start (ref eq)) ;; optional first offset, default = 0
+           (param $end   (ref eq)) ;; optional final offset, default = (bytes-length bstr)
+           (result (ref $OutputPort) (ref $Bytes) i32 i32)
+           (local $port (ref $OutputPort))
+           (local $bs (ref $Bytes))
+           (local $from i32)
+           (local $to i32)
+           (local $len i32)
 
            ;; --- Validate byte string argument ---
            (if (i32.eqz (ref.test (ref $Bytes) (local.get $bstr)))
                (then (call $raise-argument-error1
-                           (global.get $symbol:write-bytes)
+                           (local.get $who)
                            (global.get $string:bytes?)
                            (local.get $bstr))
                      (unreachable)))
            (local.set $bs  (ref.cast (ref $Bytes) (local.get $bstr)))
-           (local.set $arr (struct.get $Bytes $bs (local.get $bs)))
-           (local.set $len (call $i8array-length (local.get $arr)))
+           (local.set $len (array.len (struct.get $Bytes $bs (local.get $bs))))
            ;; --- Determine output port ---
            (if (ref.eq (local.get $out) (global.get $missing))
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
-           (local.set $out (call $resolve-output-port/who (global.get $symbol:write-bytes) (local.get $out)))
+           (local.set $port (ref.cast (ref $OutputPort)
+                                      (call $resolve-output-port/who (local.get $who) (local.get $out))))
            ;; --- Decode optional start index ---
            (if (ref.eq (local.get $start) (global.get $missing))
                (then (local.set $from (i32.const 0)))
@@ -5384,7 +5417,7 @@
                                  (local.get $start)))
                 (if (i32.lt_s (local.get $from) (i32.const 0))
                     (then (call $raise-port-bytes-index-expected
-                                (global.get $symbol:write-bytes)
+                                (local.get $who)
                                 (local.get $start))))))
            ;; --- Decode optional end index ---
            (if (ref.eq (local.get $end) (global.get $missing))
@@ -5395,30 +5428,219 @@
                                  (local.get $end)))
                 (if (i32.lt_s (local.get $to) (i32.const 0))
                     (then (call $raise-port-bytes-index-expected
-                                (global.get $symbol:write-bytes)
+                                (local.get $who)
                                 (local.get $end))))))
            ;; --- Bounds checks ---
            (if (i32.gt_u (local.get $from) (local.get $to))
                (then (call $raise-bad-port-bytes-range
-                           (global.get $symbol:write-bytes)
+                           (local.get $who)
                            (local.get $bstr)
                            (local.get $from)
                            (local.get $to))
                      (unreachable)))
            (if (i32.gt_u (local.get $to) (local.get $len))
                (then (call $raise-bad-port-bytes-range
-                           (global.get $symbol:write-bytes)
+                           (local.get $who)
                            (local.get $bstr)
                            (local.get $from)
                            (local.get $to))
                      (unreachable)))
 
+           (local.get $port)
+           (local.get $bs)
+           (local.get $from)
+           (local.get $to))
+
+     ;; make-port-write-evt : output-port? bytes? i32 i32 -> evt?
+     ;;   Prepare a write event, asking a custom port for the event that will commit its write.
+     (func $make-port-write-evt
+           (param $out  (ref $OutputPort)) ;; concrete output port
+           (param $bstr (ref $Bytes))      ;; immutable or mutable source
+           (param $from i32)               ;; first offset
+           (param $to i32)                 ;; final offset
+           (result (ref $PortWriteEvt))
+           (local $get (ref eq))
+           (local $proc (ref $Procedure))
+           (local $evt (ref eq))
+
+           (if (struct.get $OutputPort $closed (local.get $out))
+               (then (call $raise-output-port-closed (global.get $string:write-event:output-port-closed))
+                     (unreachable)))
+           (local.set $evt (global.get $false))
+           (if (ref.test (ref $CustomOutputPort) (local.get $out))
+               (then
+                (local.set $get
+                           (struct.get $CustomOutputPort $get-write-evt-proc
+                                       (ref.cast (ref $CustomOutputPort) (local.get $out))))
+                (if (ref.eq (local.get $get) (global.get $false))
+                    (then (call $raise-argument-error1 (global.get $symbol:write-bytes-avail-evt)
+                                (global.get $string:atomic-output-port?) (local.get $out))
+                          (unreachable)))
+                (local.set $proc (ref.cast (ref $Procedure) (local.get $get)))
+                (call $custom-output-write-slice (local.get $bstr) (local.get $from) (local.get $to))
+                (local.set $to)
+                (local.set $from)
+                (local.set $bstr)
+                (local.set $evt
+                           (call $expect-one-value
+                                 (call_ref $ProcedureInvoker
+                                           (local.get $proc)
+                                           (array.new_fixed $Args 3
+                                                            (local.get $bstr)
+                                                            (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                                                            (ref.i31 (i32.shl (local.get $to) (i32.const 1))))
+                                           (struct.get $Procedure $invoke (local.get $proc)))))
+                (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
+                    (then (call $raise-result-error (global.get $symbol:write-bytes-avail-evt)
+                                (global.get $string:evt?) (local.get $evt))
+                          (unreachable)))))
+           (struct.new $PortWriteEvt (i32.const 0) (local.get $out) (local.get $bstr)
+                       (local.get $from) (local.get $to) (local.get $evt)))
+
+     ;; sync-port-write-evt : evt? i32 -> (ref null eq)
+     ;;   Probe a write event or perform the write selected by synchronization.
+     (func $sync-port-write-evt
+           (param $event (ref $PortWriteEvt)) ;; pending write
+           (param $consume? i32)              ;; nonzero commits the write
+           (result (ref null eq))
+           (local $out (ref $OutputPort))
+           (local $from i32)
+           (local $to i32)
+           (local $evt (ref eq))
+           (local $result (ref null eq))
+           (local $count i32)
+           (local $capacity i32)
+           (local $custom (ref $CustomOutputPort))
+
+           (local.set $out (struct.get $PortWriteEvt $port (local.get $event)))
+           (if (struct.get $OutputPort $closed (local.get $out))
+               (then
+                (if (local.get $consume?)
+                    (then (call $raise-output-port-closed (global.get $string:write-event:output-port-closed))
+                          (unreachable)))
+                (return (local.get $event))))
+           (local.set $from (struct.get $PortWriteEvt $from (local.get $event)))
+           (local.set $to (struct.get $PortWriteEvt $to (local.get $event)))
+           (local.set $evt (struct.get $PortWriteEvt $evt (local.get $event)))
+           (if (ref.eq (local.get $evt) (global.get $false))
+               (then
+                (if (i32.eqz (local.get $consume?))
+                    (then (return (local.get $event))))
+                (local.set $result
+                           (call $write-bytes
+                                 (struct.get $PortWriteEvt $bytes (local.get $event))
+                                 (local.get $out)
+                                 (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                                 (ref.i31 (i32.shl (local.get $to) (i32.const 1)))))
+                (drop (call $flush-output (local.get $out)))
+                (return (local.get $result))))
+           (local.set $result (call $sync-one (local.get $evt) (local.get $consume?)))
+           (if (i32.or (ref.is_null (local.get $result)) (i32.eqz (local.get $consume?)))
+               (then (return (local.get $result))))
+           (local.set $result (call $expect-one-value (ref.as_non_null (local.get $result))))
+           (local.set $count (call $exact-nonnegative-integer->i32/saturating (ref.as_non_null (local.get $result))))
+           (local.set $capacity (i32.sub (local.get $to) (local.get $from)))
+           (if (i32.or (i32.lt_s (local.get $count) (i32.const 0))
+                       (i32.or (i32.gt_u (local.get $count) (local.get $capacity))
+                               (i32.and (i32.eqz (local.get $count)) (i32.ne (local.get $capacity) (i32.const 0)))))
+               (then (call $raise-result-error (global.get $symbol:write-bytes-avail-evt)
+                           (if (result (ref eq)) (local.get $capacity)
+                               (then (global.get $string:write-bytes:custom-write-count))
+                               (else (global.get $string:flush-output:custom-write-count)))
+                           (ref.as_non_null (local.get $result)))
+                     (unreachable)))
+           (local.set $custom (ref.cast (ref $CustomOutputPort) (local.get $out)))
+           (struct.set $CustomOutputPort $idx (local.get $custom)
+                       (i32.add (struct.get $CustomOutputPort $idx (local.get $custom)) (local.get $count)))
+           (local.get $result))
+
+     ;; write-bytes-avail-evt : bytes? [output-port? exact-nonnegative-integer? exact-nonnegative-integer?] -> evt?
+     ;;   Create an event whose selection writes the requested byte range.
+     (func $write-bytes-avail-evt (type $Prim14)
+           (param $bstr  (ref eq)) ;; bytes?
+           (param $out   (ref eq)) ;; optional output-port?, default = (current-output-port)
+           (param $start (ref eq)) ;; optional first offset, default = 0
+           (param $end   (ref eq)) ;; optional final offset, default = (bytes-length bstr)
+           (result (ref eq))
+           (call $output-byte-range/who (global.get $symbol:write-bytes-avail-evt)
+                 (local.get $bstr) (local.get $out) (local.get $start) (local.get $end))
+           (call $make-port-write-evt))
+
+     ;; write-bytes-avail/enable-break : bytes? [output-port? exact-nonnegative-integer? exact-nonnegative-integer?] -> exact-nonnegative-integer?
+     ;;   Complete one write or flush through the port's ordinary writer.
+     (func $write-bytes-avail/enable-break (type $Prim14)
+           (param $bstr  (ref eq)) ;; bytes?
+           (param $out   (ref eq)) ;; optional output-port?, default = (current-output-port)
+           (param $start (ref eq)) ;; optional first offset, default = 0
+           (param $end   (ref eq)) ;; optional final offset, default = (bytes-length bstr)
+           (result (ref eq))
+           (local $port (ref $OutputPort))
+           (local $bs (ref $Bytes))
+           (local $from i32)
+           (local $to i32)
+           (local $value (ref eq))
+
+           (call $output-byte-range/who (global.get $symbol:write-bytes-avail/enable-break)
+                 (local.get $bstr) (local.get $out) (local.get $start) (local.get $end))
+           (local.set $to)
+           (local.set $from)
+           (local.set $bs)
+           (local.set $port)
+           (if (i32.eq (local.get $from) (local.get $to))
+               (then (drop (call $flush-output (local.get $port)))
+                     (return (ref.i31 (i32.const 0)))))
+           (if (ref.test (ref $CustomOutputPort) (local.get $port))
+               (then
+                (return (ref.i31
+                         (i32.shl (call $write-bytes/custom-once
+                                        (ref.cast (ref $CustomOutputPort) (local.get $port))
+                                        (local.get $bs) (local.get $from) (local.get $to))
+                                  (i32.const 1))))))
+           (local.set $value
+                      (call $write-bytes (local.get $bs) (local.get $port)
+                            (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                            (ref.i31 (i32.shl (local.get $to) (i32.const 1)))))
+           (drop (call $flush-output (local.get $port)))
+           (local.get $value))
+
+     ;; Like Racket's write-bytes.
+     (func $write-bytes (type $Prim14)
+           (param $bstr  (ref eq)) ;; bytes?
+           (param $out   (ref eq)) ;; output-port?               (optional, default = (current-output-port))
+           (param $start (ref eq)) ;; exact-nonnegative-integer? (optional, default = 0)
+           (param $end   (ref eq)) ;; exact-nonnegative-integer? (optional, default = (bytes-length bstr))
+           (result       (ref eq))
+
+           (local $bs    (ref $Bytes))
+           (local $arr   (ref $I8Array))
+           (local $from  i32)
+           (local $to    i32)
+           (local $count i32)
+           (local $idx   i32)
+           (local $byte  i32)
+           (local $i     i32)
+           (local $res   (ref eq))
+           (local $discard (ref $OutputStringPort))
+
+           (call $output-byte-range/who (global.get $symbol:write-bytes)
+                 (local.get $bstr) (local.get $out) (local.get $start) (local.get $end))
+           (local.set $to)
+           (local.set $from)
+           (local.set $bs)
+           (local.set $out)
+           (local.set $arr (struct.get $Bytes $bs (local.get $bs)))
            (local.set $count (i32.sub (local.get $to) (local.get $from)))
-           (if (ref.eq (local.get $out) (global.get $false))
-               (then (if (local.get $count)
-                         (then (call $check-discard-output-port-open
-                                     (global.get $string:write-bytes:output-port-closed))))
-                     (return (ref.i31 (i32.shl (local.get $count) (i32.const 1))))))
+           (if (ref.eq (local.get $out) (global.get $discard-output-port-value))
+               (then
+                (local.set $discard (ref.cast (ref $OutputStringPort) (local.get $out)))
+                (if (ref.eq (struct.get $Location $line
+                                        (struct.get $OutputStringPort $loc (local.get $discard)))
+                            (global.get $false))
+                    (then (if (local.get $count)
+                              (then (call $advance-discard-output-port
+                                          (local.get $discard) (local.get $count)
+                                          (global.get $string:write-bytes:output-port-closed))))
+                          (return (ref.i31 (i32.shl (local.get $count) (i32.const 1))))))))
            (if (ref.test (ref $CustomOutputPort) (local.get $out))
                (then
                 (return_call $write-bytes/custom
@@ -5725,7 +5947,8 @@
                 '($current-input-port-value
                   $current-output-port-value
                   $current-error-port-value
-                  $discard-output-port-closed))
+                  $empty-input-port-value
+                  $discard-output-port-value))
 
   (check-equal? port-primitive-global-names
                 '($prim:make-input-port

@@ -263,6 +263,9 @@
                                  (write-bytes . (1 2 3 4)) (write-string . (1 2 3 4))
                                  (newline . (0 1)) (flush-output . (0 1))
                                  (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
+                                 (port-progress-evt . (0 1)) (port-commit-peeked . (3 4))
+                                 (write-bytes-avail-evt . (1 2 3 4))
+                                 (write-bytes-avail/enable-break . (1 2 3 4))
                                  (port-writes-atomic? . 1) (port-writes-special? . 1)
                                  (file-stream-port? . 1) (terminal-port? . 1)
                                  (path? . 1) (path-for-some-system? . 1) (path-string? . 1) (path-element? . 1)
@@ -2948,8 +2951,17 @@
   [signatures [() -> (values void)] [([p output-port]) -> (values void)]])
 
 (define-port-semantics progress-evt?
-  [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]]
-  [notes "Reports the absence of progress events in the current runtime."])
+  [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]])
+(define-port-semantics port-progress-evt
+  [signatures [() -> (values any)] [([p input-port]) -> (values any)]])
+(define-port-semantics port-commit-peeked
+  [signatures
+    [([count exact-nonnegative-integer] [progress any] [event any]) -> (values boolean)]
+    [([count exact-nonnegative-integer] [progress any] [event any] [p input-port]) -> (values boolean)]])
+(define-port-range-write-semantics write-bytes-avail-evt bytes any
+  "Creates a synchronization event that writes or flushes a byte range when selected.")
+(define-port-range-write-semantics write-bytes-avail/enable-break bytes exact-nonnegative-integer
+  "Returns the accepted byte count from one write request.")
 (define-port-semantics port-provides-progress-evts?
   [signatures [([p input-port]) -> (values boolean)]])
 (define-port-semantics port-writes-atomic?
@@ -3459,8 +3471,10 @@
      read-bytes-avail!*:semantics peek-bytes:semantics peek-string:semantics peek-bytes!:semantics
      peek-string!:semantics peek-bytes-avail!:semantics peek-bytes-avail!*:semantics
      read-line:semantics read-bytes-line:semantics write-bytes:semantics write-string:semantics
-     newline:semantics flush-output:semantics) single-result]
+     newline:semantics flush-output:semantics port-progress-evt:semantics
+     write-bytes-avail-evt:semantics write-bytes-avail/enable-break:semantics) single-result]
    [(progress-evt?:semantics port-provides-progress-evts?:semantics port-writes-atomic?:semantics
+     port-commit-peeked:semantics
      port-writes-special?:semantics file-stream-port?:semantics terminal-port?:semantics
      path?:semantics path-for-some-system?:semantics path-string?:semantics path-element?:semantics
      absolute-path?:semantics relative-path?:semantics complete-path?:semantics

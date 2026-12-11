@@ -1070,6 +1070,8 @@
     [peek-bytes-avail! 924]
     [peek-bytes-avail!* 925]
     [progress-evt? 966]
+    [port-progress-evt 1435]
+    [port-commit-peeked 1436]
     [port-provides-progress-evts? 300]
     [port-writes-atomic? 301]
     [port-writes-special? 302]
@@ -1088,6 +1090,8 @@
     [peek-char-or-special 928]
 
     [write-byte 1428]
+    [write-bytes-avail-evt 1437]
+    [write-bytes-avail/enable-break 1438]
     [write-char 1430]
     [newline 876]
     format

@@ -168,6 +168,11 @@
                  (then (return (global.get $true))))
              (if (ref.test (ref $CustodianBox) (local.get $v))
                  (then (return (global.get $true))))
+             (if (i32.or (ref.test (ref $PortProgressEvt) (local.get $v))
+                         (ref.test (ref $PortWriteEvt) (local.get $v)))
+                 (then (return (global.get $true))))
+             (if (call $port-like?/i32 (local.get $v))
+                 (then (return (global.get $true))))
              (global.get $false))))
 
 
@@ -316,6 +321,7 @@
              (local $proc   (ref $Procedure))
              (local $inv    (ref $ProcedureInvoker))
              (local $r      (ref null eq))
+             (local $port   (ref $Port))
        
              (if (ref.test (ref $AlwaysEvt) (local.get $evt))
                  (then (return (local.get $evt))))
@@ -376,12 +382,44 @@
                                    (local.get $consume?)))
                   (if (ref.is_null (local.get $r))
                       (then (return (ref.null eq))))
+                  (if (i32.eqz (local.get $consume?))
+                      (then (return (local.get $evt))))
                   (local.set $proc (struct.get $HandleEvt $proc (local.get $handle)))
                   (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
                   (return_call_ref $ProcedureInvoker
                                    (local.get $proc)
                                    (array.new_fixed $Args 1 (ref.as_non_null (local.get $r)))
                                    (local.get $inv))))
+             (if (ref.test (ref $PortProgressEvt) (local.get $evt))
+                 (then
+                  (if (call $port-progress-ready?/i32
+                            (ref.cast (ref $PortProgressEvt) (local.get $evt)))
+                      (then (return (local.get $evt))))
+                  (return (ref.null eq))))
+             (if (ref.test (ref $PortWriteEvt) (local.get $evt))
+                 (then (return_call $sync-port-write-evt
+                                    (ref.cast (ref $PortWriteEvt) (local.get $evt))
+                                    (local.get $consume?))))
+             (if (call $port-like?/i32 (local.get $evt))
+                 (then
+                  (local.set $port (call $resolve-port/who (global.get $symbol:sync) (local.get $evt)))
+                  (if (struct.get $Port $closed (local.get $port))
+                      (then (return (local.get $evt))))
+                  (if (ref.test (ref $CustomOutputPort) (local.get $port))
+                      (then
+                       (if (ref.is_null
+                            (call $sync-one
+                                  (struct.get $CustomOutputPort $evt
+                                              (ref.cast (ref $CustomOutputPort) (local.get $port)))
+                                  (local.get $consume?)))
+                           (then (return (ref.null eq))))))
+                  (if (ref.test (ref $CustomInputPort) (local.get $port))
+                      (then (if (ref.eq (call $peek-byte/offset
+                                              (ref.cast (ref $InputPort) (local.get $port))
+                                              (i32.const 0))
+                                        (global.get $false))
+                                (then (return (ref.null eq))))))
+                  (return (local.get $evt))))
              ;; Log receivers are synchronizable events, but the current
              ;; inert logger substrate never queues events.
              (if (ref.test (ref $LogReceiver) (local.get $evt))

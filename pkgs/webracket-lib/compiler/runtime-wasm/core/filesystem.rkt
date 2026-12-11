@@ -2681,7 +2681,7 @@
                       (local.get $loc)     ;; $loc
                       (i32.const 0)        ;; $utf8-len
                       (i32.const 0)        ;; $utf8-left
-                      (i32.const 0)        ;; $utf8-bytes
+                      (i32.const 0)        ;; $utf8-accum
                       (local.get $path)))  ;; $path
 
     ;; open-input-file : path-string? [(or/c 'binary 'text)] [any/c] -> input-port?

@@ -2126,8 +2126,9 @@
       peek-bytes peek-string bytes-convert-end port-write-handler port-display-handler
       port-print-handler current-logger current-thread-group make-thread-group
       current-security-guard make-security-guard current-custodian make-custodian log-level?
-      log-max-level progress-evt? make-semaphore will-try-execute
+      log-max-level progress-evt? port-progress-evt port-commit-peeked make-semaphore will-try-execute
       current-pseudo-random-generator write-byte write-char get-output-bytes write-bytes
+      write-bytes-avail-evt write-bytes-avail/enable-break
       write-string make-thread-cell make-vector make-flvector make-string make-bytes
       get-installation-name module-path-index-join syntax-source-module
       custom-print-quotable-accessor vector-sort! vector-sort struct->vector

@@ -502,6 +502,305 @@
          (define after-output (observe-port-status both))
          (close-input-port in)
          (list before after-output (observe-port-status both))))
+
+(probe 'close-input-property-concrete
+       (lambda ()
+         (define closes 0)
+         (define data (open-input-bytes #"ABC"))
+         (define in
+           (make-input-port 'counted data data
+                            (lambda () (set! closes (add1 closes)))))
+         (struct direct-input () #:property prop:input-port in)
+         (define direct (direct-input))
+         (define nested (wrapped-input direct))
+         (define out (open-output-bytes))
+         (define both (duplex nested out))
+         (define before (list (input-port? both) (port-closed? both)))
+         (list before (void? (close-input-port both))
+               (void? (close-input-port direct))
+               (port-closed? in) (port-closed? nested)
+               (port-closed? out) closes)))
+(probe 'close-input-property-contract
+       (lambda ()
+         (catch exn:fail:contract? (lambda (_) #t)
+                (lambda () (close-input-port (open-output-bytes)) #f))))
+(probe 'read-byte-through-input-property
+       (lambda ()
+         (define in (open-input-bytes #"ABC"))
+         (define wrapped (wrapped-input (wrapped-input in)))
+         (list (peek-byte wrapped) (read-byte wrapped) (read-byte in))))
+(probe 'read-byte-through-current-input-property
+       (lambda ()
+         (define wrapped (wrapped-input (open-input-bytes #"AB")))
+         (parameterize ([current-input-port wrapped])
+           (list (eq? wrapped (current-input-port)) (read-byte) (peek-byte)))))
+(probe 'read-and-peek-through-input-property
+       (lambda ()
+         (define in (wrapped-input (open-input-bytes #"ABC\nDE")))
+         (list (byte-ready? in)
+               (char-ready? in)
+               (peek-char in)
+               (bytes->list (peek-bytes 2 1 in))
+               (read-char in)
+               (bytes->list (read-bytes 2 in))
+               (string->list (read-line in))
+               (string->list (read-string 2 in))
+               (eof-object? (read-byte in)))))
+(probe 'position-through-port-property
+       (lambda ()
+         (define in (open-input-bytes #"ABC"))
+         (define out (open-output-bytes))
+         (define both (duplex (wrapped-input in) (wrapped-output out)))
+         (read-byte in)
+         (write-bytes #"XY" out)
+         (list (file-position* both)
+               (file-position* (wrapped-output out)))))
+(probe 'location-through-input-property
+       (lambda ()
+         (define in (open-input-bytes #"A\nBC"))
+         (define wrapped (wrapped-input in))
+         (define both (duplex wrapped (open-output-bytes)))
+         (port-count-lines! both)
+         (read-bytes 2 in)
+         (list (call-with-values (lambda () (port-next-location wrapped)) list)
+               (call-with-values (lambda () (port-next-location both)) list))))
+(probe 'peek-char-input-byte-offset
+       (lambda ()
+         (define in (wrapped-input (open-input-string "λx")))
+         (list (char->integer (peek-char in 1))
+               (peek-char in 2)
+               (read-char in))))
+(probe 'utf8-location-through-port-property
+       (lambda ()
+         (define payload (bytes 226 130 172 13 10 9 65))
+         (define in (wrapped-input (open-input-bytes payload)))
+         (define out (wrapped-output (open-output-bytes)))
+         (define (location p)
+           (call-with-values (lambda () (port-next-location p)) list))
+         (port-count-lines! in)
+         (port-count-lines! out)
+         (map (lambda (byte)
+                (read-byte in)
+                (write-byte byte out)
+                (list (location in) (location out)))
+              (bytes->list payload))))
+(probe 'custom-input-automatic-peek
+       (lambda ()
+         (define input #"\316\273A")
+         (define offset 0)
+         (define (receive buffer)
+           (cond
+             [(= offset (bytes-length input)) eof]
+             [else
+              (bytes-set! buffer 0 (bytes-ref input offset))
+              (set! offset (add1 offset))
+              1]))
+         (define in (make-input-port 'automatic-peek receive #f void))
+         (list (peek-byte in 1) (peek-char in)
+               (bytes->list (peek-bytes 3 0 in))
+               (read-char in) (read-byte in)
+               (eof-object? (peek-byte in))
+               (eof-object? (read-byte in)))))
+(probe 'custom-input-lookahead-eof
+       (lambda ()
+         (define arrivals (list 65 eof 66))
+         (define (receive buffer)
+           (cond
+             [(null? arrivals) eof]
+             [else
+              (define item (car arrivals))
+              (set! arrivals (cdr arrivals))
+              (cond [(eof-object? item) eof]
+                    [else (bytes-set! buffer 0 item) 1])]))
+         (define in (make-input-port 'logical-eof receive #f void))
+         (list (eof-object? (peek-byte in 1))
+               (read-byte in)
+               (eof-object? (peek-byte in))
+               (eof-object? (read-byte in))
+               (peek-byte in)
+               (read-byte in))))
+(probe 'custom-output-deferred-write
+       (lambda ()
+         (define sink (open-output-bytes))
+         (define calls 0)
+         (define (receive bytes start end non-block? breakable?)
+           (set! calls (add1 calls))
+           (handle-evt
+            always-evt
+            (lambda (_)
+              (handle-evt
+               always-evt
+               (lambda (_)
+                 (if (= start end) 0 (write-bytes bytes sink start (add1 start))))))))
+         (define out (make-output-port 'deferred always-evt receive void))
+         (define count (write-bytes #"AB" out))
+         (list count (void? (write-byte 67 out))
+               (void? (flush-output out))
+               (bytes->list (get-output-bytes sink)) calls)))
+(probe 'custom-output-deferred-retry
+       (lambda ()
+         (define sink (open-output-bytes))
+         (define calls 0)
+         (define (receive bstr start end _non-block? _breakable?)
+           (set! calls (add1 calls))
+           (cond [(= calls 1) (handle-evt always-evt (lambda (_) #f))]
+                 [else (write-bytes bstr sink start end)]))
+         (define out (make-output-port 'retry always-evt receive void))
+         (list (write-bytes #"AB" out) calls (bytes->list (get-output-bytes sink)))))
+(probe 'port-event-capabilities
+       (lambda ()
+         (define (receive bytes start end non-block? breakable?) (- end start))
+         (define (write-evt bytes start end)
+           (handle-evt always-evt (lambda (_) (- end start))))
+         (list (port-provides-progress-evts? (open-input-bytes #"A"))
+               (port-writes-atomic? (open-output-bytes))
+               (port-writes-atomic? (make-output-port 'plain always-evt receive void))
+               (port-writes-atomic?
+                (make-output-port 'atomic always-evt receive void #f write-evt)))))
+(probe 'port-progress-and-commit
+       (lambda ()
+         (define raw (open-input-bytes #"ABCD"))
+         (define in (wrapped-input raw))
+         (define progress (port-progress-evt in))
+         (define buffer (make-bytes 1 95))
+         (define idle (sync/timeout 0 progress))
+         (define peeked (peek-bytes-avail! buffer 2 progress in))
+         (define after-peek (sync/timeout 0 progress))
+         (define commit? (port-commit-peeked 2 progress always-evt in))
+         (define canceled (peek-bytes-avail!* buffer 0 progress in))
+         (define next (read-byte raw))
+         (define before-close (port-progress-evt raw))
+         (close-input-port in)
+         (list (evt? progress)
+               (progress-evt? progress)
+               (progress-evt? progress in)
+               (progress-evt? progress raw)
+               idle peeked after-peek commit? canceled (bytes-ref buffer 0) next
+               (eq? (sync/timeout 0 progress) progress)
+               (eq? (sync/timeout 0 before-close) before-close)
+               (port-commit-peeked 1 progress always-evt in))))
+(probe 'special-peek-canceled-by-progress
+       (lambda ()
+         (define in (open-input-bytes #"AB"))
+         (define progress (port-progress-evt in))
+         (define peeked (peek-byte-or-special in 1 progress))
+         (read-byte in)
+         (list peeked (peek-byte-or-special in 0 progress) (read-byte in))))
+(probe 'custom-input-progress
+       (lambda ()
+         (define ready (make-semaphore 0))
+         (define progress-evt (semaphore-peek-evt ready))
+         (define seen? #f)
+         (define committed? #f)
+         (define (peek bstr skip progress)
+           (set! seen? (eq? progress progress-evt))
+           (bytes-set! bstr 0 65)
+           1)
+         (define (commit amount progress done)
+           (and (= amount 1)
+                (eq? progress progress-evt)
+                (sync/timeout 0 done)
+                (begin (set! committed? #t) (semaphore-post ready) #t)))
+         (define in (make-input-port 'progress (lambda (_) eof) peek void
+                                    (lambda () progress-evt) commit))
+         (define progress (port-progress-evt in))
+         (define buffer (make-bytes 1 95))
+         (list (port-provides-progress-evts? in)
+               (peek-bytes-avail! buffer 0 progress in)
+               (bytes-ref buffer 0) seen?
+               (port-commit-peeked 1 progress always-evt in)
+               committed?
+               (eq? (sync/timeout 0 progress) progress))))
+(probe 'custom-read-progress-by-byte
+       (lambda ()
+         (define payload #"AB")
+         (define offset 0)
+         (define ready (make-semaphore 0))
+         (define (receive buffer)
+           (define count (min (bytes-length buffer) (- (bytes-length payload) offset)))
+           (cond
+             [(zero? count) eof]
+             [else
+              (bytes-copy! buffer 0 payload offset (+ offset count))
+              (set! offset (+ offset count))
+              (semaphore-post ready)
+              (set! ready (make-semaphore 0))
+              count]))
+         (define in
+           (make-input-port 'progress receive (lambda (_buffer _skip _progress) eof) void
+                            (lambda () (semaphore-peek-evt ready))
+                            (lambda (_amount _progress _done) #f)))
+         (define first-progress (port-progress-evt in))
+         (define first (read-byte in))
+         (define second-progress (port-progress-evt in))
+         (define second (read-byte in))
+         (list first (eq? (sync/timeout 0 first-progress) first-progress)
+               second (eq? (sync/timeout 0 second-progress) second-progress))))
+(probe 'atomic-byte-write
+       (lambda ()
+         (define raw (open-output-bytes))
+         (define out (wrapped-output raw))
+         (define source (bytes 65 66 67))
+         (define event (write-bytes-avail-evt source out 0 2))
+         (define before (bytes-length (get-output-bytes raw)))
+         (bytes-set! source 0 90)
+         (define count (sync event))
+         (define flush-count (sync (write-bytes-avail-evt source out 1 1)))
+         (list (evt? event) (port-writes-atomic? out) before count flush-count
+               (bytes->list (get-output-bytes raw)))))
+(probe 'atomic-custom-write
+       (lambda ()
+         (define sink (open-output-bytes))
+         (define ready (make-semaphore 0))
+         (define armed 0)
+         (define (write-evt bstr start end)
+           (set! armed (add1 armed))
+           (handle-evt (semaphore-peek-evt ready)
+                       (lambda (_) (write-bytes bstr sink start end))))
+         (define out
+           (make-output-port 'atomic always-evt
+                             (lambda (bstr start end non-block? breakable?) (- end start))
+                             void #f write-evt))
+         (define source (bytes 65 66))
+         (define event (write-bytes-avail-evt source out))
+         (define before (list armed (sync/timeout 0 event) (bytes-length (get-output-bytes sink))))
+         (bytes-set! source 0 90)
+         (semaphore-post ready)
+         (list before (sync event) (sync event) armed (bytes->list (get-output-bytes sink)))))
+(probe 'break-enabled-custom-write
+       (lambda ()
+         (define sink (open-output-bytes))
+         (define calls 0)
+         (define armed 0)
+         (define (receive bstr start end _non-block? _breakable?)
+           (set! calls (add1 calls))
+           (write-bytes bstr sink start (add1 start)))
+         (define (write-evt bstr start end)
+           (set! armed (add1 armed))
+           (handle-evt always-evt (lambda (_) (write-bytes bstr sink start end))))
+         (define out (make-output-port 'atomic always-evt receive void #f write-evt))
+         (define count (apply write-bytes-avail/enable-break (list #"AB" out)))
+         (list count calls armed (bytes->list (get-output-bytes sink)))))
+(probe 'port-event-contracts
+       (lambda ()
+         (define in (open-input-bytes #"A"))
+         (define other (open-input-bytes #"B"))
+         (define progress (port-progress-evt in))
+         (define plain
+           (make-output-port 'plain always-evt (lambda (_ start end _non-block? _breakable?) (- end start))
+                             void))
+         (define (rejects? thunk)
+           (catch exn:fail:contract? (lambda (_) #t) (lambda () (thunk) #f)))
+         (list (rejects? (lambda () (port-commit-peeked 1 progress always-evt other)))
+               (rejects? (lambda () (peek-bytes-avail! (make-bytes 1) 0 progress other)))
+               (rejects? (lambda () (apply write-bytes-avail-evt (list #"A" plain))))
+               (read-byte in) (read-byte other))))
+(probe 'port-event-printing
+       (lambda ()
+         (define buffer (open-output-string))
+         (display (port-progress-evt (open-input-bytes #"")) buffer)
+         (display (write-bytes-avail-evt #"A" (open-output-bytes)) buffer)
+         (string=? (get-output-string buffer) "#<progress-evt>#<write-evt>")))
 RKT
   )
 
@@ -576,13 +875,39 @@ RKT
     (port-closed-plain ((#f #f) (#t #t) contract))
     (port-closed-property-input ((#f #f) (#t #t)))
     (port-closed-property-input-direct ((#f #f) (#t #t)))
-    (port-closed-property-dual (#f #f #t))))
+    (port-closed-property-dual (#f #f #t))
+    (close-input-property-concrete ((#t #f) #t #t #t #t #f 1))
+    (close-input-property-contract #t)
+    (read-byte-through-input-property (65 65 66))
+    (read-byte-through-current-input-property (#t 65 66))
+    (read-and-peek-through-input-property (#t #t #\A (66 67) #\A (66 67) () (#\D #\E) #t))
+    (position-through-port-property (1 2))
+    (location-through-input-property ((2 0 3) (2 0 3)))
+    (peek-char-input-byte-offset (65533 #\x #\λ))
+    (utf8-location-through-port-property
+     (((1 1 2) (1 1 2)) ((1 2 3) (1 2 3)) ((1 1 2) (1 1 2))
+      ((2 0 3) (2 0 3)) ((2 0 3) (2 0 3)) ((2 8 4) (2 8 4)) ((2 9 5) (2 9 5))))
+    (custom-input-automatic-peek (187 #\λ (206 187 65) #\λ 65 #t #t))
+    (custom-input-lookahead-eof (#t 65 #t #t 66 66))
+    (custom-output-deferred-write (2 #t #t (65 66 67) 4))
+    (custom-output-deferred-retry (2 2 (65 66)))
+    (port-event-capabilities (#t #t #f #t))
+    (port-progress-and-commit (#t #t #t #f #f 1 #f #t 0 67 67 #t #t #f))
+    (special-peek-canceled-by-progress (66 0 66))
+    (custom-input-progress (#t 1 65 #t #t #t #t))
+    (custom-read-progress-by-byte (65 #t 66 #t))
+    (atomic-byte-write (#t #t 0 2 0 (90 66)))
+    (atomic-custom-write ((1 #f 0) 2 2 1 (65 66 65 66)))
+    (break-enabled-custom-write (1 1 0 (65)))
+    (port-event-contracts (#t #t #t 65 66))
+    (port-event-printing #t)))
 
 (define discard-close-source
   #<<RKT
 (struct wrapped-output (port) #:property prop:output-port 0)
 (struct another-output (port) #:property prop:output-port 0)
 (struct wrapped-input (port) #:property prop:input-port 0)
+(struct another-input (port) #:property prop:input-port 0)
 (struct duplex (in out) #:property prop:input-port 0 #:property prop:output-port 1)
 
 (define (observe thunk)
@@ -593,6 +918,13 @@ RKT
 (define before
   (list (output-port? a) (void? (write-byte 65 b))
         (write-bytes #"ABC" b) (void? (flush-output b))))
+(define (location p)
+  (call-with-values (lambda () (port-next-location p)) list))
+(define position-before (list (file-position* a) (location a) (port-counts-lines? a)))
+(port-count-lines! b)
+(void (write-string "aλ\nb" a))
+(displayln (list 'discard-output-property-location position-before
+                 (list (file-position* b) (location b) (port-counts-lines? b))))
 (define status-before
   (list (observe (lambda () (port-closed? a))) (observe (lambda () (port-closed? b)))))
 (define closed (observe (lambda () (void? (close-output-port a)))))
@@ -615,6 +947,19 @@ RKT
  (list 'port-closed-property-empty-input
        (observe (lambda () (port-closed? (wrapped-input #f))))
        (observe (lambda () (port-closed? (duplex #f new-alias))))))
+
+(define input-a (wrapped-input #f))
+(define input-b (another-input 'empty))
+(define input-before
+  (list (port-closed? input-a) (port-closed? input-b)
+        (eof-object? (read-byte input-b))))
+(define input-closed (observe (lambda () (void? (close-input-port input-a)))))
+(define new-input-alias (wrapped-input #f))
+(displayln
+ (list 'close-input-property-shared-empty input-before input-closed
+       (port-closed? input-a) (port-closed? input-b) (port-closed? new-input-alias)
+       (observe (lambda () (void? (close-input-port input-b))))
+       (observe (lambda () (read-byte new-input-alias)))))
 RKT
   )
 
@@ -678,24 +1023,33 @@ RKT
     (lambda () (delete-directory/files work))))
 
 (module+ test
-  (for* ([module? '(#f #t)]
-         [runtime '("--no-split-runtime" "--split-runtime")]
-         [simplify? '(#f #t)])
-    (define label (format "dispatch module=~a ~a simplify=~a" module? runtime simplify?))
-    (define text (if module?
-                     (string-append module-header "\n" source)
-                     (string-append source "\n" namespace-value-source)))
-    (define rows (if module? expected (append expected '((namespace-values (17 23))))))
-    (define options (cons runtime (if simplify? '("--enable-simplify") '())))
-    (define discard-label (string-append label " discard"))
-    (define discard-text (if module?
-                             (string-append "#lang webracket/base\n(require (only-in webracket/primitives catch))\n" discard-close-source)
-                             discard-close-source))
-    (test-case label
-      (check-program! label text rows options))
-    (test-case discard-label
-      (check-program! discard-label discard-text
-                      '((close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0))
-                        (port-closed-property-discard (#f #f) (#t #t #t))
-                        (port-closed-property-empty-input #f #f))
-                      options))))
+  (define cache (make-temporary-file "primitive-dispatch-cache-~a" 'directory local-root))
+  (dynamic-wind
+    void
+    (lambda ()
+      (for* ([module? '(#f #t)]
+             [runtime '("--no-split-runtime" "--split-runtime")]
+             [simplify? '(#f #t)])
+        (define label (format "dispatch module=~a ~a simplify=~a" module? runtime simplify?))
+        (define text (if module?
+                         (string-append module-header "\n" source)
+                         (string-append source "\n" namespace-value-source)))
+        (define rows (if module? expected (append expected '((namespace-values (17 23))))))
+        (define options
+          (append (list runtime "--runtime-provider-cache-dir" cache)
+                  (if simplify? '("--enable-simplify") '())))
+        (define discard-label (string-append label " discard"))
+        (define discard-text (if module?
+                                 (string-append "#lang webracket/base\n(require (only-in webracket/primitives catch))\n" discard-close-source)
+                                 discard-close-source))
+        (test-case label
+          (check-program! label text rows options))
+        (test-case discard-label
+          (check-program! discard-label discard-text
+                          '((discard-output-property-location (4 (#f #f 5) #f) (9 (2 1 9) #t))
+                            (close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0))
+                            (port-closed-property-discard (#f #f) (#t #t #t))
+                            (port-closed-property-empty-input #f #f)
+                            (close-input-property-shared-empty (#f #f #t) #t #t #t #t #t closed))
+                          options))))
+    (lambda () (delete-directory/files cache))))
