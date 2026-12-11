@@ -88,7 +88,7 @@ Implemented or partially implemented:
 - Reflected relative provider normalization, such as resolving `"pico.rkt"` to
   `racket/private/pico`.
 - Kernel-origin import handling for `#%kernel`.
-- A synthetic kernel export row derived from `primitives-db.rkt`.
+- A synthetic kernel export row derived from `primitive-inventory.rkt`.
 - A runtime-gap audit that separates "the resolver can name this primitive" from
   "runtime-wasm.rkt implements this primitive."
 

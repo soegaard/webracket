@@ -286,6 +286,29 @@ timings and observation counts in `results.json`. Both use unique directories
 under `local/`. Generated Wasm and JavaScript are removed even on test failures;
 sources and receipts remain. These Node checks do not claim browser qualification.
 
+## Primitive name inventory
+
+`private/primitive-inventory.rkt` holds the compiler registrations and the
+compatibility names used during module resolution. A bare name registers a
+compiler primitive. A `[name position]` entry also places the name in the
+synthetic kernel export and core runtime symbol lists. The positions preserve
+the established symbol order independently of the compiler's registration
+order. Use the next unused position when adding a name to both lists.
+
+The ten entries in `kernel-compatibility-symbols` retain their existing module
+and symbol roles. They include the `prop:procedure` value and the façade or
+expander names for collection lookup and syntax. Compiler-only registrations
+include assignment helpers such as `boxed` and bootstrap procedures such as
+`format`. Module programs continue to select the formatting provider through
+the existing import rules.
+
+FFI wrapper naming reserves the union of compiler registrations and synthetic
+kernel names. For example, an FFI declaration named `error` gets the Wasm name
+`$ffi:primitive:error`, leaving `$error` available for the core implementation.
+The inventory regression checks compiler registration against the core
+semantics records, exercises the FFI call, and links a procedure-property
+module from published artifacts after its source is removed.
+
 ## First compiler consumer: argument arity
 
 `private/primitive-arity.rkt` projects argument counts for 1,443 explicitly approved
@@ -297,9 +320,8 @@ handling, and references outside the adoption list use the legacy lookup.
 Existing runtime primitive objects use the same arity projection as the compiler.
 Their result-count metadata comes from `priminfo.rkt`, which also determines
 whether the runtime creates a first-class object for a primitive.
-`private/primitives-db.rkt` keeps the ordered name inventory shared by module
-resolution, FFI naming, and runtime symbol generation. Profiling and `letrec`
-lowering read behavior from this module's signatures.
+`letrec` lowering and simplifier profiling also read behavior from this
+module's signatures.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and
@@ -320,7 +342,7 @@ the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-The compiler-source fingerprints include the metadata and the adapters.
+The compiler-source fingerprints include the inventory, metadata, and adapters.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises single-result proofs, including vector reads across

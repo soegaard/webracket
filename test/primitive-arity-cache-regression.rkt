@@ -430,7 +430,7 @@
       (separate! "separate-primitive-facade-edit" 'expand)
       (separate! "separate-primitive-facade-warm" 'warm)
       (for ([edit '(["compiler.rkt" "compiler"]
-                    ["private/primitives-db.rkt" "primitive-database"]
+                    ["private/primitive-inventory.rkt" "primitive-inventory"]
                     ["private/priminfo.rkt" "primitive-reflection"]
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-behavior-facts.rkt" "behavior-catalog"]

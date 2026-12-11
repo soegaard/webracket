@@ -368,19 +368,16 @@
 (require racket/match
          racket/format
          racket/string
-         (only-in "primitives-db.rkt" primitive-names)
+         (only-in "primitive-inventory.rkt" primitive-ffi-name-reserved?)
          (only-in "wasm-utils.rkt" $ prim:))
 
-(define core-primitive-names
-  (for/hasheq ([name (in-list primitive-names)])
-    (values name #t)))
 (define ffi-primitive-prefix "ffi:primitive:")
 
 ;; ffi-wasm-stem : symbol? -> symbol?
 ;;   Keep FFI aliases distinct from core primitives and from other FFI aliases.
 (define (ffi-wasm-stem name)
   (define text (symbol->string name))
-  (if (or (hash-has-key? core-primitive-names name)
+  (if (or (primitive-ffi-name-reserved? name)
           (string-prefix? text ffi-primitive-prefix))
       (string->symbol (string-append ffi-primitive-prefix text))
       name))

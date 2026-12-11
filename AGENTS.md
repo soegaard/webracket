@@ -49,7 +49,7 @@ Racket primitives** faithfully.
 The following steps are needed to implement a WebRacket primitive.
 
 - Implement the primitive in `pkgs/webracket-lib/compiler/runtime-wasm.rkt`. 
-- Add it to the list of primitives in `pkgs/webracket-lib/compiler/compiler.rkt`.
+- Register it in `pkgs/webracket-lib/compiler/private/primitive-inventory.rkt`.
 - If needed add a clause to the inlining in `pkgs/webracket-lib/compiler/compiler.rkt`
   (needed when the function doesn't take a fixed number of arguments)
 - Export the primitive in `primitives.rkt`.

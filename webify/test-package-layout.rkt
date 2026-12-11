@@ -53,7 +53,7 @@
 (check-true (file-exists? (build-path package-root "sxml.rkt")))
 
 (check-true (file-exists? (build-path private-package-root "immediates.rkt")))
-(check-true (file-exists? (build-path private-package-root "primitives-db.rkt")))
+(check-true (file-exists? (build-path private-package-root "primitive-inventory.rkt")))
 (check-true (file-exists? (build-path package-parent "webracket-lib" "compiler" "ffi" "standard.ffi")))
 (check-true (file-exists? (build-path package-parent "webracket-lib" "compiler" "ffi" "dom.ffi")))
 (check-false (file-exists? (build-path webracket-repo-root "ffi" "standard.ffi"))
@@ -207,8 +207,8 @@
     "get-env-path.rkt"
     "immediates.rkt"
     "parameters.rkt"
+    "primitive-inventory.rkt"
     "priminfo.rkt"
-    "primitives-db.rkt"
     "structs.rkt"
     "timings.rkt"
     "wasm-data.rkt"

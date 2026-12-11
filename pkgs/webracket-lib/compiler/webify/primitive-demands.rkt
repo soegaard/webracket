@@ -30,7 +30,7 @@
          racket/match
          racket/runtime-path
          racket/set
-         (only-in "../private/primitives-db.rkt" primitive-names)
+         (only-in "../private/primitive-inventory.rkt" kernel-primitive-names)
          (only-in "read-provider.rkt"
                   webify-read-public-alias-symbols)
          (only-in "regexp-provider.rkt"
@@ -327,16 +327,16 @@
     (for/list ([report (in-list reports)])
       (webify-module-report->primitive-table-requests report)))))
 
-(define primitive-db-keys-set
-  (list->seteq primitive-names))
+(define kernel-primitive-names-set
+  (list->seteq kernel-primitive-names))
 
 ;; webify-primitive-provider-shadowed-names : -> (listof symbol?)
-;;   Return public provider-owned names that still exist in the primitive DB.
+;;   Return public provider-owned names also present in the kernel inventory.
 (define (webify-primitive-provider-shadowed-names)
   (sort
    (filter (lambda (name)
              (and (set-member? provider-owned-primitive-symbols-set name)
-                  (set-member? primitive-db-keys-set name)))
+                  (set-member? kernel-primitive-names-set name)))
            provider-owned-primitive-symbols)
    symbol<?*))
 
@@ -360,11 +360,11 @@
     [(set-member? runtime-preferred-primitive-symbols-set name)
      'runtime-preferred]
     [(and (set-member? provider-owned-primitive-symbols-set name)
-          (set-member? primitive-db-keys-set name))
+         (set-member? kernel-primitive-names-set name))
      'runtime-owned-but-provider-shadowed]
     [(set-member? provider-owned-primitive-symbols-set name)
      'provider-owned]
-    [(set-member? primitive-db-keys-set name)
+    [(set-member? kernel-primitive-names-set name)
      'runtime-owned]
     [else
      'unknown]))
@@ -391,7 +391,7 @@
 ;;   Read available primitive keys for preflight diagnostics.
 (define (primitive-table-keys module)
   (cond
-    [(primitive-module-name? module) primitive-names]
+    [(primitive-module-name? module) kernel-primitive-names]
     [else
      '()]))
 

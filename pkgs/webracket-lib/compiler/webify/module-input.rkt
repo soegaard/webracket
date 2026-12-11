@@ -37,7 +37,7 @@
          racket/set
          racket/string
          racket/unsafe/undefined
-         "../private/primitives-db.rkt"
+         (only-in "../private/primitive-inventory.rkt" kernel-primitive-names)
          "../private/parameters.rkt"
          "primitive-modules.rkt"
          "io-format-provider.rkt"
@@ -359,7 +359,7 @@
         (assoc name dependency-exports)))
   (cond
     [found (cadr found)]
-    [(primitive-module-name? name) primitive-names]
+    [(primitive-module-name? name) kernel-primitive-names]
     [else
      (raise-arguments-error who
                             "import dependency has no export table entry"
@@ -608,7 +608,7 @@
 ;;   Check whether a kernel-origin binding is already a known Webify primitive.
 (define (webify-primitive-name? name)
   (define base (kernel-primitive-base-name name))
-  (for/or ([candidate (in-list primitive-names)])
+  (for/or ([candidate (in-list kernel-primitive-names)])
     (symbolic-name=? candidate base)))
 
 ;; kernel-primitive-base-name : symbol? -> symbol?
@@ -633,7 +633,7 @@
 (define (kernel-dependency-export-row)
   (list '#%kernel
         (remove-duplicates
-         (append-map kernel-primitive-export-names primitive-names))))
+         (append-map kernel-primitive-export-names kernel-primitive-names))))
 
 ;; dependency-exports/add-kernel : dependency-exports -> dependency-exports
 ;;   Add a synthetic #%kernel row so unhinted kernel primitive imports can resolve.

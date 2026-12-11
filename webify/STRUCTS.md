@@ -152,9 +152,10 @@ record-descriptor output assumes.
 - `prop:sealed`
 
 `compiler.rkt` treats the property descriptors as non-literal runtime
-constants. `primitives-db.rkt` registers the callable primitives with
-arities/properties, and `runtime-wasm.rkt` contains runtime implementations for
-the major struct operations and property globals, including:
+constants. The callable primitives are registered in `primitive-inventory.rkt`,
+with arities and other behavior recorded in `primitive-semantics.rkt`.
+`runtime-wasm.rkt` assembles these runtime implementations for the major
+struct operations and property globals.
 
 - `$make-struct-type`
 - `$make-struct-field-accessor`

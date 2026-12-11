@@ -2522,9 +2522,24 @@ The `cons`, `box-immutable`, and `vector` helpers each allocate a fresh object
 on a successful call. Their descriptors now record that fact for ordered
 initialization. A size-sensitive `make-vector` call uses general sequential
 lowering. The comparison tests distinguish this downgrade from a change in
-observable behavior. The ordered primitive-name inventory remains in the
-database as an ordinary list of symbols.
+observable behavior. At this stage the old module still supplied its ordered
+primitive-name list.
 [Initializer and profiling regression](../test/primitive-initializer-regression.rkt)
+
+## Consolidation of primitive names
+
+The compiler registered 1,443 names and the old shared list contained 1,435.
+Both listings kept their exact order when moved into `private/primitive-inventory.rkt`.
+The 18 names specific to compiler registration keep that role, including the
+assignment helpers and the bootstrap formatter. The ten compatibility names
+keep their existing synthetic kernel and runtime symbol positions.
+
+An FFI declaration named `error` previously duplicated the core Wasm name and
+failed assembly. Reserving every compiler registration for FFI wrapper naming
+gives the wrapper its own name. The regression checks direct and first-class
+calls, assignment capture, the `prop:procedure` value, bootstrap and provider
+formatting, and a source-free consumer of a published module.
+[Primitive inventory regression](../test/primitive-inventory-regression.rkt)
 
 ## Before further adoption
 

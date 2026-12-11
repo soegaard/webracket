@@ -9,7 +9,7 @@
 (define-runtime-path core-runtime-dir "core")
 (define-runtime-path priminfo-path "../private/priminfo.rkt")
 (define-runtime-path ffi-declarations-path "../private/define-foreign.rkt")
-(define-runtime-path primitive-db-path "../private/primitives-db.rkt")
+(define-runtime-path primitive-inventory-path "../private/primitive-inventory.rkt")
 (define-runtime-path parameters-path "../private/parameters.rkt")
 (define-runtime-path structs-path "../private/structs.rkt")
 (define-runtime-path wasm-data-path "../private/wasm-data.rkt")
@@ -124,7 +124,7 @@
     (list runtime-wasm-path
           priminfo-path
           ffi-declarations-path
-          primitive-db-path
+          primitive-inventory-path
           parameters-path
           structs-path
           wasm-data-path
@@ -243,6 +243,7 @@
 
   (check-match fingerprint
     `(runtime-source 3 ,_ ...))
+  (check-true (contains-path-suffix? fingerprint "private/primitive-inventory.rkt"))
   (check-true (contains-path-suffix? fingerprint "runtime-wasm.rkt"))
   (check-true (contains-path-suffix? fingerprint "split-runtime.rkt"))
   (check-true (contains-path-suffix? fingerprint "split-runtime-cache.rkt"))

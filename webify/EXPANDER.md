@@ -3570,13 +3570,12 @@ basename plus export evidence. That moves the `pico.rkt` case back to the
 discovered `racket/private/pico` provider.
 
 Kernel origins are now handled separately from ordinary module providers. If a
-reflected `#%kernel` origin names a primitive already present in Webify's
-primitive database, the resolver accepts it as a kernel primitive. If the name
-is not implemented as a Webify primitive, it fails with a dedicated kernel
+reflected `#%kernel` origin names a primitive in Webify's kernel inventory,
+the resolver accepts it as a kernel primitive. An unknown name fails with a dedicated kernel
 diagnostic instead of looking for a normal module export table.
 
 The resolver also adds a synthetic `#%kernel` export row derived from
-`primitives-db.rkt`. This lets unhinted kernel primitive imports resolve by the
+`primitive-inventory.rkt`. This lets unhinted kernel primitive imports resolve by the
 same export-scan path as module imports, but only for names Webify has
 explicitly declared. Concrete module providers still outrank the kernel row, so
 ordinary provider exports such as `syntax?` continue to resolve to

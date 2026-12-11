@@ -14,7 +14,7 @@
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-letrec-strategy current-provider-owned-primitive-aliases)
-         (only-in "../pkgs/webracket-lib/compiler/private/primitives-db.rkt" primitive-names)
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-inventory.rkt" runtime-primitive-symbol-names)
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-initializer.rkt"
                   primitive-initializer-call-kind)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/runtime-symbol-constants.rkt"
@@ -97,8 +97,8 @@
 
 (module+ test
   (test-case "the runtime receives the ordered primitive name inventory"
-    (check-false (check-duplicates primitive-names eq?))
-    (check-equal? core-runtime-primitive-symbol-constants primitive-names))
+    (check-false (check-duplicates runtime-primitive-symbol-names eq?))
+    (check-equal? core-runtime-primitive-symbol-constants runtime-primitive-symbol-names))
 
   (test-case "portions of the profile count describe no effects or allocation"
     (define source

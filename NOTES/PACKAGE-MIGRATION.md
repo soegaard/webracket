@@ -138,8 +138,8 @@ pkgs/webracket-lib/
       get-env-path.rkt
       immediates.rkt
       parameters.rkt
+      primitive-inventory.rkt
       priminfo.rkt
-      primitives-db.rkt
       structs.rkt
       timings.rkt
       wasm-data.rkt
