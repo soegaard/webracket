@@ -582,57 +582,56 @@
                            (global.get $prop:output-port))))
 
      ;; prop-output-port-target : any/c -> (or/c output-port? #f)
-     ;;   Resolve a prop:output-port wrapper to its underlying output port.
-     ;;   The Reference allows either a direct output port or a field index
-     ;;   whose immutable field contains an output port. If the property is
-     ;;   present but unusable, Racket uses a discard port; WebRacket has no
-     ;;   discard-port subtype yet, so return #f and let callers follow their
-     ;;   existing unsupported-output-port path.
+     ;;   Follow direct properties and indexed fields to a concrete output port.
+     ;;   Return #f when no concrete port is reachable. For a recognized wrapper
+     ;;   with an unusable field, Racket uses a discard port.
      (func $prop-output-port-target
            (param $v (ref eq))
            (result   (ref eq))
 
-           (local $struct   (ref $Struct))
-           (local $type     (ref $StructType))
-           (local $sentinel (ref eq))
-           (local $prop-val (ref eq))
-           (local $raw      i32)
-           (local $idx      i32)
-           (local $fields   (ref $Array))
-           (local $field-v  (ref eq))
+           (local $struct     (ref $Struct))
+           (local $prop-val   (ref eq))
+           (local $idx        i32)
+           (local $fields     (ref $Array))
+           (local $checkpoint (ref eq))
+           (local $interval   i32)
+           (local $distance   i32)
 
            (if (ref.test (ref $OutputPort) (local.get $v))
                (then (return (local.get $v))))
-           (if (i32.eqz (ref.test (ref $Struct) (local.get $v)))
-               (then (return (global.get $false))))
-           (local.set $struct (ref.cast (ref $Struct) (local.get $v)))
-           (local.set $type   (struct.get $Struct $type (local.get $struct)))
-           (local.set $sentinel (call $cons (global.get $false)
-                                      (global.get $false)))
-           (local.set $prop-val
-                      (call $struct-type-property-lookup
-                            (local.get $type)
-                            (ref.cast (ref $StructTypeProperty)
-                                      (global.get $prop:output-port))
-                            (local.get $sentinel)))
-           (if (ref.eq (local.get $prop-val) (local.get $sentinel))
-               (then (return (global.get $false))))
-           (if (ref.test (ref $OutputPort) (local.get $prop-val))
-               (then (return (local.get $prop-val))))
-           (if (i32.eqz (ref.test (ref i31) (local.get $prop-val)))
-               (then (return (global.get $false))))
-           (local.set $raw (i31.get_u (ref.cast (ref i31) (local.get $prop-val))))
-           (if (i32.and (local.get $raw) (i32.const 1))
-               (then (return (global.get $false))))
-           (local.set $idx (i32.shr_u (local.get $raw) (i32.const 1)))
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
-           (if (i32.ge_u (local.get $idx) (array.len (local.get $fields)))
-               (then (return (global.get $false))))
-           (local.set $field-v (array.get $Array (local.get $fields) (local.get $idx)))
-           (if (result (ref eq))
-               (ref.test (ref $OutputPort) (local.get $field-v))
-               (then (local.get $field-v))
-               (else (global.get $false))))
+           (local.set $checkpoint (local.get $v))
+           (local.set $interval (i32.const 1))
+           (loop $resolve
+                 (if (i32.eqz (ref.test (ref $Struct) (local.get $v)))
+                     (then (return (global.get $false))))
+                 (local.set $struct (ref.cast (ref $Struct) (local.get $v)))
+                 (local.set $prop-val
+                            (call $struct-type-property-lookup
+                                  (struct.get $Struct $type (local.get $struct))
+                                  (ref.cast (ref $StructTypeProperty) (global.get $prop:output-port))
+                                  (global.get $false)))
+                 (if (call $fixnum?/i32 (local.get $prop-val))
+                     (then
+                      (local.set $idx
+                                 (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $prop-val)))
+                                            (i32.const 1)))
+                      (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                      (if (i32.ge_u (local.get $idx) (array.len (local.get $fields)))
+                          (then (return (global.get $false))))
+                      (local.set $v (array.get $Array (local.get $fields) (local.get $idx))))
+                     (else (local.set $v (local.get $prop-val))))
+                 (if (ref.test (ref $OutputPort) (local.get $v))
+                     (then (return (local.get $v))))
+                 ;; Compare against checkpoints at doubling intervals to detect cycles.
+                 (if (ref.eq (local.get $v) (local.get $checkpoint))
+                     (then (return (global.get $false))))
+                 (local.set $distance (i32.add (local.get $distance) (i32.const 1)))
+                 (if (i32.eq (local.get $distance) (local.get $interval))
+                     (then (local.set $checkpoint (local.get $v))
+                           (local.set $interval (i32.shl (local.get $interval) (i32.const 1)))
+                           (local.set $distance (i32.const 0))))
+                 (br $resolve))
+           (unreachable))
 
      ;; port-like?/i32 : any/c -> i32
      ;;   Recognize native ports and prop:input-port/prop:output-port wrappers.
@@ -885,11 +884,16 @@
                (then (local.set $p (call $current-output-port
                                          (global.get $missing)))))
            (if (i32.eqz (ref.test (ref $OutputPort) (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:flush-output)
-                           (global.get $string:output-port?)
-                           (local.get $p))
-                     (unreachable)))
+               (then
+                (if (i32.eqz (call $output-port-like?/i32 (local.get $p)))
+                    (then (call $raise-argument-error1
+                                (global.get $symbol:flush-output)
+                                (global.get $string:output-port?)
+                                (local.get $p))
+                          (unreachable)))
+                (local.set $p (call $prop-output-port-target (local.get $p)))
+                (if (ref.eq (local.get $p) (global.get $false))
+                    (then (return (global.get $void))))))
            (local.set $port (ref.cast (ref $OutputPort) (local.get $p)))
            (if (struct.get $OutputPort $closed (local.get $port))
                (then (call $raise-output-port-closed

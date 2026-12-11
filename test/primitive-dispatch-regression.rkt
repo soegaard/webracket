@@ -258,7 +258,9 @@
          (observe-custom-write-errors (lambda (p) (write-bytes #"AB" p))
                                       '(0 -1 3 #t 1.0 1208925819614629174706176))))
 
-(define (observe-custom-flush delegate? flush)
+;; make-buffered-output-port : -> (values output-port? output-port? (-> list?))
+;;   Make a custom writer and expose its sink and flush observations.
+(define (make-buffered-output-port)
   (define pending #"")
   (define sink (open-output-bytes))
   (define flush-calls '())
@@ -273,13 +275,18 @@
       [else
        (set! pending (bytes-append pending (subbytes bs start end)))
        (- end start)]))
-  (define p (make-output-port 'buffered always-evt receive void))
+  (values (make-output-port 'buffered always-evt receive void)
+          sink
+          (lambda () (reverse flush-calls))))
+
+(define (observe-custom-flush delegate? flush)
+  (define-values (p sink flush-calls) (make-buffered-output-port))
   (define out (if delegate? (make-output-port 'delegate always-evt p void) p))
   (define wrote (write-bytes #"ABC" out))
   (define before (bytes->list (get-output-bytes sink)))
   (define result (flush out))
   (list wrote before (void? result) (bytes->list (get-output-bytes sink))
-        (reverse flush-calls) (file-position* p) (file-position* out)))
+        (flush-calls) (file-position* p) (file-position* out)))
 
 (probe 'flush-output-callback
        (lambda () (observe-custom-flush #f (lambda (p) (flush-output p)))))
@@ -348,6 +355,57 @@
                  (bytes->list first-payload) (bytes->list input)
                  (file-position* p) (file-position* out)))
          (list (observe (bytes 120 65 66 67 121) #t) (observe #"xABCy" #f))))
+
+(struct wrapped-output (port) #:property prop:output-port 0)
+
+;; observe-wrapper-flush : procedure? procedure? -> list?
+;;   Observe writes and flushing through a wrapper around a buffered port.
+(define (observe-wrapper-flush wrap flush)
+  (define-values (p sink flush-calls) (make-buffered-output-port))
+  (define out (wrap p))
+  (define wrote (write-bytes #"ABC" out))
+  (define before (bytes->list (get-output-bytes sink)))
+  (define result
+    (catch exn:fail:contract? (lambda (e) (list 'contract (exn-message e)))
+           (lambda () (void? (flush out)))))
+  (list (output-port? out) wrote before result (bytes->list (get-output-bytes sink))
+        (flush-calls) (file-position* p)))
+
+(probe 'flush-output-property-field
+       (lambda () (observe-wrapper-flush wrapped-output (lambda (p) (flush-output p)))))
+
+;; direct-output-wrapper : output-port? -> output-port?
+;;   Create a wrapper whose property value is the port itself.
+(define (direct-output-wrapper p)
+  (struct direct-output () #:property prop:output-port p)
+  (direct-output))
+
+(probe 'flush-output-property-direct
+       (lambda () (observe-wrapper-flush direct-output-wrapper (lambda (p) (apply flush-output (list p))))))
+(probe 'flush-output-property-nested
+       (lambda ()
+         (observe-wrapper-flush (lambda (p) (wrapped-output (direct-output-wrapper (wrapped-output p))))
+                                (lambda (p) (flush-output p)))))
+(probe 'flush-output-property-discard
+       (lambda ()
+         (define out (wrapped-output #f))
+         (list (output-port? out) (write-bytes #"ABC" out) (void? (flush-output out)))))
+(probe 'flush-output-property-errors
+       (lambda ()
+         (define-values (p sink flush-calls) (make-buffered-output-port))
+         (close-output-port p)
+         (define closed-error
+           (catch exn:fail? exn-message (lambda () (flush-output (wrapped-output p)) #f)))
+         (define invalid-rejected?
+           (catch exn:fail:contract? (lambda (_) #t) (lambda () (flush-output #f) #f)))
+         (list closed-error invalid-rejected? (flush-calls))))
+(probe 'flush-output-property-cycle
+       (lambda ()
+         ;; A wrapper cycle made through unsafe mutation has no concrete destination.
+         (define a (wrapped-output #f))
+         (define b (wrapped-output a))
+         (unsafe-struct-set! a 0 b)
+         (list (output-port? a) (void? (flush-output a)))))
 RKT
   )
 
@@ -405,7 +463,13 @@ RKT
      ((3 (65 90 67) ((#t #f 3 0 3) (#t #f 2 0 2) (#t #f 1 0 1))
          (65 66 67) (120 65 90 67 121) 3 3)
       (3 (65 66 67) ((#t #t 5 1 4) (#t #t 5 2 4) (#t #t 5 3 4))
-         (120 65 66 67 121) (120 65 66 67 121) 3 3)))))
+         (120 65 66 67 121) (120 65 66 67 121) 3 3)))
+    (flush-output-property-field (#t 3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3))
+    (flush-output-property-direct (#t 3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3))
+    (flush-output-property-nested (#t 3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3))
+    (flush-output-property-discard (#t 3 #t))
+    (flush-output-property-errors ("flush-output: output port is closed" #t ()))
+    (flush-output-property-cycle (#t #t))))
 
 (define module-header
   #<<RKT
