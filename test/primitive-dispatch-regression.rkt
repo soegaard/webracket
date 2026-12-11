@@ -306,6 +306,48 @@
          (list (rejected? p) (rejected? outer) (reverse events))))
 (probe 'flush-output-callback-errors
        (lambda () (observe-custom-write-errors flush-output '(1 -1 #t 0.0))))
+
+(define (observe-immutable-write write-to)
+  (define saw-immutable? #f)
+  (define rejected-mutation? #f)
+  (define sink (open-output-bytes))
+  (define (receive bs start end nonblock? breakable?)
+    (set! saw-immutable? (immutable? bs))
+    (set! rejected-mutation?
+          (catch exn:fail:contract? (lambda (_) #t)
+                 (lambda () (bytes-set! bs start 90) #f)))
+    (write-bytes bs sink start end))
+  (define p (make-output-port 'observed always-evt receive void))
+  (define count (write-to p))
+  (list count saw-immutable? rejected-mutation? (bytes->list (get-output-bytes sink))))
+
+(probe 'write-bytes-immutable-callback
+       (lambda ()
+         (define input (bytes 65 66))
+         (list (observe-immutable-write (lambda (p) (write-bytes input p)))
+               (bytes->list input))))
+(probe 'write-string-immutable-callback
+       (lambda () (observe-immutable-write (lambda (p) (write-string "λZ" p)))))
+(probe 'write-bytes-immutable-slices
+       (lambda ()
+         (define (observe input change-source?)
+           (define first-payload #f)
+           (define ranges '())
+           (define sink (open-output-bytes))
+           (define (receive bs start end nonblock? breakable?)
+             (unless first-payload
+               (set! first-payload bs)
+               (when change-source? (bytes-set! input 2 90)))
+             (set! ranges (cons (list (immutable? bs) (eq? bs input) (bytes-length bs) start end) ranges))
+             (write-byte (bytes-ref bs start) sink)
+             1)
+           (define p (make-output-port 'short-write always-evt receive void))
+           (define out (make-output-port 'delegate always-evt p void))
+           (define count (apply write-bytes (list input out 1 4)))
+           (list count (bytes->list (get-output-bytes sink)) (reverse ranges)
+                 (bytes->list first-payload) (bytes->list input)
+                 (file-position* p) (file-position* out)))
+         (list (observe (bytes 120 65 66 67 121) #t) (observe #"xABCy" #f))))
 RKT
   )
 
@@ -356,7 +398,14 @@ RKT
     (flush-output-current-port (3 () #t (65 66 67) ((0 0 0 #f #t #t)) 3 3))
     (flush-output-closed-port (#t #t (write close)))
     (flush-output-callback-errors (((#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0))
-                                   (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))))
+                                   (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))
+    (write-bytes-immutable-callback ((2 #t #t (65 66)) (65 66)))
+    (write-string-immutable-callback (2 #t #t (206 187 90)))
+    (write-bytes-immutable-slices
+     ((3 (65 90 67) ((#t #f 3 0 3) (#t #f 2 0 2) (#t #f 1 0 1))
+         (65 66 67) (120 65 90 67 121) 3 3)
+      (3 (65 66 67) ((#t #t 5 1 4) (#t #t 5 2 4) (#t #t 5 3 4))
+         (120 65 66 67 121) (120 65 66 67 121) 3 3)))))
 
 (define module-header
   #<<RKT

@@ -5169,7 +5169,7 @@
            (struct.get $CustomOutputPort $write-proc (local.get $port)))
 
      ;; invoke-custom-output-port-writer : procedure? bytes? i32 i32 -> any/c
-     ;;   Call the writer with the offered slice and require exactly one result.
+     ;;   Call the writer with an immutable byte slice and require exactly one result.
      (func $invoke-custom-output-port-writer
            (param $proc (ref $Procedure)) ;; five-argument write procedure
            (param $bstr (ref $Bytes))     ;; bytes?
@@ -5177,6 +5177,18 @@
            (param $to   i32)              ;; end byte
            (result (ref eq))
 
+           ;; Each callback attempt snapshots its slice of a mutable source.
+           (if (i32.ne (struct.get $Bytes $immutable (local.get $bstr)) (i32.const 1))
+               (then (local.set $bstr
+                                (struct.new $Bytes
+                                            (i32.const 0) ;; hash
+                                            (i32.const 1) ;; immutable
+                                            (call $i8array-copy
+                                                  (struct.get $Bytes $bs (local.get $bstr))
+                                                  (local.get $from)
+                                                  (local.get $to))))
+                     (local.set $to (i32.sub (local.get $to) (local.get $from)))
+                     (local.set $from (i32.const 0))))
            (call $expect-one-value
                  (call_ref $ProcedureInvoker
                            (local.get $proc)
