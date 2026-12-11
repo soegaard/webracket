@@ -359,9 +359,7 @@
         (assoc name dependency-exports)))
   (cond
     [found (cadr found)]
-    [(primitive-module-name? name)
-     (for/list ([info (in-list primitive-db)])
-       (primitive-info-name info))]
+    [(primitive-module-name? name) primitive-names]
     [else
      (raise-arguments-error who
                             "import dependency has no export table entry"
@@ -609,8 +607,9 @@
 ;; webify-primitive-name? : symbol? -> boolean?
 ;;   Check whether a kernel-origin binding is already a known Webify primitive.
 (define (webify-primitive-name? name)
-  (for/or ([info (in-list primitive-db)])
-    (symbolic-name=? (primitive-info-name info) (kernel-primitive-base-name name))))
+  (define base (kernel-primitive-base-name name))
+  (for/or ([candidate (in-list primitive-names)])
+    (symbolic-name=? candidate base)))
 
 ;; kernel-primitive-base-name : symbol? -> symbol?
 ;;   Strip the host expander's `kernel:` prefix from synthetic #%kernel names.
@@ -621,10 +620,9 @@
      (string->symbol (substring text (string-length "kernel:")))]
     [else name]))
 
-;; kernel-primitive-export-names : primitive-info? -> (listof symbol?)
+;; kernel-primitive-export-names : symbol? -> (listof symbol?)
 ;;   List the public and host-expander alias names for one #%kernel primitive.
-(define (kernel-primitive-export-names info)
-  (define name (primitive-info-name info))
+(define (kernel-primitive-export-names name)
   (define base (kernel-primitive-base-name name))
   (if (eq? name base)
       (list base (string->symbol (format "kernel:~a" (symbol->string base))))
@@ -635,9 +633,7 @@
 (define (kernel-dependency-export-row)
   (list '#%kernel
         (remove-duplicates
-         (append*
-          (for/list ([info (in-list primitive-db)])
-            (kernel-primitive-export-names info))))))
+         (append-map kernel-primitive-export-names primitive-names))))
 
 ;; dependency-exports/add-kernel : dependency-exports -> dependency-exports
 ;;   Add a synthetic #%kernel row so unhinted kernel primitive imports can resolve.

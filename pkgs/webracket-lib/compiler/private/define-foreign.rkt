@@ -368,12 +368,12 @@
 (require racket/match
          racket/format
          racket/string
-         (only-in "primitives-db.rkt" primitive-db primitive-info-name)
+         (only-in "primitives-db.rkt" primitive-names)
          (only-in "wasm-utils.rkt" $ prim:))
 
 (define core-primitive-names
-  (for/hasheq ([entry (in-list primitive-db)])
-    (values (primitive-info-name entry) #t)))
+  (for/hasheq ([name (in-list primitive-names)])
+    (values name #t)))
 (define ffi-primitive-prefix "ffi:primitive:")
 
 ;; ffi-wasm-stem : symbol? -> symbol?

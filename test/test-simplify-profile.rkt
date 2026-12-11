@@ -13,63 +13,7 @@
 (define repo-root
   (simplify-path (build-path here 'up)))
 
-;; maybe-local-racket-path : -> (or/c path? #f)
-;;   Prefer the sibling local Racket checkout when present.
-(define (maybe-local-racket-path)
-  (define p
-    (simplify-path
-     (build-path repo-root 'up "racket" "racket" "bin" "racket")))
-  (and (file-exists? p) p))
-
-;; maybe-local-raco-path : -> (or/c path? #f)
-;;   Prefer the sibling local Racket checkout when present.
-(define (maybe-local-raco-path)
-  (define p
-    (simplify-path
-     (build-path repo-root 'up "racket" "racket" "bin" "raco")))
-  (and (file-exists? p) p))
-
-;; racket-path : path?
-;;   Pick one Racket executable for the whole test run.
-(define racket-path
-  (or (maybe-local-racket-path)
-      (find-executable-path "racket")))
-
-;; raco-path : path?
-;;   Pick one `raco` executable for the whole test run.
-(define raco-path
-  (or (maybe-local-raco-path)
-      (find-executable-path "raco")))
-
-;; collects-root : path?
-;;   Derive the matching collects root for the selected toolchain.
-(define collects-root
-  (cond
-    [(maybe-local-racket-path)
-     (simplify-path
-      (build-path repo-root 'up "racket" "racket" "collects"))]
-    [else
-     (find-system-path 'collects-dir)]))
-
-;; skip! : string? -> none
-;;   Exit cleanly with a visible skip reason instead of failing misleadingly.
-(define (skip! msg)
-  (displayln (string-append "SKIP: " msg))
-  (exit 0))
-
-(unless racket-path
-  (skip! "could not find a Racket executable"))
-
-(unless raco-path
-  (skip! "could not find a raco executable"))
-
-(unless (directory-exists? collects-root)
-  (skip! (format "collects directory not found: ~a" collects-root)))
-
-;; make-temp-dir : string? -> path?
-;;   Create a fresh temporary directory for one test run.
-(define (make-temp-dir template)
-  (make-temporary-file template 'directory))
+(define racket-path (find-system-path 'exec-file))
 
 ;; write-source! : path? string? string? -> path?
 ;;   Write a temporary source file and return its path.
@@ -82,20 +26,14 @@
   p)
 
 ;; build-env : path? -> environment-variables?
-;;   Construct an isolated subprocess environment for compiler checks.
+;;   Use checkout collections and the test runner's selected toolchain cache.
 (define (build-env compiled-root)
   (define env (environment-variables-copy (current-environment-variables)))
-  (environment-variables-set!
-   env
-   #"PLTCOLLECTS"
-   (string->bytes/utf-8
-    (format "~a:~a"
-            (path->string (build-path repo-root "pkgs"))
-            (path->string collects-root))))
-  (environment-variables-set!
-   env
-   #"PLTCOMPILEDROOTS"
-   (string->bytes/utf-8 (path->string compiled-root)))
+  (parameterize ([current-environment-variables env])
+    (putenv "PLTCOLLECTS"
+            (string-append (path->string (build-path repo-root "pkgs")) ":" (or (getenv "PLTCOLLECTS") "")))
+    (unless (getenv "PLTCOMPILEDROOTS")
+      (putenv "PLTCOMPILEDROOTS" (string-append (path->string compiled-root) ":"))))
   env)
 
 ;; run/collect : path? (listof string?) path? environment-variables? exact-positive-integer? -> values
@@ -132,23 +70,11 @@
             (string-append (channel-get out-ch)
                            (channel-get err-ch)))))
 
-;; precompile-webracket! : environment-variables? -> void
-;;   Build `webracket.rkt` once with the isolated compiled-root environment.
-(define (precompile-webracket! env)
-  (define-values (status output)
-    (run/collect raco-path
-                 (list "make" "webracket.rkt")
-                 repo-root
-                 env
-                 240))
-  (check-equal? status 0
-                (format "precompile failed\n--- output ---\n~a" output)))
-
 ;; compile-with-profile : path? path? environment-variables? -> values
 ;;   Compile one source file and return exit status plus the combined transcript.
 (define (compile-with-profile source-path dest-dir env)
   (run/collect racket-path
-               (list (path->string (build-path repo-root "webracket.rkt"))
+               (list "-y" (path->string (build-path repo-root "webracket.rkt"))
                      "--browser"
                      "--dest" (path->string dest-dir)
                      "--timings"
@@ -175,7 +101,7 @@
    (format "expected output to match ~a\n--- output ---\n~a" pattern output)))
 
 (define temp-root
-  (make-temp-dir "webracket-simplify-profile~a"))
+  (make-temporary-file "webracket-simplify-profile-~a" 'directory (build-path repo-root "local")))
 (define compiled-root
   (build-path temp-root "compiled"))
 (define generated-root
@@ -211,7 +137,6 @@
    "simplify-profile"
    (test-case
     "module compile emits simplify profile report"
-    (precompile-webracket! env)
     (define dest-dir (build-path generated-root "module-simplify"))
     (make-directory* dest-dir)
     (define-values (status output)
@@ -248,7 +173,17 @@
     (check-equal? status 0 output)
     (assert-output-matches! "rule\tlet-unused-pure\tfires\t[1-9]" output))))
 
+;; run-profile-suite : -> exact-nonnegative-integer?
+;;   Run the same assertions from the CLI and the repository test runner.
+(define (run-profile-suite)
+  (dynamic-wind
+    void
+    (lambda () (run-tests test-suite/simplify-profile))
+    (lambda () (delete-directory/files temp-root))))
+
+(module+ test
+  (check-equal? (run-profile-suite) 0))
+
 (module+ main
-  (define result
-    (run-tests test-suite/simplify-profile))
+  (define result (run-profile-suite))
   (exit (if (zero? result) 0 1)))

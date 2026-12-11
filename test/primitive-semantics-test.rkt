@@ -7,6 +7,7 @@
 (define-runtime-path semantics "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
 (define-runtime-path arity-adapter "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt")
 (define-runtime-path result-adapter "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt")
+(define-runtime-path initializer-adapter "../pkgs/webracket-lib/compiler/private/primitive-initializer.rkt")
 
 ;; parse : list? -> primitive-semantics?
 ;;   Build a test entry without adding it to any registry or compiler table.
@@ -55,6 +56,7 @@
         (simplify-path name)))
     (check-not-false (member (simplify-path arity-adapter) direct-imports) (format "~s" direct-imports))
     (check-not-false (member (simplify-path result-adapter) direct-imports) (format "~s" direct-imports))
+    (check-not-false (member (simplify-path initializer-adapter) direct-imports) (format "~s" direct-imports))
     (check-false (member (simplify-path semantics) direct-imports))
     ;; Compare against the live, unchanged compiler tables, not copies in the test.
     (define current-arity (dynamic-require compiler 'primitive-arity))
@@ -126,6 +128,8 @@
   (check-equal? (primitive-behavior-allocation (primitive-signature-behavior (signature 'box)))
                 '(fresh mutable))
   (check-equal? (primitive-behavior-raises (primitive-signature-behavior (signature 'box))) 'unknown)
+  (check-equal? (primitive-signature-behavior (signature 'cons))
+                (primitive-behavior 'none '(fresh immutable) 'unknown 'unknown 'never))
   (check-equal? (primitive-behavior-allocation (primitive-signature-behavior (signature 'values))) 'may)
   (check-equal? (primitive-behavior-raises (primitive-signature-behavior (signature 'values))) 'unknown)
   (check-equal? (map (lambda (sig) (primitive-behavior-raises (primitive-signature-behavior sig)))
@@ -167,15 +171,15 @@
     (check-equal? (primitive-signature-behavior sig)
                   (primitive-behavior 'unknown 'unknown 'unknown 'unknown 'never))))
 
-(test-case "immutable-box describes normal returns without broad optimization permissions"
+(test-case "immutable-box describes fresh normal returns and leaves resource behavior unknown"
   (define sig (signature 'box-immutable))
   (check-equal? (primitive-signature-results sig) '(values immutable-box))
   (check-equal? (primitive-semantics-arity (entry 'box-immutable)) 1)
   (check-equal? (primitive-signature-result-arity sig 1) 1)
   (check-equal? (primitive-signature-behavior sig)
-                (primitive-behavior 'none 'may 'unknown 'unknown 'never)))
+                (primitive-behavior 'none '(fresh immutable) 'unknown 'unknown 'never)))
 
-(test-case "vector has the exact variadic shape and conservative result behavior"
+(test-case "vector has the exact variadic shape and returns a fresh vector"
   (define sig (signature 'vector))
   (check-equal? (primitive-signature-arguments sig) '())
   (check-equal? (primitive-signature-rest sig) (primitive-argument 'elements 'any))
@@ -185,7 +189,7 @@
   (check-equal? (primitive-semantics-arity (entry 'vector)) (arity-at-least 0))
   (for ([n '(0 1 2 3 6)]) (check-equal? (primitive-signature-result-arity sig n) 1))
   (check-equal? (primitive-signature-behavior sig)
-                (primitive-behavior 'none 'may 'unknown 'unknown 'never)))
+                (primitive-behavior 'none '(fresh mutable) 'unknown 'unknown 'never)))
 
 (test-case "zero results, void, arbitrary results, nonreturn, and rest aliases differ"
   (for ([count '(0 1 2 17 1000000)])

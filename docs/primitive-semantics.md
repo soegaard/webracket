@@ -297,10 +297,9 @@ handling, and references outside the adoption list use the legacy lookup.
 Existing runtime primitive objects use the same arity projection as the compiler.
 Their result-count metadata comes from `priminfo.rkt`, which also determines
 whether the runtime creates a first-class object for a primitive.
-`private/primitives-db.rkt` stores names used by module resolution and runtime
-generation, along with legacy optimizer flags. The `letrec` classifier uses
-`pure` and `allocates` with `restricted` as a veto. Sequential evaluation is
-its fallback.
+`private/primitives-db.rkt` keeps the ordered name inventory shared by module
+resolution, FFI naming, and runtime symbol generation. Profiling and `letrec`
+lowering read behavior from this module's signatures.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and
@@ -648,6 +647,35 @@ The same batch migrates the existing repeatability decisions for `boolean?`,
 `char?`, `string?`, and `symbol?`. The comparison suite exercises those facts
 in character comparisons whose operands branch on the predicates. It checks
 renamed bindings, foreign bindings, and calls with observable operand evaluation.
+
+## Initializer ordering and simplifier profiling
+
+`private/primitive-initializer.rkt` gives both consumers a narrow query for the
+verified core binding and actual positional argument count. Renamed core imports
+retain their binding identity.
+Lexical shadows, provider-owned aliases, and FFI names lack a core decision.
+
+The simplifier's `unsimplified-pure-apps` counter uses `effects none` and
+`allocation none` to classify argument calls. `unsimplified-foldable-looking-apps`
+also uses the existing single-value check. These diagnostics describe behavior
+on valid calls. Both counters analyze arguments only when profiling is enabled.
+
+For `letrec`, Waddell and SCC lowering use the signature alongside a proof about
+operand evaluation. A movable call needs nonallocating, effect-free behavior,
+`checks-only` exceptions, guaranteed termination, and a direct call with no
+argument packaging. The current proof accepts
+unrestricted `any` operands, with no pending dependent requirements, and verifies
+that each operand produces one value and that the initializer produces the
+binding's expected count. Reads must come from initialized, unassigned locals.
+Table entries for allocation, effects, and result counts describe the Wasm
+operation after its inputs pass the declared checks.
+
+Fresh constructors such as `box` enter the ordered allocation class. Heap
+number constructions also stay in order. Other initializers use the sequential
+path when their checks or behavior remain unproven. For example, `vector-ref`
+can read mutable data and check bounds, and `make-vector` can fail its size check.
+SCC pruning still requires its separate discard and result-count proofs.
+[Initializer regression](../test/primitive-initializer-regression.rkt)
 
 ## Fifth compiler consumer: unused-call elimination
 
@@ -1207,9 +1235,9 @@ This changes the source of the decisions, with no claimed speedup.
 
 The ninth entry describes core `box-immutable` as a unary operation taking `any`
 and normally returning one `immutable-box`. The declaration records no effects
-on existing state and `allocation may`; raising and termination remain unknown,
-and constant folding remains `never`. It makes no freshness claim. Adding this
-entry initially supplied facts for the result predicate and mutability adapters.
+on existing state and a fresh immutable allocation. Resource failure and
+termination remain unknown, and constant folding remains `never`. The record
+also supplies facts for the result predicate and mutability adapters.
 Its arity and single-result facts were adopted in the later constructor batch.
 
 Four existing folds now obtain their answers from the two result adapters:
@@ -1252,14 +1280,14 @@ The tenth entry describes the variadic core constructor:
   [binding (core vector)]
   [signatures [(#:rest [elements any]) -> (values mutable-vector)]]
   [effects none]
-  [allocation may]
+  [allocation (fresh mutable)]
   [lowering vector])
 ```
 
 It accepts zero or more values and normally returns one mutable vector, including
-for zero arguments. The declaration leaves raising and termination unknown,
-keeps constant folding at `never`, and makes no freshness claim. Its addition
-initially supplied facts for the result predicate and mutability adapters.
+for zero arguments. The runtime constructs a fresh vector. The declaration
+leaves raising and termination unknown and keeps constant folding at `never`.
+The record also supplies facts for the result predicate and mutability adapters.
 Its arity and single-result facts were adopted in the later constructor batch.
 
 | Expression | Predicate result on a normal return | Adapter |

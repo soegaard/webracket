@@ -30,9 +30,7 @@
          racket/match
          racket/runtime-path
          racket/set
-         (only-in "../private/primitives-db.rkt"
-                  primitive-db
-                  primitive-info-name)
+         (only-in "../private/primitives-db.rkt" primitive-names)
          (only-in "read-provider.rkt"
                   webify-read-public-alias-symbols)
          (only-in "regexp-provider.rkt"
@@ -329,14 +327,8 @@
     (for/list ([report (in-list reports)])
       (webify-module-report->primitive-table-requests report)))))
 
-;; primitive-db-keys : -> (listof symbol?)
-;;   Read the stable primitive database keys without loading primitives.rkt.
-(define (primitive-db-keys)
-  (for/list ([info (in-list primitive-db)])
-    (primitive-info-name info)))
-
 (define primitive-db-keys-set
-  (list->seteq (primitive-db-keys)))
+  (list->seteq primitive-names))
 
 ;; webify-primitive-provider-shadowed-names : -> (listof symbol?)
 ;;   Return public provider-owned names that still exist in the primitive DB.
@@ -399,8 +391,7 @@
 ;;   Read available primitive keys for preflight diagnostics.
 (define (primitive-table-keys module)
   (cond
-    [(primitive-module-name? module)
-     (primitive-db-keys)]
+    [(primitive-module-name? module) primitive-names]
     [else
      '()]))
 

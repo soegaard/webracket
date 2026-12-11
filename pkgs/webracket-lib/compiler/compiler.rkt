@@ -88,10 +88,8 @@
                   primitive-list-result-ref primitive-list-call-names primitive-list-call-result-ref)
          (only-in "private/primitive-accessor-result.rkt"
                   primitive-accessor-result-ref)
-         (only-in "private/primitives-db.rkt"
-                  primitive-db
-                  primitive-info-name
-                  primitive-info-properties)
+         (only-in "private/primitive-initializer.rkt"
+                  primitive-profile-pure-call? primitive-initializer-call-kind)
          "runtime-wasm.rkt"   ;
          (only-in "runtime-wasm/initializer-batches.rkt"
                   top-level-initializer
@@ -1250,7 +1248,6 @@
 (define primitive-arity-cache (make-hash))
 (define primitive-single-value-cache (make-hash))
 (define primitive-boolean-value-cache (make-hash))
-(define primitive-info-cache #f)
 (define primitive-value-cache (make-hasheq))
 (define-runtime-path primitives-module-path "../../webracket/primitives.rkt")
 (define-runtime-path compiler-source-path "compiler.rkt")
@@ -1276,26 +1273,6 @@
               [unwrapped (console-bridge-primitive-normalize raw)])
          (and (set-member? primitives-set unwrapped)
               unwrapped))))
-
-(define (ensure-primitive-info-cache!)
-  (or primitive-info-cache
-      (let ([ht (make-hasheq)])
-        (for ([info (in-list primitive-db)])
-          (hash-set! ht (primitive-info-name info) info))
-        (set! primitive-info-cache ht)
-        ht)))
-
-;; primitive-info/ref : symbol? -> (or/c primitive-info? #f)
-;;   Look up primitive metadata from `primitives-db.rkt`.
-(define (primitive-info/ref sym)
-  (hash-ref (ensure-primitive-info-cache!) sym #f))
-
-;; primitive-has-property? : symbol? symbol? -> boolean?
-;;   Check whether primitive `sym` has property `prop`.
-(define (primitive-has-property? sym prop)
-  (define info (primitive-info/ref sym))
-  (and info
-       (memq prop (primitive-info-properties info))))
 
 ;; foldable?/legacy : (or/c syntax? variable? symbol?) -> boolean?
 ;;   Use the approved evaluator inventory independently of the metadata projection.
@@ -5367,6 +5344,21 @@
                  (define id (namespace-symbol->identifier sym))
                  (and (identifier-binding id) id)))))
 
+;; primitive-behavior-binding-name : identifier? -> (or/c symbol? #f)
+;;   Resolve the implementation of a primitive, including a renamed import.
+(define (primitive-behavior-binding-name id)
+  (define spelling (syntax-e id))
+  (and (not (ffi-primitive? spelling))
+       (not (provider-owned-primitive-alias? spelling))
+       (match (identifier-binding id)
+         [(list _ original _ nominal _ _ _)
+          (for/or ([name (in-list (list spelling original nominal))])
+            (and (compiler-primitive? name)
+                 (not (ffi-primitive? name))
+                 (let ([canonical (simplify-primitive-identifier name)])
+                   (and canonical (free-identifier=? canonical id) name))))]
+         [_ #f])))
+
 ;; same-expression-variable? : variable? variable? -> boolean?
 ;;   Require binding identity, retaining scopes when an identifier is unbound.
 (define (same-expression-variable? x y)
@@ -5910,9 +5902,17 @@
             (and (repeatable-comparison-primitive? (primitive-reference-symbol e0))
                  (andmap repeatable-comparison-expression? e1))]
            [else #f]))))
+    (define profile-primitive-names (and simplify-profile-enabled? (make-hasheq)))
+    ;; profile-pure-call? : LFE Expr exact-nonnegative-integer? -> boolean?
+    ;;   Recognize a core signature that declares no effects or allocation.
+    (define (profile-pure-call? operator count)
+      (define name
+        (and (variable? operator)
+             (let ([id (variable-id operator)])
+               (hash-ref! profile-primitive-names id (lambda () (primitive-behavior-binding-name id))))))
+      (and name (primitive-profile-pure-call? name count)))
     ;; pure-expression? : LFE Expr -> boolean?
-    ;;   Estimate primitive-metadata purity for profiling.
-    ;; Purity does not establish discardability; deletion uses the proof above.
+    ;;   Estimate purity for profile counters using behavior on valid calls.
     (define (pure-expression? e)
       (nanopass-case (LFE Expr) e
         [,x
@@ -5931,9 +5931,7 @@
         [(begin ,s ,e0 ,e1 ...)
          (andmap pure-expression? (cons e0 e1))]
         [(app ,s ,e0 ,e1 ...)
-         (define sym (primitive-reference-symbol e0))
-         (and sym
-              (primitive-has-property? sym 'pure)
+         (and (profile-pure-call? e0 (length e1))
               (andmap pure-expression? e1))]
         [else
          #f]))
@@ -7937,7 +7935,8 @@
            (simplify-profile-note! family
                                    `(app ,s ,e0 ,e1 ...)
                                    partially-folded))
-         (when (and (not folded)
+         (when (and simplify-profile-enabled?
+                    (not folded)
                     (not partially-folded)
                     (variable? e0))
            (define op
@@ -10689,6 +10688,10 @@
     (define h #'lower-letrec-values)
     (define current-letrec-ambient-lhs-set
       (make-parameter empty-set))
+    ;; Alpha-renamed identifiers may no longer report a lexical binding.
+    (define current-initialized-locals (make-parameter empty-set))
+    (define initializer-primitive-names (make-hasheq))
+    (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
 
     (define (referenced-vars e)
       (define (Expr* es)
@@ -10804,55 +10807,74 @@
           [else #f]))
       (Expr e))
     
-    (define (effect-free-simple-kind e lhs-set)
-      (define (join-simple-kinds k1 k2)
+    ;; simple-initializer-kind : LFE2+ Expr exact-nonnegative-integer? id-set? (or/c assigned-analysis? id-set?) -> (or/c 'pure 'allocates #f)
+    ;;   Prove the initializer's call checks, readiness, result count and ordering class.
+    (define (simple-initializer-kind rhs count lhs-set assigned)
+      (define initialized (current-initialized-locals))
+      (define ambient (current-letrec-ambient-lhs-set))
+      ;; join : (or/c 'pure 'allocates #f) (or/c 'pure 'allocates #f) -> (or/c 'pure 'allocates #f)
+      ;;   Preserve the ordering requirement of either subexpression.
+      (define (join k1 k2)
+        (and k1 k2 (if (or (eq? k1 'allocates) (eq? k2 'allocates)) 'allocates 'pure)))
+      ;; sequence-kind : list? (or/c exact-nonnegative-integer? #f) -> (or/c 'pure 'allocates #f)
+      ;;   Check each prefix for safe evaluation and the last expression for its result count.
+      (define (sequence-kind es count)
         (cond
-          [(or (not k1) (not k2)) #f]
-          [(or (eq? k1 'allocates)
-               (eq? k2 'allocates))
-           'allocates]
+          [(null? es) 'pure]
+          [(null? (cdr es)) (Expr (car es) count)]
           [else
-           'pure]))
-      (define (Expr* es)
-        (for/fold ([kind 'pure]) ([e (in-list es)])
-          (join-simple-kinds kind (Expr e))))
-      (define (letrec-primitive-order-class x)
-        (define info
-          (primitive-info/ref (syntax-e (variable-id x))))
-        (and info
-             (let ([props (primitive-info-properties info)])
-               (cond
-                 [(and (memq 'allocates props)
-                       (not (memq 'restricted props)))
-                  'allocates]
-                 [(and (memq 'pure props)
-                       (not (memq 'restricted props)))
-                  'pure]
-                 [else
-                  #f]))))
-      (define (letrec-simple-primitive-application? rator rands)
-        (and (variable? rator)
-             (compiler-primitive? (variable-id rator))
-             (not (special-primitive? rator))
-             (let ([rator-kind (letrec-primitive-order-class rator)])
-               (and (memq rator-kind '(pure allocates))
-                    (let ([args-kind (Expr* rands)])
-                      (and args-kind
-                           (join-simple-kinds rator-kind args-kind)))))))
-      (define (Expr e)
+           (define prefix (Expr (car es) #f))
+           (and prefix (join prefix (sequence-kind (cdr es) count)))]))
+      ;; application-kind : LFE2+ Expr list? (or/c exact-nonnegative-integer? #f) -> (or/c 'pure 'allocates #f)
+      ;;   Combine the direct call's metadata with the proofs for its operands.
+      (define (application-kind operator operands count)
+        (define name
+          (and (not instrumented?) (variable? operator) (not (special-primitive? operator))
+               (let ([id (variable-id operator)])
+                 (define owner
+                   (hash-ref! initializer-primitive-names id (lambda () (primitive-behavior-binding-name id))))
+                 ;; The lowerer still needs a direct core call. A differently
+                 ;; named operator can use the general application ABI.
+                 (and (eq? owner (syntax-e id)) owner))))
+        (define argc (length operands))
+        (define spec (and name (primitive-inline-spec-ref name)))
+        (define kind
+          (and name (or (not spec) (primitive-inline-spec-covers? spec argc))
+               (primitive-initializer-call-kind name argc count)))
+        (and kind
+             ;; Optional-rest and variadic entry points can package operands
+             ;; even when the primitive body does not allocate.
+             (or (eq? kind 'allocates) (not spec) (memq (primitive-inline-spec-kind spec) '(fixed optional)))
+             (for/fold ([combined kind]) ([operand (in-list operands)] #:break (not combined))
+               (join combined (Expr operand 1)))))
+      ;; Expr : LFE2+ Expr (or/c exact-nonnegative-integer? #f) -> (or/c 'pure 'allocates #f)
+      ;;   Match the required result count, allowing any count in an ignored position.
+      (define (Expr e count)
+        (define single? (or (not count) (= count 1)))
         (nanopass-case (LFE2+ Expr) e
-          [(quote ,s ,d)            'pure]
-          [(quote-syntax ,s ,d)     'pure]
-          [,x                       (and (not (set-in? x lhs-set)) 'pure)]
-          [(top ,s ,x)              'pure]
-          [(if ,s ,e0 ,e1 ,e2)      (Expr* (list e0 e1 e2))]
-          [(begin ,s ,e0 ,e1 ...)   (Expr* (cons e0 e1))]
-          [(begin0 ,s ,e0 ,e1 ...)  (Expr* (cons e0 e1))]
-          [(app ,s ,e0 ,e1 ...)     (letrec-simple-primitive-application? e0 e1)]
-          [else                     #f]))
-      (and (lhs-free? e lhs-set)
-           (Expr e)))
-    
+          [(quote ,s ,d)
+           (define v (datum-value d))
+           (and single?
+                ;; Heap numbers are emitted as constructions at the use site.
+                (if (and (number? v) (not (wr-signed-fixnum? v))) 'allocates 'pure))]
+          [(quote-syntax ,s ,d) (and single? 'allocates)]
+          [,x                  (and single? (set-in? x initialized) (assigned-analysis? assigned)
+                                   (not (var-assigned? assigned x))
+                                   (not (set-in? x lhs-set))
+                                   (not (set-in? x ambient))
+                                   'pure)]
+          [(if ,s ,e0 ,e1 ,e2)
+           (define test-kind (Expr e0 1))
+           (define then-kind (and test-kind (Expr e1 count)))
+           (and then-kind (join test-kind (join then-kind (Expr e2 count))))]
+          [(begin ,s ,e0 ,e1 ...) (sequence-kind (cons e0 e1) count)]
+          [(begin0 ,s ,e0 ,e1 ...)
+           (define first-kind (Expr e0 count))
+           (and first-kind (join first-kind (sequence-kind e1 #f)))]
+          [(app ,s ,e0 ,e1 ...) (application-kind e0 e1 count)]
+          [else #f]))
+      (Expr rhs count))
+
     (define (lambda-clause? xs e)
       (and (= (length xs) 1)
            (nanopass-case (LFE2+ Expr) e
@@ -10928,63 +10950,17 @@
     (define (all-unassigned-bindings? xs assigned)
       (for/and ([x (in-list xs)])
         (not (var-assigned? assigned x))))
-    (define (simple-values-kind xs rhs lhs-set assigned)
-      (define (join-mv-kind kind mv-kind)
-        (cond
-          [(or (not kind) (not mv-kind)) #f]
-          [(or (eq? kind 'allocates)
-               (eq? mv-kind 'allocates))
-           'allocates]
-          [else
-           'pure]))
-      (define (MV rhs)
-        (nanopass-case (LFE2+ Expr) rhs
-          [(app ,s ,e0 ,e1 ...)
-           (and (variable? e0)
-                (free-identifier=? (variable-id e0) #'values)
-                (= (length xs) (length e1))
-                (for/fold ([kind 'pure]) ([e (in-list e1)])
-                  (join-mv-kind kind (effect-free-simple-kind e lhs-set))))]
-          [(begin ,s ,e0 ,e1 ...)
-           (match (cons e0 e1)
-             [(list prefix ... last)
-              (join-mv-kind (for/fold ([kind 'pure]) ([e (in-list prefix)])
-                              (join-mv-kind kind (effect-free-simple-kind e lhs-set)))
-                            (MV last))])]
-          [(begin0 ,s ,e0 ,e1 ...)
-           (match (cons e0 e1)
-             [(list first rest ...)
-              (join-mv-kind (MV first)
-                            (for/fold ([kind 'pure]) ([e (in-list rest)])
-                              (join-mv-kind kind (effect-free-simple-kind e lhs-set))))])]
-          [(if ,s ,e0 ,e1 ,e2)
-           (join-mv-kind (effect-free-simple-kind e0 lhs-set)
-                         (join-mv-kind (MV e1)
-                                       (MV e2)))]
-          [else
-           #f]))
-      (and (all-unassigned-bindings? xs assigned)
-           (MV rhs)))
+    ;; classify-nonunreferenced-clause : list? LFE2+ Expr id-set? any/c -> symbol?
+    ;;   Select the lowering class for a binding whose result is needed.
     (define (classify-nonunreferenced-clause xs rhs lhs-set assigned)
       (cond
-        [(and (single-unassigned-binding? xs assigned)
-              (lambda-clause? xs rhs))
-         'lambda]
-        [(simple-values-kind xs rhs lhs-set assigned)
-         => (lambda (kind)
-              (case kind
-                [(pure)      'simple-pure]
-                [(allocates) 'simple-allocates]
-                [else        'complex]))]
-        [(and (single-unassigned-binding? xs assigned)
-              (effect-free-simple-kind rhs lhs-set))
-         => (lambda (kind)
-              (case kind
-                [(pure)      'simple-pure]
-                [(allocates) 'simple-allocates]
-                [else        'complex]))]
+        [(not (all-unassigned-bindings? xs assigned)) 'complex]
+        [(lambda-clause? xs rhs) 'lambda]
         [else
-         'complex]))
+         (case (simple-initializer-kind rhs (length xs) lhs-set assigned)
+           [(pure)      'simple-pure]
+           [(allocates) 'simple-allocates]
+           [else        'complex])]))
     (define (classify-clause xs rhs lhs-set referenced assigned)
       (cond
         [(and (for/and ([x (in-list xs)])
@@ -11990,7 +11966,26 @@
   (ModuleLevelForm     : ModuleLevelForm     (M) -> ModuleLevelForm     ())
   (GeneralTopLevelForm : GeneralTopLevelForm (G) -> GeneralTopLevelForm ())
   (Formals             : Formals             (F) -> Formals             ())
+  (Abstraction : Abstraction (AB) -> Abstraction ()
+    [(λ ,s ,f ,e0)
+     (define parameters
+       (nanopass-case (LFE2+ Formals) f
+         [(formals (,x ...)) x]
+         [(formals (,x0 ,x1 ... . ,xd)) (cons x0 (cons xd x1))]
+         [(formals ,x) (list x)]))
+     (define body
+       (parameterize ([current-initialized-locals
+                       (set-union (current-initialized-locals) (ids->id-set parameters))])
+         (Expr e0)))
+     `(λ ,s ,f ,body)])
   (Expr : Expr (E) -> Expr ()
+    [(let-values ,s ([(,x ...) ,e] ...) ,e0)
+     (define lowered-rhss (map Expr e))
+     (define body
+       (parameterize ([current-initialized-locals
+                       (set-union (current-initialized-locals) (binding-vars-set x))])
+         (Expr e0)))
+     `(let-values ,s ([(,x ...) ,lowered-rhss] ...) ,body)]
     [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
      (define cluster-lhs-set
        (binding-vars-set x))

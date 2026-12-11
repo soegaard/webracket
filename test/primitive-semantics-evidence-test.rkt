@@ -70,7 +70,6 @@
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt" current-primitive-arity-mode)
          "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/immediates.rkt" immediate-rep)
-         "../pkgs/webracket-lib/compiler/private/primitives-db.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/shared-types.rkt" generate-shared-types)
@@ -299,7 +298,6 @@
 ;;   Record live old tables alongside descriptive facts without equating their meanings.
 (define (comparison-row entry)
   (define name (primitive-semantics-name entry))
-  (define info (findf (lambda (info) (eq? name (primitive-info-name info))) primitive-db))
   (define reflected (primitive->description name))
   (define inline (old:primitive-inline-spec-ref name))
   (hasheq
@@ -338,7 +336,6 @@
                                  [else (hash-ref classifications name)]))
    'oldEffectiveArity (~s (old:primitive-arity/legacy name))
    'declaredArity (~s (primitive-semantics-arity entry))
-   'oldProperties (and info (map ~a (primitive-info-properties info)))
    'oldSingleValued (and (old:single-valued-primitive?/legacy name) #t)
    'hostResultArity (~s (primitive-description-result-arity reflected))
    'oldFoldable (and (old:foldable?/legacy name) #t)

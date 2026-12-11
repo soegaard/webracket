@@ -12,7 +12,6 @@
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       foldable? foldable?/legacy wr-signed-fixnum? simplify-primitive-identifier reset-ffi-primitives
                                       evaluate-primitive-fold evaluate-primitive-fold/legacy primitive-value/ref
-                                      primitive-has-property?
                                       reset-counter!
                                       parse unexpand simplify-LFE unparse-all unparse-LFE))
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
@@ -163,7 +162,6 @@
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
-    (check-false (compiler:primitive-has-property? name 'foldable) (~a name))
     (for ([mode '(legacy compare metadata)])
       (parameterize ([current-primitive-fold-mode mode])
         (check-true (compiler:foldable? name) (~a name)))))

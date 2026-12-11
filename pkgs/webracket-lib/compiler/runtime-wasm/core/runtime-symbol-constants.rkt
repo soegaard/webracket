@@ -5,9 +5,7 @@
          runtime-linklet-body-reserved-symbols/registration
          runtime-linklet-body-reserved-symbols)
 
-(require (only-in "../../private/primitives-db.rkt"
-                  primitive-db
-                  primitive-info-name)
+(require (only-in "../../private/primitives-db.rkt" primitive-names)
          (only-in "bytes.rkt"
                   byte-predicate-runtime-symbol-constants
                   bytes-runtime-symbol-constants)
@@ -104,9 +102,7 @@
 
 ;; core-runtime-primitive-symbol-constants : (listof symbol?)
 ;;   Declare compiler primitive names owned by the standalone core runtime.
-(define core-runtime-primitive-symbol-constants
-  (for/list ([info (in-list primitive-db)])
-    (primitive-info-name info)))
+(define core-runtime-primitive-symbol-constants primitive-names)
 
 ;; core-runtime-symbol-constants : (listof symbol?)
 ;;   Declare all domain-owned runtime symbol constants in assembly order.

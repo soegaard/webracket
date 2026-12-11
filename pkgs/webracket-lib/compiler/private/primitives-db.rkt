@@ -1,1499 +1,1459 @@
 #lang racket/base
 
-;; Primitive names and legacy optimizer properties.
-;; Names were extracted from the phase-0 value bindings in the `webracket` namespace.
-;; Core arities are declared in `primitive-semantics.rkt`.
-;; The letrec pass uses these properties to identify simple pure and allocating
-;; right-hand sides. The general sequential path is the default.
-;;
-;; Property meanings:
-;;
-;;   `pure`
-;;   A `pure` primitive does not allocate and does not have effects that matter
-;;   for letrec lowering.  Calls to a primitive that is only `pure` are the
-;;   easiest ones to move or classify as simple.  The letrec classifier uses
-;;   `pure` to recognize primitive applications that may be treated as simple
-;;   pure RHSs.
-;;
-;;   `restricted`
-;;   A `restricted` primitive may still be effect-free in the ordinary sense,
-;;   but it must not be moved freely by letrec lowering.  Typical examples are
-;;   selectors like `car` or `vector-ref`, which can fail if moved ahead of a
-;;   needed check or initialization.  The letrec classifier therefore treats
-;;   `restricted` as a veto on free reordering: a primitive that is both `pure`
-;;   and `restricted` is not considered a freely movable simple pure RHS.
-;;
-;;   `allocates`
-;;   An `allocates` primitive creates fresh data, like `cons`, `box`, or
-;;   `vector`.  These primitives are still simple enough for special letrec
-;;   handling, but they are kept separate from `pure` primitives because
-;;   allocation can matter for ordering and optimization.  The letrec
-;;   classifier uses `allocates` to recognize simple allocating RHSs, provided
-;;   the primitive is not also marked `restricted`.
+;; Preserve the primitive name order for module imports, FFI names, and runtime
+;; symbol generation. Arity and optimizer behavior live in primitive-semantics.rkt.
 
-(provide primitive-db
-         define-primitive
-         (struct-out primitive-info))
+(provide primitive-names)
 
-(struct primitive-info (name properties) #:transparent)
-
-(define primitive-db '())
-
-(define-syntax-rule (define-primitive name properties)
-  (set! primitive-db
-        (cons (primitive-info 'name 'properties)
-              primitive-db)))
-
-(define-primitive *                                         (pure))
-(define-primitive +                                         (pure))
-(define-primitive -                                         (pure))
-(define-primitive ->fl                                      (pure))
-(define-primitive /                                         (pure))
-(define-primitive <                                         (pure))
-(define-primitive <=                                        (pure))
-(define-primitive =                                         (pure))
-(define-primitive >                                         (pure))
-(define-primitive >=                                        (pure))
-(define-primitive abs                                       (pure))
-(define-primitive absolute-path?                            (pure))
-(define-primitive acos                                      (pure))
-(define-primitive acosh                                     (pure))
-(define-primitive add-between                               ())
-(define-primitive add1                                      (pure))
-(define-primitive angle                                     (pure))
-(define-primitive andmap                                    ())
-(define-primitive append                                    ())
-(define-primitive qq-append                                 ())
-(define-primitive append*                                   ())
-(define-primitive append-map                                ())
-(define-primitive apply                                     ())
-(define-primitive argmax                                    (pure))
-(define-primitive argmin                                    (pure))
-(define-primitive arithmetic-shift                          (pure))
-(define-primitive arity-at-least-value                      (pure))
-(define-primitive arity-at-least?                           (pure))
-(define-primitive asin                                      (pure))
-(define-primitive asinh                                     (pure))
-(define-primitive assf                                      (pure restricted))
-(define-primitive assoc                                     (pure restricted))
-(define-primitive assq                                      (pure restricted))
-(define-primitive assv                                      (pure restricted))
-(define-primitive assw                                      (pure restricted))
-(define-primitive atan                                      (pure))
-(define-primitive atanh                                     (pure))
-(define-primitive bitwise-and                               (pure))
-(define-primitive bitwise-bit-field                         (pure))
-(define-primitive bitwise-bit-set?                          (pure))
-(define-primitive bitwise-first-bit-set                     (pure))
-(define-primitive bitwise-ior                               (pure))
-(define-primitive bitwise-not                               (pure))
-(define-primitive bitwise-xor                               (pure))
-;; Bootstrap syntax/reflection approximation: datum/name compare only.
-(define-primitive bound-identifier=?                        (pure))
-(define-primitive boolean=?                                 (pure))
-(define-primitive boolean?                                  (pure))
-(define-primitive box                                       (allocates))
-(define-primitive box-cas!                                  ())
-(define-primitive box-immutable                             (allocates))
-(define-primitive box?                                      (pure))
-(define-primitive build-list                                ())
-(define-primitive build-path                                ())
-(define-primitive build-path/convention-type                ())
-(define-primitive build-string                              ())
-(define-primitive build-vector                              ())
-(define-primitive byte-pregexp                              (allocates))
-(define-primitive byte-pregexp?                             (pure))
-(define-primitive byte-ready?                               ())
-(define-primitive byte-regexp                               (allocates))
-(define-primitive byte-regexp?                              (pure))
-(define-primitive byte?                                     (pure))
-(define-primitive bytes                                     (allocates))
-(define-primitive bytes->immutable-bytes                    (allocates))
-(define-primitive bytes->list                               (allocates))
-(define-primitive bytes->path                               (allocates))
-(define-primitive bytes->path-element                       (allocates))
-(define-primitive bytes->string/latin-1                     (allocates))
-(define-primitive bytes->string/utf-8                       (allocates))
-(define-primitive bytes-append                              (allocates))
-(define-primitive bytes-append*                             (allocates))
-(define-primitive bytes-close-converter                     ())
-(define-primitive bytes-convert                             (allocates))
-(define-primitive bytes-convert-end                         (allocates))
-(define-primitive bytes-converter?                          (pure))
-(define-primitive bytes-copy                                (allocates))
-(define-primitive bytes-copy!                               ())
-(define-primitive bytes-fill!                               ())
-(define-primitive bytes-join                                ())
-(define-primitive bytes-length                              (pure))
-(define-primitive bytes-open-converter                      (allocates))
-(define-primitive bytes-ref                                 (pure restricted))
-(define-primitive bytes-set!                                ())
-(define-primitive bytes-utf-8-length                        ())
-(define-primitive bytes<?                                   (pure))
-(define-primitive bytes=?                                   (pure))
-(define-primitive bytes>?                                   (pure))
-(define-primitive bytes?                                    (pure))
-(define-primitive caaaar                                    ())
-(define-primitive caaadr                                    ())
-(define-primitive caaar                                     ())
-(define-primitive caadar                                    ())
-(define-primitive caaddr                                    ())
-(define-primitive caadr                                     ())
-(define-primitive caar                                      ())
-(define-primitive cadaar                                    ())
-(define-primitive cadadr                                    ())
-(define-primitive cadar                                     ())
-(define-primitive caddar                                    ())
-(define-primitive cadddr                                    ())
-(define-primitive caddr                                     ())
-(define-primitive cadr                                      ())
-(define-primitive call-with-exception-handler               ())
-(define-primitive call-with-input-file                      ())
-(define-primitive call-with-input-file*                     ())
-(define-primitive call-with-output-file                     ())
-(define-primitive call-with-output-file*                    ())
-(define-primitive call-with-output-string                   ())
-(define-primitive call-with-immediate-continuation-mark     ())
-(define-primitive call-with-values                          ())
-(define-primitive car                                       (pure restricted))
-(define-primitive cartesian-product                         ())
-(define-primitive catch                                     ())
-(define-primitive catch*                                    ())
-(define-primitive cdaaar                                    ())
-(define-primitive cdaadr                                    ())
-(define-primitive cdaar                                     ())
-(define-primitive cdadar                                    ())
-(define-primitive cdaddr                                    ())
-(define-primitive cdadr                                     ())
-(define-primitive cdar                                      ())
-(define-primitive cddaar                                    ())
-(define-primitive cddadr                                    ())
-(define-primitive cddar                                     ())
-(define-primitive cdddar                                    ())
-(define-primitive cddddr                                    ())
-(define-primitive cdddr                                     ())
-(define-primitive cddr                                      ())
-(define-primitive channel-get                               ())
-(define-primitive channel-put                               ())
-(define-primitive channel-put-evt                           (allocates))
-(define-primitive channel-put-evt?                          (pure))
-(define-primitive channel-try-get                           ())
-(define-primitive channel?                                  (pure))
-(define-primitive evt?                                      (pure))
-(define-primitive handle-evt                                (allocates))
-(define-primitive handle-evt?                               (pure))
-(define-primitive chaperone?                                (pure))
-(define-primitive cdr                                       (pure restricted))
-(define-primitive ceiling                                   ())
-(define-primitive cache-configuration                       ())
-(define-primitive char->integer                             (pure))
-(define-primitive char-alphabetic?                          (pure))
-(define-primitive char-blank?                               (pure))
-(define-primitive char-ci<=?                                (pure))
-(define-primitive char-ci<?                                 (pure))
-(define-primitive char-ci=?                                 (pure))
-(define-primitive char-ci>=?                                (pure))
-(define-primitive char-ci>?                                 (pure))
-(define-primitive char-downcase                             (pure))
-(define-primitive char-extended-pictographic?               (pure))
-(define-primitive char-foldcase                             (pure))
-(define-primitive char-general-category                     (pure))
-(define-primitive char-grapheme-break-property              (pure))
-(define-primitive char-grapheme-step                        (pure))
-(define-primitive char-graphic?                             (pure))
-(define-primitive char-iso-control?                         (pure))
-(define-primitive char-lower-case?                          (pure))
-(define-primitive char-numeric?                             (pure))
-(define-primitive char-punctuation?                         (pure))
-(define-primitive char-ready?                               ())
-(define-primitive char-symbolic?                            (pure))
-(define-primitive char-title-case?                          (pure))
-(define-primitive char-titlecase                            (pure))
-(define-primitive char-upcase                               (pure))
-(define-primitive char-upper-case?                          (pure))
-(define-primitive char-utf-8-length                         (pure))
-(define-primitive char-whitespace?                          (pure))
-(define-primitive char<=?                                   (pure))
-(define-primitive char<?                                    (pure))
-(define-primitive char=?                                    (pure))
-(define-primitive char>=?                                   (pure))
-(define-primitive char>?                                    (pure))
-(define-primitive char?                                     (pure))
-;; Bootstrap syntax/reflection approximation: duplicate check uses current identifier equality.
-(define-primitive check-duplicate-identifier                (pure))
-(define-primitive checked-procedure-check-and-extract       ())
-(define-primitive compile-linklet                           ())
-(define-primitive compiled-expression?                      (pure))
-(define-primitive compiled-module-expression?               (pure))
-(define-primitive check-list                                ())
-(define-primitive check-mlist                               ())
-(define-primitive check-naturals                            ())
-(define-primitive check-range                               ())
-(define-primitive check-range-generic                       ())
-(define-primitive check-string                              ())
-(define-primitive check-vector                              ())
-(define-primitive cleanse-path                              ())
-(define-primitive close-input-port                          ())
-(define-primitive close-output-port                         ())
-(define-primitive complete-path?                            (pure))
-(define-primitive compose                                   ())
-(define-primitive compose1                                  ())
-(define-primitive complex?                                  (pure))
-(define-primitive conjugate                                 (pure))
-(define-primitive cons                                      (allocates))
-(define-primitive cons?                                     (pure))
-(define-primitive copy-directory/files                      ())
-(define-primitive copy-file                                 ())
-(define-primitive correlated->datum                         (pure))
-(define-primitive correlated-column                         (pure))
-(define-primitive correlated-e                              (pure))
-(define-primitive correlated-line                           (pure))
-(define-primitive correlated-position                       (pure))
-(define-primitive correlated-property                       ())
-(define-primitive correlated-property-symbol-keys           (pure))
-(define-primitive correlated-source                         (pure))
-(define-primitive correlated-span                           (pure))
-(define-primitive correlated?                               (pure))
-(define-primitive cos                                       (pure))
-(define-primitive cosh                                      (pure))
-(define-primitive count                                     ())
-(define-primitive call-with-continuation-barrier            ())
-(define-primitive call-with-escape-continuation             ())
-(define-primitive current-continuation-marks                ())
-(define-primitive continuation-mark-set-first               ())
-(define-primitive continuation-mark-key?                    (pure))
-(define-primitive continuation-mark-set?                    (pure))
-(define-primitive continuation-prompt-available?            (pure))
-(define-primitive continuation-prompt-tag?                  (pure))
-(define-primitive continuation?                             (pure))
-(define-primitive current-security-guard                    ())
-(define-primitive security-guard?                           (pure))
-(define-primitive make-security-guard                       (allocates))
-(define-primitive current-custodian                         ())
-(define-primitive custodian?                                (pure))
-(define-primitive make-custodian                            (allocates))
-(define-primitive custodian-shutdown-all                    ())
-(define-primitive custodian-shut-down?                      ())
-(define-primitive make-custodian-box                        (allocates))
-(define-primitive make-continuation-mark-key                (allocates))
-(define-primitive custodian-box?                            (pure))
-(define-primitive custodian-box-value                       ())
-(define-primitive date                                      (allocates))
-(define-primitive make-date                                 (allocates))
-(define-primitive date?                                     (pure))
-(define-primitive date*                                     (allocates))
-(define-primitive make-date*                                (allocates))
-(define-primitive date*?                                    (pure))
-(define-primitive date-second                               (pure))
-(define-primitive date-minute                               (pure))
-(define-primitive date-hour                                 (pure))
-(define-primitive date-day                                  (pure))
-(define-primitive date-month                                (pure))
-(define-primitive date-year                                 (pure))
-(define-primitive date-week-day                             (pure))
-(define-primitive date-year-day                             (pure))
-(define-primitive date-dst?                                 (pure))
-(define-primitive date-time-zone-offset                     (pure))
-(define-primitive date*-nanosecond                          (pure))
-(define-primitive date*-time-zone-name                      (pure))
-(define-primitive current-seconds                           ())
-(define-primitive current-inexact-milliseconds              (allocates))
-(define-primitive current-milliseconds                      ())
-(define-primitive current-process-milliseconds              ())
-(define-primitive current-gc-milliseconds                   ())
-(define-primitive seconds->date                             (allocates))
-(define-primitive current-date                              (allocates))
-(define-primitive collection-file-path                      ())
-(define-primitive collection-path                           ())
-;; Lightweight WebRacket namespace parameter for module/bootstrap composition.
-(define-primitive current-namespace                         ())
-(define-primitive current-parameterization                  ())
-(define-primitive parameter?                                (pure))
-(define-primitive parameterization?                         (pure))
-(define-primitive reparameterize                           ())
-(define-primitive call-with-parameterization                ())
-(define-primitive call-with-semaphore                       ())
-(define-primitive current-code-inspector                    ())
-(define-primitive current-compile-realm                     ())
-(define-primitive current-compile-target-machine            ())
-(define-primitive unsafe-ffi-primitive                      (pure restricted))
-(define-primitive unsafe-root-continuation-prompt-tag       (pure))
-(define-primitive current-directory                         ())
-(define-primitive current-directory-for-user                ())
-(define-primitive current-load-relative-directory           ())
-(define-primitive current-drive                             ())
-(define-primitive current-environment-variables             ())
-(define-primitive current-error-port                        ())
-(define-primitive current-input-port                        ())
-(define-primitive current-inspector                         ())
-(define-primitive current-output-port                       ())
-(define-primitive current-print                             ())
-(define-primitive print-values                              ())
-(define-primitive current-read-interaction                  ())
-(define-primitive current-readtable                         ())
-(define-primitive current-thread                            (pure))
-(define-primitive current-thread-group                      ())
-(define-primitive current-logger                            ())
-(define-primitive logger?                                   (pure))
-(define-primitive log-receiver?                             (pure))
-(define-primitive make-logger                               (allocates))
-(define-primitive make-log-receiver                         (allocates))
-(define-primitive logger-name                               ())
-(define-primitive log-level?                                ())
-(define-primitive log-max-level                             ())
-(define-primitive log-message                               ())
-(define-primitive make-channel                              (allocates))
-(define-primitive port-read-handler                         ())
-(define-primitive port-write-handler                        ())
-(define-primitive port-display-handler                      ())
-(define-primitive port-print-handler                        ())
-(define-primitive port-provides-progress-evts?              ())
-(define-primitive port-writes-atomic?                       ())
-(define-primitive port-writes-special?                      ())
-(define-primitive load-on-demand-enabled                    ())
-(define-primitive read-square-bracket-as-paren              ())
-(define-primitive read-curly-brace-as-paren                 ())
-(define-primitive read-square-bracket-with-tag              ())
-(define-primitive read-curly-brace-with-tag                 ())
-(define-primitive read-accept-reader                        ())
-(define-primitive read-accept-lang                          ())
-(define-primitive read-accept-compiled                      ())
-(define-primitive read-accept-box                           ())
-(define-primitive read-accept-bar-quote                     ())
-(define-primitive read-accept-graph                         ())
-(define-primitive read-syntax-accept-graph                  ())
-(define-primitive read-accept-dot                           ())
-(define-primitive read-accept-infix-dot                     ())
-(define-primitive read-accept-quasiquote                    ())
-(define-primitive read-cdot                                 ())
-(define-primitive read-single-flonum                        ())
-(define-primitive read-decimal-as-inexact                   ())
-(define-primitive read-case-sensitive                       ())
-(define-primitive print-pair-curly-braces                   ())
-(define-primitive print-mpair-curly-braces                  ())
-(define-primitive print-unreadable                          ())
-(define-primitive print-graph                               ())
-(define-primitive print-struct                              ())
-(define-primitive print-box                                 ())
-(define-primitive print-vector-length                       ())
-(define-primitive print-hash-table                          ())
-(define-primitive print-boolean-long-form                   ())
-(define-primitive print-reader-abbreviations                ())
-(define-primitive print-as-expression                       ())
-(define-primitive custom-write-accessor                     ())
-(define-primitive custom-write?                             (pure))
-(define-primitive custom-print-quotable-accessor            ())
-(define-primitive custom-print-quotable?                    (pure))
-(define-primitive datum->correlated                         ())
-(define-primitive datum->syntax                             ())
-(define-primitive datum-intern-literal                      ())
-(define-primitive degrees->radians                          ())
-(define-primitive delete-directory                          ())
-(define-primitive delete-directory/files                    ())
-(define-primitive delete-file                               ())
-(define-primitive directory-exists?                         (pure))
-(define-primitive directory-list                            ())
-(define-primitive webracket-directory-list-build-first       ())
-(define-primitive display                                   ())
-(define-primitive displayln                                 ())
-(define-primitive display-lines-to-file                     ())
-(define-primitive display-to-file                           ())
-(define-primitive do-raise-syntax-error                     ())
-(define-primitive double-flonum?                            (pure))
-(define-primitive drop                                      ())
-(define-primitive drop-common-prefix                        ())
-(define-primitive drop-right                                ())
-(define-primitive dropf                                     ())
-(define-primitive dropf-right                               ())
-(define-primitive dynamic-wind                              ())
-;; Bootstrap compatibility only: no runtime module loading; uses failure thunk when supplied.
-(define-primitive dynamic-require                           ())
-(define-primitive eighth                                    (pure restricted))
-(define-primitive eleventh                                  (pure restricted))
-(define-primitive empty?                                    (pure))
-(define-primitive environment-variables-ref                 ())
-(define-primitive environment-variables?                    (pure))
-(define-primitive eof-object?                               (pure))
-(define-primitive ephemeron-value                           (pure restricted))
-(define-primitive ephemeron?                                (pure))
-(define-primitive eq-hash-code                              ())
-(define-primitive eq?                                       (pure))
-(define-primitive equal-always?                             (pure))
-(define-primitive equal-always-hash-code                    ())
-(define-primitive equal-hash-code                           ())
-(define-primitive equal?                                    (pure))
-(define-primitive error-module-path->string-handler         ())
-(define-primitive error-syntax->string-handler              ())
-(define-primitive error-syntax->name-handler                ())
-(define-primitive error-value->string-handler               ())
-(define-primitive error-print-width                         ())
-(define-primitive error-print-source-location               ())
-(define-primitive eqv-hash-code                             ())
-(define-primitive eqv?                                      (pure))
-(define-primitive even?                                     (pure))
-(define-primitive exact->inexact                            (pure))
-(define-primitive exact-ceiling                             ())
-(define-primitive exact-floor                               ())
-(define-primitive exact-integer?                            (pure))
-(define-primitive exact-nonnegative-integer?                (pure))
-(define-primitive exact-positive-integer?                   (pure))
-(define-primitive exact-round                               ())
-(define-primitive exact-truncate                            ())
-(define-primitive exact?                                    (pure))
-(define-primitive exn-continuation-marks                    (pure))
-(define-primitive exn-message                               (pure))
-(define-primitive exn:fail                                  (allocates))
-(define-primitive exn:fail:contract                         (allocates))
-(define-primitive exn:fail:contract:arity                   (allocates))
-(define-primitive exn:fail:contract:continuation            (allocates))
-(define-primitive exn:fail:contract:divide-by-zero          (allocates))
-(define-primitive exn:fail:contract:non-fixnum-result       (allocates))
-(define-primitive exn:fail:contract:variable                (allocates))
-(define-primitive exn:fail:contract:arity?                  (pure))
-(define-primitive exn:fail:contract:continuation?           (pure))
-(define-primitive exn:fail:contract:divide-by-zero?         (pure))
-(define-primitive exn:fail:contract:non-fixnum-result?      (pure))
-(define-primitive exn:fail:contract:variable-id             ())
-(define-primitive exn:fail:contract:variable?               (pure))
-(define-primitive exn:fail:contract?                        (pure))
-(define-primitive exn:fail:filesystem                       (allocates))
-(define-primitive exn:fail:filesystem:exists                (allocates))
-(define-primitive exn:fail:filesystem:exists?               (pure))
-(define-primitive exn:fail:filesystem:version               (allocates))
-(define-primitive exn:fail:filesystem:version?              (pure))
-(define-primitive exn:fail:filesystem:errno                 (allocates))
-(define-primitive exn:fail:filesystem:errno-errno           ())
-(define-primitive exn:fail:filesystem:errno?                (pure))
-(define-primitive exn:fail:filesystem:missing-module        (allocates))
-(define-primitive exn:fail:filesystem:missing-module-path   ())
-(define-primitive exn:fail:filesystem:missing-module?       (pure))
-(define-primitive exn:fail:filesystem?                      (pure))
-(define-primitive exn:fail:network                          (allocates))
-(define-primitive exn:fail:network:errno                    (allocates))
-(define-primitive exn:fail:network:errno-errno              ())
-(define-primitive exn:fail:network:errno?                   (pure))
-(define-primitive exn:fail:network?                         (pure))
-(define-primitive exn:fail:out-of-memory                    (allocates))
-(define-primitive exn:fail:out-of-memory?                   (pure))
-(define-primitive exn:fail:unsupported                      (allocates))
-(define-primitive exn:fail:unsupported?                     (pure))
-(define-primitive exn:fail:user                             (allocates))
-(define-primitive exn:fail:user?                            (pure))
-(define-primitive exn:fail:read                             (allocates))
-(define-primitive exn:fail:read-srclocs                     ())
-(define-primitive exn:fail:read:eof                         (allocates))
-(define-primitive exn:fail:read:eof?                        (pure))
-(define-primitive exn:fail:read:non-char                    (allocates))
-(define-primitive exn:fail:read:non-char?                   (pure))
-(define-primitive exn:fail:read?                            (pure))
-(define-primitive exn:fail:syntax                           (allocates))
-(define-primitive exn:fail:syntax-exprs                     ())
-(define-primitive exn:fail:syntax:missing-module            (allocates))
-(define-primitive exn:fail:syntax:missing-module-path       ())
-(define-primitive exn:fail:syntax:missing-module?           (pure))
-(define-primitive exn:fail:syntax:unbound                   (allocates))
-(define-primitive exn:fail:syntax:unbound?                  (pure))
-(define-primitive exn:fail:syntax?                          (pure))
-(define-primitive exn:fail?                                 (pure))
-(define-primitive exn:break                                 (allocates))
-(define-primitive exn:break?                                (pure))
-(define-primitive exn:break-continuation                    (pure))
-(define-primitive exn:break:hang-up                         (allocates))
-(define-primitive exn:break:hang-up?                        (pure))
-(define-primitive exn:break:terminate                       (allocates))
-(define-primitive exn:break:terminate?                      (pure))
-(define-primitive exn                                       (allocates))
-(define-primitive exn:srclocs-accessor                      ())
-(define-primitive exn:srclocs?                              (pure))
-(define-primitive exn?                                      (pure))
-(define-primitive eval-linklet                              ())
-(define-primitive exp                                       (pure))
-(define-primitive explode-path                              ())
-(define-primitive expt                                      (pure))
-(define-primitive extend-parameterization                   ())
-(define-primitive external-number->flonum                   ())
-(define-primitive external-string->string                   ())
-(define-primitive external?                                 (pure))
-(define-primitive false?                                    (pure))
-(define-primitive fasl->s-exp                               ())
-(define-primitive fifteenth                                 (pure restricted))
-(define-primitive fifth                                     (pure restricted))
-(define-primitive file->bytes                               ())
-(define-primitive file->bytes-lines                         ())
-(define-primitive file->lines                               ())
-(define-primitive file->string                              ())
-(define-primitive file-exists?                              (pure))
-(define-primitive file-name-from-path                       ())
-(define-primitive file-or-directory-identity                ())
-(define-primitive file-or-directory-modify-seconds          ())
-(define-primitive file-or-directory-permissions             ())
-(define-primitive file-or-directory-stat                    ())
-(define-primitive file-or-directory-type                    (pure))
-(define-primitive file-position*                            ())
-(define-primitive file-size                                 (pure))
-(define-primitive filename-extension                        ())
-(define-primitive filesystem-root-list                      ())
-(define-primitive filter                                    ())
-(define-primitive filter-map                                ())
-(define-primitive filter-not                                ())
-;; Browser/VFS semantics: validates arguments, but executable search always reports not found.
-(define-primitive find-executable-path                      ())
-(define-primitive find-relative-path                        ())
-(define-primitive find-system-path                          ())
-(define-primitive findf                                     (pure))
-(define-primitive first                                     (pure restricted))
-(define-primitive fixnum-for-every-system?                  (pure))
-(define-primitive fixnum?                                   (pure))
-(define-primitive fl*                                       (pure))
-(define-primitive fl+                                       (pure))
-(define-primitive fl-                                       (pure))
-(define-primitive fl->exact-integer                         (pure))
-(define-primitive fl->fx                                    (pure))
-(define-primitive fl/                                       (pure))
-(define-primitive fl<                                       (pure))
-(define-primitive fl<=                                      (pure))
-(define-primitive fl=                                       (pure))
-(define-primitive fl>                                       (pure))
-(define-primitive fl>=                                      (pure))
-(define-primitive flabs                                     (pure))
-(define-primitive flacos                                    (pure))
-(define-primitive flacosh                                   (pure))
-(define-primitive flasin                                    (pure))
-(define-primitive flasinh                                   (pure))
-(define-primitive flatan                                    (pure))
-(define-primitive flatanh                                   (pure))
-(define-primitive flatten                                   ())
-(define-primitive flbit-field                               (pure))
-(define-primitive flceiling                                 (pure))
-(define-primitive flcos                                     (pure))
-(define-primitive flcosh                                    (pure))
-(define-primitive flexp                                     (pure))
-(define-primitive flexpt                                    (pure))
-(define-primitive flfloor                                   (pure))
-(define-primitive fllog                                     (pure))
-(define-primitive flmax                                     (pure))
-(define-primitive flmin                                     (pure))
-(define-primitive floating-point-bytes->real                ())
-(define-primitive flonum?                                   (pure))
-(define-primitive flvector                                  (allocates))
-(define-primitive make-flvector                             (allocates))
-(define-primitive flvector-length                           (pure))
-(define-primitive flvector-ref                              ())
-(define-primitive flvector-set!                             ())
-(define-primitive unsafe-flvector-length                    (pure))
-(define-primitive unsafe-flvector-ref                       ())
-(define-primitive unsafe-flvector-set!                      ())
-(define-primitive unsafe-fl<                                (pure))
-(define-primitive unsafe-fl>                                (pure))
-(define-primitive flvector?                                 (pure))
-(define-primitive floor                                     ())
-(define-primitive flrandom                                  ())
-(define-primitive flround                                   (pure))
-(define-primitive flsin                                     (pure))
-(define-primitive flsingle                                  (pure))
-(define-primitive flsinh                                    (pure))
-(define-primitive flsqrt                                    (pure))
-(define-primitive fltan                                     (pure))
-(define-primitive fltanh                                    (pure))
-(define-primitive fltruncate                                (pure))
-(define-primitive flush-output                              ())
-(define-primitive foldl                                     ())
-(define-primitive foldr                                     ())
-(define-primitive for-each                                  ())
-(define-primitive fourteenth                                (pure restricted))
-(define-primitive fourth                                    (pure restricted))
-(define-primitive fx*                                       (pure))
-(define-primitive fx*/wraparound                            (pure))
-(define-primitive fx+                                       (pure))
-(define-primitive fx+/wraparound                            (pure))
-(define-primitive fx-                                       (pure))
-(define-primitive fx-/wraparound                            (pure))
-(define-primitive fx->fl                                    (pure))
-(define-primitive fx<                                       (pure))
-(define-primitive fx<=                                      (pure))
-(define-primitive fx=                                       (pure))
-(define-primitive fx>                                       (pure))
-(define-primitive fx>=                                      (pure))
-(define-primitive fxabs                                     (pure))
-(define-primitive fxand                                     (pure))
-(define-primitive fxior                                     (pure))
-(define-primitive fxlshift                                  (pure))
-(define-primitive fxlshift/wraparound                       (pure))
-(define-primitive fxmax                                     (pure))
-(define-primitive fxmin                                     (pure))
-(define-primitive fxmodulo                                  (pure))
-(define-primitive fxnot                                     (pure))
-(define-primitive fxpopcount                                (pure))
-(define-primitive fxpopcount16                              (pure))
-(define-primitive fxpopcount32                              (pure))
-(define-primitive fxquotient                                (pure))
-(define-primitive fxremainder                               (pure))
-(define-primitive fxrshift                                  (pure))
-(define-primitive fxrshift/logical                          (pure))
-(define-primitive fxvector?                                 (pure))
-(define-primitive fxxor                                     (pure))
-(define-primitive fxzero?                                   (pure))
-(define-primitive gcd                                       ())
-;; Bootstrap syntax/reflection approximation: generates gensym-backed syntax identifiers.
-(define-primitive generate-temporaries                      (allocates))
-(define-primitive gensym                                    ())
-(define-primitive get-output-bytes                          ())
-(define-primitive get-output-string                         ())
-(define-primitive get-installation-name                     (allocates))
-(define-primitive group-by                                  ())
-(define-primitive hash->linklet-bundle                      ())
-(define-primitive hash->linklet-directory                   ())
-(define-primitive hash->list                                ())
-(define-primitive hash-clear                                (allocates))
-(define-primitive hash-clear!                               ())
-(define-primitive hash-count                                (pure))
-(define-primitive hash-copy                                 (allocates))
-(define-primitive hash-empty?                               (pure))
-(define-primitive hash-eq?                                  (pure))
-(define-primitive hash-equal-always?                        (pure))
-(define-primitive hash-equal?                               (pure))
-(define-primitive hash-eqv?                                 (pure))
-(define-primitive hash-filter                               ())
-(define-primitive hash-filter-keys                          ())
-(define-primitive hash-filter-values                        ())
-(define-primitive hash-for-each                             ())
-(define-primitive hash-has-key?                             (pure))
-(define-primitive hash-iterate-first                        ())
-(define-primitive hash-iterate-key                          ())
-(define-primitive hash-iterate-key+value                    ())
-(define-primitive hash-iterate-next                         ())
-(define-primitive hash-iterate-pair                         ())
-(define-primitive hash-iterate-value                        ())
-(define-primitive placeholder?                              (pure))
-(define-primitive hash-keys                                 ())
-(define-primitive hash-keys-subset?                         ())
-(define-primitive hash-map                                  ())
-(define-primitive hash-map/copy                             ())
-(define-primitive hash-placeholder?                         (pure))
-(define-primitive hash-ref                                  ())
-(define-primitive hash-ref-key                              ())
-(define-primitive hash-ref!                                 ())
-(define-primitive hash                                      (allocates))
-(define-primitive hashalw                                   (allocates))
-(define-primitive hasheq                                    (allocates))
-(define-primitive hash-remove                               (allocates))
-(define-primitive hash-remove!                              ())
-(define-primitive hash-set                                  (allocates))
-(define-primitive hash-set!                                 ())
-(define-primitive hash-update                               (allocates))
-(define-primitive hash-update!                              ())
-(define-primitive hash-values                               ())
-(define-primitive hash-weak?                                (pure))
-(define-primitive hash?                                     (pure))
-(define-primitive hasheqv                                   (allocates))
-(define-primitive identifier?                               (pure))
-;; Bootstrap syntax/reflection approximation: no runtime binding table, returns no binding.
-(define-primitive identifier-binding                        (pure))
-;; Bootstrap syntax/reflection approximation: datum/name compare only.
-(define-primitive free-identifier=?                         (pure))
-(define-primitive identity                                  (pure))
-(define-primitive immutable-box?                            (pure))
-(define-primitive immutable-bytes?                          (pure))
-(define-primitive immutable-hash?                           (pure))
-(define-primitive immutable-string?                         (pure))
-(define-primitive immutable-vector?                         (pure))
-(define-primitive immutable?                                (pure))
-(define-primitive inclusive-range-proc                      ())
-(define-primitive index-of                                  ())
-(define-primitive index-where                               ())
-(define-primitive indexes-of                                ())
-(define-primitive indexes-where                             ())
-(define-primitive inexact->exact                            (pure))
-(define-primitive inexact-real?                             (pure))
-(define-primitive inexact?                                  (pure))
-(define-primitive infinite?                                 (pure))
-(define-primitive input-port?                               (pure))
-(define-primitive file-stream-port?                         (pure))
-(define-primitive terminal-port?                            (pure))
-(define-primitive impersonator-property?                    (pure))
-(define-primitive impersonator-property-accessor-procedure? (pure))
-(define-primitive impersonator?                             (pure))
-(define-primitive procedure-impersonator*?                  (pure))
-(define-primitive impersonator-val                          ())
-(define-primitive chaperone-procedure                       ())
-(define-primitive chaperone-struct                          ())
-(define-primitive chaperone-vector                          ())
-(define-primitive chaperone-box                             ())
-(define-primitive chaperone-hash                            ())
-(define-primitive inspector-superior?                       (pure))
-(define-primitive inspector?                                (pure))
-(define-primitive instance-data                             ())
-(define-primitive instance-describe-variable!               ())
-(define-primitive instance-name                             ())
-(define-primitive instance-set-variable-value!              ())
-(define-primitive instance-unset-variable!                  ())
-(define-primitive instance-variable-box                     ())
-(define-primitive instance-variable-names                   ())
-(define-primitive instance-variable-value                   ())
-(define-primitive instance?                                 (pure))
-(define-primitive instantiate-linklet                       ())
-(define-primitive module-call-with-prompt                   ())
-(define-primitive module-name-fixup                         (allocates))
-(define-primitive module-path-fixup                         (allocates))
-(define-primitive module-path-index-join                    (allocates))
-(define-primitive module-path-index-resolve                 ())
-(define-primitive module-path-index-split                   ())
-(define-primitive module-path-index-submodule               (pure))
-(define-primitive module-path-index?                        (pure))
-(define-primitive module-path?                              (pure))
-(define-primitive module-variable-constance                 (pure restricted))
-(define-primitive module-variable-define!                   ())
-(define-primitive module-variable-initialized?              (pure restricted))
-(define-primitive module-variable-make                      (allocates))
-(define-primitive module-variable-name                      (pure restricted))
-(define-primitive module-variable-ref                       (pure restricted))
-(define-primitive module-variable-ref/no-check              (pure restricted))
-(define-primitive module-variable-reference                 (allocates))
-(define-primitive module-variable-reference-instance        (pure restricted))
-(define-primitive module-variable-reference-variable        (pure restricted))
-(define-primitive module-variable-reference?                (pure))
-(define-primitive module-variable-set!                      ())
-(define-primitive module-variable-set!/check-undefined!     ())
-(define-primitive module-variable?                          (pure))
-(define-primitive module-variables-define-consistent!       ())
-(define-primitive integer->char                             (pure))
-(define-primitive integer-length                            (pure))
-(define-primitive integer-sqrt                              (pure))
-(define-primitive integer-sqrt/remainder                    (pure))
-(define-primitive integer?                                  (pure))
-(define-primitive imag-part                                 (pure))
-(define-primitive internal-definition-context?              (pure))
-(define-primitive js-log                                    ())
-(define-primitive webracket-debug-allocation-budget!        ())
-(define-primitive webracket-debug-allocation-counters       ())
-(define-primitive webracket-debug-invoke-budget!            ())
-(define-primitive keyword->immutable-string                 (allocates))
-(define-primitive keyword->string                           (allocates))
-(define-primitive keyword<?                                 (pure))
-(define-primitive keyword?                                  (pure))
-(define-primitive last                                      (pure restricted))
-(define-primitive last-pair                                 (pure restricted))
-(define-primitive lcm                                       ())
-(define-primitive length                                    (pure restricted))
-(define-primitive liberal-define-context?                   (pure))
-(define-primitive link-exists?                              (pure))
-(define-primitive linklet-add-target-machine-info           ())
-(define-primitive linklet-body-reserved-symbol?             (pure))
-(define-primitive linklet-bundle->hash                      ())
-(define-primitive linklet-bundle?                           (pure))
-(define-primitive linklet-cross-machine-type                ())
-(define-primitive linklet-directory->hash                   ())
-(define-primitive linklet-directory?                        (pure))
-(define-primitive linklet-export-variables                  ())
-(define-primitive linklet-import-variables                  ())
-(define-primitive linklet-name                              ())
-(define-primitive linklet-summarize-target-machine-info     ())
-(define-primitive linklet-virtual-machine-bytes             ())
-(define-primitive linklet?                                  (pure))
-(define-primitive list                                      (allocates))
-(define-primitive list*                                     (allocates))
-(define-primitive list->bytes                               (allocates))
-(define-primitive list->string                              (allocates))
-(define-primitive list->treelist                            (allocates))
-(define-primitive list->vector                              (allocates))
-(define-primitive list-prefix?                              (pure restricted))
-(define-primitive list-ref                                  (pure restricted))
-(define-primitive list-set                                  ())
-(define-primitive list-tail                                 (pure restricted))
-(define-primitive list-update                               ())
-(define-primitive list?                                     (pure))
-(define-primitive log                                       (pure))
-(define-primitive make-arity-at-least                       (allocates))
-(define-primitive make-bytes                                (allocates))
-(define-primitive make-compiled-linklet                     ())
-(define-primitive make-directory                            ())
-(define-primitive make-directory*                           ())
-(define-primitive make-empty-hash                           (allocates))
-(define-primitive make-empty-hashalw                        (allocates))
-(define-primitive make-empty-hasheq                         (allocates))
-(define-primitive make-empty-hasheqv                        (allocates))
-(define-primitive make-empty-namespace                      ())
-(define-primitive make-exn                                  (allocates))
-(define-primitive make-exn:break                            (allocates))
-(define-primitive make-exn:break:hang-up                    (allocates))
-(define-primitive make-exn:break:terminate                  (allocates))
-(define-primitive make-exn:fail                             (allocates))
-(define-primitive make-exn:fail:contract                    (allocates))
-(define-primitive make-exn:fail:contract:arity              (allocates))
-(define-primitive make-exn:fail:contract:continuation       (allocates))
-(define-primitive make-exn:fail:contract:divide-by-zero     (allocates))
-(define-primitive make-exn:fail:contract:non-fixnum-result  (allocates))
-(define-primitive make-exn:fail:contract:variable           (allocates))
-(define-primitive make-exn:fail:filesystem                  (allocates))
-(define-primitive make-exn:fail:filesystem:exists           (allocates))
-(define-primitive make-exn:fail:filesystem:version          (allocates))
-(define-primitive make-exn:fail:filesystem:errno            (allocates))
-(define-primitive make-exn:fail:filesystem:missing-module   (allocates))
-(define-primitive make-exn:fail:network                     (allocates))
-(define-primitive make-exn:fail:network:errno               (allocates))
-(define-primitive make-exn:fail:out-of-memory               (allocates))
-(define-primitive make-exn:fail:unsupported                 (allocates))
-(define-primitive make-exn:fail:user                        (allocates))
-(define-primitive make-exn:fail:read                        (allocates))
-(define-primitive make-exn:fail:read:eof                    (allocates))
-(define-primitive make-exn:fail:read:non-char               (allocates))
-(define-primitive make-exn:fail:syntax                      (allocates))
-(define-primitive make-exn:fail:syntax:missing-module       (allocates))
-(define-primitive make-exn:fail:syntax:unbound              (allocates))
-(define-primitive make-hash                                 (allocates))
-(define-primitive make-hashalw                              (allocates))
-(define-primitive make-hasheq                               (allocates))
-(define-primitive make-placeholder                          (allocates))
-(define-primitive placeholder-set!                          ())
-(define-primitive placeholder-get                           ())
-(define-primitive make-hash-placeholder                     (allocates))
-(define-primitive make-hasheq-placeholder                   (allocates))
-(define-primitive make-hasheqv-placeholder                  (allocates))
-(define-primitive make-hashalw-placeholder                  (allocates))
-(define-primitive make-hasheqv                              (allocates))
-(define-primitive make-immutable-hash                       (allocates))
-(define-primitive make-immutable-hashalw                    (allocates))
-(define-primitive make-immutable-hasheq                     (allocates))
-(define-primitive make-immutable-hasheqv                    (allocates))
-(define-primitive make-impersonator-property                (allocates))
-(define-primitive make-inspector                            (allocates))
-(define-primitive make-input-port                           ())
-(define-primitive make-output-port                          ())
-(define-primitive make-instance                             ())
-(define-primitive make-list                                 (allocates))
-(define-primitive make-parent-directory*                    ())
-(define-primitive make-polar                                (pure))
-(define-primitive make-prefab-struct                        (allocates))
-(define-primitive make-rectangular                          (pure))
-(define-primitive make-semaphore                            (allocates))
-(define-primitive make-srcloc                               (allocates))
-;; Bootstrap syntax/reflection approximation: validates inputs, returns identity introducer.
-(define-primitive make-syntax-delta-introducer              (allocates))
-;; Bootstrap syntax/reflection approximation: returns identity introducer.
-(define-primitive make-syntax-introducer                    (allocates))
-(define-primitive make-string                               (allocates))
-(define-primitive make-thread-cell                          (allocates))
-(define-primitive make-thread-group                         (allocates))
-(define-primitive make-treelist                             (allocates))
-(define-primitive make-struct-field-accessor                ())
-(define-primitive make-struct-field-mutator                 ())
-(define-primitive make-struct-type                          ())
-(define-primitive make-struct-type-property                 ())
-(define-primitive make-temporary-directory                  ())
-(define-primitive make-temporary-directory*                 ())
-(define-primitive make-temporary-file                       ())
-(define-primitive make-temporary-file*                      ())
-(define-primitive make-vector                               (allocates))
-(define-primitive make-will-executor                        (allocates))
-(define-primitive make-void                                 (pure))
-(define-primitive make-ephemeron                            (allocates))
-(define-primitive make-ephemeron-hasheq                     (allocates))
-(define-primitive make-weak-hash                            (allocates))
-(define-primitive make-weak-hashalw                         (allocates))
-(define-primitive make-weak-hasheq                          (allocates))
-(define-primitive make-weak-hasheqv                         (allocates))
-(define-primitive make-weak-box                             (allocates))
-(define-primitive map                                       ())
-(define-primitive match:error                               ())
-(define-primitive max                                       (pure))
-(define-primitive mcar                                      ())
-(define-primitive mcdr                                      ())
-(define-primitive mcons                                     (allocates))
-(define-primitive member                                    (pure restricted))
-(define-primitive memf                                      (pure restricted))
-(define-primitive memq                                      (pure restricted))
-(define-primitive memv                                      (pure restricted))
-(define-primitive memw                                      (pure restricted))
-(define-primitive min                                       (pure))
-(define-primitive modulo                                    ())
-(define-primitive most-negative-fixnum                      ())
-(define-primitive most-positive-fixnum                      ())
-(define-primitive mpair?                                    (pure))
-(define-primitive mutable-box?                              (pure))
-(define-primitive mutable-bytes?                            (pure))
-(define-primitive mutable-hash-iterate-first                ())
-(define-primitive mutable-hash-iterate-key                  ())
-(define-primitive mutable-hash-iterate-key+value            ())
-(define-primitive mutable-hash-iterate-next                 ())
-(define-primitive mutable-hash-iterate-pair                 ())
-(define-primitive mutable-hash-iterate-value                ())
-(define-primitive mutable-hash?                             (pure))
-(define-primitive mutable-string?                           (pure))
-(define-primitive mutable-vector?                           (pure))
-(define-primitive magnitude                                 (pure))
-(define-primitive namespace-set-variable-value!             ())
-(define-primitive namespace-undefine-variable!              ())
-(define-primitive namespace-variable-value-simple           ())
-;; Single-threaded bootstrap: validates namespace/thunk, no separate registry lock.
-(define-primitive namespace-call-with-registry-lock         ())
-(define-primitive namespace?                                (pure))
-(define-primitive nan?                                      (pure))
-(define-primitive natural?                                  (pure))
-(define-primitive negative-integer?                         (pure))
-(define-primitive negative?                                 (pure))
-(define-primitive newline                                   ())
-(define-primitive ninth                                     (pure restricted))
-(define-primitive nonnegative-integer?                      (pure))
-(define-primitive nonpositive-integer?                      (pure))
-(define-primitive normal-case-path                          ())
-(define-primitive normalize-path                            ())
-(define-primitive not                                       (pure))
-(define-primitive null?                                     (pure))
-(define-primitive number->string                            (pure))
-(define-primitive number?                                   (pure))
-(define-primitive object-name                               (pure))
-(define-primitive odd?                                      (pure))
-(define-primitive open-input-bytes                          ())
-(define-primitive open-input-file                           ())
-(define-primitive open-input-string                         ())
-(define-primitive open-output-bytes                         ())
-(define-primitive open-output-file                          ())
-(define-primitive open-output-string                        ())
-(define-primitive order-of-magnitude                        ())
-(define-primitive ormap                                     ())
-(define-primitive output-port?                              (pure))
-(define-primitive pair?                                     (pure))
-(define-primitive partition                                 ())
-(define-primitive path->bytes                               (allocates))
-(define-primitive path->complete-path                       ())
-(define-primitive path->directory-path                      ())
-(define-primitive path->string                              (allocates))
-(define-primitive prefab-key?                               (pure))
-(define-primitive prefab-struct-key                         (pure))
-(define-primitive prefab-struct-type-key+field-count        (pure))
-(define-primitive path-add-extension                        ())
-(define-primitive path-add-suffix                           ())
-(define-primitive path-convention-type                      ())
-(define-primitive path-element->bytes                       (allocates))
-(define-primitive path-element->string                      (allocates))
-(define-primitive path-element?                             (pure))
-(define-primitive path-for-some-system?                     (pure))
-(define-primitive path-get-extension                        ())
-(define-primitive path-has-extension?                       (pure))
-(define-primitive path-only                                 ())
-(define-primitive path-replace-extension                    ())
-(define-primitive path-replace-suffix                       ())
-(define-primitive path-string?                              (pure))
-(define-primitive path<?                                    (pure))
-(define-primitive path?                                     (pure))
-(define-primitive peek-byte                                 ())
-(define-primitive peek-bytes                                ())
-(define-primitive peek-bytes!                               ())
-(define-primitive peek-bytes-avail!                         ())
-(define-primitive peek-bytes-avail!*                        ())
-(define-primitive peek-char                                 ())
-(define-primitive peek-byte-or-special                      ())
-(define-primitive peek-char-or-special                      ())
-(define-primitive peek-string                               ())
-(define-primitive peek-string!                              ())
-(define-primitive permutations                              ())
-(define-primitive port-closed?                              (pure))
-(define-primitive port-count-lines!                         ())
-(define-primitive port-counts-lines?                        (pure))
-(define-primitive port-next-location                        ())
-(define-primitive port?                                     (pure))
-(define-primitive positive-integer?                         (pure))
-(define-primitive positive?                                 (pure))
-(define-primitive pregexp                                   (allocates))
-(define-primitive pregexp?                                  (pure))
-(define-primitive primitive-table                           ())
-(define-primitive primitive-closure?                        (pure))
-(define-primitive primitive->compiled-position              (pure))
-(define-primitive compiled-position->primitive              (pure))
-(define-primitive primitive-in-category?                    (pure))
-(define-primitive primitive-lookup                          (pure))
-(define-primitive primitive-result-arity                    (pure))
-(define-primitive primitive?                                (pure))
-(define-primitive print-syntax-width                        ())
-(define-primitive prop:procedure                            (pure))
-(define-primitive procedure->method                         ())
-(define-primitive procedure->external                       ())
-(define-primitive procedure-arity                           (pure))
-(define-primitive procedure-arity?                          (pure))
-(define-primitive procedure-arity-includes?                 (pure))
-(define-primitive procedure-arity-mask                      ())
-(define-primitive procedure-extract-target                  (pure))
-(define-primitive procedure-result-arity                    (pure))
-(define-primitive procedure-specialize                      (pure))
-(define-primitive procedure-struct-type?                    (pure))
-(define-primitive procedure-reduce-arity                    ())
-(define-primitive procedure-reduce-arity-mask               ())
-(define-primitive procedure-realm                           (pure))
-(define-primitive procedure-rename                          ())
-(define-primitive procedure?                                (pure))
-(define-primitive progress-evt?                             (pure))
-(define-primitive quotient                                  ())
-(define-primitive quotient/remainder                        ())
-(define-primitive rational?                                 (pure))
-(define-primitive rationalize                               ())
-(define-primitive radians->degrees                          ())
-(define-primitive raise                                     ())
-(define-primitive raise-argument-error                      ())
-(define-primitive raise-argument-error*                     ())
-(define-primitive raise-arguments-error                     ())
-(define-primitive raise-binding-result-arity-error          ())
-(define-primitive raise-definition-result-arity-error       ())
-(define-primitive raise-read-eof-error                      ())
-(define-primitive raise-read-error                          ())
-(define-primitive raise-syntax-error                        ())
-(define-primitive current-pseudo-random-generator           ())
-(define-primitive make-pseudo-random-generator              ())
-(define-primitive pseudo-random-generator?                  (pure))
-(define-primitive random                                    ())
-(define-primitive random-seed                               ())
-(define-primitive range                                     ())
-(define-primitive range-proc                                ())
-(define-primitive read                                      ())
-(define-primitive read-byte                                 ())
-(define-primitive read-bytes                                ())
-(define-primitive read-bytes!                               ())
-(define-primitive read-bytes-avail!                         ())
-(define-primitive read-bytes-avail!*                        ())
-(define-primitive read-char                                 ())
-(define-primitive read-byte-or-special                      ())
-(define-primitive read-char-or-special                      ())
-(define-primitive read-line                                 ())
-(define-primitive read-linklet-bundle-hash                  ())
-(define-primitive read-syntax                               ())
-(define-primitive read-string                               ())
-(define-primitive read-string!                              ())
-(define-primitive readtable?                                (pure))
-(define-primitive real->double-flonum                       (pure))
-(define-primitive real->floating-point-bytes                ())
-(define-primitive real-part                                 (pure))
-(define-primitive real?                                     (pure))
-(define-primitive recompile-linklet                         ())
-(define-primitive relative-path?                            (pure))
-(define-primitive remainder                                 ())
-(define-primitive remf                                      ())
-(define-primitive remf*                                     ())
-(define-primitive remove                                    ())
-(define-primitive remove*                                   ())
-(define-primitive remq                                      ())
-(define-primitive remq*                                     ())
-(define-primitive remv                                      ())
-(define-primitive remv*                                     ())
-(define-primitive remw                                      ())
-(define-primitive remw*                                     ())
-(define-primitive rename-file-or-directory                  ())
-;; Bootstrap syntax/reflection placeholder: returns the identifier as representation.
-(define-primitive make-rename-transformer                   ())
-(define-primitive rename-transformer?                       (pure))
-(define-primitive regexp                                    (allocates))
-(define-primitive regexp-match                              ())
-(define-primitive regexp-match?                             ())
-(define-primitive regexp-replace                            ())
-(define-primitive regexp-replace*                           ())
-(define-primitive regexp?                                   (pure))
-(define-primitive reroot-path                               ())
-(define-primitive resolved-module-path-name                 (pure))
-(define-primitive reset-current-error-port!                 ())
-(define-primitive reset-current-input-port!                 ())
-(define-primitive reset-current-output-port!                ())
-(define-primitive resolve-path                              ())
-(define-primitive resolved-module-path?                     (pure))
-(define-primitive rest                                      (pure restricted))
-(define-primitive reverse                                   ())
-(define-primitive round                                     ())
-(define-primitive s-exp->fasl                               ())
-(define-primitive second                                    (pure restricted))
-;; Bootstrap syntax/reflection placeholder: always raises while set!-transformers are unrepresented.
-(define-primitive set!-transformer-procedure                (pure))
-(define-primitive set!-transformer?                        (pure))
-(define-primitive set-box!                                  ())
-(define-primitive set-box*!                                 ())
-(define-primitive set-mcar!                                 ())
-(define-primitive set-mcdr!                                 ())
-(define-primitive semaphore-peek-evt                        (allocates))
-(define-primitive semaphore-peek-evt?                       (pure))
-(define-primitive semaphore-post                            ())
-(define-primitive semaphore-try-wait?                       ())
-(define-primitive semaphore?                                (pure))
-(define-primitive seventh                                   (pure restricted))
-(define-primitive sgn                                       ())
-(define-primitive shrink-path-wrt                           ())
-(define-primitive shuffle                                   ())
-(define-primitive simple-form-path                          ())
-(define-primitive simplify-path                             ())
-(define-primitive sin                                       (pure))
-(define-primitive single-flonum-available?                  (pure))
-(define-primitive single-flonum?                            (pure))
-(define-primitive sinh                                      (pure))
-(define-primitive sixth                                     (pure restricted))
-(define-primitive some-system-path->string                  ())
-(define-primitive sort                                      ())
-(define-primitive sort/expanded-keywords                    ())
-(define-primitive special-comment?                          (pure))
-(define-primitive split-at                                  ())
-(define-primitive split-at-right                            ())
-(define-primitive split-common-prefix                       ())
-(define-primitive split-path                                ())
-(define-primitive splitf-at                                 ())
-(define-primitive splitf-at-right                           ())
-(define-primitive sqr                                       (pure))
-(define-primitive sqrt                                      (pure))
-(define-primitive srcloc                                    ())
-(define-primitive srcloc->string                            ())
-(define-primitive srcloc-column                             (pure))
-(define-primitive srcloc-line                               (pure))
-(define-primitive srcloc-position                           (pure))
-(define-primitive srcloc-source                             (pure))
-(define-primitive srcloc-span                               (pure))
-(define-primitive srcloc?                                   (pure))
-(define-primitive $stencil-vector?                         (pure))
-(define-primitive $stencil-vector-length                    (pure))
-(define-primitive $stencil-vector-mask                      (pure))
-(define-primitive $stencil-vector-ref                       (pure restricted))
-(define-primitive $stencil-vector-set!                      ())
-(define-primitive $system-stencil-vector                    (allocates))
-(define-primitive $system-stencil-vector?                   (pure))
-(define-primitive $system-stencil-vector-truncate!          ())
-(define-primitive $system-stencil-vector-update             (allocates))
-(define-primitive string                                    (allocates))
-(define-primitive string->bytes/utf-8                       (allocates))
-(define-primitive string->bytes/locale                      (allocates))
-(define-primitive string->immutable-string                  (pure))
-(define-primitive string->keyword                           (allocates))
-(define-primitive string->list                              (allocates))
-(define-primitive string->number                            (pure))
-(define-primitive string->path                              (allocates))
-(define-primitive string->path-element                      (allocates))
-(define-primitive string->some-system-path                  ())
-(define-primitive string->symbol                            (allocates))
-(define-primitive string->unreadable-symbol                 (allocates))
-(define-primitive string->uninterned-symbol                 (allocates))
-(define-primitive string-append                             (allocates))
-(define-primitive string-append*                            (allocates))
-(define-primitive string-append-immutable                   (allocates))
-(define-primitive stencil-vector                           (allocates))
-(define-primitive stencil-vector?                          (pure))
-(define-primitive stencil-vector-length                    (pure))
-(define-primitive stencil-vector-mask                      (pure))
-(define-primitive stencil-vector-mask-width                (pure))
-(define-primitive stencil-vector-ref                       (pure restricted))
-(define-primitive stencil-vector-set!                      ())
-(define-primitive stencil-vector-update                    (allocates))
-(define-primitive string-ci<=?                              (pure))
-(define-primitive string-ci<?                               (pure))
-(define-primitive string-ci=?                               (pure))
-(define-primitive string-ci>=?                              (pure))
-(define-primitive string-ci>?                               (pure))
-(define-primitive string-contains?                          (pure))
-(define-primitive string-copy                               (allocates))
-(define-primitive string-copy!                              ())
-(define-primitive string-downcase                           ())
-(define-primitive string-drop                               ())
-(define-primitive string-drop-right                         ())
-(define-primitive string-fill!                              ())
-(define-primitive string-find                               ())
-(define-primitive string-foldcase                           ())
-(define-primitive string-grapheme-span                      ())
-(define-primitive string-join                               ())
-(define-primitive string-length                             (pure))
-(define-primitive string-port?                              (pure))
-(define-primitive string-prefix?                            (pure))
-(define-primitive string-ref                                (pure restricted))
-(define-primitive string-replace                            ())
-(define-primitive string-set!                               ())
-(define-primitive string-split                              ())
-(define-primitive string-suffix?                            (pure))
-(define-primitive string-take                               ())
-(define-primitive string-take-right                         ())
-(define-primitive string-titlecase                          ())
-(define-primitive string-trim                               ())
-(define-primitive string-trim-left                          ())
-(define-primitive string-trim-right                         ())
-(define-primitive string-upcase                             ())
-(define-primitive string-utf-8-length                       ())
-(define-primitive string<=?                                 (pure))
-(define-primitive string<?                                  (pure))
-(define-primitive string=?                                  (pure))
-(define-primitive string>=?                                 (pure))
-(define-primitive string>?                                  (pure))
-(define-primitive string?                                   (pure))
-(define-primitive struct->list                              ())
-(define-primitive struct->vector                            ())
-(define-primitive struct-accessor-procedure?                (pure))
-(define-primitive struct-constructor-procedure?             (pure))
-(define-primitive struct-mutator-procedure?                 (pure))
-(define-primitive struct-predicate-procedure?               (pure))
-(define-primitive struct-type-authentic?                    (pure))
-(define-primitive struct-type-property-accessor-procedure?  (pure))
-(define-primitive struct-type-property-predicate-procedure? (pure))
-(define-primitive struct-type-property?                     (pure))
-(define-primitive struct-type?                              (pure))
-(define-primitive struct?                                   (pure))
-(define-primitive sub1                                      (pure))
-(define-primitive subbytes                                  (allocates))
-(define-primitive subprocess?                               (pure))
-(define-primitive substring                                 (allocates))
-(define-primitive symbol->immutable-string                  (allocates))
-(define-primitive symbol->string                            (allocates))
-(define-primitive symbol-interned?                          (pure))
-(define-primitive symbol-unreadable?                        (pure))
-(define-primitive symbol<?                                  (pure))
-(define-primitive symbol=?                                  (pure))
-(define-primitive symbol?                                   (pure))
-(define-primitive sync                                      ())
-(define-primitive sync/timeout                              ())
-(define-primitive syntax-binding-set                        (allocates))
-(define-primitive syntax-binding-set->syntax                ())
-(define-primitive syntax-binding-set-extend                 ())
-(define-primitive syntax-binding-set?                       (pure))
-(define-primitive syntax->datum                             ())
-(define-primitive syntax->list                              ())
-(define-primitive syntax-column                             (pure))
-(define-primitive syntax-deserialize                       ())
-(define-primitive syntax-e                                  (pure))
-(define-primitive syntax-line                               (pure))
-;; Bootstrap syntax/reflection approximations: no active WebRacket transformer context yet.
-(define-primitive syntax-local-phase-level                  (pure))
-(define-primitive syntax-transforming?                      (pure))
-(define-primitive syntax-local-infer-name                   (pure))
-(define-primitive syntax-local-introduce                    (pure))
-(define-primitive syntax-local-value                        ())
-(define-primitive syntax-original?                          (pure))
-(define-primitive syntax-position                           (pure))
-(define-primitive syntax-property                           ())
-(define-primitive syntax-property-symbol-keys               ())
-(define-primitive syntax-serialize                         ())
-(define-primitive syntax-source                             (pure))
-(define-primitive syntax-source-module                      ())
-(define-primitive syntax-span                               (pure))
-(define-primitive syntax-srcloc                             ())
-(define-primitive syntax-srclocs                            ())
-(define-primitive syntax-tainted?                           (pure))
-(define-primitive syntax?                                   (pure))
-(define-primitive system-big-endian?                        (pure))
-(define-primitive system-path-convention-type               ())
-(define-primitive system-type                               (allocates))
-(define-primitive take                                      ())
-(define-primitive take-common-prefix                        ())
-(define-primitive take-right                                ())
-(define-primitive takef                                     ())
-(define-primitive takef-right                               ())
-(define-primitive tan                                       (pure))
-(define-primitive tanh                                      (pure))
-(define-primitive tenth                                     (pure restricted))
-(define-primitive third                                     (pure restricted))
-(define-primitive thirteenth                                (pure restricted))
-(define-primitive thread?                                   (pure))
-(define-primitive thread-dead?                              (pure))
-(define-primitive thread-running?                           (pure))
-(define-primitive thread-group?                             (pure))
-(define-primitive thread-cell?                              (pure))
-(define-primitive thread-cell-ref                           ())
-(define-primitive thread-cell-set!                          ())
-(define-primitive unsafe-make-uninterruptible-lock          (allocates))
-(define-primitive unsafe-make-struct-type-property/guard-calls-no-arguments
-  ())
-(define-primitive unsafe-uninterruptible-lock-acquire       ())
-(define-primitive unsafe-uninterruptible-lock-release       ())
-(define-primitive treelist                                  (allocates))
-(define-primitive treelist-add                              (allocates))
-(define-primitive treelist-append                           (allocates))
-(define-primitive treelist-append*                          (allocates))
-(define-primitive treelist-cons                             (allocates))
-(define-primitive treelist-delete                           (allocates))
-(define-primitive treelist-drop                             (allocates))
-(define-primitive treelist-drop-right                       (allocates))
-(define-primitive treelist-empty?                           (pure restricted))
-(define-primitive treelist-flatten                          (allocates))
-(define-primitive treelist-first                            (pure restricted))
-(define-primitive treelist-find                             ())
-(define-primitive treelist-filter                           ())
-(define-primitive treelist-for-each                         ())
-(define-primitive treelist-insert                           (allocates))
-(define-primitive treelist-index-of                         ())
-(define-primitive treelist-last                             (pure restricted))
-(define-primitive treelist-length                           (pure restricted))
-(define-primitive treelist-map                              ())
-(define-primitive treelist-member?                          ())
-(define-primitive treelist-rest                             (allocates))
-(define-primitive treelist-reverse                          (allocates))
-(define-primitive treelist-sort                             ())
-(define-primitive treelist-split-at                         (allocates))
-(define-primitive treelist-sublist                          (allocates))
-(define-primitive treelist->list                            (allocates))
-(define-primitive treelist->vector                          (allocates))
-(define-primitive treelist-ref                              (pure restricted))
-(define-primitive treelist-set                              (allocates))
-(define-primitive treelist-take-right                       (allocates))
-(define-primitive treelist-take                             (allocates))
-(define-primitive treelist?                                 (pure))
-(define-primitive truncate                                  ())
-(define-primitive twelfth                                   (pure restricted))
-(define-primitive unbox                                     (pure restricted))
-(define-primitive unbox*                                    (pure restricted))
-(define-primitive unquoted-printing-string                  ())
-(define-primitive unquoted-printing-string-value            ())
-(define-primitive unquoted-printing-string?                 (pure))
-(define-primitive weak-box-value                            (pure restricted))
-(define-primitive will-execute                              ())
-(define-primitive will-executor?                            (pure))
-(define-primitive will-register                             ())
-(define-primitive will-try-execute                          ())
-(define-primitive webracket-impersonator-property-accessor  ())
-(define-primitive webracket-impersonator-property-predicate (pure))
-(define-primitive weak-box?                                 (pure))
-(define-primitive unsafe-bytes-length                       (pure restricted))
-(define-primitive unsafe-bytes-ref                          (pure restricted))
-(define-primitive unsafe-bytes-set!                         ())
-(define-primitive unsafe-box*-cas!                          ())
-(define-primitive unsafe-car                                (pure restricted))
-(define-primitive unsafe-cdr                                (pure restricted))
-(define-primitive unsafe-fl/                                ())
-(define-primitive unsafe-flabs                              ())
-(define-primitive unsafe-flacos                             ())
-(define-primitive unsafe-flacosh                            ())
-(define-primitive unsafe-flasin                             ())
-(define-primitive unsafe-flasinh                            ())
-(define-primitive unsafe-flatan                             ())
-(define-primitive unsafe-flatanh                            ())
-(define-primitive unsafe-flceiling                          ())
-(define-primitive unsafe-flcos                              ())
-(define-primitive unsafe-flcosh                             ())
-(define-primitive unsafe-flexp                              ())
-(define-primitive unsafe-flexpt                             ())
-(define-primitive unsafe-flfloor                            ())
-(define-primitive unsafe-fllog                              ())
-(define-primitive unsafe-flmax                              ())
-(define-primitive unsafe-flmin                              ())
-(define-primitive unsafe-flrandom                           ())
-(define-primitive unsafe-flround                            ())
-(define-primitive unsafe-flsin                              ())
-(define-primitive unsafe-flsingle                           ())
-(define-primitive unsafe-flsinh                             ())
-(define-primitive unsafe-flsqrt                             ())
-(define-primitive unsafe-fltan                              ())
-(define-primitive unsafe-fltanh                             ())
-(define-primitive unsafe-fltruncate                         ())
-(define-primitive unsafe-immutable-hash-iterate-first       ())
-(define-primitive unsafe-immutable-hash-iterate-key         ())
-(define-primitive unsafe-immutable-hash-iterate-key+value   ())
-(define-primitive unsafe-immutable-hash-iterate-next        ())
-(define-primitive unsafe-immutable-hash-iterate-pair        ())
-(define-primitive unsafe-immutable-hash-iterate-value       ())
-(define-primitive unsafe-chaperone-procedure                ())
-(define-primitive unsafe-impersonate-procedure              ())
-(define-primitive unsafe-fx*                                ())
-(define-primitive unsafe-fx*/wraparound                     ())
-(define-primitive unsafe-fx+                                ())
-(define-primitive unsafe-fx+/wraparound                     ())
-(define-primitive unsafe-fx-                                ())
-(define-primitive unsafe-fx-/wraparound                     ())
-(define-primitive unsafe-fx<                                ())
-(define-primitive unsafe-fx<=                               ())
-(define-primitive unsafe-fx=                                ())
-(define-primitive unsafe-fx>                                ())
-(define-primitive unsafe-fx>=                               ())
-(define-primitive unsafe-fxabs                              ())
-(define-primitive unsafe-fxand                              ())
-(define-primitive unsafe-fxior                              ())
-(define-primitive unsafe-fxlshift                           ())
-(define-primitive unsafe-fxlshift/wraparound                ())
-(define-primitive unsafe-fxmax                              ())
-(define-primitive unsafe-fxmin                              ())
-(define-primitive unsafe-fxmodulo                           ())
-(define-primitive unsafe-fxnot                              ())
-(define-primitive unsafe-fxpopcount                         ())
-(define-primitive unsafe-fxpopcount16                       ())
-(define-primitive unsafe-fxpopcount32                       ())
-(define-primitive unsafe-fxquotient                         (pure))
-(define-primitive unsafe-fxremainder                        ())
-(define-primitive unsafe-fxrshift                           ())
-(define-primitive unsafe-fxrshift/logical                   ())
-(define-primitive unsafe-fxxor                              ())
-(define-primitive unsafe-stencil-vector                     ())
-(define-primitive unsafe-stencil-vector-length              ())
-(define-primitive unsafe-stencil-vector-mask                ())
-(define-primitive unsafe-stencil-vector-ref                 ())
-(define-primitive unsafe-stencil-vector-set!                ())
-(define-primitive unsafe-stencil-vector-update              ())
-(define-primitive unsafe-string-length                      (pure restricted))
-(define-primitive unsafe-sealed-struct?                    (pure))
-(define-primitive unsafe-struct?                           (pure))
-(define-primitive unsafe-struct*-cas!                      ())
-(define-primitive unsafe-struct*-ref                       ())
-(define-primitive unsafe-struct*-set!                      ())
-(define-primitive unsafe-struct-ref                         ())
-(define-primitive unsafe-struct-set!                        ())
-(define-primitive unsafe-vector*-length                     ())
-(define-primitive unsafe-vector*-ref                        ())
-(define-primitive unsafe-vector*-set!                       ())
-(define-primitive unsafe-vector-copy                        ())
-(define-primitive unsafe-vector-length                      (pure))
-(define-primitive unsafe-vector-ref                         (pure restricted))
-(define-primitive unsafe-vector-set!                        ())
-(define-primitive use-user-specific-search-paths            ())
-(define-primitive values                                    (pure))
-(define-primitive variable-reference->instance              (pure))
-;; Bootstrap variable-reference approximations: no source namespace/phase metadata yet.
-(define-primitive variable-reference->module-base-phase     (pure))
-(define-primitive variable-reference->namespace             (pure))
-(define-primitive variable-reference->module-path-index     (pure))
-(define-primitive variable-reference->module-source         (pure))
-(define-primitive variable-reference->module-source/submod  (allocates))
-(define-primitive variable-reference->resolved-module-path  (pure))
-(define-primitive variable-reference-constant?              (pure))
-(define-primitive variable-reference-from-unsafe?           (pure))
-(define-primitive variable-reference?                       (pure))
-(define-primitive vector                                    (allocates))
-(define-primitive vector->immutable-vector                  (allocates))
-(define-primitive vector->list                              (allocates))
-(define-primitive vector->treelist                          (allocates))
-(define-primitive vector->values                            ())
-(define-primitive vector-append                             (allocates))
-(define-primitive vector-argmax                             ())
-(define-primitive vector-argmin                             ())
-(define-primitive vector*-length                            (pure))
-(define-primitive vector*-ref                               ())
-(define-primitive vector*-set!                              ())
-(define-primitive vector-copy                               (allocates))
-(define-primitive vector-copy!                              ())
-(define-primitive vector-count                              ())
-(define-primitive vector-drop                               ())
-(define-primitive vector-drop-right                         ())
-(define-primitive vector-empty?                             (pure))
-(define-primitive vector-extend                             ())
-(define-primitive vector-fill!                              ())
-(define-primitive vector-filter                             ())
-(define-primitive vector-filter-not                         ())
-(define-primitive vector-immutable                          ())
-(define-primitive vector-length                             (pure))
-(define-primitive vector-map                                ())
-(define-primitive vector-map!                               ())
-(define-primitive vector-member                             ())
-(define-primitive vector-memq                               ())
-(define-primitive vector-memv                               ())
-(define-primitive vector-ref                                (pure restricted))
-(define-primitive vector-set!                               ())
-(define-primitive vector-set/copy                           ())
-(define-primitive vector-sort                               ())
-(define-primitive vector-sort!                              ())
-(define-primitive vector-sort/expanded-keywords             ())
-(define-primitive vector-sort!/expanded-keywords            ())
-(define-primitive vector-split-at                           ())
-(define-primitive vector-split-at-right                     ())
-(define-primitive vector-take                               ())
-(define-primitive vector-take-right                         ())
-(define-primitive vector?                                   (pure))
-(define-primitive version                                   (allocates))
-(define-primitive void                                      ())
-(define-primitive void?                                     ())
-(define-primitive webracket-vfs-write-file                  ())
-(define-primitive webracket-literal-byte-pregexp            (allocates))
-(define-primitive webracket-literal-byte-regexp             (allocates))
-(define-primitive webracket-literal-pregexp                 (allocates))
-(define-primitive webracket-literal-regexp                  (allocates))
-(define-primitive with-input-from-file                      ())
-(define-primitive with-output-to-file                       ())
-(define-primitive write-byte                                ())
-(define-primitive write-bytes                               ())
-(define-primitive write-char                                ())
-(define-primitive write-linklet-bundle-hash                 ())
-(define-primitive write-string                              ())
-(define-primitive xor                                       (pure))
-(define-primitive zero?                                     (pure))
-
-(set! primitive-db (reverse primitive-db))
+(define primitive-names
+  '(
+    *
+    +
+    -
+    ->fl
+    /
+    <
+    <=
+    =
+    >
+    >=
+    abs
+    absolute-path?
+    acos
+    acosh
+    add-between
+    add1
+    angle
+    andmap
+    append
+    qq-append
+    append*
+    append-map
+    apply
+    argmax
+    argmin
+    arithmetic-shift
+    arity-at-least-value
+    arity-at-least?
+    asin
+    asinh
+    assf
+    assoc
+    assq
+    assv
+    assw
+    atan
+    atanh
+    bitwise-and
+    bitwise-bit-field
+    bitwise-bit-set?
+    bitwise-first-bit-set
+    bitwise-ior
+    bitwise-not
+    bitwise-xor
+    ;; Bootstrap syntax/reflection approximation: datum/name compare only.
+    bound-identifier=?
+    boolean=?
+    boolean?
+    box
+    box-cas!
+    box-immutable
+    box?
+    build-list
+    build-path
+    build-path/convention-type
+    build-string
+    build-vector
+    byte-pregexp
+    byte-pregexp?
+    byte-ready?
+    byte-regexp
+    byte-regexp?
+    byte?
+    bytes
+    bytes->immutable-bytes
+    bytes->list
+    bytes->path
+    bytes->path-element
+    bytes->string/latin-1
+    bytes->string/utf-8
+    bytes-append
+    bytes-append*
+    bytes-close-converter
+    bytes-convert
+    bytes-convert-end
+    bytes-converter?
+    bytes-copy
+    bytes-copy!
+    bytes-fill!
+    bytes-join
+    bytes-length
+    bytes-open-converter
+    bytes-ref
+    bytes-set!
+    bytes-utf-8-length
+    bytes<?
+    bytes=?
+    bytes>?
+    bytes?
+    caaaar
+    caaadr
+    caaar
+    caadar
+    caaddr
+    caadr
+    caar
+    cadaar
+    cadadr
+    cadar
+    caddar
+    cadddr
+    caddr
+    cadr
+    call-with-exception-handler
+    call-with-input-file
+    call-with-input-file*
+    call-with-output-file
+    call-with-output-file*
+    call-with-output-string
+    call-with-immediate-continuation-mark
+    call-with-values
+    car
+    cartesian-product
+    catch
+    catch*
+    cdaaar
+    cdaadr
+    cdaar
+    cdadar
+    cdaddr
+    cdadr
+    cdar
+    cddaar
+    cddadr
+    cddar
+    cdddar
+    cddddr
+    cdddr
+    cddr
+    channel-get
+    channel-put
+    channel-put-evt
+    channel-put-evt?
+    channel-try-get
+    channel?
+    evt?
+    handle-evt
+    handle-evt?
+    chaperone?
+    cdr
+    ceiling
+    cache-configuration
+    char->integer
+    char-alphabetic?
+    char-blank?
+    char-ci<=?
+    char-ci<?
+    char-ci=?
+    char-ci>=?
+    char-ci>?
+    char-downcase
+    char-extended-pictographic?
+    char-foldcase
+    char-general-category
+    char-grapheme-break-property
+    char-grapheme-step
+    char-graphic?
+    char-iso-control?
+    char-lower-case?
+    char-numeric?
+    char-punctuation?
+    char-ready?
+    char-symbolic?
+    char-title-case?
+    char-titlecase
+    char-upcase
+    char-upper-case?
+    char-utf-8-length
+    char-whitespace?
+    char<=?
+    char<?
+    char=?
+    char>=?
+    char>?
+    char?
+    ;; Bootstrap syntax/reflection approximation: duplicate check uses current identifier equality.
+    check-duplicate-identifier
+    checked-procedure-check-and-extract
+    compile-linklet
+    compiled-expression?
+    compiled-module-expression?
+    check-list
+    check-mlist
+    check-naturals
+    check-range
+    check-range-generic
+    check-string
+    check-vector
+    cleanse-path
+    close-input-port
+    close-output-port
+    complete-path?
+    compose
+    compose1
+    complex?
+    conjugate
+    cons
+    cons?
+    copy-directory/files
+    copy-file
+    correlated->datum
+    correlated-column
+    correlated-e
+    correlated-line
+    correlated-position
+    correlated-property
+    correlated-property-symbol-keys
+    correlated-source
+    correlated-span
+    correlated?
+    cos
+    cosh
+    count
+    call-with-continuation-barrier
+    call-with-escape-continuation
+    current-continuation-marks
+    continuation-mark-set-first
+    continuation-mark-key?
+    continuation-mark-set?
+    continuation-prompt-available?
+    continuation-prompt-tag?
+    continuation?
+    current-security-guard
+    security-guard?
+    make-security-guard
+    current-custodian
+    custodian?
+    make-custodian
+    custodian-shutdown-all
+    custodian-shut-down?
+    make-custodian-box
+    make-continuation-mark-key
+    custodian-box?
+    custodian-box-value
+    date
+    make-date
+    date?
+    date*
+    make-date*
+    date*?
+    date-second
+    date-minute
+    date-hour
+    date-day
+    date-month
+    date-year
+    date-week-day
+    date-year-day
+    date-dst?
+    date-time-zone-offset
+    date*-nanosecond
+    date*-time-zone-name
+    current-seconds
+    current-inexact-milliseconds
+    current-milliseconds
+    current-process-milliseconds
+    current-gc-milliseconds
+    seconds->date
+    current-date
+    collection-file-path
+    collection-path
+    ;; Lightweight WebRacket namespace parameter for module/bootstrap composition.
+    current-namespace
+    current-parameterization
+    parameter?
+    parameterization?
+    reparameterize
+    call-with-parameterization
+    call-with-semaphore
+    current-code-inspector
+    current-compile-realm
+    current-compile-target-machine
+    unsafe-ffi-primitive
+    unsafe-root-continuation-prompt-tag
+    current-directory
+    current-directory-for-user
+    current-load-relative-directory
+    current-drive
+    current-environment-variables
+    current-error-port
+    current-input-port
+    current-inspector
+    current-output-port
+    current-print
+    print-values
+    current-read-interaction
+    current-readtable
+    current-thread
+    current-thread-group
+    current-logger
+    logger?
+    log-receiver?
+    make-logger
+    make-log-receiver
+    logger-name
+    log-level?
+    log-max-level
+    log-message
+    make-channel
+    port-read-handler
+    port-write-handler
+    port-display-handler
+    port-print-handler
+    port-provides-progress-evts?
+    port-writes-atomic?
+    port-writes-special?
+    load-on-demand-enabled
+    read-square-bracket-as-paren
+    read-curly-brace-as-paren
+    read-square-bracket-with-tag
+    read-curly-brace-with-tag
+    read-accept-reader
+    read-accept-lang
+    read-accept-compiled
+    read-accept-box
+    read-accept-bar-quote
+    read-accept-graph
+    read-syntax-accept-graph
+    read-accept-dot
+    read-accept-infix-dot
+    read-accept-quasiquote
+    read-cdot
+    read-single-flonum
+    read-decimal-as-inexact
+    read-case-sensitive
+    print-pair-curly-braces
+    print-mpair-curly-braces
+    print-unreadable
+    print-graph
+    print-struct
+    print-box
+    print-vector-length
+    print-hash-table
+    print-boolean-long-form
+    print-reader-abbreviations
+    print-as-expression
+    custom-write-accessor
+    custom-write?
+    custom-print-quotable-accessor
+    custom-print-quotable?
+    datum->correlated
+    datum->syntax
+    datum-intern-literal
+    degrees->radians
+    delete-directory
+    delete-directory/files
+    delete-file
+    directory-exists?
+    directory-list
+    webracket-directory-list-build-first
+    display
+    displayln
+    display-lines-to-file
+    display-to-file
+    do-raise-syntax-error
+    double-flonum?
+    drop
+    drop-common-prefix
+    drop-right
+    dropf
+    dropf-right
+    dynamic-wind
+    ;; Bootstrap compatibility only: no runtime module loading; uses failure thunk when supplied.
+    dynamic-require
+    eighth
+    eleventh
+    empty?
+    environment-variables-ref
+    environment-variables?
+    eof-object?
+    ephemeron-value
+    ephemeron?
+    eq-hash-code
+    eq?
+    equal-always?
+    equal-always-hash-code
+    equal-hash-code
+    equal?
+    error-module-path->string-handler
+    error-syntax->string-handler
+    error-syntax->name-handler
+    error-value->string-handler
+    error-print-width
+    error-print-source-location
+    eqv-hash-code
+    eqv?
+    even?
+    exact->inexact
+    exact-ceiling
+    exact-floor
+    exact-integer?
+    exact-nonnegative-integer?
+    exact-positive-integer?
+    exact-round
+    exact-truncate
+    exact?
+    exn-continuation-marks
+    exn-message
+    exn:fail
+    exn:fail:contract
+    exn:fail:contract:arity
+    exn:fail:contract:continuation
+    exn:fail:contract:divide-by-zero
+    exn:fail:contract:non-fixnum-result
+    exn:fail:contract:variable
+    exn:fail:contract:arity?
+    exn:fail:contract:continuation?
+    exn:fail:contract:divide-by-zero?
+    exn:fail:contract:non-fixnum-result?
+    exn:fail:contract:variable-id
+    exn:fail:contract:variable?
+    exn:fail:contract?
+    exn:fail:filesystem
+    exn:fail:filesystem:exists
+    exn:fail:filesystem:exists?
+    exn:fail:filesystem:version
+    exn:fail:filesystem:version?
+    exn:fail:filesystem:errno
+    exn:fail:filesystem:errno-errno
+    exn:fail:filesystem:errno?
+    exn:fail:filesystem:missing-module
+    exn:fail:filesystem:missing-module-path
+    exn:fail:filesystem:missing-module?
+    exn:fail:filesystem?
+    exn:fail:network
+    exn:fail:network:errno
+    exn:fail:network:errno-errno
+    exn:fail:network:errno?
+    exn:fail:network?
+    exn:fail:out-of-memory
+    exn:fail:out-of-memory?
+    exn:fail:unsupported
+    exn:fail:unsupported?
+    exn:fail:user
+    exn:fail:user?
+    exn:fail:read
+    exn:fail:read-srclocs
+    exn:fail:read:eof
+    exn:fail:read:eof?
+    exn:fail:read:non-char
+    exn:fail:read:non-char?
+    exn:fail:read?
+    exn:fail:syntax
+    exn:fail:syntax-exprs
+    exn:fail:syntax:missing-module
+    exn:fail:syntax:missing-module-path
+    exn:fail:syntax:missing-module?
+    exn:fail:syntax:unbound
+    exn:fail:syntax:unbound?
+    exn:fail:syntax?
+    exn:fail?
+    exn:break
+    exn:break?
+    exn:break-continuation
+    exn:break:hang-up
+    exn:break:hang-up?
+    exn:break:terminate
+    exn:break:terminate?
+    exn
+    exn:srclocs-accessor
+    exn:srclocs?
+    exn?
+    eval-linklet
+    exp
+    explode-path
+    expt
+    extend-parameterization
+    external-number->flonum
+    external-string->string
+    external?
+    false?
+    fasl->s-exp
+    fifteenth
+    fifth
+    file->bytes
+    file->bytes-lines
+    file->lines
+    file->string
+    file-exists?
+    file-name-from-path
+    file-or-directory-identity
+    file-or-directory-modify-seconds
+    file-or-directory-permissions
+    file-or-directory-stat
+    file-or-directory-type
+    file-position*
+    file-size
+    filename-extension
+    filesystem-root-list
+    filter
+    filter-map
+    filter-not
+    ;; Browser/VFS semantics: validates arguments, but executable search always reports not found.
+    find-executable-path
+    find-relative-path
+    find-system-path
+    findf
+    first
+    fixnum-for-every-system?
+    fixnum?
+    fl*
+    fl+
+    fl-
+    fl->exact-integer
+    fl->fx
+    fl/
+    fl<
+    fl<=
+    fl=
+    fl>
+    fl>=
+    flabs
+    flacos
+    flacosh
+    flasin
+    flasinh
+    flatan
+    flatanh
+    flatten
+    flbit-field
+    flceiling
+    flcos
+    flcosh
+    flexp
+    flexpt
+    flfloor
+    fllog
+    flmax
+    flmin
+    floating-point-bytes->real
+    flonum?
+    flvector
+    make-flvector
+    flvector-length
+    flvector-ref
+    flvector-set!
+    unsafe-flvector-length
+    unsafe-flvector-ref
+    unsafe-flvector-set!
+    unsafe-fl<
+    unsafe-fl>
+    flvector?
+    floor
+    flrandom
+    flround
+    flsin
+    flsingle
+    flsinh
+    flsqrt
+    fltan
+    fltanh
+    fltruncate
+    flush-output
+    foldl
+    foldr
+    for-each
+    fourteenth
+    fourth
+    fx*
+    fx*/wraparound
+    fx+
+    fx+/wraparound
+    fx-
+    fx-/wraparound
+    fx->fl
+    fx<
+    fx<=
+    fx=
+    fx>
+    fx>=
+    fxabs
+    fxand
+    fxior
+    fxlshift
+    fxlshift/wraparound
+    fxmax
+    fxmin
+    fxmodulo
+    fxnot
+    fxpopcount
+    fxpopcount16
+    fxpopcount32
+    fxquotient
+    fxremainder
+    fxrshift
+    fxrshift/logical
+    fxvector?
+    fxxor
+    fxzero?
+    gcd
+    ;; Bootstrap syntax/reflection approximation: generates gensym-backed syntax identifiers.
+    generate-temporaries
+    gensym
+    get-output-bytes
+    get-output-string
+    get-installation-name
+    group-by
+    hash->linklet-bundle
+    hash->linklet-directory
+    hash->list
+    hash-clear
+    hash-clear!
+    hash-count
+    hash-copy
+    hash-empty?
+    hash-eq?
+    hash-equal-always?
+    hash-equal?
+    hash-eqv?
+    hash-filter
+    hash-filter-keys
+    hash-filter-values
+    hash-for-each
+    hash-has-key?
+    hash-iterate-first
+    hash-iterate-key
+    hash-iterate-key+value
+    hash-iterate-next
+    hash-iterate-pair
+    hash-iterate-value
+    placeholder?
+    hash-keys
+    hash-keys-subset?
+    hash-map
+    hash-map/copy
+    hash-placeholder?
+    hash-ref
+    hash-ref-key
+    hash-ref!
+    hash
+    hashalw
+    hasheq
+    hash-remove
+    hash-remove!
+    hash-set
+    hash-set!
+    hash-update
+    hash-update!
+    hash-values
+    hash-weak?
+    hash?
+    hasheqv
+    identifier?
+    ;; Bootstrap syntax/reflection approximation: no runtime binding table, returns no binding.
+    identifier-binding
+    ;; Bootstrap syntax/reflection approximation: datum/name compare only.
+    free-identifier=?
+    identity
+    immutable-box?
+    immutable-bytes?
+    immutable-hash?
+    immutable-string?
+    immutable-vector?
+    immutable?
+    inclusive-range-proc
+    index-of
+    index-where
+    indexes-of
+    indexes-where
+    inexact->exact
+    inexact-real?
+    inexact?
+    infinite?
+    input-port?
+    file-stream-port?
+    terminal-port?
+    impersonator-property?
+    impersonator-property-accessor-procedure?
+    impersonator?
+    procedure-impersonator*?
+    impersonator-val
+    chaperone-procedure
+    chaperone-struct
+    chaperone-vector
+    chaperone-box
+    chaperone-hash
+    inspector-superior?
+    inspector?
+    instance-data
+    instance-describe-variable!
+    instance-name
+    instance-set-variable-value!
+    instance-unset-variable!
+    instance-variable-box
+    instance-variable-names
+    instance-variable-value
+    instance?
+    instantiate-linklet
+    module-call-with-prompt
+    module-name-fixup
+    module-path-fixup
+    module-path-index-join
+    module-path-index-resolve
+    module-path-index-split
+    module-path-index-submodule
+    module-path-index?
+    module-path?
+    module-variable-constance
+    module-variable-define!
+    module-variable-initialized?
+    module-variable-make
+    module-variable-name
+    module-variable-ref
+    module-variable-ref/no-check
+    module-variable-reference
+    module-variable-reference-instance
+    module-variable-reference-variable
+    module-variable-reference?
+    module-variable-set!
+    module-variable-set!/check-undefined!
+    module-variable?
+    module-variables-define-consistent!
+    integer->char
+    integer-length
+    integer-sqrt
+    integer-sqrt/remainder
+    integer?
+    imag-part
+    internal-definition-context?
+    js-log
+    webracket-debug-allocation-budget!
+    webracket-debug-allocation-counters
+    webracket-debug-invoke-budget!
+    keyword->immutable-string
+    keyword->string
+    keyword<?
+    keyword?
+    last
+    last-pair
+    lcm
+    length
+    liberal-define-context?
+    link-exists?
+    linklet-add-target-machine-info
+    linklet-body-reserved-symbol?
+    linklet-bundle->hash
+    linklet-bundle?
+    linklet-cross-machine-type
+    linklet-directory->hash
+    linklet-directory?
+    linklet-export-variables
+    linklet-import-variables
+    linklet-name
+    linklet-summarize-target-machine-info
+    linklet-virtual-machine-bytes
+    linklet?
+    list
+    list*
+    list->bytes
+    list->string
+    list->treelist
+    list->vector
+    list-prefix?
+    list-ref
+    list-set
+    list-tail
+    list-update
+    list?
+    log
+    make-arity-at-least
+    make-bytes
+    make-compiled-linklet
+    make-directory
+    make-directory*
+    make-empty-hash
+    make-empty-hashalw
+    make-empty-hasheq
+    make-empty-hasheqv
+    make-empty-namespace
+    make-exn
+    make-exn:break
+    make-exn:break:hang-up
+    make-exn:break:terminate
+    make-exn:fail
+    make-exn:fail:contract
+    make-exn:fail:contract:arity
+    make-exn:fail:contract:continuation
+    make-exn:fail:contract:divide-by-zero
+    make-exn:fail:contract:non-fixnum-result
+    make-exn:fail:contract:variable
+    make-exn:fail:filesystem
+    make-exn:fail:filesystem:exists
+    make-exn:fail:filesystem:version
+    make-exn:fail:filesystem:errno
+    make-exn:fail:filesystem:missing-module
+    make-exn:fail:network
+    make-exn:fail:network:errno
+    make-exn:fail:out-of-memory
+    make-exn:fail:unsupported
+    make-exn:fail:user
+    make-exn:fail:read
+    make-exn:fail:read:eof
+    make-exn:fail:read:non-char
+    make-exn:fail:syntax
+    make-exn:fail:syntax:missing-module
+    make-exn:fail:syntax:unbound
+    make-hash
+    make-hashalw
+    make-hasheq
+    make-placeholder
+    placeholder-set!
+    placeholder-get
+    make-hash-placeholder
+    make-hasheq-placeholder
+    make-hasheqv-placeholder
+    make-hashalw-placeholder
+    make-hasheqv
+    make-immutable-hash
+    make-immutable-hashalw
+    make-immutable-hasheq
+    make-immutable-hasheqv
+    make-impersonator-property
+    make-inspector
+    make-input-port
+    make-output-port
+    make-instance
+    make-list
+    make-parent-directory*
+    make-polar
+    make-prefab-struct
+    make-rectangular
+    make-semaphore
+    make-srcloc
+    ;; Bootstrap syntax/reflection approximation: validates inputs, returns identity introducer.
+    make-syntax-delta-introducer
+    ;; Bootstrap syntax/reflection approximation: returns identity introducer.
+    make-syntax-introducer
+    make-string
+    make-thread-cell
+    make-thread-group
+    make-treelist
+    make-struct-field-accessor
+    make-struct-field-mutator
+    make-struct-type
+    make-struct-type-property
+    make-temporary-directory
+    make-temporary-directory*
+    make-temporary-file
+    make-temporary-file*
+    make-vector
+    make-will-executor
+    make-void
+    make-ephemeron
+    make-ephemeron-hasheq
+    make-weak-hash
+    make-weak-hashalw
+    make-weak-hasheq
+    make-weak-hasheqv
+    make-weak-box
+    map
+    match:error
+    max
+    mcar
+    mcdr
+    mcons
+    member
+    memf
+    memq
+    memv
+    memw
+    min
+    modulo
+    most-negative-fixnum
+    most-positive-fixnum
+    mpair?
+    mutable-box?
+    mutable-bytes?
+    mutable-hash-iterate-first
+    mutable-hash-iterate-key
+    mutable-hash-iterate-key+value
+    mutable-hash-iterate-next
+    mutable-hash-iterate-pair
+    mutable-hash-iterate-value
+    mutable-hash?
+    mutable-string?
+    mutable-vector?
+    magnitude
+    namespace-set-variable-value!
+    namespace-undefine-variable!
+    namespace-variable-value-simple
+    ;; Single-threaded bootstrap: validates namespace/thunk, no separate registry lock.
+    namespace-call-with-registry-lock
+    namespace?
+    nan?
+    natural?
+    negative-integer?
+    negative?
+    newline
+    ninth
+    nonnegative-integer?
+    nonpositive-integer?
+    normal-case-path
+    normalize-path
+    not
+    null?
+    number->string
+    number?
+    object-name
+    odd?
+    open-input-bytes
+    open-input-file
+    open-input-string
+    open-output-bytes
+    open-output-file
+    open-output-string
+    order-of-magnitude
+    ormap
+    output-port?
+    pair?
+    partition
+    path->bytes
+    path->complete-path
+    path->directory-path
+    path->string
+    prefab-key?
+    prefab-struct-key
+    prefab-struct-type-key+field-count
+    path-add-extension
+    path-add-suffix
+    path-convention-type
+    path-element->bytes
+    path-element->string
+    path-element?
+    path-for-some-system?
+    path-get-extension
+    path-has-extension?
+    path-only
+    path-replace-extension
+    path-replace-suffix
+    path-string?
+    path<?
+    path?
+    peek-byte
+    peek-bytes
+    peek-bytes!
+    peek-bytes-avail!
+    peek-bytes-avail!*
+    peek-char
+    peek-byte-or-special
+    peek-char-or-special
+    peek-string
+    peek-string!
+    permutations
+    port-closed?
+    port-count-lines!
+    port-counts-lines?
+    port-next-location
+    port?
+    positive-integer?
+    positive?
+    pregexp
+    pregexp?
+    primitive-table
+    primitive-closure?
+    primitive->compiled-position
+    compiled-position->primitive
+    primitive-in-category?
+    primitive-lookup
+    primitive-result-arity
+    primitive?
+    print-syntax-width
+    prop:procedure
+    procedure->method
+    procedure->external
+    procedure-arity
+    procedure-arity?
+    procedure-arity-includes?
+    procedure-arity-mask
+    procedure-extract-target
+    procedure-result-arity
+    procedure-specialize
+    procedure-struct-type?
+    procedure-reduce-arity
+    procedure-reduce-arity-mask
+    procedure-realm
+    procedure-rename
+    procedure?
+    progress-evt?
+    quotient
+    quotient/remainder
+    rational?
+    rationalize
+    radians->degrees
+    raise
+    raise-argument-error
+    raise-argument-error*
+    raise-arguments-error
+    raise-binding-result-arity-error
+    raise-definition-result-arity-error
+    raise-read-eof-error
+    raise-read-error
+    raise-syntax-error
+    current-pseudo-random-generator
+    make-pseudo-random-generator
+    pseudo-random-generator?
+    random
+    random-seed
+    range
+    range-proc
+    read
+    read-byte
+    read-bytes
+    read-bytes!
+    read-bytes-avail!
+    read-bytes-avail!*
+    read-char
+    read-byte-or-special
+    read-char-or-special
+    read-line
+    read-linklet-bundle-hash
+    read-syntax
+    read-string
+    read-string!
+    readtable?
+    real->double-flonum
+    real->floating-point-bytes
+    real-part
+    real?
+    recompile-linklet
+    relative-path?
+    remainder
+    remf
+    remf*
+    remove
+    remove*
+    remq
+    remq*
+    remv
+    remv*
+    remw
+    remw*
+    rename-file-or-directory
+    ;; Bootstrap syntax/reflection placeholder: returns the identifier as representation.
+    make-rename-transformer
+    rename-transformer?
+    regexp
+    regexp-match
+    regexp-match?
+    regexp-replace
+    regexp-replace*
+    regexp?
+    reroot-path
+    resolved-module-path-name
+    reset-current-error-port!
+    reset-current-input-port!
+    reset-current-output-port!
+    resolve-path
+    resolved-module-path?
+    rest
+    reverse
+    round
+    s-exp->fasl
+    second
+    ;; Bootstrap syntax/reflection placeholder: always raises while set!-transformers are unrepresented.
+    set!-transformer-procedure
+    set!-transformer?
+    set-box!
+    set-box*!
+    set-mcar!
+    set-mcdr!
+    semaphore-peek-evt
+    semaphore-peek-evt?
+    semaphore-post
+    semaphore-try-wait?
+    semaphore?
+    seventh
+    sgn
+    shrink-path-wrt
+    shuffle
+    simple-form-path
+    simplify-path
+    sin
+    single-flonum-available?
+    single-flonum?
+    sinh
+    sixth
+    some-system-path->string
+    sort
+    sort/expanded-keywords
+    special-comment?
+    split-at
+    split-at-right
+    split-common-prefix
+    split-path
+    splitf-at
+    splitf-at-right
+    sqr
+    sqrt
+    srcloc
+    srcloc->string
+    srcloc-column
+    srcloc-line
+    srcloc-position
+    srcloc-source
+    srcloc-span
+    srcloc?
+    $stencil-vector?
+    $stencil-vector-length
+    $stencil-vector-mask
+    $stencil-vector-ref
+    $stencil-vector-set!
+    $system-stencil-vector
+    $system-stencil-vector?
+    $system-stencil-vector-truncate!
+    $system-stencil-vector-update
+    string
+    string->bytes/utf-8
+    string->bytes/locale
+    string->immutable-string
+    string->keyword
+    string->list
+    string->number
+    string->path
+    string->path-element
+    string->some-system-path
+    string->symbol
+    string->unreadable-symbol
+    string->uninterned-symbol
+    string-append
+    string-append*
+    string-append-immutable
+    stencil-vector
+    stencil-vector?
+    stencil-vector-length
+    stencil-vector-mask
+    stencil-vector-mask-width
+    stencil-vector-ref
+    stencil-vector-set!
+    stencil-vector-update
+    string-ci<=?
+    string-ci<?
+    string-ci=?
+    string-ci>=?
+    string-ci>?
+    string-contains?
+    string-copy
+    string-copy!
+    string-downcase
+    string-drop
+    string-drop-right
+    string-fill!
+    string-find
+    string-foldcase
+    string-grapheme-span
+    string-join
+    string-length
+    string-port?
+    string-prefix?
+    string-ref
+    string-replace
+    string-set!
+    string-split
+    string-suffix?
+    string-take
+    string-take-right
+    string-titlecase
+    string-trim
+    string-trim-left
+    string-trim-right
+    string-upcase
+    string-utf-8-length
+    string<=?
+    string<?
+    string=?
+    string>=?
+    string>?
+    string?
+    struct->list
+    struct->vector
+    struct-accessor-procedure?
+    struct-constructor-procedure?
+    struct-mutator-procedure?
+    struct-predicate-procedure?
+    struct-type-authentic?
+    struct-type-property-accessor-procedure?
+    struct-type-property-predicate-procedure?
+    struct-type-property?
+    struct-type?
+    struct?
+    sub1
+    subbytes
+    subprocess?
+    substring
+    symbol->immutable-string
+    symbol->string
+    symbol-interned?
+    symbol-unreadable?
+    symbol<?
+    symbol=?
+    symbol?
+    sync
+    sync/timeout
+    syntax-binding-set
+    syntax-binding-set->syntax
+    syntax-binding-set-extend
+    syntax-binding-set?
+    syntax->datum
+    syntax->list
+    syntax-column
+    syntax-deserialize
+    syntax-e
+    syntax-line
+    ;; Bootstrap syntax/reflection approximations: no active WebRacket transformer context yet.
+    syntax-local-phase-level
+    syntax-transforming?
+    syntax-local-infer-name
+    syntax-local-introduce
+    syntax-local-value
+    syntax-original?
+    syntax-position
+    syntax-property
+    syntax-property-symbol-keys
+    syntax-serialize
+    syntax-source
+    syntax-source-module
+    syntax-span
+    syntax-srcloc
+    syntax-srclocs
+    syntax-tainted?
+    syntax?
+    system-big-endian?
+    system-path-convention-type
+    system-type
+    take
+    take-common-prefix
+    take-right
+    takef
+    takef-right
+    tan
+    tanh
+    tenth
+    third
+    thirteenth
+    thread?
+    thread-dead?
+    thread-running?
+    thread-group?
+    thread-cell?
+    thread-cell-ref
+    thread-cell-set!
+    unsafe-make-uninterruptible-lock
+    unsafe-make-struct-type-property/guard-calls-no-arguments
+    unsafe-uninterruptible-lock-acquire
+    unsafe-uninterruptible-lock-release
+    treelist
+    treelist-add
+    treelist-append
+    treelist-append*
+    treelist-cons
+    treelist-delete
+    treelist-drop
+    treelist-drop-right
+    treelist-empty?
+    treelist-flatten
+    treelist-first
+    treelist-find
+    treelist-filter
+    treelist-for-each
+    treelist-insert
+    treelist-index-of
+    treelist-last
+    treelist-length
+    treelist-map
+    treelist-member?
+    treelist-rest
+    treelist-reverse
+    treelist-sort
+    treelist-split-at
+    treelist-sublist
+    treelist->list
+    treelist->vector
+    treelist-ref
+    treelist-set
+    treelist-take-right
+    treelist-take
+    treelist?
+    truncate
+    twelfth
+    unbox
+    unbox*
+    unquoted-printing-string
+    unquoted-printing-string-value
+    unquoted-printing-string?
+    weak-box-value
+    will-execute
+    will-executor?
+    will-register
+    will-try-execute
+    webracket-impersonator-property-accessor
+    webracket-impersonator-property-predicate
+    weak-box?
+    unsafe-bytes-length
+    unsafe-bytes-ref
+    unsafe-bytes-set!
+    unsafe-box*-cas!
+    unsafe-car
+    unsafe-cdr
+    unsafe-fl/
+    unsafe-flabs
+    unsafe-flacos
+    unsafe-flacosh
+    unsafe-flasin
+    unsafe-flasinh
+    unsafe-flatan
+    unsafe-flatanh
+    unsafe-flceiling
+    unsafe-flcos
+    unsafe-flcosh
+    unsafe-flexp
+    unsafe-flexpt
+    unsafe-flfloor
+    unsafe-fllog
+    unsafe-flmax
+    unsafe-flmin
+    unsafe-flrandom
+    unsafe-flround
+    unsafe-flsin
+    unsafe-flsingle
+    unsafe-flsinh
+    unsafe-flsqrt
+    unsafe-fltan
+    unsafe-fltanh
+    unsafe-fltruncate
+    unsafe-immutable-hash-iterate-first
+    unsafe-immutable-hash-iterate-key
+    unsafe-immutable-hash-iterate-key+value
+    unsafe-immutable-hash-iterate-next
+    unsafe-immutable-hash-iterate-pair
+    unsafe-immutable-hash-iterate-value
+    unsafe-chaperone-procedure
+    unsafe-impersonate-procedure
+    unsafe-fx*
+    unsafe-fx*/wraparound
+    unsafe-fx+
+    unsafe-fx+/wraparound
+    unsafe-fx-
+    unsafe-fx-/wraparound
+    unsafe-fx<
+    unsafe-fx<=
+    unsafe-fx=
+    unsafe-fx>
+    unsafe-fx>=
+    unsafe-fxabs
+    unsafe-fxand
+    unsafe-fxior
+    unsafe-fxlshift
+    unsafe-fxlshift/wraparound
+    unsafe-fxmax
+    unsafe-fxmin
+    unsafe-fxmodulo
+    unsafe-fxnot
+    unsafe-fxpopcount
+    unsafe-fxpopcount16
+    unsafe-fxpopcount32
+    unsafe-fxquotient
+    unsafe-fxremainder
+    unsafe-fxrshift
+    unsafe-fxrshift/logical
+    unsafe-fxxor
+    unsafe-stencil-vector
+    unsafe-stencil-vector-length
+    unsafe-stencil-vector-mask
+    unsafe-stencil-vector-ref
+    unsafe-stencil-vector-set!
+    unsafe-stencil-vector-update
+    unsafe-string-length
+    unsafe-sealed-struct?
+    unsafe-struct?
+    unsafe-struct*-cas!
+    unsafe-struct*-ref
+    unsafe-struct*-set!
+    unsafe-struct-ref
+    unsafe-struct-set!
+    unsafe-vector*-length
+    unsafe-vector*-ref
+    unsafe-vector*-set!
+    unsafe-vector-copy
+    unsafe-vector-length
+    unsafe-vector-ref
+    unsafe-vector-set!
+    use-user-specific-search-paths
+    values
+    variable-reference->instance
+    ;; Bootstrap variable-reference approximations: no source namespace/phase metadata yet.
+    variable-reference->module-base-phase
+    variable-reference->namespace
+    variable-reference->module-path-index
+    variable-reference->module-source
+    variable-reference->module-source/submod
+    variable-reference->resolved-module-path
+    variable-reference-constant?
+    variable-reference-from-unsafe?
+    variable-reference?
+    vector
+    vector->immutable-vector
+    vector->list
+    vector->treelist
+    vector->values
+    vector-append
+    vector-argmax
+    vector-argmin
+    vector*-length
+    vector*-ref
+    vector*-set!
+    vector-copy
+    vector-copy!
+    vector-count
+    vector-drop
+    vector-drop-right
+    vector-empty?
+    vector-extend
+    vector-fill!
+    vector-filter
+    vector-filter-not
+    vector-immutable
+    vector-length
+    vector-map
+    vector-map!
+    vector-member
+    vector-memq
+    vector-memv
+    vector-ref
+    vector-set!
+    vector-set/copy
+    vector-sort
+    vector-sort!
+    vector-sort/expanded-keywords
+    vector-sort!/expanded-keywords
+    vector-split-at
+    vector-split-at-right
+    vector-take
+    vector-take-right
+    vector?
+    version
+    void
+    void?
+    webracket-vfs-write-file
+    webracket-literal-byte-pregexp
+    webracket-literal-byte-regexp
+    webracket-literal-pregexp
+    webracket-literal-regexp
+    with-input-from-file
+    with-output-to-file
+    write-byte
+    write-bytes
+    write-char
+    write-linklet-bundle-hash
+    write-string
+    xor
+    zero?))

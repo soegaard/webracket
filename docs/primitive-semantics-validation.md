@@ -56,8 +56,8 @@ handling; it is not an automatic proof of a primitive's effects.
 | `vector-ref` | `vectors.rkt`: `$vector-ref`, `$vector-ref/who`, `$vector-index/i32`; `bignums.rkt`: `$exact-nonnegative-integer->i32/saturating` | Checks vector type, exact nonnegative index and bounds before the array read. Valid paths return one existing element, allocate nothing and have no callbacks or loops. Changing an element between reads establishes the heap dependency. Integer representation reads are immutable. | Invalid inputs reach allocation/printing/exception helpers. Those effects cannot be removed merely from the valid-path allocation claim. |
 | `make-vector` | `vectors.rkt`: `$vector-length/i32/who`, `$make-vector`, `$make-vector/checked`; integer converter above | Checks the target maximum `536870911`, supplies default fill `0`, then allocates an array and a mutable vector. Probes check zero/nonzero lengths, explicit fills, types and oversized requests. | `allocation may`, `raises may`, termination unknown. The finite tests do not allocate a near-limit vector or prove that every permitted length is feasible. |
 | `box` | `boxes.rkt`: `$box` | `struct.new $Box` creates a fresh mutable object containing the supplied value. Two boxes remain distinct and mutating one leaves the other unchanged. No writes to previously existing state are needed. | Resource-related failure and termination remain unknown. Freshness does not permit sharing mutable constants. |
-| `box-immutable` | `boxes.rkt`: `$box-immutable` | A unary `$Prim1` helper constructs `$Box` with its immutable flag set to `1`, retaining the supplied value without callbacks or writes to existing state. Observations check type, mutability, contents, rejected mutation, and arities. | Allocation is `may`; resource failure and termination remain unknown. The declaration makes no freshness claim and grants no allocation-elision permission. Only four existing predicate folds are adopted. |
-| `vector` | `vectors.rkt`: `$vector`; internal `$Args` and proper-list paths | Both paths determine the argument count, allocate a backing array, copy references in order, and construct `$Vector` with immutable field `0`. Empty vectors are mutable too. No callbacks or writes to existing objects occur on valid internal bundles. | Allocation is `may`; resource failure and termination remain unknown. There is no freshness claim or new allocation-elision permission. Only four existing predicate folds are adopted. |
+| `box-immutable` | `boxes.rkt`: `$box-immutable` | A unary `$Prim1` helper constructs `$Box` with its immutable flag set to `1`, retaining the supplied value without callbacks or writes to existing state. Observations check type, mutability, contents, rejected mutation, and arities. | The helper always returns a fresh immutable box on success. The initializer classifier preserves this allocation in source order. Resource failure and termination remain unknown. |
+| `vector` | `vectors.rkt`: `$vector`; internal `$Args` and proper-list paths | Both paths determine the argument count, allocate a backing array, copy references in order, and construct `$Vector` with immutable field `0`. Empty vectors are mutable too. No callbacks or writes to existing objects occur on valid internal bundles. | The helper returns a fresh mutable vector on success. The initializer classifier preserves this allocation in source order. Resource failure and termination remain unknown. |
 | `vector-immutable` | `vectors.rkt`: `$vector-immutable` | The two variadic argument paths copy references into a `$Vector` with immutable field `1`, including the empty case. | The existing `immutable?` fold keeps the operand evaluation policy. Allocation is `may`. |
 | `vector->immutable-vector`, `bytes->immutable-bytes`, `string->immutable-string` | `vectors.rkt`, `bytes.rkt`, `strings.rkt`: corresponding type checks and array-copy helpers | Validate the input type and read its immutable flag. Return the original immutable input, or copy the backing storage into an immutable result. Tests observe identity, copy isolation and mutation rejection. | The complete conversions are evaluated. Allocation is `may` and the identity behavior precludes a freshness claim. |
 | `string`, `bytes` | `strings.rkt`: `$string` and `$string-char->integer/i32`. `bytes.rkt`: `$bytes` and `$byte-value/i32/who` | Both support the internal array and rest-list paths, validate each character or byte, and construct a mutable result even when empty. | Variadic element checks and resource behavior belong to the retained constructor. |
@@ -2500,6 +2500,31 @@ first-class calls to the four predicates on supported inputs, including
 operand evaluation and arity errors.
 [Quotation and diagnostic regression](../test/repro-primitive-fold-blockers/host-literals.rkt)
 [Predicate runtime regression](../test/primitive-remaining-fold-regression.rkt)
+
+## Migration of the remaining primitive database properties
+
+Profiling and `letrec` lowering now read signatures directly. The profiling
+sample includes `not`, `fixnum?`, `box`, `vector-ref`, and `+` as arguments to an
+unknown call. Legacy and comparison modes counted four occurrences in each
+purity-related bucket. The metadata path counts two, reflecting the heap read in
+`vector-ref` and the possible allocation in `+`. The simplified IR agrees with
+profiling enabled or disabled.
+
+The original live `(+ #f 1)` initializer raised before an earlier output effect
+under Waddell lowering. Native Racket, basic lowering, and SCC all printed
+`before` first. The migrated classifiers keep the call sequential, including
+when its result is referenced. Calls such as `not` and `fixnum?` can still move
+with safe operands. An assigned operand, an unknown value count, or an
+uninitialized read keeps its order. Passing a heap number to `not` keeps its
+allocation in order even though `not` itself does not allocate.
+
+The `cons`, `box-immutable`, and `vector` helpers each allocate a fresh object
+on a successful call. Their descriptors now record that fact for ordered
+initialization. A size-sensitive `make-vector` call uses general sequential
+lowering. The comparison tests distinguish this downgrade from a change in
+observable behavior. The ordered primitive-name inventory remains in the
+database as an ordinary list of symbols.
+[Initializer and profiling regression](../test/primitive-initializer-regression.rkt)
 
 ## Before further adoption
 

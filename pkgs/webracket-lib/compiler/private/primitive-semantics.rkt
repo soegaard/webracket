@@ -19,6 +19,7 @@
          build-primitive-semantics-table
          primitive-semantics-ref
          primitive-semantics-arity
+         primitive-core-positional-signature
          primitive-signature-arity
          primitive-signature-result-arity
          primitive-semantics-entries primitive-semantics-table
@@ -646,6 +647,16 @@
     [(list? arity) (ormap (lambda (part) (arity-includes? part count)) arity)]
     [else (= arity count)]))
 
+;; primitive-core-positional-signature : symbol? exact-nonnegative-integer? -> (or/c primitive-signature? #f)
+;;   Find the signature for a verified core call with a positional-only interface.
+(define (primitive-core-positional-signature name count)
+  (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+  (and entry
+       (for/first ([signature (in-list (primitive-semantics-signatures entry))]
+                   #:when (and (null? (primitive-signature-keywords signature))
+                               (arity-includes? (primitive-signature-arity signature) count)))
+         signature)))
+
 ;; primitive-signature-result-arity : primitive-signature? exact-nonnegative-integer? -> (or/c procedure-arity? #f)
 ;;   Describe normal result counts conditionally, never proving that a call succeeds.
 (define (primitive-signature-result-arity signature count)
@@ -881,9 +892,7 @@
   [binding (core box-immutable)]
   [signatures [([value any]) -> (values immutable-box)]]
   [effects none]
-  ;; A normal return is immutable; neither freshness nor resource behavior is
-  ;; needed by the four result-predicate consumers. Keep those claims narrow.
-  [allocation may]
+  [allocation (fresh immutable)]
   [rewrites box-content-from-operand]
   [lowering box-immutable])
 
@@ -891,9 +900,7 @@
   [binding (core vector)]
   [signatures [(#:rest [elements any]) -> (values mutable-vector)]]
   [effects none]
-  ;; The result type does not establish allocation-elision permission or
-  ;; characterize resource failures in argument packaging/backing storage.
-  [allocation may]
+  [allocation (fresh mutable)]
   [rewrites vector-elements-from-operands]
   [lowering vector])
 
@@ -1201,7 +1208,8 @@
 (define-primitive-semantics cons
   [binding (core cons)]
   [signatures [([head any] [tail any]) -> (values pair)]]
-  [allocation may]
+  [effects none]
+  [allocation (fresh immutable)]
   [rewrites list-result-follows-tail pair-fields-from-operands]
   [lowering cons])
 
