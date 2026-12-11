@@ -1978,21 +1978,9 @@
 ;; These direct call shapes intentionally differ from their reported arities.
 ;; The two peek helpers also accept the legacy one-argument direct call.
 (define primitive-inline-arity-exceptions
-  #hasheq((fx-/wraparound . (1 #f))
-          (unsafe-fx-/wraparound . (1 #f))
-          (bytes-convert . (2 #f))
-          (instance-set-variable-value! . (3 #f))
-          (instance-variable-value . (2 #f))
+  #hasheq((bytes-convert . (2 #f))
           (peek-bytes . (1 3))
-          (peek-string . (1 3))
-          (unsafe-fxand . (1 #f))
-          (unsafe-fxior . (1 #f))
-          (unsafe-fxxor . (1 #f))
-          (unsafe-fx= . (2 2))
-          (unsafe-fx< . (2 2))
-          (unsafe-fx> . (2 2))
-          (unsafe-fx<= . (2 2))
-          (unsafe-fx>= . (2 2))))
+          (peek-string . (1 3))))
 
 ;; primitive-inline-spec-valid? : primitive-inline-spec? -> void?
 ;;   Validate one declarative inlining spec for internal consistency.
@@ -2093,13 +2081,13 @@
   (append
    (make-inline-specs
     '(error list* symbol<? keyword<? path<? string=? string<? string<=? string>? string>=?
-      string-ci=? string-ci<? string-ci<=? string-ci>? string-ci>=? + * - / fx-/wraparound
-      unsafe-fx+ unsafe-fx* unsafe-fx- unsafe-fx-/wraparound unsafe-fxand unsafe-fxior
+      string-ci=? string-ci<? string-ci<=? string-ci>? string-ci>=? + * - /
+      unsafe-fx+ unsafe-fx* unsafe-fx- unsafe-fxand unsafe-fxior
       unsafe-fxxor unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
       append* apply compose compose1 cartesian-product vector-count map andmap ormap
       append-map count for-each foldl foldr vector-map vector-map! filter-map min max gcd
-      lcm call-with-semaphore make-instance instance-set-variable-value!
-      instance-variable-value make-prefab-struct hash hasheq hasheqv hashalw stencil-vector
+      lcm call-with-semaphore make-instance
+      make-prefab-struct hash hasheq hasheqv hashalw stencil-vector
       $system-stencil-vector unsafe-stencil-vector stencil-vector-update
       $system-stencil-vector-update unsafe-stencil-vector-update bytes-convert make-logger
       make-log-receiver format fprintf sync sync/timeout chaperone-procedure
@@ -2118,7 +2106,7 @@
       get-output-string call-with-output-string port-closed? close-input-port
       close-output-port struct-type-property? struct-type-property-accessor-procedure?
       struct-type-authentic? instance-name instance-data instance-variable-names symbol=?
-      unsafe-fx= unsafe-fx< unsafe-fx> unsafe-fx<= unsafe-fx>= call-with-exception-handler
+      call-with-exception-handler
       vector-filter vector-filter-not vector-argmax vector-argmin assw assv assq assf memf
       findf index-where indexes-where take take-right takef takef-right drop drop-right
       dropf dropf-right argmax argmin hash-filter hash-filter-keys hash-filter-values
@@ -2212,7 +2200,8 @@
     'optional/default #:default 'prim:equal?)
    (make-inline-specs '(string-replace) 'optional/default #:default 'true)
    (make-inline-specs
-    '(make-input-port make-output-port log-message)
+    '(make-input-port make-output-port log-message
+      fx-/wraparound unsafe-fx-/wraparound instance-set-variable-value! instance-variable-value)
     'optional-rest #:rest-start 'minimum)
    (make-inline-specs '(peek-bytes-avail! peek-bytes-avail!*) 'optional-rest #:rest-start 1)))
 
@@ -19150,19 +19139,19 @@
        (define optionals (make-list (- max n) default))
        `(call ,($ sym) ,@aes ,@optionals))
 
-     ;; Inlines a call to a primitive that accepts optional arguments
-     ;; bundled into a rest list after `rest-start` mandatory arguments.
-     ;; This is used for $peek-bytes-avail! which takes at least 1
-     ;; argument and at most 6. Instead of introducing a new shape
-     ;; (would be $Prim16) we are using $Prim>=1 .
+     ;; inline-prim/optional-rest : symbol? list? exact-nonnegative-integer? exact-nonnegative-integer?
+     ;;                             [exact-nonnegative-integer?] -> datum?
+     ;;   Check the declared bounds and pack arguments after the Wasm prefix.
      (define (inline-prim/optional-rest sym ae1 min max [rest-start min])
        (define aes (AExpr* ae1))
-       (define n   (length aes))
-       (when (> n max) (raise-syntax-error 'primapp "too many arguments" s))
-       (when (< n min) (error 'primapp "too few arguments: ~a"  sym))
-       (define mandatory (take aes rest-start))
-       (define rest       (build-rest-args (drop aes rest-start)))
-       `(call ,($ sym) ,@mandatory ,rest))
+       (cond
+         [(<= min (length aes) max)
+          (define mandatory (take aes rest-start))
+          (define rest (build-rest-args (drop aes rest-start)))
+          `(call ,($ sym) ,@mandatory ,rest)]
+         [else
+          (record-used-primitive! sym)
+          (primapp-arity-error sym aes)]))
 
      (define (inline-range sym ae1)
        (define aes (AExpr* ae1))
@@ -19344,7 +19333,8 @@
          [else
           (case sym
         [(fx+ fx- fx* fx= fx< fx> fx<= fx>= fxmin fxmax fxand fxior fxxor
-              fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flmin flmax)
+              fl+ fl- fl* fl/ fl= fl< fl> fl<= fl>= flmin flmax
+              unsafe-fx= unsafe-fx< unsafe-fx> unsafe-fx<= unsafe-fx>= unsafe-fl/)
          (define n (length ae1))
          (define min (arity-at-least-value (primitive-arity sym)))
          (cond

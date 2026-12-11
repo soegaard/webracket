@@ -175,7 +175,7 @@
                      (local.get $b)
                      (local.get $step)))
 
-         (func $check-range-generic
+         (func $check-range-generic (type $Prim4)
                (param $who  (ref eq))  ;; symbol
                (param $a    (ref eq))  ;; start
                (param $b    (ref eq))  ;; end

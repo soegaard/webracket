@@ -21,7 +21,8 @@
 (define namespace-runtime-string-constants
   '((namespace? "namespace?")
     (namespace-variable-value-simple:undefined
-     "namespace-variable-value-simple: given name is not defined\n  name: ")))
+     "namespace-variable-value-simple: given name is not defined\n  name: ")
+    (namespace-set-variable-value!:constant ": cannot modify a constant")))
 
 ;; namespace-runtime-symbol-constants : (listof symbol?)
 ;;   Declare symbols used by namespace contract checks.
@@ -185,7 +186,9 @@
                            (ref.cast (ref eq) (local.get $tab))
                            (local.get $sym)
                            (global.get $false)))
-          ;; Fail early if the binding is missing or not a $Boxed.
+          ;; Constants use immutable boxes. Mutable bindings use compiler boxes.
+          (if (ref.test (ref $Box) (local.get $got))
+              (then (return (struct.get $Box $v (ref.cast (ref $Box) (local.get $got))))))
           (if (i32.eqz (ref.test (ref $Boxed) (local.get $got)))
               (then (call $raise-undefined-top (local.get $sym))
                     (unreachable)))
@@ -217,28 +220,33 @@
                 (local.get $thunk)))
 
 
-    (func $namespace-set-variable-value!
-          (param $ns  (ref eq))
-          (param $sym (ref eq))
-          (param $val (ref eq))
-          (result     (ref eq))
-          ;; 1) Check that $ns is a namespace
-          (if (i32.eqz (ref.test (ref $Namespace) (local.get $ns)))
-              (then (call $raise-argument-error:namespace-expected
-                          (global.get $symbol:namespace-set-variable-value!)
-                          (local.get $ns))
-                    (unreachable)))
-          ;; 2) Check that $sym is a symbol
+    ;; namespace-set-variable-value! : symbol? any/c [any/c namespace? any/c] -> void?
+    ;;   Update the top-level variable table in the supplied or current namespace.
+    (func $namespace-set-variable-value! (type $Prim25)
+          (param $sym       (ref eq)) ;; variable name
+          (param $val       (ref eq)) ;; new value
+          (param $map?      (ref eq)) ;; optional, default #f. WebRacket has no separate identifier map.
+          (param $ns        (ref eq)) ;; optional, defaults to (current-namespace)
+          (param $constant? (ref eq)) ;; optional, default #f
+          (result (ref eq))
           (if (i32.eqz (ref.test (ref $Symbol) (local.get $sym)))
               (then (call $raise-symbol-expected/who
                           (global.get $symbol:namespace-set-variable-value!)
                           (local.get $sym))
                     (unreachable)))
-          ;; 3) Delegate to the checked implementation
+          (if (ref.eq (local.get $ns) (global.get $missing))
+              (then (local.set $ns (call $current-namespace/get))))
+          (if (i32.eqz (ref.test (ref $Namespace) (local.get $ns)))
+              (then (call $raise-argument-error:namespace-expected
+                          (global.get $symbol:namespace-set-variable-value!)
+                          (local.get $ns))
+                    (unreachable)))
           (call $namespace-set-variable-value!/checked
                 (ref.cast (ref $Namespace) (local.get $ns))
                 (ref.cast (ref $Symbol)    (local.get $sym))
-                (local.get $val)))
+                (local.get $val)
+                (i32.eqz (i32.or (ref.eq (local.get $constant?) (global.get $missing))
+                                 (ref.eq (local.get $constant?) (global.get $false))))))
 
     (func $namespace-set-variable-value!/checked
           ;; Racket semantics: set OR define
@@ -247,6 +255,7 @@
           (param $ns  (ref $Namespace))
           (param $sym (ref $Symbol))
           (param $val (ref eq))
+          (param $constant? i32) ;; store an immutable binding
           (result     (ref eq))
 
           (local $tab (ref $HashEqMutable))
@@ -260,6 +269,20 @@
                            (local.get $sym)
                            (global.get $false)))
 
+          (if (ref.test (ref $Box) (local.get $got))
+              (then (call $raise
+                          (call $exn:fail:contract:variable/make
+                                (call $string-append/2
+                                      (call $format/print (local.get $sym) (global.get $missing))
+                                      (global.get $string:namespace-set-variable-value!:constant))
+                                (call $current-continuation-marks (global.get $missing))
+                                (local.get $sym))
+                          (global.get $true))
+                    (unreachable)))
+          (if (local.get $constant?)
+              (then (call $hasheq-set!/mutable/checked
+                          (local.get $tab) (local.get $sym) (call $box-immutable (local.get $val)))
+                    (return (global.get $void))))
           (if (ref.test (ref $Boxed) (local.get $got))
               (then
                ;; Binding exists => mutate in place
@@ -276,23 +299,24 @@
                (return (global.get $void))))
           (unreachable))
 
-    (func $namespace-undefine-variable! (type $Prim2)
-          (param $ns  (ref eq))
-          (param $sym (ref eq))
-          (result     (ref eq))
-          ;; 1) Check that $ns is a namespace
-          (if (i32.eqz (ref.test (ref $Namespace) (local.get $ns)))
-              (then (call $raise-argument-error:namespace-expected
-                          (global.get $symbol:namespace-undefine-variable!)
-                          (local.get $ns))
-                    (unreachable)))
-          ;; 2) Check that $sym is a symbol
+    ;; namespace-undefine-variable! : symbol? [namespace?] -> void?
+    ;;   Remove a top-level variable from the supplied or current namespace.
+    (func $namespace-undefine-variable! (type $Prim12)
+          (param $sym (ref eq)) ;; variable name
+          (param $ns  (ref eq)) ;; optional, defaults to (current-namespace)
+          (result (ref eq))
           (if (i32.eqz (ref.test (ref $Symbol) (local.get $sym)))
               (then (call $raise-symbol-expected/who
                           (global.get $symbol:namespace-undefine-variable!)
                           (local.get $sym))
                     (unreachable)))
-          ;; 3) Delegate to the checked implementation
+          (if (ref.eq (local.get $ns) (global.get $missing))
+              (then (local.set $ns (call $current-namespace/get))))
+          (if (i32.eqz (ref.test (ref $Namespace) (local.get $ns)))
+              (then (call $raise-argument-error:namespace-expected
+                          (global.get $symbol:namespace-undefine-variable!)
+                          (local.get $ns))
+                    (unreachable)))
           (call $namespace-undefine-variable!/checked
                 (ref.cast (ref $Namespace) (local.get $ns))
                 (ref.cast (ref $Symbol)    (local.get $sym))))

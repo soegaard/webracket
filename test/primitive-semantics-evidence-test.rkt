@@ -91,7 +91,6 @@
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                  primitives primitive-arity/legacy primitive-inline-spec-ref
-                                 primitive-inline-arity-exceptions
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-accepted-counts
                                  primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
@@ -421,9 +420,9 @@
           (check-equal? (last counts) parameter-count label))
         (check-equal? arity parameter-count label))))
 
-(test-case "legacy dispatch gaps retain the existing reported arities"
-  (check-equal? (length primitive-legacy-abi-arity-names) 28)
-  (for* ([group (in-list primitive-legacy-abi-arity-groups)] [name (in-list (cddr group))])
+(test-case "all 28 repaired Wasm entry points agree with their first-class invokers"
+  (check-equal? (length primitive-repaired-dispatch-arity-names) 28)
+  (for* ([group (in-list primitive-repaired-dispatch-arity-groups)] [name (in-list (cddr group))])
     (define label (symbol->string name))
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (define arity (primitive-semantics-arity entry))
@@ -431,16 +430,14 @@
     (define function (helper-form (string->symbol (format "$~a" name))))
     (define shape (primitive-arity->shape name arity))
     (check-eq? (car function) 'func label)
-    (check-equal? (assoc 'type (filter pair? (cddr function))) (and type (list 'type type)) label)
+    (check-equal? (assoc 'type (filter pair? (cddr function))) (list 'type type) label)
     (check-equal? arity (old:primitive-arity/legacy name) label)
-    (cond
-      [(and type shape)
-       (define invoker (first (procedure-primitive-invoker-forms (list shape))))
-       (check-false (member type (map cadr (instructions invoker '(call_ref return_call_ref)))) label)]
-      [type (check-not-false (memq name '(make-input-port make-output-port)) label)])
+    (check-not-false shape label)
+    (define invoker (first (procedure-primitive-invoker-forms (list shape))))
+    (check-not-false (member type (map cadr (instructions invoker '(call_ref return_call_ref)))) label)
     (define inline (old:primitive-inline-spec-ref name))
-    (when (and inline (not (old:primitive-inline-spec-covers-arity? inline arity)))
-      (check-true (hash-has-key? old:primitive-inline-arity-exceptions name) label))))
+    (when inline
+      (check-true (old:primitive-inline-spec-covers-arity? inline arity) label))))
 
 (test-case "the metadata table covers every registered compiler primitive"
   (check-equal? (length primitive-arity-only-names) 648)

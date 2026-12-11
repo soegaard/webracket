@@ -326,9 +326,9 @@
 
         ;; module-path-index-split : module-path-index? -> values path base
         ;;   Return the path/base fields preserved by module-path-index-join.
-        (func $module-path-index-split
+        (func $module-path-index-split (type $Prim1)
               (param $mpi (ref eq)) ;; module-path-index?
-              (result (ref $Values))
+              (result (ref eq))
               (if (i32.eqz (ref.test (ref $ModulePathIndex) (local.get $mpi)))
                   (then
                    (call $raise-argument-error1

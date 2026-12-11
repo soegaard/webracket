@@ -328,13 +328,13 @@
                                           (local.get $compiled)
                                           (local.get $import-keys)))))
 
-         ;; recompile-linklet : any/c any/c [any/c any/c any/c] -> any/c
+         ;; recompile-linklet : any/c [any/c any/c any/c any/c] -> any/c
          ;;   Re-optimization is unavailable, so return the original linklet.
          ;;   When import-keys is supplied, return it as a second value as in
          ;;   the Racket expander's boot linklet implementation.
-         (func $recompile-linklet (type $Prim25)
+         (func $recompile-linklet (type $Prim15)
                (param $linklet     (ref eq)) ;; existing linklet
-               (param $info        (ref eq)) ;; optimization info
+               (param $info        (ref eq)) ;; optional optimization info, defaults to #f and is ignored
                (param $import-keys (ref eq)) ;; optional import keys
                (param $get-import  (ref eq)) ;; optional getter
                (param $options     (ref eq)) ;; optional options

@@ -283,7 +283,6 @@
     chaperone-struct
     chaperone-vector
     chaperone-box
-    chaperone-hash
     unsafe-chaperone-procedure
     unsafe-impersonate-procedure
     raise-argument-error
@@ -293,38 +292,41 @@
     values
     void))
 
-;; primitive-finite-rest-list-wrappers : (listof (list/c symbol? exact-nonnegative-integer? exact-nonnegative-integer? exact-nonnegative-integer?))
-;;   Primitives whose reflected arity is a finite optional range, but whose
-;;   runtime entry point uses mandatory arguments plus one rest-list argument.
-(define primitive-finite-rest-list-wrappers
-  '((bytes-convert 2 7 32)
-    (peek-bytes-avail! 2 6 33)
-    (peek-bytes-avail!* 2 6 33)
-    (call-with-output-file 2 6 34)
-    (call-with-output-file* 2 6 34)
-    (with-output-to-file 2 6 34)
-    (do-raise-syntax-error 8 8 35)
-    (log-message 3 6 38)))
+;; primitive-rest-list-invokers : list?
+;;   Record the shape, arity bounds, number of unpacked arguments, and names.
+(define primitive-rest-list-invokers
+  '([32 2  7 2 bytes-convert]
+    [33 2  6 1 peek-bytes-avail! peek-bytes-avail!*]
+    [34 2  6 2 call-with-output-file call-with-output-file* with-output-to-file]
+    [35 8  8 2 do-raise-syntax-error]
+    [38 3  6 3 log-message]
+    [39 1  2 1 fx-/wraparound unsafe-fx-/wraparound]
+    [40 2  3 2 instance-variable-value]
+    [41 3  4 3 instance-set-variable-value!]
+    [42 4 10 4 make-input-port]
+    [43 4 11 4 make-output-port]
+    [44 5 #f 3 chaperone-hash]))
 
-;; primitive-finite-rest-list-shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
-;;   Return the specialized finite-arity rest-list invoker shape, if any.
-(define (primitive-finite-rest-list-shape pr arity)
-  (for/first ([entry (in-list primitive-finite-rest-list-wrappers)]
-              #:when (and (eq? pr (first entry))
-                          (or (and (equal? arity (second entry))
-                                   (= (second entry) (third entry)))
-                              (arity-range? arity (second entry) (third entry)))))
-    (fourth entry)))
+;; primitive-rest-list-shape : symbol? procedure-arity? -> (or/c exact-nonnegative-integer? #f)
+;;   Select the specialized rest-list invoker for a declared arity.
+(define (primitive-rest-list-shape pr arity)
+  (for/first ([entry (in-list primitive-rest-list-invokers)]
+              #:do [(match-define (list* shape minimum maximum _ names) entry)]
+              #:when (and (memq pr names)
+                          (cond
+                            [(not maximum) (equal? arity (arity-at-least minimum))]
+                            [(= minimum maximum) (equal? arity minimum)]
+                            [else (arity-range? arity minimum maximum)])))
+    shape))
 
 ;; primitive-shapes : (listof exact-nonnegative-integer?)
 ;;   Enumerate primitive invoker shapes emitted by the runtime.
-(define primitive-shapes
-  '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38))
+(define primitive-shapes (range 45))
 
 ;; primitive-arity->shape : symbol? any/c -> (or/c exact-nonnegative-integer? #f)
 ;;   Select the primitive invoker shape for a primitive name and arity.
 (define (primitive-arity->shape pr arity)
-  (or (primitive-finite-rest-list-shape pr arity)
+  (or (primitive-rest-list-shape pr arity)
       ;; The date entry points receive one Args array and check its exact width.
       (and (or (and (memq pr '(date make-date)) (equal? arity 10))
                (and (memq pr '(date* make-date*)) (equal? arity 12)))
@@ -386,6 +388,12 @@
     [36 'primitive-invoke:shape-36]
     [37 'primitive-invoke:shape-37]
     [38 'primitive-invoke:shape-38]
+    [39 'primitive-invoke:shape-39]
+    [40 'primitive-invoke:shape-40]
+    [41 'primitive-invoke:shape-41]
+    [42 'primitive-invoke:shape-42]
+    [43 'primitive-invoke:shape-43]
+    [44 'primitive-invoke:shape-44]
     [_  'primitive-invoke]))
 
 ;; procedure-primitive-global-forms : (listof symbol?) -> (listof datum?)
@@ -460,6 +468,31 @@
                             (local.get $pproc) (local.get $argc)))))
     (if (ref.test (ref ,type) (local.get $code))
         (then (return_call_ref ,type ,@arguments (ref.cast (ref ,type) (local.get $code))))
+        (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
+    (unreachable)))
+
+;; rest-list-primitive-tail : exact-nonnegative-integer? (or/c #f exact-nonnegative-integer?)
+;;                            exact-nonnegative-integer? -> (listof datum?)
+;;   Check the public arity before passing the fixed prefix and packed tail.
+(define (rest-list-primitive-tail minimum maximum prefix)
+  (define type (vector-ref '#($Prim>=0 $Prim>=1 $Prim>=2 $Prim>=3 $Prim>=4) prefix))
+  (define too-few `(i32.lt_u (local.get $argc) (i32.const ,minimum)))
+  (define wrong-count
+    (if maximum
+        `(i32.or ,too-few (i32.gt_u (local.get $argc) (i32.const ,maximum)))
+        too-few))
+  (define arguments
+    (take '((local.get $a0) (local.get $a1) (local.get $a2)
+            (array.get $Args (local.get $args) (i32.const 3)))
+          prefix))
+  `((if ,wrong-count
+        (then (return (call $primitive-invoke:raise-arity-error
+                            (local.get $pproc) (local.get $argc)))))
+    (if (ref.test (ref ,type) (local.get $code))
+        (then (return_call_ref ,type
+                               ,@arguments
+                               (call $rest-arguments->list (local.get $args) (i32.const ,prefix))
+                               (ref.cast (ref ,type) (local.get $code))))
         (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
     (unreachable)))
 
@@ -1071,60 +1104,12 @@
            (else (return (call $primitive-invoke:raise-arity-error
                                (local.get $pproc) (local.get $argc)))))
        (unreachable))]
-    [(or 32 34 35) ; finite range, rest list after two mandatory arguments
-     `((if (i32.lt_u (local.get $argc) (i32.const ,(if (= shape 35) 8 2)))
-           (then (return (call $primitive-invoke:raise-arity-error
-                               (local.get $pproc) (local.get $argc)))))
-       (if (i32.gt_u (local.get $argc) (i32.const ,(case shape [(34) 6] [(35) 8] [else 7])))
-           (then (return (call $primitive-invoke:raise-arity-error
-                               (local.get $pproc) (local.get $argc)))))
-       (if (ref.test (ref $Prim>=2) (local.get $code))
-           (then (local.set $rest
-                            (call $rest-arguments->list
-                                  (local.get $args)
-                                  (i32.const 2)))
-                 (return_call_ref $Prim>=2
-                                  (local.get $a0)
-                                  (local.get $a1)
-                                  (local.get $rest)
-                                  (ref.cast (ref $Prim>=2) (local.get $code))))
-           (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
-       (unreachable))]
-    [33 ; between 2 and 6 arguments, rest arguments as list after the first
-     `((if (i32.lt_u (local.get $argc) (i32.const 2))
-           (then (return (call $primitive-invoke:raise-arity-error
-                               (local.get $pproc) (local.get $argc)))))
-       (if (i32.gt_u (local.get $argc) (i32.const 6))
-           (then (return (call $primitive-invoke:raise-arity-error
-                               (local.get $pproc) (local.get $argc)))))
-       (if (ref.test (ref $Prim>=1) (local.get $code))
-           (then (local.set $rest
-                            (call $rest-arguments->list
-                                  (local.get $args)
-                                  (i32.const 1)))
-                 (return_call_ref $Prim>=1
-                                  (local.get $a0)
-                                  (local.get $rest)
-                                  (ref.cast (ref $Prim>=1) (local.get $code))))
-           (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
-       (unreachable))]
     [36 (padded-optional-primitive-tail 4 11 '$Prim4-11)]
     [37 (padded-optional-primitive-tail 1 7 '$Prim17)]
-    [38 ; between 3 and 6 arguments, rest list after three mandatory arguments
-     `((if (i32.or (i32.lt_u (local.get $argc) (i32.const 3))
-                   (i32.gt_u (local.get $argc) (i32.const 6)))
-           (then (return (call $primitive-invoke:raise-arity-error
-                               (local.get $pproc) (local.get $argc)))))
-       (if (ref.test (ref $Prim>=3) (local.get $code))
-           (then (return_call_ref $Prim>=3
-                                  (local.get $a0)
-                                  (local.get $a1)
-                                  (local.get $a2)
-                                  (call $rest-arguments->list (local.get $args) (i32.const 3))
-                                  (ref.cast (ref $Prim>=3) (local.get $code))))
-           (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
-       (unreachable))]
-    [_ (error 'primitive-invoker-tail "unknown shape: ~a" shape)]))
+    [_
+     (match (assv shape primitive-rest-list-invokers)
+       [(list* _ minimum maximum prefix _) (rest-list-primitive-tail minimum maximum prefix)]
+       [#f (error 'primitive-invoker-tail "unknown shape: ~a" shape)])]))
 
 ;; primitive-invoker : exact-nonnegative-integer? -> datum?
 ;;   Generate the full primitive invoker function for shape.

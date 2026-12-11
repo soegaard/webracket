@@ -169,10 +169,10 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [([make-inspector single-result-or-nonreturn])
-     [signatures [() -> never [allocation may] [raises may]]
-                 [([parent false]) -> (values false)
-                  [effects none] [allocation none] [raises checks-only] [termination guaranteed]]]
-     [notes "The direct zero-argument lowering passes the missing sentinel to the parent check."]]
+     [signatures [() -> (values false)]
+                 [([parent false]) -> (values false)]]
+     [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+     [notes "The lightweight inspector model uses #f for the current inspector and accepts it as the parent."]]
 
     [([inspector-superior? single-result])
      [signatures [([inspector false] [other false]) -> (values (literal #t))]]
@@ -681,30 +681,25 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [([unsafe-fl/ single-result-or-nonreturn])
-     [signatures [([x flonum]) -> never]
-                 [([x flonum] [y flonum]) -> (values flonum)
-                  [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
-                 [([x flonum] [y flonum] [z flonum] #:rest [rest flonum]) -> never]]
-     [notes "The Wasm entry point implements the binary operation. The catalog retains the legacy positional range."]]
+     [signatures [([first flonum] #:rest [rest flonum]) -> (values flonum)]]
+     [effects none] [allocation may] [raises checks-only] [termination guaranteed]
+     [notes "With one operand, return its reciprocal. Otherwise divide from left to right."]]
 
     [([unsafe-fx< single-result-or-nonreturn]
       [unsafe-fx<= single-result-or-nonreturn]
       [unsafe-fx= single-result-or-nonreturn]
       [unsafe-fx> single-result-or-nonreturn]
       [unsafe-fx>= single-result-or-nonreturn])
-     [signatures [([x fixnum]) -> never]
-                 [([x fixnum] [y fixnum]) -> (values boolean)
-                  [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
-                 [([x fixnum] [y fixnum] [z fixnum] #:rest [rest fixnum]) -> never]]
-     [notes "Direct lowering invokes the binary implementation. The catalog retains the legacy positional range."]]
+     [signatures [([first fixnum] #:rest [rest fixnum]) -> (values boolean)]]
+     [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+     [notes "A single operand succeeds. Longer calls compare adjacent operands."]]
 
     [([unsafe-fxand single-result-or-nonreturn]
       [unsafe-fxior single-result-or-nonreturn]
       [unsafe-fxxor single-result-or-nonreturn])
-     [signatures [() -> never]
-                 [([first fixnum] #:rest [rest fixnum]) -> (values fixnum)
-                  [effects none] [allocation none] [raises checks-only] [termination guaranteed]]]
-     [notes "The direct helper takes a first fixnum. The catalog retains the legacy zero-argument shape."]]
+     [signatures [(#:rest [args fixnum]) -> (values fixnum)]]
+     [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+     [notes "The empty conjunction returns -1. The empty inclusive and exclusive disjunctions return 0."]]
 
     ;; List primitives. Only the bounded left operations accept an arbitrary
     ;; tail while also establishing termination from a finite prefix.
@@ -1070,7 +1065,7 @@
      [signatures [([ht hash] [ref-proc procedure] [set-proc procedure]
                    [remove-proc procedure] [key-proc procedure] #:rest [properties any]) -> (values hash)]]
      [effects (read heap)] [allocation may] [raises may]
-     [notes "The helper checks the required procedure arities and returns the original hash table. The legacy invoker has a dispatch gap."]]
+     [notes "The helper checks the required procedure arities and returns the original hash table."]]
 
     [([make-impersonator-property refuse-single-result])
      [signatures [([name symbol]) -> (values impersonator-property procedure procedure)]]
@@ -1154,14 +1149,14 @@
                  [([v any] [on-opaque (or (literal error) (literal return-false) (literal skip))])
                   -> (values (or list false)) [raises may]]]
      [effects (read heap)] [allocation may]
-     [notes "The on-opaque mode selects a fallback for non-structure arguments. The first-class ABI gap remains."]]
+     [notes "The on-opaque mode selects a fallback for non-structure arguments."]]
 
     [(struct->vector)
      [signatures [([v struct]) -> (values mutable-vector)]
                  [([v struct] [opaque-value any]) -> (values mutable-vector)]]
      [effects (read heap) (read runtime-state) (write runtime-state)]
      [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]
-     [notes "Interning the structure tag can update the symbol table. The first-class ABI gap remains."]]
+     [notes "Interning the structure tag can update the symbol table."]]
 
     [(module-path?)
      [signatures [([v any]) -> (values boolean)]]
@@ -1212,18 +1207,19 @@
      [notes "An absent or uninitialized variable raises. This entry expects a core namespace."]]
 
     [(namespace-set-variable-value!)
-     [signatures [([name any] [value any]) -> unknown]
-                 [([ns runtime-namespace] [name symbol] [value any]) -> (values void)
-                  [effects (read heap) (write heap)] [allocation may] [raises checks-only] [termination guaranteed]]
-                 [([name any] [value any] [mapped? any] [ns any]) -> unknown]
-                 [([name any] [value any] [mapped? any] [ns any] [constant? any]) -> unknown]]
-     [notes "The runtime uses the internal three-argument order. The public positional range retains the existing ABI gap."]]
+     [signatures [([name symbol] [value any]) -> (values void)]
+                 [([name symbol] [value any] [mapped? any]) -> (values void)]
+                 [([name symbol] [value any] [mapped? any] [ns runtime-namespace]) -> (values void)]
+                 [([name symbol] [value any] [mapped? any] [ns runtime-namespace] [constant? any]) -> (values void)]]
+     [effects (read heap) (write heap) (read runtime-state)] [allocation may] [raises may]
+     [notes "The namespace defaults to the current parameter. Constants reject reassignment. WebRacket has no separate identifier map."]]
 
     [(namespace-undefine-variable!)
-     [signatures [([name any]) -> unknown]
-                 [([ns runtime-namespace] [name symbol]) -> (values void)
-                  [effects (read heap) (write heap)] [allocation may] [raises checks-only] [termination guaranteed]]]
-     [notes "The runtime uses the internal two-argument order. The public positional range retains the existing ABI gap."]]
+     [signatures [([name symbol]) -> (values void)]
+                 [([name symbol] [ns runtime-namespace]) -> (values void)]]
+     [effects (read heap) (write heap) (read runtime-state)] [allocation may] [raises checks-only]
+     [termination guaranteed]
+     [notes "Remove the variable from the supplied namespace or the current namespace."]]
 
     [(datum-intern-literal)
      [signatures [([value any]) -> (values any)]]
@@ -1912,7 +1908,7 @@
     [(check-range-generic)
      [signatures [([who any] [start real] [end real] [step real]) -> (values void)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]
-     [notes "These checks validate the three operands as real numbers. The helper has a first-class ABI gap."]]
+     [notes "These checks validate the three operands as real numbers."]]
 
     [(compile-linklet)
      [signatures [([body any]) -> (values (or linklet false))]
@@ -2052,7 +2048,7 @@
                  [([name any] [read any] [peek any] [close procedure] [progress any] [commit any] [location any]
                    [count-lines any] [initial-position any] [buffer-mode any]) -> (values input-port)]]
      [effects (read heap)] [allocation (fresh mutable)] [raises may]
-     [notes "The constructor validates and stores the port procedures. The first-class ABI gap remains."]]
+     [notes "The constructor validates and stores the port procedures."]]
 
     [(make-output-port)
      [signatures [([name any] [ready any] [write any] [close procedure]) -> (values output-port)]
@@ -2072,7 +2068,7 @@
                    [write-special-evt any] [location any] [count-lines any] [initial-position any] [buffer-mode any])
                   -> (values output-port)]]
      [effects (read heap)] [allocation (fresh mutable)] [raises may]
-     [notes "The constructor validates and stores the port procedures. The first-class ABI gap remains."]]
+     [notes "The constructor validates and stores the port procedures."]]
 
     [(read)
      [signatures [() -> never] [([in input-port]) -> never]]
@@ -2308,7 +2304,7 @@
                  [([data bytes] [big-endian? any] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
                   -> (values flonum)]]
      [effects (read heap)] [allocation may] [raises may]
-     [notes "The helper checks the bounds and accepts a four- or eight-byte span. The first-class ABI gap remains."]]
+     [notes "The helper checks the bounds and accepts a four- or eight-byte span."]]
 
     [([real->floating-point-bytes single-result])
      [signatures [([n real] [size (or (literal 4) (literal 8))]) -> (values mutable-bytes)

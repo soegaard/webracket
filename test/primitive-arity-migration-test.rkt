@@ -369,13 +369,11 @@
   (check-exn #rx"wrong number of arguments: string-take"
              (lambda () (compiler:comp (datum->syntax #f '(string-take "abcd"))))))
 
-(test-case "unsafe direct calls retain their ABI-specific argument minimums"
+(test-case "unsafe direct calls accept their reported argument minimums"
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-arity-mode mode])
-      (check-exn #rx"too few arguments: unsafe-fx<"
-                 (lambda () (compiler:comp (datum->syntax #f '(unsafe-fx< 1)))))
-      (check-exn #rx"too few arguments: unsafe-fxand"
-                 (lambda () (compiler:comp (datum->syntax #f '(unsafe-fxand))))))))
+      (check-not-exn (lambda () (compiler:comp (datum->syntax #f '(unsafe-fx< 1)))))
+      (check-not-exn (lambda () (compiler:comp (datum->syntax #f '(unsafe-fxand))))))))
 
 (test-case "internal diagnostics retain their explicit arities in every mode"
   (for ([mode '(legacy compare metadata)])

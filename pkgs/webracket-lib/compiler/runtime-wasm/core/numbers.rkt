@@ -8677,7 +8677,7 @@
                  (global.get $true))
            (unreachable))
 
-     (func $floating-point-bytes->real (type $Prim4)
+     (func $floating-point-bytes->real (type $Prim14)
            (param $bstr  (ref eq)) ; bytes?
            (param $big?  (ref eq)) ; any, default to (system-big-endian?) which is #f
            (param $start (ref eq)) ; exact-non-negative-integer, defaults to 0

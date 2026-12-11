@@ -106,8 +106,9 @@
     port-next-location quotient/remainder split-at split-at-right split-path treelist-split-at
     unsafe-immutable-hash-iterate-key+value values vector->values vector-split-at vector-split-at-right))
 
+;; Exclude the entries whose runtime behavior was reviewed separately.
 (define reviewed-positional-names
-  (remove* (append primitive-legacy-abi-arity-names primitive-direct-only-arity-names)
+  (remove* (append primitive-repaired-dispatch-arity-names primitive-direct-only-arity-names)
            reviewed-primitive-behavior-names))
 
 (define reviewed-positional-agreements

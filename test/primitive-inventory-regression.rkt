@@ -174,7 +174,7 @@ RKT
        (void? (instance-set-variable-value! inst 'x 7))
        (instance-variable-value inst 'x)
        (make-inspector #f)
-       (caught (lambda () (make-inspector)))
+       (make-inspector)
        (caught (lambda () (error "probe")))
        (catch symbol? (lambda (v) v) (lambda () (raise 'raised)))
        (caught (lambda () (raise-argument-error 'probe "string?" 7)))
@@ -184,9 +184,9 @@ RKT
        (unsafe-fx-/wraparound 7 3)
        (unsafe-fx< 1 2) (unsafe-fx<= 1 1) (unsafe-fx= 1 2) (unsafe-fx> 2 1) (unsafe-fx>= 1 1)
        (unsafe-fxand 6 3) (unsafe-fxior 6 3) (unsafe-fxxor 6 3)
-       (caught (lambda () (apply unsafe-fl/ '(12.0 3.0))))
-       (caught (lambda () (apply unsafe-fx< '(1))))
-       (caught (lambda () (apply unsafe-fxand '())))))
+       (apply unsafe-fl/ '(12.0 3.0))
+       (apply unsafe-fx< '(1))
+       (apply unsafe-fxand '())))
 RKT
         )
       (for* ([module? '(#f #t)]
@@ -210,7 +210,7 @@ RKT
                             (list source)))
           (check-output! label (build-path dest "arity-error.js")
                          (string-append "(arity (first second third) #f)\n"
-                                        "(#t raised 0.5 4 #t 7 #f raised raised raised raised raised raised 4.0 2.0 1.0 4 #t #t #f #t #t 2 7 5 raised raised raised)\n"
+                                        "(#t raised 0.5 4 #t 7 #f #f raised raised raised raised raised 4.0 2.0 1.0 4 #t #t #f #t #t 2 7 5 4.0 #t -1)\n"
                                         "#<void>\n"))))
       (define ordinary-cases
         (list (list 'ffi ffi-source (list "--no-io-format-provider" "--ffi" ffi) "(#t #f)\n#<void>\n")

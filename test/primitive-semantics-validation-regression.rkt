@@ -147,25 +147,18 @@
      (returned (#f 9 7 #f 10 7)))))
 
 ;; arity-catalog-cases-for : boolean? boolean? -> list?
-;;   Check the runtime entry points and the known first-class dispatch boundary.
+;;   Check the runtime entry points and the first-class invokers.
 (define (arity-catalog-cases-for native? module?)
   ;; Ordinary modules can use the list provider's callback checks.
   ;; The native and module-free cases exercise the core callback results.
   (append arity-catalog-cases
+          '((module-path-index-split-two-values
+             (call-with-values
+              (lambda () (module-path-index-split (module-path-index-join 'sample #f))) list)
+             (returned (sample #f))))
           (if (and module? (not native?))
-              '((module-path-index-split-dispatch-gap
-                 (with-handlers ([exn:fail:contract?
-                                  (lambda (error)
-                                    (string=? (exn-message error)
-                                              "primitive procedure code does not match its arity shape"))])
-                   (call-with-values
-                    (lambda () (module-path-index-split (module-path-index-join 'sample #f))) list))
-                 (returned #t)))
-              '((module-path-index-split-two-values
-                 (call-with-values
-                  (lambda () (module-path-index-split (module-path-index-join 'sample #f))) list)
-                 (returned (sample #f)))
-                (andmap-and-ormap-forward-callback-values
+              '()
+              '((andmap-and-ormap-forward-callback-values
                  (list (call-with-values (lambda () (andmap (lambda (_) (values 'a 'b)) '(1))) list)
                        (call-with-values (lambda () (ormap (lambda (_) (values)) '(1))) list))
                  (returned ((a b) ())))))

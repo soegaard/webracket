@@ -135,6 +135,7 @@
     $unsafe-fl<
     $unsafe-fl>
     $unsafe-fl/
+    $unsafe-fl//2
     $fl//checked
     $raise-check-flonum))
 
@@ -268,9 +269,9 @@
                       (else (global.get $false)))
                  `(struct.new $Flonum (i32.const 0) ,result))))))
 
-;; flonum-arithmetic-runtime-helper : symbol? symbol? -> core-runtime-helper?
+;; flonum-arithmetic-runtime-helper : symbol? symbol? [#:unsafe? boolean?] -> core-runtime-helper?
 ;;   Combine evaluated flonum arguments in order, rounding once per operation.
-(define (flonum-arithmetic-runtime-helper name op)
+(define (flonum-arithmetic-runtime-helper name op #:unsafe? [unsafe? #f])
   (define empty-result
     (case name
       [($fl+) '(global.get $flzero)]
@@ -279,7 +280,7 @@
   (define unary-result
     (case name
       [($fl-) '(struct.new $Flonum (i32.const 0) (f64.neg (local.get $acc)))]
-      [($fl/) '(struct.new $Flonum (i32.const 0) (f64.div (f64.const 1.0) (local.get $acc)))]
+      [($fl/ $unsafe-fl/) '(struct.new $Flonum (i32.const 0) (f64.div (f64.const 1.0) (local.get $acc)))]
       [else '(local.get $first)]))
   (core-runtime-helper
    name
@@ -300,7 +301,7 @@
                     (local.set $first (struct.get $Pair $a (local.get $node)))
                     (local.set $rest (struct.get $Pair $d (local.get $node))))
                   '())
-            ,(flonum-argument-check name '$first)
+            ,@(if unsafe? '() (list (flonum-argument-check name '$first)))
             (local.set $acc ,(local-flonum-f64 '$first))
             (if (ref.eq (local.get $rest) (global.get $null))
                 (then (return ,unary-result)))
@@ -309,7 +310,7 @@
                          (br_if $done (ref.eq (local.get $rest) (global.get $null)))
                          (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
                          (local.set $next (struct.get $Pair $a (local.get $node)))
-                         ,(flonum-argument-check name '$next)
+                         ,@(if unsafe? '() (list (flonum-argument-check name '$next)))
                          (local.set $acc (,op (local.get $acc) ,(local-flonum-f64 '$next)))
                          (local.set $rest (struct.get $Pair $d (local.get $node)))
                          (br $loop)))
@@ -463,7 +464,7 @@
    name
    (symbol->string name)
    (lambda ()
-     `(func ,name ,@(if unsafe? '() '((type $Prim>=1)))
+     `(func ,name (type $Prim>=1)
             (param $x0 (ref eq)) (param $xs (ref eq)) (result (ref eq))
             (local $node (ref $Pair))
             (local $fx   (ref eq))
@@ -682,6 +683,7 @@
      (append
       (for/list ([op (in-list ops)]) (apply flonum-arithmetic-runtime-helper op))
       (for/list ([op (in-list ops)]) (flonum-binary-runtime-helper (car op) (cadr op) #f))))
+   (list (flonum-arithmetic-runtime-helper '$unsafe-fl/ 'f64.div #:unsafe? #t))
    (function-forms->runtime-helpers
     'flonum-arithmetic-runtime-only-helpers
     '(
@@ -749,7 +751,7 @@
                 (br $loop)))
             (global.get $true))
 
-      (func $unsafe-fl/ (type $Prim2)
+      (func $unsafe-fl//2 (type $Prim2)
             (param $x (ref eq))
             (param $y (ref eq))
             (result   (ref eq))
@@ -972,6 +974,7 @@
     $unsafe-fl<
     $unsafe-fl>
     $unsafe-fl/
+    $unsafe-fl//2
     $fl//checked
     $raise-check-flonum
     $flabs

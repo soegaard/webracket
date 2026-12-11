@@ -6,7 +6,7 @@
 
 (provide primitive-arity-only-groups
          primitive-direct-only-arity-groups primitive-direct-only-arity-names
-         primitive-legacy-abi-arity-groups primitive-legacy-abi-arity-names)
+         primitive-repaired-dispatch-arity-groups primitive-repaired-dispatch-arity-names)
 
 ;; primitive-arity-only-groups : (listof (list* datum? symbol? (listof symbol?)))
 ;;   Record positional arities with the Wasm types checked by first-class dispatch.
@@ -199,28 +199,25 @@
 (define primitive-direct-only-arity-names
   (append-map cddr primitive-direct-only-arity-groups))
 
-;; primitive-legacy-abi-arity-groups : (listof (list* datum? (or/c symbol? #f) (listof symbol?)))
-;;   Preserve positional arities whose Wasm entry points have a dispatch gap.
-;; The second field is the observed helper type, or #f when no type is declared.
-(define primitive-legacy-abi-arity-groups
-  '([1 #f module-path-index-split]
-    [3 #f unsafe-struct-set!]
-    [4 #f check-range-generic]
-    [(0 1) $Prim1 make-inspector]
-    [(1 2) $Prim02 struct->list struct->vector]
-    [(1 2) $Prim2 namespace-undefine-variable!]
+;; primitive-repaired-dispatch-arity-groups : (listof (list* datum? symbol? (listof symbol?)))
+;;   Record the reported arities and matching Wasm types for the dispatch regressions.
+(define primitive-repaired-dispatch-arity-groups
+  '([1 $Prim1 module-path-index-split]
+    [3 $Prim3 unsafe-struct-set!]
+    [4 $Prim4 check-range-generic]
+    [(0 1) $Prim01 make-inspector]
+    [(1 2) $Prim12 struct->list struct->vector namespace-undefine-variable!]
     [(1 2) $Prim>=1 fx-/wraparound unsafe-fx-/wraparound]
-    [(1 2 3 4) $Prim4 floating-point-bytes->real]
-    [(1 2 3 4 5) $Prim25 recompile-linklet]
+    [(1 2 3 4) $Prim14 floating-point-bytes->real]
+    [(1 2 3 4 5) $Prim15 recompile-linklet]
     [(2 3) $Prim>=2 instance-variable-value]
-    [(2 3 4 5) #f namespace-set-variable-value!]
+    [(2 3 4 5) $Prim25 namespace-set-variable-value!]
     [(3 4) $Prim>=3 instance-set-variable-value!]
     [(4 5 6 7 8 9 10) $Prim>=4 make-input-port]
     [(4 5 6 7 8 9 10 11) $Prim>=4 make-output-port]
-    [(at-least 0) $Prim>=1 unsafe-fxand unsafe-fxior unsafe-fxxor]
-    [(at-least 1) #f unsafe-flmax unsafe-flmin]
-    [(at-least 1) $Prim2 unsafe-fl/ unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>=]
+    [(at-least 0) $Prim>=0 unsafe-fxand unsafe-fxior unsafe-fxxor]
+    [(at-least 1) $Prim>=1 unsafe-flmax unsafe-flmin unsafe-fl/ unsafe-fx< unsafe-fx<= unsafe-fx> unsafe-fx>= unsafe-fx=]
     [(at-least 5) $Prim>=3 chaperone-hash]))
 
-(define primitive-legacy-abi-arity-names
-  (append-map cddr primitive-legacy-abi-arity-groups))
+(define primitive-repaired-dispatch-arity-names
+  (append-map cddr primitive-repaired-dispatch-arity-groups))

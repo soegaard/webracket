@@ -1062,7 +1062,7 @@
      ;; Note: The #:on-opaque keyword is accepted as a positional optional argument.
      ;;       Keyword arguments are not yet supported, so callers must pass the
      ;;       mode as the second argument directly.
-     (func $struct->list (type $Prim02)
+     (func $struct->list (type $Prim12)
            (param $v (ref eq))
            (param $mode-raw (ref eq)) ;; optional, defaults to 'error
            (result (ref eq))
@@ -1125,7 +1125,7 @@
            (local.get $acc))
 
 
-     (func $struct->vector (type $Prim02)
+     (func $struct->vector (type $Prim12)
            (param $v          (ref eq))
            (param $opaque-raw (ref eq)) ;; optional, defaults to '...
            (result            (ref eq))

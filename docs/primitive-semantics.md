@@ -304,8 +304,8 @@ An optional third field controls first-class core procedure objects.
 `keep-core-object` marks the 54 registrations whose core objects are emitted
 even when an FFI declaration uses the same name. A compiler-only row with a
 policy uses `#f` for its position. The registry produces 1,426 core objects
-with no active foreign declarations. The arity evidence suite tracks 28
-dispatch gaps independently of procedure-object availability.
+with no active foreign declarations. The arity evidence suite checks that
+the 28 repaired first-class entries use the Wasm types their invokers expect.
 
 The ten entries in `kernel-compatibility-symbols` retain their existing module
 and symbol roles. They include the `prop:procedure` value and the façade or
@@ -341,10 +341,21 @@ behavior declarations. The original positional and Wasm dispatch audit is in
 
 The Wasm generator uses the same arity projection for each procedure object.
 Core objects carry `#f` in the guest-visible result-arity field. The inlining
-table derives the full argument range for 403 of its 418 entries. Fifteen direct
-Wasm entry points have explicit ranges that differ from their reported arities.
-The backend supplies optional argument defaults, rest argument placement, and
-first-class invokers.
+table derives argument ranges from the declarations. Explicit direct-call ranges
+remain for `bytes-convert`, `peek-bytes`, and `peek-string`.
+
+The bounded rest-list invokers check the full arity range before packing the
+optional arguments. The custom port constructors, the two wraparound subtraction
+primitives, and the two linklet instance variable operations use this convention.
+The unsafe fixnum comparisons and flonum division use binary helpers for
+two-operand direct calls and accept one or more operands through their procedure
+objects. The unsafe bitwise operations also accept an empty operand list.
+
+The namespace setters and removers use the public Racket argument order and
+default to the current namespace. A constant binding rejects reassignment and
+can be removed. WebRacket stores top-level variables without a separate
+identifier map. The inspector, linklet recompilation, and hash chaperone
+entry points use their existing compatibility models.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and

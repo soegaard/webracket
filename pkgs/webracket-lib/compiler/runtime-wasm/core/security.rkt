@@ -387,13 +387,15 @@
                (result (ref eq))
                (global.get $false))
 
-         ;; make-inspector : inspector? -> inspector?
+         ;; make-inspector : [inspector?] -> inspector?
          ;;   Placeholder constructor paired with the permissive inspector
          ;;   model above. Returning #f keeps structure creation transparent
          ;;   until WebRacket grows real inspector objects and hierarchy checks.
-         (func $make-inspector (type $Prim1)
-               (param $parent (ref eq)) ;; parent inspector
+         (func $make-inspector (type $Prim01)
+               (param $parent (ref eq)) ;; parent inspector, defaults to (current-inspector)
                (result (ref eq))
+               (if (ref.eq (local.get $parent) (global.get $missing))
+                   (then (local.set $parent (call $current-inspector))))
                (if (i32.eqz (ref.eq (local.get $parent) (global.get $false)))
                    (then (call $raise-argument-error1
                                (global.get $symbol:make-inspector)

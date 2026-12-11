@@ -5,20 +5,87 @@
          unsafe-runtime-helper-names
          unsafe-runtime-helper-forms)
 
-(require "../core-helper.rkt")
+(require "../core-helper.rkt"
+         (only-in "../../private/immediates.rkt" immediate-rep))
+
+(define unsafe-fixnum-comparisons
+  '([$unsafe-fx= i32.eq]
+    [$unsafe-fx< i32.lt_s]
+    [$unsafe-fx> i32.gt_s]
+    [$unsafe-fx<= i32.le_s]
+    [$unsafe-fx>= i32.ge_s]))
+
+;; unsafe-comparison-binary-name : symbol? -> symbol?
+;;   Name the binary fast path for an unsafe fixnum comparison.
+(define (unsafe-comparison-binary-name name)
+  (string->symbol (format "~a/2" name)))
+
+(define unsafe-fixnum-comparison-names
+  (append-map (lambda (entry)
+                (define name (car entry))
+                (list (unsafe-comparison-binary-name name) name))
+              unsafe-fixnum-comparisons))
+
+;; unsafe-comparison-forms : symbol? symbol? -> (listof datum?)
+;;   Emit a binary helper and a first-class entry point for a chain of fixnums.
+(define (unsafe-comparison-forms name instruction)
+  (define binary (unsafe-comparison-binary-name name))
+  `((func ,binary (type $Prim2)
+          (param $x (ref eq)) ;; fixnum
+          (param $y (ref eq)) ;; fixnum
+          (result (ref eq))
+          (if (result (ref eq))
+              (,instruction (i31.get_s (ref.cast (ref i31) (local.get $x)))
+                            (i31.get_s (ref.cast (ref i31) (local.get $y))))
+              (then (global.get $true))
+              (else (global.get $false))))
+    (func ,name (type $Prim>=1)
+          (param $first (ref eq)) ;; first fixnum
+          (param $rest (ref eq)) ;; remaining fixnums as a list
+          (result (ref eq))
+          (local $node (ref $Pair))
+          (local $next (ref eq))
+          (block $done
+                 (loop $loop
+                       (br_if $done (ref.eq (local.get $rest) (global.get $null)))
+                       (local.set $node (ref.cast (ref $Pair) (local.get $rest)))
+                       (local.set $next (struct.get $Pair $a (local.get $node)))
+                       (if (ref.eq (call ,binary (local.get $first) (local.get $next)) (global.get $false))
+                           (then (return (global.get $false))))
+                       (local.set $first (local.get $next))
+                       (local.set $rest (struct.get $Pair $d (local.get $node)))
+                       (br $loop)))
+          (global.get $true))))
+
+;; unsafe-bitwise-form : symbol? symbol? exact-integer? -> datum?
+;;   Fold tagged fixnums from the operation's identity, including an empty call.
+(define (unsafe-bitwise-form name instruction identity)
+  `(func ,name (type $Prim>=0)
+         (param $xs (ref eq)) ;; fixnums as a list
+         (result (ref eq))
+         (local $node (ref $Pair))
+         (local $next (ref eq))
+         (local $acc i32)
+         (local.set $acc (i32.const ,(immediate-rep identity)))
+         (block $done
+                (loop $loop
+                      (br_if $done (ref.eq (local.get $xs) (global.get $null)))
+                      (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
+                      (local.set $next (struct.get $Pair $a (local.get $node)))
+                      (local.set $acc (,instruction (local.get $acc)
+                                                    (i31.get_s (ref.cast (ref i31) (local.get $next)))))
+                      (local.set $xs (struct.get $Pair $d (local.get $node)))
+                      (br $loop)))
+         (ref.i31 (local.get $acc))))
 
 ;; unsafe-runtime-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for unsafe operation helpers.
 (define unsafe-runtime-helper-names
-  '($unsafe-fx+/2
+  `($unsafe-fx+/2
     $unsafe-fx+
     $unsafe-fx-
     $unsafe-fx*
-    $unsafe-fx=
-    $unsafe-fx<
-    $unsafe-fx>
-    $unsafe-fx<=
-    $unsafe-fx>=
+    ,@unsafe-fixnum-comparison-names
     $unsafe-fxmin
     $unsafe-fxmax
     $unsafe-fxand
@@ -64,15 +131,11 @@
 ;; unsafe-core-runtime-helper-names : (listof symbol?)
 ;;   Name unsafe operation helpers available in the standalone core runtime.
 (define unsafe-core-runtime-helper-names
-  '($unsafe-fx+/2
+  `($unsafe-fx+/2
     $unsafe-fx+
     $unsafe-fx-
     $unsafe-fx*
-    $unsafe-fx=
-    $unsafe-fx<
-    $unsafe-fx>
-    $unsafe-fx<=
-    $unsafe-fx>=
+    ,@unsafe-fixnum-comparison-names
     $unsafe-fxmin
     $unsafe-fxmax
     $unsafe-fxand
@@ -112,7 +175,7 @@
 ;; unsafe-runtime-only-forms : (listof datum?)
 ;;   Enumerate unsafe operation helpers implemented in this module.
 (define unsafe-runtime-only-forms
-  '(
+  `(
          ;;;
          ;;; 17. UNSAFE OPERATIONS
          ;;;
@@ -214,60 +277,8 @@
                             (br $loop)))
                (ref.i31 (local.get $prod)))
 
-         (func $unsafe-fx= (type $Prim2)
-               (param $x (ref eq))
-               (param $y (ref eq))
-               (result   (ref eq))
-
-               (if (result (ref eq))
-                   (i32.eq (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                           (i31.get_s (ref.cast (ref i31) (local.get $y))))
-                   (then (global.get $true))
-                   (else (global.get $false))))
-
-         (func $unsafe-fx< (type $Prim2)
-               (param $x (ref eq)) ;; x must be a fixnum (i31 with lsb = 0)
-               (param $y (ref eq)) ;; y must be a fixnum (i31 with lsb = 0)
-               (result   (ref eq)) ;; result is a boolean
-
-               (if (result (ref eq))
-                   (i32.lt_s (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                             (i31.get_s (ref.cast (ref i31) (local.get $y))))
-                   (then (global.get $true))
-                   (else (global.get $false))))
-
-         (func $unsafe-fx> (type $Prim2)
-               (param $x (ref eq)) ;; x must be a fixnum (i31 with lsb = 0)
-               (param $y (ref eq)) ;; y must be a fixnum (i31 with lsb = 0)
-               (result   (ref eq)) ;; result is a boolean
-
-               (if (result (ref eq))
-                   (i32.gt_s (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                             (i31.get_s (ref.cast (ref i31) (local.get $y))))
-                   (then (global.get $true))
-                   (else (global.get $false))))
-
-         (func $unsafe-fx<= (type $Prim2)
-               (param $x (ref eq)) ;; x must be a fixnum (i31 with lsb = 0)
-               (param $y (ref eq)) ;; y must be a fixnum (i31 with lsb = 0)
-               (result   (ref eq)) ;; result is a boolean
-
-               (if (result (ref eq))
-                   (i32.le_s (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                             (i31.get_s (ref.cast (ref i31) (local.get $y))))
-                   (then (global.get $true))
-                   (else (global.get $false))))
-
-         (func $unsafe-fx>= (type $Prim2)
-               (param $x (ref eq)) ;; x must be a fixnum (i31 with lsb = 0)
-               (param $y (ref eq)) ;; y must be a fixnum (i31 with lsb = 0)
-               (result   (ref eq)) ;; result is a boolean
-
-               (if (result (ref eq))
-                   (i32.ge_s (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                             (i31.get_s (ref.cast (ref i31) (local.get $y))))
-                   (then (global.get $true))
-                   (else (global.get $false))))
+         ,@(append-map (lambda (entry) (apply unsafe-comparison-forms entry))
+                       unsafe-fixnum-comparisons)
 
          (func $unsafe-fxmin (type $Prim>=1)
                (param $x0 (ref eq)) ;; first fixnum argument (i31 with lsb = 0)
@@ -321,83 +332,9 @@
                             (br $loop)))
                (local.get $best))
 
-         (func $unsafe-fxand (type $Prim>=1)
-               (param $a1   (ref eq)) ;; first fixnum argument (i31 with lsb = 0)
-               (param $rest (ref eq)) ;; list of remaining fixnum arguments
-               (result      (ref eq)) ;; result is a fixnum (i31)
-
-               (local $xs   (ref eq))
-               (local $node (ref $Pair))
-               (local $v    (ref eq))
-               (local $acc  i32)
-
-               (local.set $xs  (local.get $rest))
-               (local.set $acc (i31.get_s (ref.cast (ref i31) (local.get $a1))))
-               (block $done
-                      (loop $loop
-                            (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                            (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                            (local.set $v    (struct.get $Pair $a (local.get $node)))
-                            (local.set $acc  (i32.and (local.get $acc)
-                                                      (i31.get_s (ref.cast (ref i31)
-                                                                           (local.get $v)))))
-                            (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                            (br $loop)))
-               (ref.i31 (local.get $acc)))
-
-         (func $unsafe-fxior (type $Prim>=1)
-               (param $a1   (ref eq)) ;; first fixnum argument (i31 with lsb = 0)
-               (param $rest (ref eq)) ;; list of remaining fixnum arguments
-               (result      (ref eq)) ;; result is a fixnum (i31)
-
-               (local $xs   (ref eq))
-               (local $node (ref $Pair))
-               (local $v    (ref eq))
-               (local $acc  i32)
-
-               (local.set $xs  (local.get $rest))
-               (local.set $acc (i31.get_s (ref.cast (ref i31) (local.get $a1))))
-               (block $done
-                      (loop $loop
-                            (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                            (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                            (local.set $v    (struct.get $Pair $a (local.get $node)))
-                            (local.set $acc  (i32.or (local.get $acc)
-                                                     (i31.get_s (ref.cast (ref i31)
-                                                                          (local.get $v)))))
-                            (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                            (br $loop)))
-               (ref.i31 (local.get $acc)))
-
-         (func $unsafe-fxxor (type $Prim>=1)
-               (param $a1   (ref eq)) ;; first fixnum argument (i31 with lsb = 0)
-               (param $rest (ref eq)) ;; list of remaining fixnum arguments
-               (result      (ref eq)) ;; result is a fixnum (i31)
-
-               (local $xs   (ref eq))
-               (local $node (ref $Pair))
-               (local $v    (ref eq))
-               (local $acc  i32)
-
-               (local.set $xs  (local.get $rest))
-               (local.set $acc (i31.get_s (ref.cast (ref i31) (local.get $a1))))
-               (block $done
-                      (loop $loop
-                            (br_if $done (ref.eq (local.get $xs) (global.get $null)))
-                            (local.set $node (ref.cast (ref $Pair) (local.get $xs)))
-                            (local.set $v    (struct.get $Pair $a (local.get $node)))
-                            (local.set $acc  (i32.xor (local.get $acc)
-                                                      (i31.get_s (ref.cast (ref i31)
-                                                                           (local.get $v)))))
-                            (local.set $xs   (struct.get $Pair $d (local.get $node)))
-                            (br $loop)))
-               (ref.i31 (local.get $acc)))
-
-
-
-
-
-
+         ,(unsafe-bitwise-form '$unsafe-fxand 'i32.and -1)
+         ,(unsafe-bitwise-form '$unsafe-fxior 'i32.or 0)
+         ,(unsafe-bitwise-form '$unsafe-fxxor 'i32.xor 0)
 
          (func $unsafe-fx-/wraparound (type $Prim>=1)
                (param $a1   (ref eq)) ;; first argument (fixnum)
@@ -616,7 +553,7 @@
                     (local.get $add-v)
                     (local.get $vals)))
 
-        (func $unsafe-struct-set!
+        (func $unsafe-struct-set! (type $Prim3)
               (param $struct (ref eq))
               (param $idx    (ref eq))
               (param $val    (ref eq))
