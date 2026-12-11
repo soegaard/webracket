@@ -190,23 +190,73 @@
          (define rejected?
            (catch exn:fail? (lambda (_) #t) (lambda () (write-byte 65 p) #f)))
          (list rejected? calls)))
+(define (observe-custom-write-errors write-to bad-counts)
+  (define (check-result result-thunk rejected?)
+    (define p
+      (make-output-port 'callback always-evt
+                        (lambda (bs start end nonblock? breakable?) (result-thunk))
+                        void))
+    (define outer (make-output-port 'delegate always-evt p void))
+    (define raised?
+      (catch rejected? (lambda (_) #t) (lambda () (write-to outer) #f)))
+    (list raised? (file-position* p) (file-position* outer)))
+  (list (map (lambda (bad) (check-result (lambda () bad) exn:fail:contract?)) bad-counts)
+        (check-result (lambda () (values 1 1)) exn:fail:contract:arity?)
+        (check-result (lambda () (raise 'writer-failed)) (lambda (x) (eq? x 'writer-failed)))
+        (check-result (lambda () #f) exn:fail:unsupported?)
+        (check-result (lambda () always-evt) exn:fail:unsupported?)))
+
 (probe 'write-byte-callback-errors
+       (lambda () (observe-custom-write-errors (lambda (p) (write-byte 65 p)) '(0 -1 2 #t 1.0))))
+
+(define (observe-short-write write-to)
+  (define sink (open-output-bytes))
+  (define offered '())
+  (define (receive bs start end nonblock? breakable?)
+    (set! offered (cons (bytes->list (subbytes bs start end)) offered))
+    (cond
+      [(= start end) 0]
+      [else (write-byte (bytes-ref bs start) sink)
+            1]))
+  (define p (make-output-port 'short-write always-evt receive void))
+  (define result (write-to p))
+  (list result (bytes->list (get-output-bytes sink)) (file-position* p) (reverse offered)))
+
+(probe 'write-bytes-short-write
+       (lambda () (observe-short-write (lambda (p) (write-bytes #"xABCy" p 1 4)))))
+(probe 'write-string-short-write
+       (lambda () (observe-short-write (lambda (p) (write-string "λZ" p)))))
+(probe 'write-bytes-delegated-progress
        (lambda ()
-         (define (check-result result-thunk rejected?)
-           (define p
-             (make-output-port 'callback always-evt
-                               (lambda (bs start end nonblock? breakable?) (result-thunk))
-                               void))
+         (define (observe fail?)
+           (define sink (open-output-bytes))
+           (define (receive bs start end nonblock? breakable?)
+             (when (and fail? (= (file-position* sink) 1))
+               (raise 'after-prefix))
+             (write-byte (bytes-ref bs start) sink)
+             1)
+           (define p (make-output-port 'callback always-evt receive void))
            (define outer (make-output-port 'delegate always-evt p void))
-           (define raised?
-             (catch rejected? (lambda (_) #t) (lambda () (write-byte 65 outer) #f)))
-           (list raised? (file-position* p) (file-position* outer)))
-         (list (map (lambda (bad) (check-result (lambda () bad) exn:fail:contract?))
-                    '(0 -1 2 #t 1.0))
-               (check-result (lambda () (values 1 1)) exn:fail:contract:arity?)
-               (check-result (lambda () (raise 'writer-failed)) (lambda (x) (eq? x 'writer-failed)))
-               (check-result (lambda () #f) exn:fail:unsupported?)
-               (check-result (lambda () always-evt) exn:fail:unsupported?))))
+           (define result
+             (catch (lambda (x) (eq? x 'after-prefix)) values
+                    (lambda () (apply write-bytes (list #"ABC" outer)))))
+           (list result (bytes->list (get-output-bytes sink))
+                 (file-position* p) (file-position* outer)))
+         (list (observe #f) (observe #t))))
+(probe 'custom-empty-writes
+       (lambda ()
+         (define calls 0)
+         (define (receive bs start end nonblock? breakable?)
+           (set! calls (+ calls 1))
+           0)
+         (define p (make-output-port 'callback always-evt receive void))
+         (define open-results (list (write-bytes #"AB" p 1 1) (write-string "λZ" p 1 1) (file-position* p)))
+         (close-output-port p)
+         (list open-results (write-bytes #"" p) (write-string "" p) calls)))
+(probe 'write-bytes-callback-errors
+       (lambda ()
+         (observe-custom-write-errors (lambda (p) (write-bytes #"AB" p))
+                                      '(0 -1 3 #t 1.0 1208925819614629174706176))))
 RKT
   )
 
@@ -245,7 +295,13 @@ RKT
     (custom-current-output-port ((#t #t #t) (0 206 187 10) 4))
     (write-byte-closed-port (#t 0))
     (write-byte-callback-errors (((#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0))
-                                 (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))))
+                                 (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))
+    (write-bytes-short-write (3 (65 66 67) 3 ((65 66 67) (66 67) (67))))
+    (write-string-short-write (2 (206 187 90) 3 ((206 187 90) (187 90) (90))))
+    (write-bytes-delegated-progress ((3 (65 66 67) 3 3) (after-prefix (65) 1 1)))
+    (custom-empty-writes ((0 0 0) 0 0 0))
+    (write-bytes-callback-errors (((#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0))
+                                  (#t 0 0) (#t 0 0) (#t 0 0) (#t 0 0)))))
 
 (define module-header
   #<<RKT
