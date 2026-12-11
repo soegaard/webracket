@@ -130,7 +130,9 @@
     (get-output-bytes:valid-range-separator      ", ")
     (get-output-bytes:port-content               "\n  port content: ")
     (get-output-bytes:output-port-prefix         "#<output-port:")
-    (get-output-bytes:output-port-suffix         ">")))
+    (get-output-bytes:output-port-suffix         ">")
+    (write-byte:custom-write-count              "1")
+    (write-byte:deferred-custom-write           "write-byte: deferred custom-port writes are unsupported")))
 
 ;; port-closed-error-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by closed-port error messages.
@@ -241,6 +243,8 @@
     $read-line-mode-code
     $peek-byte
     $check-peek-special-wrap/who
+    $custom-output-port-writer
+    $invoke-custom-output-port-writer
     $write-bytes/custom
     $write-bytes
     $raise-bad-string-range
@@ -370,7 +374,8 @@
 ;; port-write-basic-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for basic byte/string output helpers.
 (define port-write-basic-runtime-only-helper-names
-  '($write-byte
+  '($write-byte/custom
+    $write-byte
     $write-char
     $newline
     $display
@@ -379,7 +384,9 @@
 ;; port-write-bytes-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for byte/string output range helpers.
 (define port-write-bytes-runtime-only-helper-names
-  '($write-bytes/custom
+  '($custom-output-port-writer
+    $invoke-custom-output-port-writer
+    $write-bytes/custom
     $write-bytes
     $raise-bad-string-range
     $write-string))
@@ -4701,6 +4708,57 @@
   (function-forms->runtime-helpers
    'port-byte-char-output-runtime-only-helpers
    (list
+    ;; write-byte/custom : custom-output-port? byte-as-i32 -> void? or #f
+    ;;   Complete one byte write through a custom output port.
+    `(func $write-byte/custom
+           (param $port (ref $CustomOutputPort)) ;; custom-output-port?
+           (param $byte i32)                     ;; unboxed byte
+           (result (ref eq))
+
+           (local $writer (ref eq))
+           (local $result (ref eq))
+
+           (local.set $writer (call $custom-output-port-writer (local.get $port)))
+           (if (ref.test (ref $OutputPort) (local.get $writer))
+               (then
+                (local.set $result
+                           (call $write-byte
+                                 (ref.i31 (i32.shl (local.get $byte) (i32.const 1)))
+                                 (local.get $writer)))
+                (if (i32.eqz (ref.eq (local.get $result) (global.get $void)))
+                    (then (return (local.get $result)))))
+               (else
+                (local.set $result
+                           (call $invoke-custom-output-port-writer
+                                 (ref.cast (ref $Procedure) (local.get $writer))
+                                 (struct.new $Bytes
+                                             (i32.const 0) ;; hash
+                                             (i32.const 1) ;; immutable
+                                             (array.new_fixed $I8Array 1 (local.get $byte)))
+                                 (i32.const 0)
+                                 (i32.const 1)))
+                (if (i32.eqz (ref.eq (local.get $result) ,(Imm 1)))
+                    (then
+                     ;; The current port substrate only supports immediate writes.
+                     (if (i32.or (ref.eq (local.get $result) (global.get $false))
+                                 (ref.eq (call $evt? (local.get $result)) (global.get $true)))
+                         (then (call $raise
+                                     (call $exn:fail:unsupported/make
+                                           (global.get $string:write-byte:deferred-custom-write)
+                                           (call $current-continuation-marks (global.get $missing)))
+                                     (global.get $true))
+                               (unreachable)))
+                     (call $raise-result-error
+                           (global.get $symbol:write-byte)
+                           (global.get $string:write-byte:custom-write-count)
+                           (local.get $result))
+                     (unreachable)))))
+           (struct.set $CustomOutputPort $idx
+                       (local.get $port)
+                       (i32.add (struct.get $CustomOutputPort $idx (local.get $port))
+                                (i32.const 1)))
+           (global.get $void))
+
     '(func $write-byte (type $Prim12)
            (param $byte (ref eq))
            (param $out  (ref eq)) ;; optional output-port?, default = current-output-port
@@ -4734,7 +4792,7 @@
                            (local.get $byte))))
            (local.set $b (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $byte)))
                                      (i32.const 1)))
-           ;; 2. Cast output to $OutputStringPort
+           ;; 2. Resolve and dispatch to the output port.
            (if (ref.eq (local.get $out) (global.get $missing))
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
@@ -4746,6 +4804,10 @@
            (if (i32.eqz (ref.test (ref $OutputPort) (local.get $out)))
                (then (local.set $out (call $prop-output-port-target
                                            (local.get $out)))))
+           (if (ref.test (ref $CustomOutputPort) (local.get $out))
+               (then (return_call $write-byte/custom
+                                  (ref.cast (ref $CustomOutputPort) (local.get $out))
+                                  (local.get $b))))
            (if (ref.test (ref $OutputStringPort) (local.get $out))
                (then (local.set $sp (ref.cast (ref $OutputStringPort) (local.get $out))))
                (else (return (global.get $false))))
@@ -5074,6 +5136,38 @@
   (function-forms->runtime-helpers
    'port-byte-string-output-runtime-only-helpers
    '(
+     ;; custom-output-port-writer : custom-output-port? -> (or/c output-port? procedure?)
+     ;;   Check that the port is open and retrieve its writer.
+     (func $custom-output-port-writer
+           (param $port (ref $CustomOutputPort)) ;; custom-output-port?
+           (result (ref eq))
+
+           (if (struct.get $CustomOutputPort $closed (local.get $port))
+               (then (call $raise-output-port-closed
+                           (global.get $string:write-byte:output-port-closed))
+                     (unreachable)))
+           (struct.get $CustomOutputPort $write-proc (local.get $port)))
+
+     ;; invoke-custom-output-port-writer : procedure? bytes? i32 i32 -> any/c
+     ;;   Call the writer with the offered slice and require exactly one result.
+     (func $invoke-custom-output-port-writer
+           (param $proc (ref $Procedure)) ;; five-argument write procedure
+           (param $bstr (ref $Bytes))     ;; bytes?
+           (param $from i32)              ;; start byte
+           (param $to   i32)              ;; end byte
+           (result (ref eq))
+
+           (call $expect-one-value
+                 (call_ref $ProcedureInvoker
+                           (local.get $proc)
+                           (array.new_fixed $Args 5
+                                            (local.get $bstr)
+                                            (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                                            (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))
+                                            (global.get $false)
+                                            (global.get $true))
+                           (struct.get $Procedure $invoke (local.get $proc)))))
+
      ;; write-bytes/custom : custom-output-port? bytes? i32 i32 -> exact-nonnegative-integer? or #f
      ;;   Dispatch a byte slice to a custom output port's delegate.
      (func $write-bytes/custom
@@ -5084,53 +5178,22 @@
            (result      (ref eq))
 
            (local $delegate (ref eq))
-           (local $proc     (ref $Procedure))
-           (local $inv      (ref $ProcedureInvoker))
-           (local $args     (ref $Args))
            (local $result   (ref eq))
            (local $n        i32)
 
-           (if (struct.get $CustomOutputPort $closed (local.get $port))
-               (then (call $raise-output-port-closed
-                           (global.get $string:write-byte:output-port-closed))
-                     (unreachable)))
-           (local.set $delegate
-                      (struct.get $CustomOutputPort $write-proc (local.get $port)))
-           (if (ref.test (ref $OutputPort) (local.get $delegate))
-               (then
-                (local.set $result
-                           (call $write-bytes
-                                 (ref.cast (ref eq) (local.get $bstr))
-                                 (local.get $delegate)
-                                 (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
-                                 (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))))
-                (if (ref.test (ref i31) (local.get $result))
-                    (then
-                     (local.set $n (i32.shr_u
-                                    (i31.get_u (ref.cast (ref i31) (local.get $result)))
-                                    (i32.const 1)))
-                     (struct.set $CustomOutputPort $idx
-                                 (local.get $port)
-                                 (i32.add
-                                  (struct.get $CustomOutputPort $idx (local.get $port))
-                                  (local.get $n)))))
-                (return (local.get $result))))
-
-           (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
-           (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
-           (local.set $args
-                      (array.new_fixed $Args 5
-                                       (ref.cast (ref eq) (local.get $bstr))
-                                       (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
-                                       (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))
-                                       (global.get $false)
-                                       (global.get $true)))
+           (local.set $delegate (call $custom-output-port-writer (local.get $port)))
            (local.set $result
-                      (call $expect-one-value
-                            (call_ref $ProcedureInvoker
-                                      (local.get $proc)
-                                      (local.get $args)
-                                      (local.get $inv))))
+                      (if (result (ref eq)) (ref.test (ref $OutputPort) (local.get $delegate))
+                          (then (call $write-bytes
+                                      (local.get $bstr)
+                                      (local.get $delegate)
+                                      (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
+                                      (ref.i31 (i32.shl (local.get $to)   (i32.const 1)))))
+                          (else (call $invoke-custom-output-port-writer
+                                      (ref.cast (ref $Procedure) (local.get $delegate))
+                                      (local.get $bstr)
+                                      (local.get $from)
+                                      (local.get $to)))))
            (if (ref.test (ref i31) (local.get $result))
                (then
                 (local.set $n (i32.shr_u
