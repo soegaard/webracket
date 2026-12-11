@@ -1,5 +1,9 @@
 #lang racket
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit file/sha1
          (only-in racket/base
                   [box-immutable renamed-box-immutable] [vector renamed-vector]

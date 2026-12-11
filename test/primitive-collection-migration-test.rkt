@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/list racket/match racket/set
          (only-in racket/base [unbox renamed-unbox] [vector-copy! renamed-vector-copy!] [bytes-ref renamed-bytes-ref])
          "support/primitive-collection-cases.rkt"

@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/list racket/match racket/set
          (only-in racket/base [quotient renamed-quotient] [floor renamed-floor]
                   [quotient/remainder renamed-quotient/remainder] [bitwise-bit-set? renamed-bitwise-bit-set?])

@@ -1107,6 +1107,7 @@
        (define (host-inputs)
          (define seen (make-hash))
          (define files (make-hash))
+         (define primitive-facade (installed-module-source 'webracket/primitives))
          ;; visit : any/c -> void?
          ;;   Visit installed host declarations and their phase dependencies once.
          (define (visit name)
@@ -1124,10 +1125,16 @@
                ;; Installed .zo files are the expansion toolchain inputs. Do not
                ;; require their sources merely to validate a published artifact.
                ;; If the loader actually fell back to source, fingerprint it.
+               ;; The local primitive façade can change before the bytecode
+               ;; loader runs. Include its source when it is available.
                (define inputs
-                 (if (and (file-exists? bytecode) (not (hash-ref host-source-loads file #f)))
-                     (list bytecode (path-replace-extension bytecode #".dep"))
-                     (list file bytecode)))
+                 (cond
+                   [(and (file-exists? bytecode) (not (hash-ref host-source-loads file #f)))
+                    (define compiled-inputs (list bytecode (path-replace-extension bytecode #".dep")))
+                    (if (and (equal? file primitive-facade) (file-exists? file))
+                        (cons file compiled-inputs)
+                        compiled-inputs)]
+                   [else (list file bytecode)]))
                (for ([path (in-list inputs)])
                  (hash-set! files (path->string path) (host-digest (path->string path))))
                (when (module-declared? (make-resolved-module-path normalized) #f)

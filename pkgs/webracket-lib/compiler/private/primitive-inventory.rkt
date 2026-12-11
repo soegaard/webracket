@@ -5,10 +5,18 @@
 ;; and runtime symbol order. A bare name participates in compiler registration
 ;; and FFI reservations. The position is an ordering key for emission, not a
 ;; Wasm index. New ordered names can use the next unused position.
+;; An optional third field controls procedure-object emission. Use #f for the
+;; position of a compiler-only registration with this field. Direct-only
+;; helpers have no procedure object. The keep-core-object policy retains the
+;; core procedure object even when an FFI declaration uses the same name.
 
-(require racket/list)
+(require racket/list
+         (only-in "parameters.rkt" current-ffi-foreigns)
+         (only-in "structs.rkt" foreign-racket-name))
 
 (provide core-primitive-registration-names
+         core-primitive-procedure-object?
+         core-direct-only-primitive?
          kernel-primitive-names
          runtime-primitive-symbol-names
          primitive-ffi-name-reserved?)
@@ -25,106 +33,106 @@
     [call-with-exception-handler 102]
 
     [raise 972]
-    raise-unbound-variable-reference
+    [raise-unbound-variable-reference #f direct-only]
     [raise-argument-error 973]
     [raise-argument-error* 974]
     [raise-arguments-error 975]
     [do-raise-syntax-error 351]
     [raise-read-error 979]
     [raise-read-eof-error 978]
-    [exn 454]
+    [exn 454 keep-core-object]
     [exn? 457]
     [exn-message 393]
     [exn-continuation-marks 392]
     [make-exn 761]
 
-    [exn:fail 394] ; no new fields (compared to `exn`)
+    [exn:fail 394 keep-core-object] ; no new fields (compared to `exn`)
     [exn:fail? 446]
     [make-exn:fail 765]
 
-    [exn:fail:contract 395]
+    [exn:fail:contract 395 keep-core-object]
     [exn:fail:contract? 407]
     [make-exn:fail:contract 766]
 
-    [exn:fail:contract:arity 396]
+    [exn:fail:contract:arity 396 keep-core-object]
     [exn:fail:contract:arity? 401]
     [make-exn:fail:contract:arity 767]
 
-    [exn:fail:contract:continuation 397]
+    [exn:fail:contract:continuation 397 keep-core-object]
     [exn:fail:contract:continuation? 402]
     [make-exn:fail:contract:continuation 768]
 
-    [exn:fail:contract:divide-by-zero 398]
+    [exn:fail:contract:divide-by-zero 398 keep-core-object]
     [exn:fail:contract:divide-by-zero? 403]
     [make-exn:fail:contract:divide-by-zero 769]
 
-    [exn:fail:contract:non-fixnum-result 399]
+    [exn:fail:contract:non-fixnum-result 399 keep-core-object]
     [exn:fail:contract:non-fixnum-result? 404]
     [make-exn:fail:contract:non-fixnum-result 770]
 
-    [exn:fail:contract:variable 400]
+    [exn:fail:contract:variable 400 keep-core-object]
     [exn:fail:contract:variable? 406]
     [make-exn:fail:contract:variable 771]
     [exn:fail:contract:variable-id 405]
 
-    [exn:fail:read 431]
+    [exn:fail:read 431 keep-core-object]
     [exn:fail:read? 437]
     [make-exn:fail:read 782]
     [exn:fail:read-srclocs 432]
 
-    [exn:fail:read:eof 433]
+    [exn:fail:read:eof 433 keep-core-object]
     [exn:fail:read:eof? 434]
     [make-exn:fail:read:eof 783]
 
-    [exn:fail:read:non-char 435]
+    [exn:fail:read:non-char 435 keep-core-object]
     [exn:fail:read:non-char? 436]
     [make-exn:fail:read:non-char 784]
 
-    [exn:fail:filesystem 408]
+    [exn:fail:filesystem 408 keep-core-object]
     [exn:fail:filesystem? 419]
     [make-exn:fail:filesystem 772]
-    [exn:fail:filesystem:exists 409]
+    [exn:fail:filesystem:exists 409 keep-core-object]
     [exn:fail:filesystem:exists? 410]
     [make-exn:fail:filesystem:exists 773]
-    [exn:fail:filesystem:version 411]
+    [exn:fail:filesystem:version 411 keep-core-object]
     [exn:fail:filesystem:version? 412]
     [make-exn:fail:filesystem:version 774]
-    [exn:fail:filesystem:errno 413]
+    [exn:fail:filesystem:errno 413 keep-core-object]
     [exn:fail:filesystem:errno? 415]
     [make-exn:fail:filesystem:errno 775]
     [exn:fail:filesystem:errno-errno 414]
-    [exn:fail:filesystem:missing-module 416]
+    [exn:fail:filesystem:missing-module 416 keep-core-object]
     [exn:fail:filesystem:missing-module? 418]
     [make-exn:fail:filesystem:missing-module 776]
     [exn:fail:filesystem:missing-module-path 417]
-    [exn:fail:network 420]
+    [exn:fail:network 420 keep-core-object]
     [exn:fail:network? 424]
     [make-exn:fail:network 777]
-    [exn:fail:network:errno 421]
+    [exn:fail:network:errno 421 keep-core-object]
     [exn:fail:network:errno? 423]
     [make-exn:fail:network:errno 778]
     [exn:fail:network:errno-errno 422]
-    [exn:fail:out-of-memory 425]
+    [exn:fail:out-of-memory 425 keep-core-object]
     [exn:fail:out-of-memory? 426]
     [make-exn:fail:out-of-memory 779]
-    [exn:fail:unsupported 427]
+    [exn:fail:unsupported 427 keep-core-object]
     [exn:fail:unsupported? 428]
     [make-exn:fail:unsupported 780]
-    [exn:fail:user 429]
+    [exn:fail:user 429 keep-core-object]
     [exn:fail:user? 430]
     [make-exn:fail:user 781]
 
-    [exn:fail:syntax 438]
+    [exn:fail:syntax 438 keep-core-object]
     [exn:fail:syntax? 445]
     [make-exn:fail:syntax 785]
     [exn:fail:syntax-exprs 439]
 
-    [exn:fail:syntax:missing-module 440]
+    [exn:fail:syntax:missing-module 440 keep-core-object]
     [exn:fail:syntax:missing-module? 442]
     [make-exn:fail:syntax:missing-module 786]
     [exn:fail:syntax:missing-module-path 441]
 
-    [exn:fail:syntax:unbound 443]
+    [exn:fail:syntax:unbound 443 keep-core-object]
     [exn:fail:syntax:unbound? 444]
     [make-exn:fail:syntax:unbound 787]
 
@@ -175,10 +183,10 @@
     [dynamic-require 359]
 
 
-    boxed ; used by assignment elimination
-    unboxed ; used by assignment elimination
-    set-boxed! ; used by assignment elimination
-    initialize-boxed! ; used by letrec-values initialization after assignment elimination
+    [boxed #f direct-only] ; used by assignment elimination
+    [unboxed #f direct-only] ; used by assignment elimination
+    [set-boxed! #f direct-only] ; used by assignment elimination
+    [initialize-boxed! #f direct-only] ; used by letrec-values initialization after assignment elimination
     boxed?
 
     [box? 50]
@@ -215,10 +223,10 @@
     [make-custodian-box 228]
     [custodian-box? 230]
     [custodian-box-value 231]
-    [date 232]
+    [date 232 keep-core-object]
     [make-date 233]
     [date? 234]
-    [date* 235]
+    [date* 235 keep-core-object]
     [make-date* 236]
     [date*? 237]
     [date-second 238]
@@ -239,15 +247,15 @@
     [current-process-milliseconds 253]
     [current-gc-milliseconds 254]
     [seconds->date 255]
-    [current-date 256]
-    [exn:break 447]
+    [current-date 256 keep-core-object]
+    [exn:break 447 keep-core-object]
     [make-exn:break 762]
     [exn:break? 448]
     [exn:break-continuation 449]
-    [exn:break:hang-up 450]
+    [exn:break:hang-up 450 keep-core-object]
     [make-exn:break:hang-up 763]
     [exn:break:hang-up? 451]
-    [exn:break:terminate 452]
+    [exn:break:terminate 452 keep-core-object]
     [make-exn:break:terminate 764]
     [exn:break:terminate? 453]
     [exn:srclocs? 456]
@@ -322,7 +330,7 @@
     [qq-append 19] ; generated by quasiquote expansion
 
     [reverse 1037]
-    alt-reverse ; used in expansion of for/list
+    [alt-reverse #f direct-only] ; used in expansion of for/list
     ; 4.10.3 List Iteration
     [map 839]
     [andmap 17]
@@ -449,7 +457,7 @@
     [partition 898]
     [range 986]
     [range-proc 987]
-    inclusive-range
+    [inclusive-range #f direct-only]
     [inclusive-range-proc 646]
     [filter-not 487]
     [shuffle 1055]
@@ -490,7 +498,7 @@
 
     ; 4.21 Void
     [void? 1420]
-    [make-void 831] ; zero arguments
+    [make-void 831 keep-core-object] ; zero arguments
     [void 1419]
 
     ;; BOOLEANS
@@ -928,12 +936,12 @@
     [string-split 1138]
     [string-trim 1143]
 
-    [string-take 1140] ; not in Racket
-    [string-take-right 1141] ; not in Racket
-    [string-drop 1125] ; not in Racket
-    [string-drop-right 1126] ; not in Racket
-    [string-trim-left 1144] ; not in Racket
-    [string-trim-right 1145] ; not in Racket
+    [string-take 1140 direct-only] ; not in Racket
+    [string-take-right 1141 direct-only] ; not in Racket
+    [string-drop 1125 direct-only] ; not in Racket
+    [string-drop-right 1126 direct-only] ; not in Racket
+    [string-trim-left 1144 direct-only] ; not in Racket
+    [string-trim-right 1145 direct-only] ; not in Racket
     [string-suffix? 1139] ; from racket/string
     [string-prefix? 1134] ; from racket/string
     [string-contains? 1121] ; from racket/string
@@ -1094,10 +1102,10 @@
     [port-count-lines! 933]
     [port-counts-lines? 934]
 
-    [s-exp->fasl 1039]
-    [fasl->s-exp 467]
+    [s-exp->fasl 1039 direct-only]
+    [fasl->s-exp 467 direct-only]
 
-    [make-empty-hasheq 758] ; not in Racket
+    [make-empty-hasheq 758 direct-only] ; not in Racket
     [make-empty-hasheqv 759] ; not in Racket
     [make-empty-hash 756] ; not in Racket
     [make-empty-hashalw 757] ; not in Racket
@@ -1189,7 +1197,7 @@
     [procedure-rename 964]
     [procedure-realm 963]
     [procedure? 965]
-    [procedure->external 952]
+    [procedure->external 952 keep-core-object]
     [procedure-arity 953]
     [procedure-arity? 954]
     [procedure-arity-mask 956]
@@ -1202,8 +1210,8 @@
     [procedure-reduce-arity-mask 962]
     [unsafe-chaperone-procedure 1315]
     [unsafe-impersonate-procedure 1316]
-    arity-at-least
-    [make-arity-at-least 751]
+    [arity-at-least #f keep-core-object]
+    [make-arity-at-least 751 keep-core-object]
     [arity-at-least? 27]
     [arity-at-least-value 26]
 
@@ -1244,7 +1252,7 @@
     [resolved-module-path? 1035]
     [resolved-module-path-name 1030]
 
-    [js-log 711]
+    [js-log 711 keep-core-object]
     [unsafe-ffi-primitive 269]
 
     ;; 10. Control Flow
@@ -1383,22 +1391,22 @@
     [instance-variable-value 677]
     [instance-describe-variable! 671]
     [instance-variable-box 675] ; internal in full Racket
-    [module-variable? 702]
-    [module-variable-name 693]
-    [module-variable-constance 689]
-    [module-variable-initialized? 691]
-    [module-variable-make 692]
-    [module-variable-ref 694]
-    [module-variable-ref/no-check 695]
-    [module-variable-set! 700]
-    [module-variable-set!/check-undefined! 701]
-    [module-variable-define! 690]
-    [module-variables-define-consistent! 703]
-    [module-variable-reference? 699]
-    [module-variable-reference-instance 697]
-    [module-variable-reference-variable 698]
-    [module-variable-reference 696]
-    [module-call-with-prompt 680]
+    [module-variable? 702 keep-core-object]
+    [module-variable-name 693 keep-core-object]
+    [module-variable-constance 689 keep-core-object]
+    [module-variable-initialized? 691 keep-core-object]
+    [module-variable-make 692 keep-core-object]
+    [module-variable-ref 694 keep-core-object]
+    [module-variable-ref/no-check 695 keep-core-object]
+    [module-variable-set! 700 keep-core-object]
+    [module-variable-set!/check-undefined! 701 keep-core-object]
+    [module-variable-define! 690 keep-core-object]
+    [module-variables-define-consistent! 703 keep-core-object]
+    [module-variable-reference? 699 keep-core-object]
+    [module-variable-reference-instance 697 keep-core-object]
+    [module-variable-reference-variable 698 keep-core-object]
+    [module-variable-reference 696 keep-core-object]
+    [module-call-with-prompt 680 keep-core-object]
 
     [linklet? 737]
     [linklet-body-reserved-symbol? 726]
@@ -1482,7 +1490,7 @@
     [link-exists? 724]
     [file-or-directory-type 480]
     [directory-list 345]
-    [webracket-directory-list-build-first 346]
+    [webracket-directory-list-build-first 346 keep-core-object]
     [filesystem-root-list 484]
     [find-executable-path 488]
     [find-system-path 490]
@@ -1612,7 +1620,7 @@
 
     [namespace? 871]
     [make-empty-namespace 760]
-    [namespace-variable-value-simple 869] ; ns sym -> value
+    [namespace-variable-value-simple 869 direct-only] ; ns sym -> value
     [namespace-set-variable-value! 867]
     [namespace-undefine-variable! 868]
     [namespace-call-with-registry-lock 870]
@@ -1624,8 +1632,8 @@
     ; grow-vector
     ; shrink-vector
 
-    [external-number->flonum 463]
-    [external-string->string 464]
+    [external-number->flonum 463 keep-core-object]
+    [external-string->string 464 keep-core-object]
     [external? 465]
 
     ;;; match runtime support
@@ -1651,9 +1659,31 @@
   (for/list ([entry (in-list compiler-primitive-declarations)])
     (if (symbol? entry) entry (car entry))))
 
+(define procedure-object-policies
+  (for/hasheq ([entry (in-list compiler-primitive-declarations)]
+               [name (in-list core-primitive-registration-names)])
+    (values name (if (and (pair? entry) (pair? (cddr entry))) (caddr entry) 'procedure))))
+
+;; core-primitive-procedure-object? : symbol? -> boolean?
+;;   Check whether the runtime emits a core procedure object with the active FFI bindings.
+(define (core-primitive-procedure-object? name)
+  (case (hash-ref procedure-object-policies name #f)
+    [(procedure)
+     (for/and ([entry (in-list (current-ffi-foreigns))])
+       (not (eq? name (foreign-racket-name entry))))]
+    [(keep-core-object) #t]
+    [else #f]))
+
+;; core-direct-only-primitive? : symbol? -> boolean?
+;;   Recognize helpers that use direct calls in every FFI configuration.
+(define (core-direct-only-primitive? name)
+  (eq? (hash-ref procedure-object-policies name #f) 'direct-only))
+
+(define ordered-primitive-entries
+  (filter (lambda (entry) (and (pair? entry) (cadr entry))) compiler-primitive-declarations))
+
 (define kernel-primitive-names
-  (map car (sort (append (filter pair? compiler-primitive-declarations)
-                         kernel-compatibility-symbols)
+  (map car (sort (append ordered-primitive-entries kernel-compatibility-symbols)
                  < #:key cadr)))
 
 (define runtime-primitive-symbol-names kernel-primitive-names)
@@ -1671,8 +1701,7 @@
 (module+ test
   (require rackunit)
   (test-case "kernel and runtime symbol positions define an unambiguous order"
-    (define ordered-entries (append (filter pair? compiler-primitive-declarations)
-                                    kernel-compatibility-symbols))
+    (define ordered-entries (append ordered-primitive-entries kernel-compatibility-symbols))
     (define positions (map cadr ordered-entries))
     (check-pred (lambda (keys) (andmap exact-nonnegative-integer? keys)) positions)
     (check-false (check-duplicates positions))))

@@ -6,8 +6,8 @@
          split-runtime-modules-core-module
          split-core-runtime-module)
 
-(require (only-in "private/priminfo.rkt"
-                  primitive->description)
+(require (only-in "private/primitive-inventory.rkt"
+                  core-primitive-procedure-object?)
          (only-in "private/parameters.rkt"
                   current-browser?
                   current-debug-allocations?
@@ -2331,7 +2331,7 @@
              #:described-primitives described-primitives
              #:used-primitives used-primitives
              #:console-bridge-primitive-names console-bridge-primitive-names
-             #:primitive-description? primitive->description
+             #:primitive-procedure-object? core-primitive-procedure-object?
              #:time-runtime-step time-runtime-step
              #:include-classified? (current-split-runtime?)))
           (define final-module

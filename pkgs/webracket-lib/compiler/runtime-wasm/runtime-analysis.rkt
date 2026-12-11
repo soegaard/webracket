@@ -443,7 +443,7 @@
 ;;         [#:extra-program-function-names list?] [#:extra-program-global-names list?]
 ;;         #:described-primitives (listof symbol?) #:used-primitives (listof symbol?)
 ;;         #:console-bridge-primitive-names (listof symbol?)
-;;         #:primitive-description? procedure?
+;;         #:primitive-procedure-object? procedure?
 ;;         [#:time-runtime-step (string? (-> any/c) -> any/c)]
 ;;         [#:include-classified? boolean?] -> (or/c list? analyzed-runtime-module?)
 ;;   Split, analyze, report, and optionally prune a generated runtime module.
@@ -476,7 +476,7 @@
          #:described-primitives described-primitives
          #:used-primitives used-primitives
          #:console-bridge-primitive-names console-bridge-primitive-names
-         #:primitive-description? primitive-description?
+         #:primitive-procedure-object? primitive-procedure-object?
          #:time-runtime-step [time-runtime-step default-time-runtime-step]
          #:include-classified? [include-classified? #f])
   (time-runtime-step
@@ -544,7 +544,7 @@
         #:primitive-global->symbol primitive-global->symbol
         #:used-primitives used-primitives
         #:console-bridge-primitive-names console-bridge-primitive-names
-        #:primitive-description? primitive-description?))))
+        #:primitive-procedure-object? primitive-procedure-object?))))
   (define analysis
     (time-runtime-step
      "tree-shake:combine-analysis"
@@ -846,7 +846,7 @@
 ;;   list? list? #:primitive-func->symbol hasheq? #:primitive-global->symbol hasheq?
 ;;               #:used-primitives (listof symbol?)
 ;;               #:console-bridge-primitive-names (listof symbol?)
-;;               #:primitive-description? (symbol? -> any/c) -> list?
+;;               #:primitive-procedure-object? (symbol? -> any/c) -> list?
 ;;   Analyze program forms for runtime-function and primitive roots.
 (define (analyze-program-fragment
          program-forms
@@ -855,7 +855,7 @@
          #:primitive-global->symbol primitive-global->symbol
          #:used-primitives used-primitives
          #:console-bridge-primitive-names console-bridge-primitive-names
-         #:primitive-description? primitive-description?)
+         #:primitive-procedure-object? primitive-procedure-object?)
   (define runtime-function-names
     (for/list ([entry (in-list (primitive-graph-ref runtime-analysis 'function-graph))])
       (car entry)))
@@ -879,7 +879,7 @@
     (sort
      (remove-duplicates
       (append
-       (filter primitive-description?
+       (filter primitive-procedure-object?
                (remove-duplicates
                 (append used-primitives
                         console-bridge-primitive-names)))
@@ -1551,7 +1551,7 @@
        #:described-primitives '(p q)
        #:used-primitives '()
        #:console-bridge-primitive-names '()
-       #:primitive-description? (lambda (name) (memq name '(p q))))))
+       #:primitive-procedure-object? (lambda (name) (memq name '(p q))))))
 
   (check-not-false (member '(func $p) (cdr pipeline-final-module)))
   (check-false (member '(func $q) (cdr pipeline-final-module)))
@@ -1586,7 +1586,7 @@
        #:described-primitives '(p q)
        #:used-primitives '()
        #:console-bridge-primitive-names '()
-       #:primitive-description? (lambda (name) (memq name '(p q)))
+       #:primitive-procedure-object? (lambda (name) (memq name '(p q)))
        #:include-classified? #t)))
 
   (check-true (analyzed-runtime-module? pipeline-final-result))

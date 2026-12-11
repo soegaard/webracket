@@ -627,21 +627,21 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(unsafe-fl/)
-     [signatures [([x flonum]) -> unknown]
+     [signatures [([x flonum]) -> never]
                  [([x flonum] [y flonum]) -> (values flonum)
                   [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
-                 [([x flonum] [y flonum] [z flonum] #:rest [rest flonum]) -> unknown]]
+                 [([x flonum] [y flonum] [z flonum] #:rest [rest flonum]) -> never]]
      [notes "The Wasm entry point implements the binary operation. The catalog retains the legacy positional range."]]
 
     [(unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>=)
-     [signatures [([x fixnum]) -> unknown]
+     [signatures [([x fixnum]) -> never]
                  [([x fixnum] [y fixnum]) -> (values boolean)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
-                 [([x fixnum] [y fixnum] [z fixnum] #:rest [rest fixnum]) -> unknown]]
+                 [([x fixnum] [y fixnum] [z fixnum] #:rest [rest fixnum]) -> never]]
      [notes "Direct lowering invokes the binary implementation. The catalog retains the legacy positional range."]]
 
     [(unsafe-fxand unsafe-fxior unsafe-fxxor)
-     [signatures [() -> unknown]
+     [signatures [() -> never]
                  [([first fixnum] #:rest [rest fixnum]) -> (values fixnum)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]]
      [notes "The direct helper takes a first fixnum. The catalog retains the legacy zero-argument shape."]]

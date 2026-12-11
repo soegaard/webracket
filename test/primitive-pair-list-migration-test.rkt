@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require racket/list racket/match rackunit
          "support/primitive-pair-list-cases.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"

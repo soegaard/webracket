@@ -1,9 +1,11 @@
 #lang racket
-;; This module reports information on primitives using reflection on
-;; Racket builtins.
-(require racket/runtime-path)
+;; Independent pre-migration reflection used by compiler regressions.
+(require racket/runtime-path
+         (only-in "../../pkgs/webracket-lib/compiler/compiler.rkt"
+                  current-primitive-arity-reference current-primitive-single-result-reference))
 
-(provide primitive->description
+(provide enable-primitive-reflection-reference!
+         primitive->description
          (struct-out primitive-description))
 
 (struct primitive-description
@@ -186,8 +188,8 @@
                          #f))
 
 
-(require "parameters.rkt"
-         "define-foreign.rkt")
+(require "../../pkgs/webracket-lib/compiler/private/parameters.rkt"
+         "../../pkgs/webracket-lib/compiler/private/define-foreign.rkt")
 
 (define ffi-primitives
   ; cache 
@@ -202,8 +204,8 @@
                          syms]))))
 
 
-(require (prefix-in primitives: (file "../../../webracket/primitives.rkt"))) ; avoid clashes, instantiates
-(define-runtime-path primitives.rkt "../../../webracket/primitives.rkt")
+(require (prefix-in primitives: (file "../../pkgs/webracket/primitives.rkt"))) ; avoid clashes, instantiates
+(define-runtime-path primitives.rkt "../../pkgs/webracket/primitives.rkt")
 (define primitives-ns (module->namespace primitives.rkt))
 
 ;; Struct constructors are bound to syntax, so we need to get the
@@ -328,3 +330,19 @@
          (struct-copy primitive-description desc
                       [arity (hash-ref arity-overrides sym-or-primitive)])
          desc)]))
+
+;; enable-primitive-reflection-reference! : -> void?
+;;   Install the independent reference in the current test's parameterization.
+(define (enable-primitive-reflection-reference!)
+  (current-primitive-arity-reference
+   (lambda (name)
+     (define description (primitive->description name))
+     (and description (primitive-description-arity description))))
+  (current-primitive-single-result-reference
+   (lambda (name)
+     (define description
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (primitive->description name)))
+     (and description
+          (primitive-description-primitive? description)
+          (equal? (primitive-description-result-arity description) 1)))))

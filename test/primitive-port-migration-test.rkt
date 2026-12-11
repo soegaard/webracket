@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/list racket/set
          (only-in racket/base [byte-ready? renamed-byte-ready?]
                   [get-output-bytes renamed-get-output-bytes]

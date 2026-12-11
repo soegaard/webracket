@@ -54,9 +54,9 @@
 
 (require "expander.rkt"       ; provides topexpand
          "assembler.rkt"
-         "private/priminfo.rkt" ; information on Racket primitives
+         (only-in "private/primitive-inventory.rkt" core-primitive-procedure-object?)
          (only-in "private/primitive-arity.rkt"
-                  primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
+                  core-primitive-arity primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
          (only-in "private/primitive-single-result.rkt"
                   primitive-single-result-ref primitive-single-result-binding-key current-primitive-single-result-mode)
          (only-in "private/primitive-boolean-result.rkt"
@@ -292,13 +292,6 @@
 ;     Support both?
 ;     All variadic functions must accept the rest arguments as a list.
 ;     Some also accept them as an $Args - this is used in inlining.
-
-; [/] Consider adding extra shapes to `primitive-invoke`.
-;     The possible shapes:
-;        (list->set (map (λ (x) (if x (primitive-description-arity x) #f))
-;                          (map primitive->description primitives)))
-;     - The shape could be precomputed.
-; [ ] For primitives not in original Racket, provide arity information.
 
 ; [ ] Modules!
 
@@ -1604,21 +1597,17 @@
     [(vector-empty?) (and (eq? constructor 'vector) (list 'constant (zero? argc)))]
     [else #f]))
 
+(define current-primitive-single-result-reference (make-parameter #f))
+
 ;; single-valued-primitive?/legacy : (or/c syntax? variable? symbol? #f) -> boolean?
-;;   Retain the independent reflection-based decision for comparison and fallback.
+;;   Query the independent reference supplied by the verification harness.
 (define (single-valued-primitive?/legacy v)
   (define sym (primitive-symbol v))
   (and (primitive? v)
        (not (ffi-primitive? sym))
-       (let ()
-         ;; Callback wrappers such as apply can forward multiple results.
-         ;; Require a reflected built-in with exactly one normal result.
-         (define desc
-           (with-handlers ([exn:fail? (lambda (_) #f)])
-             (primitive->description sym)))
-         (and desc
-              (primitive-description-primitive? desc)
-              (equal? (primitive-description-result-arity desc) 1)))))
+       ((or (current-primitive-single-result-reference)
+            (error 'single-valued-primitive?/legacy "comparison requires a test reference"))
+        sym)))
 
 ;; single-valued-primitive? : (or/c syntax? variable? symbol? #f) -> boolean?
 ;;   Prove one normal result for verified primitives, keeping other call checks.
@@ -1638,7 +1627,8 @@
      (define sym (primitive-symbol v))
      (and (compiler-primitive? v)
           (not (ffi-primitive? sym))
-          (hash-ref! primitive-single-value-cache (list (current-primitive-single-result-mode) sym)
+          (hash-ref! primitive-single-value-cache (list (current-primitive-single-result-mode)
+                                                      (current-primitive-single-result-reference) sym)
             (lambda ()
               (primitive-single-result-ref (list 'core sym)
                                            (lambda () (single-valued-primitive?/legacy sym))))))]))
@@ -1791,22 +1781,37 @@
   (define arity (ffi-primitive-arity sym))
   (and arity (> arity 6) #t))
 
-;; primitive-arity/legacy : symbol? -> (or/c procedure-arity? #f)
-;;   Retain the independent pre-migration lookup for comparison and fallback.
-(define (primitive-arity/legacy sym)
+(define current-primitive-arity-reference (make-parameter #f))
+
+;; special-primitive-arity : symbol? -> (or/c procedure-arity? #f)
+;;   Resolve arities supplied by internal debug calls or active FFI declarations.
+(define (special-primitive-arity sym)
   (or (and (eq? sym internal-treelist-debug-shape-symbol) 1)
       (and (eq? sym internal-immutable-hash-debug-shape-symbol) 1)
       (and (eq? sym internal-immutable-hamt-packed-bits-symbol) 2)
       (and (eq? sym internal-immutable-hash-root-metadata-symbol) 1)
-      (ffi-primitive-arity sym)
-      (let ([desc (primitive->description sym)])
-        (and desc (primitive-description-arity desc)))))
+      (ffi-primitive-arity sym)))
+
+;; primitive-arity/legacy : symbol? -> (or/c procedure-arity? #f)
+;;   Query the independent reference supplied by the verification harness.
+(define (primitive-arity/legacy sym)
+  (or (special-primitive-arity sym)
+      ((or (current-primitive-arity-reference)
+           (error 'primitive-arity/legacy "comparison requires a test reference"))
+       sym)))
+
+;; primitive-arity-fallback : symbol? -> (or/c procedure-arity? #f)
+;;   Preserve internal and provider-alias handling for compiler-owned names.
+(define (primitive-arity-fallback sym)
+  (or (special-primitive-arity sym)
+      (and (core-primitive-procedure-object? sym)
+           (core-primitive-arity sym))))
 
 ;; primitive-arity : (or/c symbol? identifier?) -> (or/c procedure-arity? #f)
 ;;   Query internal primitive IDs, or verify a source binding before pilot lookup.
 ;; Symbol callers are existing compiler-owned primitive/inline-spec paths, not
-;; arbitrary source identifiers. FFI declarations and provider aliases retain
-;; the legacy path; reset-ffi-primitives clears this cache between parses.
+;; arbitrary source identifiers. FFI declarations and provider aliases use
+;; the explicit fallback; reset-ffi-primitives clears this cache between parses.
 (define (primitive-arity reference)
   (cond
     [(identifier? reference)
@@ -1817,15 +1822,19 @@
           (primitive-arity (cadr key)))]
     [else
      (define excluded? (or (ffi-primitive? reference) (provider-owned-primitive-alias? reference)))
-     (define key (list (current-primitive-arity-mode) excluded? reference))
+     (define mode (current-primitive-arity-mode))
+     (define key (list mode (current-primitive-arity-reference) excluded? reference))
      (hash-ref! primitive-arity-cache key
        (lambda ()
-         ;; legacy : -> (or/c procedure-arity? #f)
-         ;;   Defer the unchanged lookup until fallback or comparison needs it.
-         (define (legacy) (primitive-arity/legacy reference))
+         ;; fallback : -> (or/c procedure-arity? #f)
+         ;;   Use the independent reference only during migration tests.
+         (define (fallback)
+           (if (eq? mode 'metadata)
+               (primitive-arity-fallback reference)
+               (primitive-arity/legacy reference)))
          (if excluded?
-             (legacy)
-             (primitive-arity-ref (list 'core reference) legacy))))]))
+             (fallback)
+             (primitive-arity-ref (list 'core reference) fallback))))]))
 
 (define (arity-accepts? arity n)
   (cond
@@ -1965,19 +1974,24 @@
     [else
      #t]))
 
-(define primitive-inline-priminfo-skip-set
-  (seteq 'fx-/wraparound
-         'unsafe-fx-/wraparound
-         'unsafe-fx=
-         'unsafe-fx<
-         'unsafe-fx>
-         'unsafe-fx<=
-         'unsafe-fx>=
-         'unsafe-fxand
-         'unsafe-fxior
-         'unsafe-fxxor
-         'peek-bytes
-         'peek-string))
+;; These direct call shapes intentionally differ from their reported arities.
+;; The two peek helpers also accept the legacy one-argument direct call.
+(define primitive-inline-arity-exceptions
+  #hasheq((fx-/wraparound . (1 #f))
+          (unsafe-fx-/wraparound . (1 #f))
+          (bytes-convert . (2 #f))
+          (instance-set-variable-value! . (3 #f))
+          (instance-variable-value . (2 #f))
+          (peek-bytes . (1 3))
+          (peek-string . (1 3))
+          (unsafe-fxand . (1 #f))
+          (unsafe-fxior . (1 #f))
+          (unsafe-fxxor . (1 #f))
+          (unsafe-fx= . (2 2))
+          (unsafe-fx< . (2 2))
+          (unsafe-fx> . (2 2))
+          (unsafe-fx<= . (2 2))
+          (unsafe-fx>= . (2 2))))
 
 ;; primitive-inline-spec-valid? : primitive-inline-spec? -> void?
 ;;   Validate one declarative inlining spec for internal consistency.
@@ -2020,18 +2034,20 @@
      (error who "unknown spec kind for ~a: ~a" name kind)])
   (when (and rest-start max (> rest-start max))
     (error who "rest-start after maximum arity for ~a: ~a > ~a" name rest-start max))
-  (define desc-arity (and (not (set-member? primitive-inline-priminfo-skip-set name))
-                          (primitive-arity name)))
+  (define override (hash-ref primitive-inline-arity-exceptions name #f))
+  (when (and override (not (equal? (list min max) override)))
+    (error who "unexpected direct arity for ~a: ~a..~a" name min max))
+  (define desc-arity (and (not override) (core-primitive-arity name)))
   (when desc-arity
     (for ([n (in-list (or (primitive-inline-spec-accepted-counts spec) (list min)))])
       (unless (arity-accepts? desc-arity n)
         (error who
-               "spec arity for ~a is not accepted by priminfo: ~a"
+               "spec arity for ~a is not accepted by its declaration: ~a"
                name
                n)))
     (unless (primitive-inline-spec-covers-arity? spec desc-arity)
       (error who
-             "spec arity for ~a does not cover priminfo arity: ~a"
+             "spec arity for ~a does not cover its declared arity: ~a"
              name
              desc-arity)))
   (void))
@@ -2050,683 +2066,154 @@
     (hash-set! ht name spec))
   ht)
 
-(define (make-inline-specs names kind min max [rest-start #f] [default #f])
-  (for/list ([name (in-list names)])
-    (primitive-inline-spec name kind min max rest-start default)))
+;; declared-inline-bounds : symbol? -> (list/c exact-nonnegative-integer? (or/c #f exact-nonnegative-integer?))
+;;   Use a declaration's contiguous positional range or the explicit direct ABI range.
+(define (declared-inline-bounds name)
+  (or (hash-ref primitive-inline-arity-exceptions name #f)
+      (let ([arity (core-primitive-arity name)])
+        (cond
+          [(exact-nonnegative-integer? arity) (list arity arity)]
+          [(arity-at-least? arity) (list (arity-at-least-value arity) #f)]
+          [(and (pair? arity) (andmap exact-nonnegative-integer? arity)
+                (equal? arity (range (first arity) (add1 (last arity)))))
+           (list (first arity) (last arity))]
+          [else (error 'declared-inline-bounds "expected contiguous arity for ~a, got ~s" name arity)]))))
 
-(define (make-inline-specs/by-name names kind min-proc max-proc
-                                   [rest-start-proc (λ (_name) #f)]
-                                   [default-proc (λ (_name) #f)])
+;; make-inline-specs : (listof symbol?) symbol? [#:rest-start any/c] [#:default any/c] -> list?
+;;   Combine declared arities with the direct Wasm calling convention.
+(define (make-inline-specs names kind #:rest-start [rest-start #f] #:default [default #f])
   (for/list ([name (in-list names)])
-    (primitive-inline-spec name
-                           kind
-                           (min-proc name)
-                           (max-proc name)
-                           (rest-start-proc name)
-                           (default-proc name))))
+    (match-define (list min max) (declared-inline-bounds name))
+    (primitive-inline-spec name kind min max
+                           (if (eq? rest-start 'minimum) min rest-start)
+                           default)))
 
 (define primitive-inline-specs
   (append
-   (make-inline-specs/by-name
-    ;; Variadic
-    ;; - names
-    '(error
-      list*
-      symbol<? keyword<? path<?
-      string=? string<?  string<=?  string>?  string>=?  string-ci=?
-      string-ci<?  string-ci<=?  string-ci>?  string-ci>=?
-      + * - /
-      fx-/wraparound     
-      unsafe-fx+ unsafe-fx* unsafe-fx- unsafe-fx-/wraparound
-      unsafe-fxand unsafe-fxior unsafe-fxxor       
-      unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
-      append* apply compose compose1 cartesian-product vector-count map andmap ormap
-      append-map count for-each foldl foldr vector-map vector-map! filter-map      
-      min max gcd lcm
-      call-with-semaphore
-      make-instance instance-set-variable-value! instance-variable-value
-      make-prefab-struct
-      hash hasheq hasheqv hashalw
-      stencil-vector $system-stencil-vector unsafe-stencil-vector
-      stencil-vector-update $system-stencil-vector-update unsafe-stencil-vector-update
-      bytes-convert
-      make-logger
-      make-log-receiver
-      format fprintf
-      sync sync/timeout
-      chaperone-procedure unsafe-chaperone-procedure unsafe-impersonate-procedure
-      chaperone-struct chaperone-vector chaperone-box chaperone-hash
-      extend-parameterization
-      string-append-immutable string-append* bytes-append*)
-    ; - kind
-    'variadic
-    ; - min-proc
-    (λ (name)
-      (case name
-        [(+ * unsafe-fx+ unsafe-fx* compose compose1 cartesian-product string-append-immutable gcd lcm hash hasheq hasheqv hashalw) 0]
-        [(error format) 1]
-        [(- / unsafe-fx- fx-/wraparound unsafe-fx-/wraparound min max
-             unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax
-             unsafe-fxmin unsafe-fxmax
-             append* string-append* bytes-append* list*) 1]
-        [(sync) 0]
-        [(sync/timeout) 1]
-        [(chaperone-struct) 1]
-        [(chaperone-procedure unsafe-chaperone-procedure unsafe-impersonate-procedure) 2]
-        [(chaperone-vector chaperone-box) 3]
-        [(chaperone-hash) 5]
-        [(call-with-semaphore) 2]
-        [(extend-parameterization) 1]
-        [(make-logger) 0]
-        [(make-log-receiver) 2]
-        [(unsafe-fxand unsafe-fxior unsafe-fxxor) 1]
-        [(symbol<? keyword<? path<?
-                   string=? string<? string<=? string>? string>=?
-                   string-ci=? string-ci<? string-ci<=? string-ci>? string-ci>=?) 1]
-        [(apply) 2]
-        [(foldl foldr instance-set-variable-value!) 3]
-        [(stencil-vector-update $system-stencil-vector-update unsafe-stencil-vector-update) 3]
-        [(stencil-vector $system-stencil-vector unsafe-stencil-vector) 1]
-        [(make-instance make-prefab-struct) 1]
-        [(bytes-convert) 2]
-        [(fprintf) 2]
-        [else 2]))
-    ; - max-proc
-    (λ (_name) #f)
-    ; - rest-start-proc
-    (λ (name)
-      (case name
-        [(error list* format) 1]
-        [(extend-parameterization) 1]
-        [(apply vector-count map andmap ormap append-map count for-each vector-map vector-map! filter-map
-                       instance-variable-value) 2]
-        [(sync) 0]
-        [(sync/timeout) 1]
-        [(chaperone-struct) 1]
-        [(chaperone-procedure unsafe-chaperone-procedure unsafe-impersonate-procedure) 2]
-        [(chaperone-vector chaperone-box chaperone-hash) 3]
-        [(call-with-semaphore) 2]
-        [(foldl foldr instance-set-variable-value!) 3]
-        [(stencil-vector-update $system-stencil-vector-update unsafe-stencil-vector-update) 3]
-        [(stencil-vector $system-stencil-vector unsafe-stencil-vector) 1]
-        [(make-logger) 0]
-        [(make-log-receiver) 2]
-        [(bytes-convert) 2]
-        [(+ * unsafe-fx+ unsafe-fx* compose compose1 cartesian-product string-append-immutable gcd lcm hash hasheq hasheqv hashalw) 0]
-        [(fprintf) 2]
-        [else 1])))
-   (make-inline-specs '(date make-date) 'variadic-args 10 10 0)
-   (make-inline-specs '(date* make-date*) 'variadic-args 12 12 0)
-   (make-inline-specs '(print-values) 'variadic-args 0 #f 0)
-   (make-inline-specs '(= < > <= >=) 'variadic-args 1 #f 1)
-   (make-inline-specs '(build-path/convention-type) 'variadic 2 #f 2)
-   (append
-    (make-inline-specs
-     '(unsafe-fxnot
-       unsafe-fxpopcount
-       unsafe-fxpopcount16
-       unsafe-fxpopcount32
-       fasl->s-exp
-       get-output-string
-       call-with-output-string
-       port-closed?
-       close-input-port
-       close-output-port
-       struct-type-property?
-       struct-type-property-accessor-procedure?
-       struct-type-authentic?
-       instance-name
-       instance-data
-       instance-variable-names)
-     'fixed 1 1)
-    (make-inline-specs
-     '(symbol=?
-       unsafe-fx=
-       unsafe-fx<
-       unsafe-fx>
-       unsafe-fx<=
-       unsafe-fx>=
-       call-with-exception-handler
-       vector-filter
-       vector-filter-not
-       vector-argmax
-       vector-argmin
-       assw
-       assv
-       assq
-       assf
-       memf
-       findf
-       index-where
-       indexes-where
-       take
-       take-right
-       takef
-       takef-right
-       drop
-       drop-right
-       dropf
-       dropf-right
-       argmax
-       argmin
-       hash-filter
-       hash-filter-keys
-       hash-filter-values
-       unsafe-fx+/wraparound
-       unsafe-fx*/wraparound
-       unsafe-fxlshift/wraparound
-       unsafe-fxlshift
-       unsafe-fxrshift
-       unsafe-fxrshift/logical
-       unsafe-fxquotient
-       unsafe-fxremainder
-       unsafe-fxmodulo
-       instance-unset-variable!
-       bytes-join)
-     'fixed 2 2))
-   (append
-    (make-inline-specs/by-name
-     ;; Optional-arity primitives whose runtime entry points have fixed
-     ;; maximum arity are still emitted as direct calls. The inliner fills
-     ;; omitted optional slots with `(global.get $missing)` in
-     ;; inline-prim/optional below. Keep primitives like
-     ;; custom-print-quotable-accessor here instead of relying on generic
-     ;; procedure application, or one-argument direct calls will underflow the
-     ;; Wasm call signature.
-     '(vector-copy!
-       string-copy!
-       bytes-copy!
-       substring
-       string-grapheme-span
-       subbytes
-       string-utf-8-length
-       bytes->string/utf-8
-       bytes->string/latin-1
-       bytes-utf-8-length
-       vector-copy
-       unsafe-vector-copy
-       vector->values
-       vector-extend
-       procedure-rename
-       string->number
-       floating-point-bytes->real
-       current-process-milliseconds
-       seconds->date
-       log
-       atan
-       assoc
-       group-by
-       member
-       remove
-       remove*
-       index-of
-       indexes-of
-       list-prefix?
-       take-common-prefix
-       drop-common-prefix
-       split-common-prefix
-       hash-ref
-       hash-ref-key
-       hash-update
-       hash-update!
-       random
-       flrandom
-       unsafe-flrandom
-       datum->syntax
-       syntax-property
-       read-bytes!
-       read-bytes-avail!
-       read-bytes-avail!*
-       read-string!
-       peek-bytes!
-       peek-string!
-       peek-bytes
-       peek-string
-       bytes-convert-end
-       port-write-handler
-       port-display-handler
-       port-print-handler
-       current-logger
-       current-thread-group
-       make-thread-group
-       current-security-guard
-       make-security-guard
-       current-custodian
-       make-custodian
-       log-level?
-       log-max-level
-       progress-evt?
-       make-semaphore
-       will-try-execute
-       current-pseudo-random-generator
-       write-byte
-       write-char
-       get-output-bytes
-       write-bytes
-       write-string
-       make-thread-cell
-       make-vector
-       make-flvector
-       make-string
-       make-bytes
-       get-installation-name
-       module-path-index-join
-       syntax-source-module
-       custom-print-quotable-accessor
-       vector-sort!
-       vector-sort
-       struct->vector
-       real->floating-point-bytes
-       string-trim
-       string-split
-       compile-linklet
-       recompile-linklet
-       variable-reference->instance)
-     'optional
-     (λ (name)
-       (case name
-         [(vector-copy! string-copy! bytes-copy!) 3]
-         [(substring string-grapheme-span subbytes vector-extend procedure-rename datum->syntax) 2]
-         [(module-path-index-join) 2]
-         [(syntax-property) 2]
-         [(peek-bytes! peek-string!) 2]
-         [(bytes-convert-end) 1]
-         [(port-write-handler port-display-handler port-print-handler) 1]
-         [(log-level?) 2]
-         [(log-max-level) 1]
-         [(string-trim string-split) 1]
-         [(compile-linklet) 1]
-         [(recompile-linklet) 1]
-         [(current-process-milliseconds) 0]
-         [(seconds->date) 1]
-         [(variable-reference->instance) 1]
-         [(assoc group-by member remove remove* index-of indexes-of
-                 list-prefix? take-common-prefix drop-common-prefix split-common-prefix
-                 hash-ref hash-ref-key real->floating-point-bytes vector-sort! vector-sort
-                 ) 2]
-         [(hash-update hash-update!) 3]
-        [(random flrandom unsafe-flrandom make-semaphore current-pseudo-random-generator
-                 get-installation-name current-logger current-thread-group make-thread-group
-                 current-security-guard
-                 current-custodian make-custodian) 0]
-        [(make-security-guard) 3]
-         [(progress-evt? write-byte write-char get-output-bytes) 1]
-         [(write-bytes write-string) 1]
-         [else 1]))
-     (λ (name)
-       (case name
-         [(vector-copy! string-copy! bytes-copy!) 5]
-         [(substring string-grapheme-span subbytes vector-copy unsafe-vector-copy vector->values vector-extend
-                       procedure-rename hash-ref hash-ref-key) 3]
-         [(string-utf-8-length) 3]
-         [(bytes->string/utf-8 bytes->string/latin-1 bytes-utf-8-length) 4]
-         [(string->number datum->syntax) 5]
-         [(syntax-property) 4]
-         [(floating-point-bytes->real) 4]
-         [(log atan struct->vector) 2]
-         [(assoc group-by member remove remove* index-of indexes-of
-                 list-prefix? take-common-prefix drop-common-prefix split-common-prefix) 3]
-         [(get-output-bytes) 4]
-         [(read-bytes! read-bytes-avail! read-bytes-avail!* read-string!
-                       write-bytes write-string) 4]
-         [(peek-bytes! peek-string!) 5]
-         [(peek-bytes peek-string) 3]
-         [(bytes-convert-end) 4]
-         [(port-write-handler port-display-handler port-print-handler) 2]
-         [(log-level?) 3]
-         [(log-max-level) 2]
-         [(progress-evt? make-vector make-string make-bytes) 2]
-         [(will-try-execute) 2]
-         [(syntax-source-module) 2]
-         [(custom-print-quotable-accessor) 2]
-         [(make-semaphore) 1]
-         [(get-installation-name) 1]
-         [(module-path-index-join) 3]
-         [(random) 3]
-         [(current-pseudo-random-generator) 1]
-         [(current-logger) 1]
-         [(current-thread-group make-thread-group) 1]
-         [(current-security-guard) 1]
-         [(make-security-guard) 4]
-         [(current-custodian make-custodian) 1]
-         [(current-process-milliseconds) 1]
-         [(seconds->date) 2]
-         [(flrandom unsafe-flrandom) 1]
-         [(vector-sort! vector-sort) 4]
-         [(real->floating-point-bytes) 5]
-         [(hash-update hash-update!) 4]
-         [(string-trim) 5]
-         [(string-split) 4]
-         [(compile-linklet recompile-linklet) 5]
-         [(variable-reference->instance) 2]
-         [else 2])))
-    (make-inline-specs
-     '(s-exp->fasl
-       open-input-string
-       open-input-bytes
-       read-bytes
-       read-string
-       normalize-path
-       simplify-path
-       make-directory
-       weak-box-value)
-     'optional 1 2)
-    (make-inline-specs
-     '(ephemeron-value)
-     'optional 1 3)
-    (make-inline-specs
-     '(file->bytes
-       file->string)
-     'optional 1 2)
-    (make-inline-specs
-     '(file->lines)
-     'optional 1 3)
-    (make-inline-specs
-     '(file->bytes-lines)
-     'optional 1 3)
-    (make-inline-specs
-     '(open-input-file)
-     'optional 1 3)
-    (make-inline-specs
-     '(call-with-input-file
-       call-with-input-file*
-       with-input-from-file)
-     'optional 2 3)
-    (make-inline-specs
-     '(open-output-file)
-     'optional 1 5)
-    (make-inline-specs
-     '(make-temporary-file)
-     'optional 0 3)
-    (make-inline-specs
-     '(make-temporary-directory)
-     'optional 0 2)
-    (make-inline-specs
-     '(make-temporary-file*)
-     'optional 2 4)
-    (make-inline-specs
-     '(make-temporary-directory*)
-     'optional 2 3)
-    (make-inline-specs
-     '(display-to-file)
-     'optional 2 4)
-    (make-inline-specs
-     '(display-lines-to-file)
-     'optional 2 5)
-    (make-inline-specs
-     '(call-with-output-file
-       call-with-output-file*
-       with-output-to-file)
-     'optional-rest 2 6 2)
-    (make-inline-specs
-     '(do-raise-syntax-error)
-     'optional-rest 8 8 2)
-    (make-inline-specs
-     '(continuation-mark-set-first)
-     'optional 2 4)
-    (make-inline-specs
-     '(call-with-immediate-continuation-mark)
-     'optional 2 3)
-    (make-inline-specs
-     '(continuation-prompt-available?)
-     'optional 1 2)
-    (make-inline-specs
-     '(open-output-bytes
-       open-output-string
-       current-continuation-marks
-       make-continuation-mark-key
-       gensym
-       make-hasheq
-       make-hasheqv
-       make-immutable-hash
-       make-immutable-hashalw
-       make-immutable-hasheq
-       make-immutable-hasheqv
-       make-hash
-       make-hashalw
-       make-weak-hasheq
-       make-weak-hasheqv
-       make-weak-hash
-       make-weak-hashalw
-       make-ephemeron-hasheq
-       byte-ready?
-       char-ready?
-       read-byte
-       read-char
-       newline
-       flush-output
-       current-input-port
-       current-output-port
-       current-error-port
-       current-read-interaction
-       load-on-demand-enabled
-       use-user-specific-search-paths
-       read-square-bracket-as-paren
-       read-curly-brace-as-paren
-       read-square-bracket-with-tag
-       read-curly-brace-with-tag
-       read-accept-reader
-       read-accept-lang
-       read-accept-compiled
-       read-accept-box
-       read-accept-bar-quote
-       read-accept-graph
-       read-syntax-accept-graph
-       read-accept-dot
-       read-accept-infix-dot
-       read-accept-quasiquote
-       read-cdot
-       read-single-flonum
-       read-decimal-as-inexact
-       read-case-sensitive
-       current-readtable
-       print-pair-curly-braces
-       print-mpair-curly-braces
-       print-unreadable
-       print-graph
-       print-struct
-       print-box
-       print-vector-length
-       print-hash-table
-       print-boolean-long-form
-       print-reader-abbreviations
-       print-as-expression
-       print-syntax-width
-       error-print-width
-       error-print-source-location
-       error-value->string-handler
-       error-syntax->string-handler
-       error-syntax->name-handler
-       error-module-path->string-handler
-       current-print
-       current-environment-variables
-       current-compile-target-machine
-       current-compile-realm
-       system-type
-       current-directory
-       current-directory-for-user
-       current-load-relative-directory)
-     'optional 0 1)
-    (make-inline-specs
-     '(display
-       displayln)
-     'optional 1 2)
-    (make-inline-specs
-     '(raise-read-error
-       raise-read-eof-error)
-     'optional 6 7)
-    (make-inline-specs
-     '(read-line read-bytes-line peek-byte peek-char)
-     'optional 0 2)
-    (make-inline-specs
-     '(peek-char-or-special)
-     'optional 0 4)
-    (make-inline-specs
-     '(peek-byte-or-special)
-     'optional 0 5)
-    (make-inline-specs
-     '(read-byte-or-special read-char-or-special)
-     'optional 0 3)
-    (make-inline-specs
-     '(directory-list)
-     'optional 0 2)
-    (make-inline-specs
-     '(file-or-directory-modify-seconds)
-     'optional 1 3)
-    (make-inline-specs
-     '(file-or-directory-permissions)
-     'optional 1 2)
-    (make-inline-specs
-     '(file-or-directory-stat)
-     'optional 1 2)
-    (make-inline-specs
-     '(file-or-directory-identity)
-     'optional 1 2)
-    (make-inline-specs
-     '(file-or-directory-type)
-     'optional 1 2)
-    (make-inline-specs
-     '(delete-directory/files)
-     'optional 1 2)
-    (make-inline-specs
-     '(path-add-extension)
-     'optional 2 3)
-    (make-inline-specs
-     '(find-relative-path)
-     'optional 2 5)
-    (make-inline-specs
-     '(rename-file-or-directory)
-     'optional 2 3)
-    (make-inline-specs
-     '(copy-file)
-     'optional 2 5)
-    (make-inline-specs
-     '(copy-directory/files)
-     'optional 2 4))
    (make-inline-specs
-    '(build-path)
-    'variadic 1 #f 1)
-   (append
-    (make-inline-specs/by-name
-     '(raise
-       check-list
-       procedure-arity-includes?
-       procedure-reduce-arity
-       procedure-reduce-arity-mask
-       number->string
-       struct-type-property-predicate-procedure?
-       hash->list
-       hash-keys
-       hash-values
-       hash-for-each
-       hash-map
-       hash-map/copy
-       instantiate-linklet
-       string-join
-       string->bytes/utf-8
-       string->bytes/locale
-       path->complete-path
-       bytes->path
-       string->path-element
-       bytes->path-element
-         datum->correlated
-         correlated-property
-         inclusive-range
-         inclusive-range-proc
-         struct->list
-       make-struct-type
-       make-struct-field-accessor
-       make-struct-field-mutator
-       make-struct-type-property
-       unsafe-make-struct-type-property/guard-calls-no-arguments
-       make-treelist
-       treelist-member?
-       treelist-index-of
-       string-replace)
-     'optional/default
-     (λ (name)
-       (case name
-         [(raise check-list hash->list hash-keys hash-values
-                 string-join string->bytes/utf-8 string->bytes/locale bytes->path
-                 string->path-element bytes->path-element datum->correlated
-                 struct-type-property-predicate-procedure?) 1]
-         [(procedure-arity-includes? procedure-reduce-arity procedure-reduce-arity-mask) 2]
-         [(number->string) 1]
-         [(hash-for-each hash-map hash-map/copy correlated-property) 2]
-         [(instantiate-linklet inclusive-range inclusive-range-proc) 2]
-         [(struct->list
-           make-struct-type-property
-           unsafe-make-struct-type-property/guard-calls-no-arguments
-           make-treelist) 1]
-         [(treelist-member? treelist-index-of) 2]
-         [(make-prefab-struct) 1]
-         [(make-struct-type) 4]
-         [(make-struct-field-accessor make-struct-field-mutator) 2]
-         [(string-replace) 3]
-         [else 1]))
-     (λ (name)
-       (case name
-         [(raise check-list number->string
-                 struct-type-property-predicate-procedure? hash->list hash-keys
-                 hash-values string-join bytes->path path->complete-path) 2]
-         [(string->path-element) 2]
-         [(bytes->path-element) 3]
-         [(procedure-arity-includes?) 3]
-         [(procedure-reduce-arity procedure-reduce-arity-mask) 4]
-         [(string->bytes/utf-8 string->bytes/locale) 4]
-         [(hash-for-each hash-map hash-map/copy) 3]
-         [(instantiate-linklet) 4]
-         [(datum->correlated correlated-property inclusive-range inclusive-range-proc) 3]
-         [(struct->list) 2]
-         [(treelist-member? treelist-index-of) 3]
-         [(make-struct-type) 11]
-         [(make-struct-field-accessor make-struct-field-mutator) 5]
-         [(make-struct-type-property
-           unsafe-make-struct-type-property/guard-calls-no-arguments) 7]
-         [(make-treelist) 2]
-         [(string-replace) 4]
-         [else 3]))
-     (λ (_name) #f)
-     (λ (name)
-       (case name
-         [(string-replace) 'true]
-         [(treelist-member? treelist-index-of) 'prim:equal?]
-         [(struct->list) 'symbol:error]
-         [(string-join) 'string:space]
-         [(check-list
-           procedure-reduce-arity procedure-reduce-arity-mask
-           string->bytes/utf-8 string->bytes/locale
-                       bytes->path path->complete-path string->path-element
-                       bytes->path-element datum->correlated correlated-property
-                       inclusive-range inclusive-range-proc
-                       make-struct-type make-struct-type-property
-                       unsafe-make-struct-type-property/guard-calls-no-arguments
-                       make-struct-field-accessor make-struct-field-mutator) 'missing]
-         [else 'false])))
-   (make-inline-specs/by-name
-    '(make-input-port
-      make-output-port
-      log-message
-      peek-bytes-avail!
-      peek-bytes-avail!*)
-    'optional-rest
-    (λ (name)
-      (case name
-        [(make-input-port make-output-port) 4]
-        [(log-message) 3]
-        [else 2]))
-    (λ (name)
-      (case name
-        [(make-input-port) 10]
-        [(make-output-port) 11]
-        [(log-message) 6]
-        [else 6]))
-    (λ (name)
-      (case name
-        [(make-input-port make-output-port) 4]
-        [(log-message) 3]
-        [else 1])))))
-  )
+    '(error list* symbol<? keyword<? path<? string=? string<? string<=? string>? string>=?
+      string-ci=? string-ci<? string-ci<=? string-ci>? string-ci>=? + * - / fx-/wraparound
+      unsafe-fx+ unsafe-fx* unsafe-fx- unsafe-fx-/wraparound unsafe-fxand unsafe-fxior
+      unsafe-fxxor unsafe-fl< unsafe-fl> unsafe-flmin unsafe-flmax unsafe-fxmin unsafe-fxmax
+      append* apply compose compose1 cartesian-product vector-count map andmap ormap
+      append-map count for-each foldl foldr vector-map vector-map! filter-map min max gcd
+      lcm call-with-semaphore make-instance instance-set-variable-value!
+      instance-variable-value make-prefab-struct hash hasheq hasheqv hashalw stencil-vector
+      $system-stencil-vector unsafe-stencil-vector stencil-vector-update
+      $system-stencil-vector-update unsafe-stencil-vector-update bytes-convert make-logger
+      make-log-receiver format fprintf sync sync/timeout chaperone-procedure
+      unsafe-chaperone-procedure unsafe-impersonate-procedure chaperone-struct
+      chaperone-vector chaperone-box)
+    'variadic #:rest-start 'minimum)
+   (make-inline-specs '(chaperone-hash) 'variadic #:rest-start 3)
+   (make-inline-specs
+    '(extend-parameterization string-append-immutable string-append* bytes-append*)
+    'variadic #:rest-start 'minimum)
+   (make-inline-specs '(date make-date date* make-date*) 'variadic-args #:rest-start 0)
+   (make-inline-specs '(print-values = < > <= >=) 'variadic-args #:rest-start 'minimum)
+   (make-inline-specs '(build-path/convention-type) 'variadic #:rest-start 'minimum)
+   (make-inline-specs
+    '(unsafe-fxnot unsafe-fxpopcount unsafe-fxpopcount16 unsafe-fxpopcount32 fasl->s-exp
+      get-output-string call-with-output-string port-closed? close-input-port
+      close-output-port struct-type-property? struct-type-property-accessor-procedure?
+      struct-type-authentic? instance-name instance-data instance-variable-names symbol=?
+      unsafe-fx= unsafe-fx< unsafe-fx> unsafe-fx<= unsafe-fx>= call-with-exception-handler
+      vector-filter vector-filter-not vector-argmax vector-argmin assw assv assq assf memf
+      findf index-where indexes-where take take-right takef takef-right drop drop-right
+      dropf dropf-right argmax argmin hash-filter hash-filter-keys hash-filter-values
+      unsafe-fx+/wraparound unsafe-fx*/wraparound unsafe-fxlshift/wraparound unsafe-fxlshift
+      unsafe-fxrshift unsafe-fxrshift/logical unsafe-fxquotient unsafe-fxremainder
+      unsafe-fxmodulo instance-unset-variable! bytes-join)
+    'fixed)
+   (make-inline-specs
+    '(vector-copy! string-copy! bytes-copy! substring string-grapheme-span subbytes
+      string-utf-8-length bytes->string/utf-8 bytes->string/latin-1 bytes-utf-8-length
+      vector-copy unsafe-vector-copy vector->values vector-extend procedure-rename
+      string->number floating-point-bytes->real current-process-milliseconds seconds->date
+      log atan assoc group-by member remove remove* index-of indexes-of list-prefix?
+      take-common-prefix drop-common-prefix split-common-prefix hash-ref hash-ref-key
+      hash-update hash-update! random flrandom unsafe-flrandom datum->syntax syntax-property
+      read-bytes! read-bytes-avail! read-bytes-avail!* read-string! peek-bytes! peek-string!
+      peek-bytes peek-string bytes-convert-end port-write-handler port-display-handler
+      port-print-handler current-logger current-thread-group make-thread-group
+      current-security-guard make-security-guard current-custodian make-custodian log-level?
+      log-max-level progress-evt? make-semaphore will-try-execute
+      current-pseudo-random-generator write-byte write-char get-output-bytes write-bytes
+      write-string make-thread-cell make-vector make-flvector make-string make-bytes
+      get-installation-name module-path-index-join syntax-source-module
+      custom-print-quotable-accessor vector-sort! vector-sort struct->vector
+      real->floating-point-bytes string-trim string-split compile-linklet recompile-linklet
+      variable-reference->instance s-exp->fasl open-input-string open-input-bytes read-bytes
+      read-string normalize-path simplify-path make-directory weak-box-value ephemeron-value
+      file->bytes file->string file->lines file->bytes-lines open-input-file
+      call-with-input-file call-with-input-file* with-input-from-file open-output-file
+      make-temporary-file make-temporary-directory make-temporary-file*
+      make-temporary-directory* display-to-file display-lines-to-file)
+    'optional)
+   (make-inline-specs
+    '(call-with-output-file call-with-output-file* with-output-to-file)
+    'optional-rest #:rest-start 'minimum)
+   (make-inline-specs '(do-raise-syntax-error) 'optional-rest #:rest-start 2)
+   (make-inline-specs
+    '(continuation-mark-set-first call-with-immediate-continuation-mark
+      continuation-prompt-available? open-output-bytes open-output-string
+      current-continuation-marks make-continuation-mark-key gensym make-hasheq make-hasheqv
+      make-immutable-hash make-immutable-hashalw make-immutable-hasheq
+      make-immutable-hasheqv make-hash make-hashalw make-weak-hasheq make-weak-hasheqv
+      make-weak-hash make-weak-hashalw make-ephemeron-hasheq byte-ready? char-ready?
+      read-byte read-char newline flush-output current-input-port current-output-port
+      current-error-port current-read-interaction load-on-demand-enabled
+      use-user-specific-search-paths read-square-bracket-as-paren read-curly-brace-as-paren
+      read-square-bracket-with-tag read-curly-brace-with-tag read-accept-reader
+      read-accept-lang read-accept-compiled read-accept-box read-accept-bar-quote
+      read-accept-graph read-syntax-accept-graph read-accept-dot read-accept-infix-dot
+      read-accept-quasiquote read-cdot read-single-flonum read-decimal-as-inexact
+      read-case-sensitive current-readtable print-pair-curly-braces print-mpair-curly-braces
+      print-unreadable print-graph print-struct print-box print-vector-length
+      print-hash-table print-boolean-long-form print-reader-abbreviations
+      print-as-expression print-syntax-width error-print-width error-print-source-location
+      error-value->string-handler error-syntax->string-handler error-syntax->name-handler
+      error-module-path->string-handler current-print current-environment-variables
+      current-compile-target-machine current-compile-realm system-type current-directory
+      current-directory-for-user current-load-relative-directory display displayln
+      raise-read-error raise-read-eof-error read-line read-bytes-line peek-byte peek-char
+      peek-char-or-special peek-byte-or-special read-byte-or-special read-char-or-special
+      directory-list file-or-directory-modify-seconds file-or-directory-permissions
+      file-or-directory-stat file-or-directory-identity file-or-directory-type
+      delete-directory/files path-add-extension find-relative-path rename-file-or-directory
+      copy-file copy-directory/files)
+    'optional)
+   (make-inline-specs '(build-path) 'variadic #:rest-start 'minimum)
+   (make-inline-specs '(raise) 'optional/default #:default 'false)
+   (make-inline-specs '(check-list) 'optional/default #:default 'missing)
+   (make-inline-specs '(procedure-arity-includes?) 'optional/default #:default 'false)
+   (make-inline-specs
+    '(procedure-reduce-arity procedure-reduce-arity-mask)
+    'optional/default #:default 'missing)
+   (make-inline-specs
+    '(number->string struct-type-property-predicate-procedure? hash->list hash-keys
+      hash-values hash-for-each hash-map hash-map/copy instantiate-linklet)
+    'optional/default #:default 'false)
+   (make-inline-specs '(string-join) 'optional/default #:default 'string:space)
+   (make-inline-specs
+    '(string->bytes/utf-8 string->bytes/locale path->complete-path bytes->path
+      string->path-element bytes->path-element datum->correlated correlated-property
+      inclusive-range inclusive-range-proc)
+    'optional/default #:default 'missing)
+   (make-inline-specs '(struct->list) 'optional/default #:default 'symbol:error)
+   (make-inline-specs
+    '(make-struct-type make-struct-field-accessor make-struct-field-mutator
+      make-struct-type-property unsafe-make-struct-type-property/guard-calls-no-arguments)
+    'optional/default #:default 'missing)
+   (make-inline-specs '(make-treelist) 'optional/default #:default 'false)
+   (make-inline-specs
+    '(treelist-member? treelist-index-of)
+    'optional/default #:default 'prim:equal?)
+   (make-inline-specs '(string-replace) 'optional/default #:default 'true)
+   (make-inline-specs
+    '(make-input-port make-output-port log-message)
+    'optional-rest #:rest-start 'minimum)
+   (make-inline-specs '(peek-bytes-avail! peek-bytes-avail!*) 'optional-rest #:rest-start 1)))
 
 (define primitive-inline-spec-table #f)
 
@@ -19773,7 +19260,7 @@
      ;;   Evaluate all operands before reporting a direct primitive arity mismatch.
      (define (primapp-arity-error sym aes)
        ;; Direct-only helpers have no runtime procedure object for this error.
-       (unless (or (ffi-primitive? sym) (primitive->description sym))
+       (unless (or (ffi-primitive? sym) (core-primitive-procedure-object? sym))
          (define message (format "wrong number of arguments: ~a" sym))
          (raise-syntax-error 'primapp (primapp-arity-msg message s) s))
        `(block (result (ref eq))

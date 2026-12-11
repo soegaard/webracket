@@ -123,6 +123,68 @@ RKT
        property)
       (define provider (build-path work "provider.rkt"))
       (display-to-file "#lang webracket/base\n(displayln (format \"a~\\n    b\"))\n" provider)
+      (define arity-error-source
+        #<<RKT
+(define events '())
+(define (operand name)
+  (set! events (cons name events))
+  name)
+(define result
+  (catch exn:fail:contract:arity?
+         (lambda (error-value) 'arity)
+         (lambda () (cons (operand 'first) (operand 'second) (operand 'third)))))
+(displayln (list result (reverse events) (primitive-result-arity cons)))
+
+(define (caught thunk)
+  (catch exn:fail? (lambda (e) 'raised) thunk))
+(define tag (unsafe-root-continuation-prompt-tag))
+(define inst (make-instance 'probe))
+(displayln
+ (list (continuation-prompt-available? tag)
+       (caught (lambda () (continuation-prompt-available? tag #f)))
+       (floating-point-bytes->real #"\x3f\xe0\0\0\0\0\0\0" #t)
+       (fx-/wraparound 7 3)
+       (void? (instance-set-variable-value! inst 'x 7))
+       (instance-variable-value inst 'x)
+       (make-inspector #f)
+       (caught (lambda () (make-inspector)))
+       (caught (lambda () (error "probe")))
+       (catch symbol? (lambda (v) v) (lambda () (raise 'raised)))
+       (caught (lambda () (raise-argument-error 'probe "string?" 7)))
+       (caught (lambda () (raise-argument-error* 'probe 'racket "string?" 7)))
+       (caught (lambda () (raise-arguments-error 'probe "probe failure" "value" 7)))
+       (unsafe-fl/ 12.0 3.0) (unsafe-flmax 1.0 2.0) (unsafe-flmin 1.0 2.0)
+       (unsafe-fx-/wraparound 7 3)
+       (unsafe-fx< 1 2) (unsafe-fx<= 1 1) (unsafe-fx= 1 2) (unsafe-fx> 2 1) (unsafe-fx>= 1 1)
+       (unsafe-fxand 6 3) (unsafe-fxior 6 3) (unsafe-fxxor 6 3)
+       (caught (lambda () (apply unsafe-fl/ '(12.0 3.0))))
+       (caught (lambda () (apply unsafe-fx< '(1))))
+       (caught (lambda () (apply unsafe-fxand '())))))
+RKT
+        )
+      (for* ([module? '(#f #t)]
+             [runtime '("--no-split-runtime" "--split-runtime")]
+             [simplify? '(#f #t)])
+        (define label (format "arity error module=~a ~a simplify=~a" module? runtime simplify?))
+        (test-case label
+          (define dest (make-temporary-file "arity-error-~a" 'directory work))
+          (define source (build-path dest "arity-error.rkt"))
+          (define header
+            (if module?
+                (string-append "#lang webracket/base\n"
+                               "(require (only-in webracket/primitives catch unsafe-root-continuation-prompt-tag\n"
+                               "  make-instance instance-set-variable-value! instance-variable-value\n"
+                               "  fx-/wraparound unsafe-fx-/wraparound unsafe-fl/ unsafe-flmax unsafe-flmin\n"
+                               "  unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>= unsafe-fxand unsafe-fxior unsafe-fxxor))\n")
+                ""))
+          (display-to-file (string-append header arity-error-source) source)
+          (compile! (append (list "--node" "--no-stdlib" "--no-io-format-provider" runtime "--dest" dest)
+                            (if simplify? '("--enable-simplify") '())
+                            (list source)))
+          (check-output! label (build-path dest "arity-error.js")
+                         (string-append "(arity (first second third) #f)\n"
+                                        "(#t raised 0.5 4 #t 7 #f raised raised raised raised raised raised 4.0 2.0 1.0 4 #t #t #f #t #t 2 7 5 raised raised raised)\n"
+                                        "#<void>\n"))))
       (define ordinary-cases
         (list (list 'ffi ffi-source (list "--no-io-format-provider" "--ffi" ffi) "(#t #f)\n#<void>\n")
               (list 'bootstrap bootstrap '("--no-io-format-provider") "value=7\n#f\n#<void>\n")

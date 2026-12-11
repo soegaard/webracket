@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require racket/list racket/match racket/set rackunit
          (only-in racket/base [string=? renamed-string=?] [< renamed-<]
                   [char-ci<? renamed-char-ci<?] [string<? renamed-string<?] [bytes>? renamed-bytes>?])

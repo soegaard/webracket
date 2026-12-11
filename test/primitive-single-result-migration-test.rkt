@@ -1,5 +1,9 @@
 #lang racket
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit
          (prefix-in typed: racket/base)
          (only-in webracket/primitives string-find [string-find renamed-string-find])
@@ -59,6 +63,8 @@
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
+         "support/primitive-arity-catalog.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-inventory.rkt" core-primitive-registration-names)
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-ffi-foreigns current-provider-owned-primitive-aliases
@@ -115,6 +121,12 @@
     name))
 
 (define reviewed-positional-refinements '(reverse string-find))
+(define reviewed-reflection-fallback-proofs
+  '(continuation-prompt-available? error floating-point-bytes->real fx-/wraparound
+    instance-set-variable-value! make-inspector raise raise-argument-error
+    raise-argument-error* raise-arguments-error unsafe-fl/ unsafe-flmax unsafe-flmin
+    unsafe-fx-/wraparound unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>=
+    unsafe-fxand unsafe-fxior unsafe-fxxor))
 (define exact-typed-results (remq 'string->symbol typed-count-primitives))
 (define treelist-single-refinements (remq 'treelist-split-at treelist-primitives))
 
@@ -149,9 +161,10 @@
             dynamic-parameter-names '(current-parameterization parameter? parameterization?)
             runtime-resource-names
             (remove* synchronization-variable-results synchronization-names)
-            reviewed-positional-agreements reviewed-positional-refinements))
+            reviewed-positional-agreements reviewed-positional-refinements
+            reviewed-reflection-fallback-proofs))
   (check-equal? (length reviewed-positional-agreements) 139)
-  (check-equal? (hash-count results) (+ 913 19))
+  (check-equal? (hash-count results) (+ 913 19 22))
   (check-equal? (sort (hash-keys results) symbol<? #:key cadr)
                 (sort (map (lambda (name) (list 'core name)) (append expected reviewed-refusal-names))
                       symbol<? #:key cadr))
@@ -171,6 +184,7 @@
   (for ([name (in-list reviewed-positional-names)]
         #:unless (or (memq name reviewed-positional-agreements)
                      (memq name reviewed-positional-refinements)
+                     (memq name reviewed-reflection-fallback-proofs)
                      (memq name reviewed-refusal-names)))
     (define key (list 'core name))
     (define legacy (compiler:single-valued-primitive?/legacy name))
@@ -292,15 +306,20 @@
   (check-exn #rx"unexpected single result.*core values"
              (lambda () (make-primitive-single-result-table (hash-set primitive-semantics-table '(core values) wrong)))))
 
-(test-case "non-adopted primitives retain legacy decisions"
+(test-case "unreviewed primitives match the conservative reference answer"
+  (define undecided
+    (filter (lambda (name) (not (hash-has-key? results (list 'core name)))) core-primitive-registration-names))
+  (check-equal? (length undecided) 489)
+  (for ([name (in-list undecided)])
+    (check-false (compiler:single-valued-primitive?/legacy name) (~a name)))
   (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-single-result-mode mode])
-      (for ([name '(apply floating-point-bytes->real)])
-        (check-equal? (compiler:single-valued-primitive? name) (compiler:single-valued-primitive?/legacy name) (~a name)))
+      (for ([name (in-list undecided)])
+        (check-false (compiler:single-valued-primitive? name) (~a name)))
       (for ([key '(not (provider elsewhere not) (core apply) (core future))])
         (define called? #f)
         (check-false (primitive-single-result-ref key (lambda () (set! called? #t) #f)))
-        (check-true called?))))
+        (check-equal? called? (not (eq? mode 'metadata))))))
   (check-false (compiler:single-valued-primitive? #f)))
 
 (test-case "legacy, comparison and metadata produce the same simplified expressions"

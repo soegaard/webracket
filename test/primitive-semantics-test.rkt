@@ -1,6 +1,7 @@
 #lang racket/base
 
 (require rackunit racket/list racket/runtime-path syntax/modresolve
+         "support/primitive-arity-catalog.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt")
 
 (define-runtime-path compiler "../pkgs/webracket-lib/compiler/compiler.rkt")
@@ -8,6 +9,7 @@
 (define-runtime-path arity-adapter "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt")
 (define-runtime-path result-adapter "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt")
 (define-runtime-path initializer-adapter "../pkgs/webracket-lib/compiler/private/primitive-initializer.rkt")
+(define-runtime-path reflection-reference "support/primitive-reflection-reference.rkt")
 
 ;; parse : list? -> primitive-semantics?
 ;;   Build a test entry without adding it to any registry or compiler table.
@@ -58,14 +60,15 @@
     (check-not-false (member (simplify-path result-adapter) direct-imports) (format "~s" direct-imports))
     (check-not-false (member (simplify-path initializer-adapter) direct-imports) (format "~s" direct-imports))
     (check-false (member (simplify-path semantics) direct-imports))
+    (check-false (module-declared? reflection-reference #f))
     ;; Compare against the live, unchanged compiler tables, not copies in the test.
+    ((dynamic-require reflection-reference 'enable-primitive-reflection-reference!))
     (define current-arity (dynamic-require compiler 'primitive-arity))
     (define legacy-arity (dynamic-require compiler 'primitive-arity/legacy))
     (define inline-ref (dynamic-require compiler 'primitive-inline-spec-ref))
     (define inline-covers? (dynamic-require compiler 'primitive-inline-spec-covers-arity?))
     (define inline-skips
-      ((dynamic-require 'racket/set 'set->list)
-       (dynamic-require compiler 'primitive-inline-priminfo-skip-set)))
+      (hash-keys (dynamic-require compiler 'primitive-inline-arity-exceptions)))
     (for ([description (in-list primitive-semantics-entries)])
       (define name (primitive-semantics-name description))
       (check-equal? (primitive-semantics-arity description) (current-arity name) (symbol->string name))

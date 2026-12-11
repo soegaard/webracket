@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/list racket/set
          (only-in racket/base [char-alphabetic? renamed-char-alphabetic?]
                   [bytes-utf-8-length renamed-bytes-utf-8-length] [char-grapheme-step renamed-char-grapheme-step])

@@ -6,7 +6,7 @@
          racket/string
          racket/system
          rackunit
-         "../pkgs/webracket-lib/compiler/private/priminfo.rkt")
+         "support/primitive-reflection-reference.rkt")
 
 (define-runtime-path repo-root "..")
 (define-runtime-path webracket-rkt "../webracket.rkt")

@@ -197,7 +197,14 @@
     unsafe-struct*-set! unsafe-vector-copy unsafe-vector-length unsafe-vector-set!
     variable-reference-constant? variable-reference-from-unsafe? variable-reference? version void
     ;; Checked core calls whose normal results were unknown to legacy reflection.
-    reverse string-find))
+    reverse string-find
+    ;; Previously fell back to reflection. Review also covered exceptional
+    ;; control flow and the unsupported argument counts of the unsafe helpers.
+    continuation-prompt-available? error floating-point-bytes->real fx-/wraparound
+    instance-set-variable-value! make-inspector raise raise-argument-error
+    raise-argument-error* raise-arguments-error unsafe-fl/ unsafe-flmax unsafe-flmin
+    unsafe-fx-/wraparound unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>=
+    unsafe-fxand unsafe-fxior unsafe-fxxor))
 
 ;; These declarations establish that a normal result count may differ from one.
 ;; An unknown count also declines a proof and takes precedence over reflection.
@@ -209,6 +216,12 @@
 
 (define primitive-single-result-reviewed-names
   (append primitive-single-result-pilot-names primitive-single-result-refusal-names))
+
+;; These audited shapes either return one value or transfer control without a result.
+(define primitive-single-result-nonreturn-names
+  '(continuation-prompt-available? error make-inspector raise raise-argument-error
+    raise-argument-error* raise-arguments-error unsafe-fl/ unsafe-fx< unsafe-fx<=
+    unsafe-fx= unsafe-fx> unsafe-fx>= unsafe-fxand unsafe-fxior unsafe-fxxor))
 
 ;; make-primitive-single-result-table : hash? -> immutable-hash?
 ;;   Project a one-result proof or an explicit refusal for each reviewed entry.
@@ -223,6 +236,7 @@
            (for/and ([signature (in-list signatures)])
              (match (primitive-signature-results signature)
                [(list 'values _) #t]
+               ['never (and (memq name primitive-single-result-nonreturn-names) #t)]
                [_ #f]))))
     (when (and single? (memq name primitive-single-result-refusal-names))
       (error 'primitive-single-result "unexpected single result for ~s" key))
@@ -388,7 +402,7 @@
      (when (and adopted? (not (equal? single? previous)) (not reviewed-refinement?))
        (error 'primitive-single-result "result disagreement for ~s: legacy ~s, metadata ~s" key previous single?))
      previous]
-    [(metadata) (if adopted? single? (legacy))]))
+    [(metadata) single?]))
 
 ;; primitive-single-result-binding-key : any/c (symbol? -> (or/c identifier? #f)) -> (or/c list? #f)
 ;;   Resolve the approved bindings, preserving identity through renaming.

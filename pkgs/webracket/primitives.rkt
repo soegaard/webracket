@@ -1925,7 +1925,6 @@ current-parameterization    ; poor-man dynamic parameterization overlay
 
 ; The "real" apply is a macro (due to keyword arguments)
 ; This defines a plain apply as a procedure.
-; (the machinery in `priminfo.rkt` expects a procedure)
 (require (prefix-in racket: racket/base))
 (define (apply proc arg . args)
   (racket:apply racket:apply proc arg args))

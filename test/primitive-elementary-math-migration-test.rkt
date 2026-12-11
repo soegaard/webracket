@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/format racket/list racket/set
          (only-in racket/base [exact? renamed-exact?] [sqrt renamed-sqrt]
                   [rationalize renamed-rationalize] [log renamed-log] [atan renamed-atan])

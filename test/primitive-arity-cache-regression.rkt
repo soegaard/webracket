@@ -416,22 +416,28 @@
     void
     (lambda ()
       (copy-installation!)
+      (define reference-relative "test/support/primitive-reflection-reference.rkt")
+      (define reflection-reference (build-path installation reference-relative))
+      (put! reflection-reference (file->string (build-path repo reference-relative)))
       (put! (build-path source "main.rkt") main-text)
       (put! (build-path source "library.rkt") library-text)
       (ordinary! "ordinary-cold" #f)
       (ordinary! "ordinary-warm" #t)
       (define first (separate! "separate-cold" 'compile))
       (separate! "separate-warm" 'warm)
+      (put! reflection-reference (string-append (file->string reflection-reference)
+                                                "\n;; Edit the independent test reference.\n"))
+      (ordinary! "ordinary-test-reference-edit" #t)
+      (separate! "separate-test-reference-edit" 'warm)
       ;; A façade edit invalidates expansion. A comment-only edit leaves the
       ;; normalized program and the independently compiled Wasm reusable.
       (change-implementation! "../../webracket/primitives.rkt")
-      (ordinary! "ordinary-primitive-facade-edit" #f)
-      (ordinary! "ordinary-primitive-facade-warm" #t)
       (separate! "separate-primitive-facade-edit" 'expand)
       (separate! "separate-primitive-facade-warm" 'warm)
+      (ordinary! "ordinary-primitive-facade-edit" #f)
+      (ordinary! "ordinary-primitive-facade-warm" #t)
       (for ([edit '(["compiler.rkt" "compiler"]
                     ["private/primitive-inventory.rkt" "primitive-inventory"]
-                    ["private/priminfo.rkt" "primitive-reflection"]
                     ["private/primitive-semantics.rkt" "metadata"]
                     ["private/primitive-behavior-facts.rkt" "behavior-catalog"]
                     ["private/primitive-arity.rkt" "arity-adapter"]

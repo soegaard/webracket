@@ -20,8 +20,8 @@
          runtime-primitive-initializer-forms
          runtime-ffi-primitive-initializer-forms)
 
-(require "../private/priminfo.rkt"
-         (only-in "../private/primitive-arity.rkt" primitive-arity-ref)
+(require (only-in "../private/primitive-arity.rkt" core-primitive-arity)
+         (only-in "../private/primitive-inventory.rkt" core-primitive-procedure-object?)
          "../private/structs.rkt"
          "../private/wasm-utils.rkt"
          (only-in "../private/define-foreign.rkt" ffi-global-name)
@@ -65,9 +65,9 @@
    (runtime-ffi-global->symbol all-ffi-foreigns)))
 
 ;; runtime-described-primitives : (listof symbol?) -> (listof symbol?)
-;;   Keep primitives with compiler-visible primitive descriptions.
+;;   Keep names with core procedure objects for the active FFI bindings.
 (define (runtime-described-primitives primitives)
-  (filter primitive->description primitives))
+  (filter core-primitive-procedure-object? primitives))
 
 ;; runtime-active-primitives-sorted : (listof symbol?) -> (listof symbol?)
 ;;   Sort active primitives in stable runtime emission order.
@@ -79,7 +79,7 @@
 (define (runtime-active-described-primitives-sorted active-primitives todo-handle-later)
   (for/list ([pr (in-list (runtime-active-primitives-sorted active-primitives))]
              #:unless (memq pr todo-handle-later)
-             #:when (primitive->description pr))
+             #:when (core-primitive-procedure-object? pr))
     pr))
 
 ;; runtime-primitive-state-active-described-primitives-sorted :
@@ -127,8 +127,7 @@
 ;;   Return primitive global initializer metadata in runtime emission order.
 (define (runtime-primitive-initializer-bindings active-described-primitives)
   (for/list ([pr (in-list active-described-primitives)])
-    (list pr (primitive-arity-ref (list 'core pr)
-                                 (lambda () (primitive-description-arity (primitive->description pr)))))))
+    (list pr (core-primitive-arity pr))))
 
 ;; runtime-ffi-primitive-initializer-bindings : (listof foreign?) -> (listof list?)
 ;;   Return FFI primitive global initializer metadata in active foreign order.

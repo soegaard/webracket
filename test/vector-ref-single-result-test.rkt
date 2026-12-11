@@ -1,5 +1,9 @@
 #lang racket
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit
          "../pkgs/webracket-lib/compiler/private/primitive-single-result.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"

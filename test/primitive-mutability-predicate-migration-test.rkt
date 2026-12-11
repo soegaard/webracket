@@ -1,5 +1,9 @@
 #lang racket/base
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit racket/list racket/match racket/set
          (only-in racket/mutability [mutable-box? renamed-mutable-box?] [immutable-hash? renamed-immutable-hash?])
          (only-in racket/base [hash-eq? renamed-hash-eq?])

@@ -7,9 +7,11 @@
 (define-runtime-path runtime-wasm-path "../runtime-wasm.rkt")
 (define-runtime-path runtime-wasm-module-dir ".")
 (define-runtime-path core-runtime-dir "core")
-(define-runtime-path priminfo-path "../private/priminfo.rkt")
 (define-runtime-path ffi-declarations-path "../private/define-foreign.rkt")
 (define-runtime-path primitive-inventory-path "../private/primitive-inventory.rkt")
+(define-runtime-path primitive-arity-path "../private/primitive-arity.rkt")
+(define-runtime-path primitive-semantics-path "../private/primitive-semantics.rkt")
+(define-runtime-path primitive-behavior-facts-path "../private/primitive-behavior-facts.rkt")
 (define-runtime-path parameters-path "../private/parameters.rkt")
 (define-runtime-path structs-path "../private/structs.rkt")
 (define-runtime-path wasm-data-path "../private/wasm-data.rkt")
@@ -122,9 +124,11 @@
   (dedupe-source-paths
    (append
     (list runtime-wasm-path
-          priminfo-path
           ffi-declarations-path
           primitive-inventory-path
+          primitive-arity-path
+          primitive-semantics-path
+          primitive-behavior-facts-path
           parameters-path
           structs-path
           wasm-data-path

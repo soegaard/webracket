@@ -1,5 +1,9 @@
 #lang racket
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require rackunit
          (prefix-in typed: racket/base)
          "support/constructor-call-cases.rkt"
@@ -40,12 +44,15 @@
          (only-in webracket/function [identity provider-identity] [compose provider-compose])
          "support/unary-predicate-cases.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt"
+         "support/primitive-arity-catalog.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-ffi-foreigns current-provider-owned-primitive-aliases)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       comp compiler-primitive? primitive-arity primitive-arity/legacy reset-ffi-primitives
+                                      internal-treelist-debug-shape-symbol internal-immutable-hash-debug-shape-symbol
+                                      internal-immutable-hamt-packed-bits-symbol internal-immutable-hash-root-metadata-symbol
                                       simplify-primitive-identifier primitive-direct-call-args)))
 
 (module foreign-provider racket/base
@@ -335,3 +342,21 @@
 (test-case "a direct-only helper reports a source error for the wrong argument count"
   (check-exn #rx"wrong number of arguments: string-take"
              (lambda () (compiler:comp (datum->syntax #f '(string-take "abcd"))))))
+
+(test-case "unsafe direct calls retain their ABI-specific argument minimums"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (check-exn #rx"too few arguments: unsafe-fx<"
+                 (lambda () (compiler:comp (datum->syntax #f '(unsafe-fx< 1)))))
+      (check-exn #rx"too few arguments: unsafe-fxand"
+                 (lambda () (compiler:comp (datum->syntax #f '(unsafe-fxand))))))))
+
+(test-case "internal diagnostics retain their explicit arities in every mode"
+  (for ([mode '(legacy compare metadata)])
+    (parameterize ([current-primitive-arity-mode mode])
+      (for ([name (in-list (list compiler:internal-treelist-debug-shape-symbol
+                                 compiler:internal-immutable-hash-debug-shape-symbol
+                                 compiler:internal-immutable-hamt-packed-bits-symbol
+                                 compiler:internal-immutable-hash-root-metadata-symbol))]
+            [arity '(1 1 2 1)])
+        (check-equal? (compiler:primitive-arity name) arity)))))

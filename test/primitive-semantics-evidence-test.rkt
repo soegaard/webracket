@@ -66,9 +66,12 @@
                   [hash-keys-subset? host-hash-keys-subset?])
          (only-in "support/primitive-pair-selector-cases.rkt" pair-selector-primitives)
          "support/unary-predicate-cases.rkt"
+         "support/primitive-arity-catalog.rkt"
          "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-arity.rkt" current-primitive-arity-mode)
-         "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-inventory.rkt"
+                  core-primitive-registration-names core-primitive-procedure-object?)
+         "support/primitive-reflection-reference.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/immediates.rkt" immediate-rep)
          "../pkgs/webracket-lib/compiler/runtime-wasm/core-helper.rkt"
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
@@ -84,15 +87,18 @@
                   primitive-arity->shape procedure-primitive-invoker-forms)
          (only-in "../pkgs/webracket-lib/compiler/webify/read-provider.rkt" webify-read-public-alias-symbols)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
-                  current-debug-allocations? current-debug-procedures?)
+                  current-debug-allocations? current-debug-procedures? current-ffi-foreigns)
+         (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in old: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                  primitives primitive-arity/legacy primitive-inline-spec-ref
-                                 primitive-inline-priminfo-skip-set
+                                 primitive-inline-arity-exceptions
                                  primitive-inline-spec-covers-arity? primitive-inline-spec-accepted-counts
                                  primitive-inline-spec-kind
                                  primitive-inline-spec-min primitive-inline-spec-max
                                  single-valued-primitive?/legacy boolean-valued-primitive? foldable?/legacy
                                  discardable-primitive-call?/legacy simplify-primitive-identifier)))
+
+(enable-primitive-reflection-reference!)
 
 (module foreign-provider racket/base
   (provide not-id)
@@ -434,7 +440,7 @@
       [type (check-not-false (memq name '(make-input-port make-output-port)) label)])
     (define inline (old:primitive-inline-spec-ref name))
     (when (and inline (not (old:primitive-inline-spec-covers-arity? inline arity)))
-      (check-true (set-member? old:primitive-inline-priminfo-skip-set name) label))))
+      (check-true (hash-has-key? old:primitive-inline-arity-exceptions name) label))))
 
 (test-case "the metadata table covers every registered compiler primitive"
   (check-equal? (length primitive-arity-only-names) 648)
@@ -610,6 +616,18 @@
                           (instructions body '(array.new_fixed))))
     (check-false (null? packs))
     (check-true (andmap (lambda (form) (= (caddr form) count)) packs))))
+
+(test-case "procedure-object registration agrees with reflection before, during, and after FFI shadowing"
+  (define shadowing
+    (for/list ([name (in-list core-primitive-registration-names)])
+      (foreign name "metadata" "test" '(value value) '(value))))
+  (for ([foreigns (in-list (list '() shadowing '()))])
+    (parameterize ([current-ffi-foreigns foreigns])
+      (for ([name (in-list core-primitive-registration-names)])
+        (check-equal? (core-primitive-procedure-object? name)
+                      (and (primitive->description name) #t)
+                      (symbol->string name)))))
+  (check-false (core-primitive-procedure-object? 'unregistered)))
 
 (test-case "runtime primitive objects retain their legacy arities and emit unknown result arity"
   (define names (runtime-described-primitives (map primitive-semantics-name primitive-semantics-entries)))

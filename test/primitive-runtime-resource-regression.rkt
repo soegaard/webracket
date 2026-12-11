@@ -1,5 +1,9 @@
 #lang racket
 
+(require (only-in "support/primitive-reflection-reference.rkt"
+                  enable-primitive-reflection-reference!))
+(enable-primitive-reflection-reference!)
+
 (require json rackunit racket/runtime-path
          (only-in webracket/primitives [random host-random] [flrandom host-flrandom])
          "support/primitive-runtime-resource-cases.rkt"

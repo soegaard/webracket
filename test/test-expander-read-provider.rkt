@@ -6,7 +6,7 @@
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                   compiler-primitive?)
          "../pkgs/webracket-lib/compiler/driver.rkt"
-         "../pkgs/webracket-lib/compiler/private/priminfo.rkt"
+         "support/primitive-reflection-reference.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-runtime-cache-dir)
          "../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt"
