@@ -2,43 +2,61 @@
 
 (provide reviewed-primitive-behavior-clauses)
 
-;; Each group supplies the same declaration clauses for the listed bindings.
-;; The catalog parser checks the clauses and their positional arities.
+;; Each group supplies the same behavior clauses for the listed bindings.
+;; A bracketed name also lists its reviewed optimizer approvals.
 (define reviewed-primitive-behavior-clauses
-  `(,@(for/list ([entry (in-list '([regexp? portable host-regexp?]
-                                  [pregexp? portable host-pregexp?]
-                                  [byte-regexp? portable host-byte-regexp?]
-                                  [byte-pregexp? portable host-byte-pregexp?]
-                                  [flvector? portable host-flvector?]
-                                  [bytes-converter? portable host-bytes-converter?]
-                                  [continuation-mark-key? portable host-continuation-mark-key?]
-                                  [continuation-mark-set? portable host-continuation-mark-set?]
-                                  [continuation-prompt-tag? portable host-continuation-prompt-tag?]
-                                  [thread? portable host-thread?]
-                                  [$stencil-vector? target wr-any-stencil-vector?]
-                                  [$system-stencil-vector? target wr-system-stencil-vector?]
-                                  [stencil-vector? target wr-stencil-vector?]))])
+  `(,@(for*/list ([group (in-list '([(single-result boolean-result repeatable-predicate discard)
+                                    [regexp? portable host-regexp?]
+                                    [pregexp? portable host-pregexp?]
+                                    [byte-regexp? portable host-byte-regexp?]
+                                    [byte-pregexp? portable host-byte-pregexp?]
+                                    [flvector? portable host-flvector?]
+                                    [bytes-converter? portable host-bytes-converter?]
+                                    [continuation-mark-key? portable host-continuation-mark-key?]
+                                    [continuation-mark-set? portable host-continuation-mark-set?]
+                                    [continuation-prompt-tag? portable host-continuation-prompt-tag?]
+                                    [thread? portable host-thread?]]
+                                   [()
+                                    [$stencil-vector? target wr-any-stencil-vector?]
+                                    [$system-stencil-vector? target wr-system-stencil-vector?]
+                                    [stencil-vector? target wr-stencil-vector?]]))]
+                 [entry (in-list (cdr group))])
         (define name (car entry))
-        `[(,name)
+        `[((,name fold ,@(car group)))
           [signatures [([v any]) -> (values boolean)]]
           [effects none] [allocation none] [raises checks-only] [termination guaranteed]
           [lowering ,name] [fold ,(cdr entry)]])
 
-    [(boxed? cons?
-      environment-variables? ephemeron? external? hash-placeholder?
-      impersonator-property? instance? linklet-bundle? linklet-directory? linklet?
-      module-path-index? module-variable-reference? module-variable? mpair?
-      placeholder? resolved-module-path? struct? unquoted-printing-string?
-      variable-reference? weak-box?)
+    [(boxed?
+      cons?
+      [environment-variables? single-result boolean-result repeatable-predicate discard]
+      [ephemeron? single-result boolean-result repeatable-predicate discard]
+      external?
+      [hash-placeholder? single-result boolean-result repeatable-predicate discard]
+      [impersonator-property? single-result boolean-result repeatable-predicate discard]
+      [instance? single-result boolean-result repeatable-predicate discard]
+      linklet-bundle?
+      linklet-directory?
+      linklet?
+      module-path-index?
+      module-variable-reference?
+      module-variable?
+      [mpair? single-result boolean-result repeatable-predicate discard]
+      [placeholder? single-result boolean-result repeatable-predicate discard]
+      resolved-module-path?
+      [struct? single-result boolean-result repeatable-predicate discard]
+      [unquoted-printing-string? single-result boolean-result repeatable-predicate discard]
+      [variable-reference? single-result boolean-result repeatable-predicate discard]
+      weak-box?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(false? inspector? empty?)
+    [(false? [inspector? single-result boolean-result repeatable-predicate discard] empty?)
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     ,@(for/list ([name (in-list '(chaperone? continuation? fxvector? subprocess?))])
-        `[(,name)
+        `[((,name single-result fold))
           [signatures [([v any]) -> (values false)]]
           [effects none] [allocation none] [raises checks-only] [termination guaranteed]
           [lowering ,name] [fold (target wr-false-on-quoted-datum)]])
@@ -50,7 +68,7 @@
      [signatures [([v any]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(syntax-transforming? system-big-endian?)
+    [(syntax-transforming? [system-big-endian? single-result])
      [signatures [() -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -58,15 +76,15 @@
      [signatures [([name any] [category any]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(mcons)
+    [([mcons single-result])
      [signatures [([head any] [tail any]) -> (values mpair)]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
-    [(mcar mcdr)
+    [([mcar single-result] [mcdr single-result])
      [signatures [([p mpair]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(set-mcar! set-mcdr!)
+    [([set-mcar! single-result] [set-mcdr! single-result])
      [signatures [([p mpair] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -82,23 +100,23 @@
      [signatures [([b boxed] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unbox*)
+    [([unbox* single-result])
      [signatures [([b box]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(set-box*!)
+    [([set-box*! single-result])
      [signatures [([b mutable-box] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(make-placeholder)
+    [([make-placeholder single-result])
      [signatures [([v any]) -> (values placeholder)]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
-    [(placeholder-get)
+    [([placeholder-get single-result])
      [signatures [([p placeholder]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(placeholder-set!)
+    [([placeholder-set! single-result])
      [signatures [([p placeholder] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -118,11 +136,11 @@
      [signatures [() -> (values void)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(void)
+    [([void single-result])
      [signatures [(#:rest [args any]) -> (values void)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(current-inspector current-code-inspector)
+    [([current-inspector single-result] [current-code-inspector single-result])
      [signatures [() -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -150,25 +168,25 @@
      [signatures [([first any] [second any]) -> (values any)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(make-inspector)
+    [([make-inspector single-result-or-nonreturn])
      [signatures [() -> never [allocation may] [raises may]]
                  [([parent false]) -> (values false)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]]
      [notes "The direct zero-argument lowering passes the missing sentinel to the parent check."]]
 
-    [(inspector-superior?)
+    [([inspector-superior? single-result])
      [signatures [([inspector false] [other false]) -> (values (literal #t))]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(current-thread)
+    [([current-thread single-result])
      [signatures [() -> (values thread)]]
      [effects (read runtime-state)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(thread-dead?)
+    [([thread-dead? single-result])
      [signatures [([t thread]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(thread-running?)
+    [([thread-running? single-result])
      [signatures [([t thread]) -> (values (literal #t))]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -180,16 +198,16 @@
      [signatures [() -> (values (literal 0))]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(stencil-vector-mask-width)
+    [([stencil-vector-mask-width fold])
      [signatures [() -> (values (literal 26))]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]
      [lowering stencil-vector-mask-width] [fold (target wr-stencil-vector-mask-width)]]
 
-    [(system-path-convention-type)
+    [([system-path-convention-type single-result])
      [signatures [() -> (values symbol)]]
      [effects (read runtime-state)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(version)
+    [([version single-result])
      [signatures [() -> (values string)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -206,11 +224,11 @@
                  [([b weak-box] [failure any]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(make-ephemeron)
+    [([make-ephemeron single-result])
      [signatures [([key any] [v any]) -> (values ephemeron)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(ephemeron-value)
+    [([ephemeron-value single-result])
      [signatures [([e ephemeron]) -> (values any)]
                  [([e ephemeron] [failure any]) -> (values any)]
                  [([e ephemeron] [failure any] [retain any]) -> (values any)]]
@@ -224,11 +242,11 @@
      [signatures [([lock uninterruptible-lock]) -> (values void)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-root-continuation-prompt-tag)
+    [([unsafe-root-continuation-prompt-tag single-result])
      [signatures [() -> (values continuation-prompt-tag)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(make-continuation-mark-key)
+    [([make-continuation-mark-key single-result])
      [signatures [() -> (values continuation-mark-key)]
                  [([name any]) -> (values continuation-mark-key)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
@@ -238,32 +256,32 @@
                  [([tag continuation-prompt-tag]) -> (values continuation-mark-set)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unquoted-printing-string)
+    [([unquoted-printing-string single-result])
      [signatures [([s string]) -> (values unquoted-printing-string)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unquoted-printing-string-value)
+    [([unquoted-printing-string-value single-result])
      [signatures [([wrapper unquoted-printing-string]) -> (values string)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(list?)
+    [([list? single-result])
      [signatures [([v any]) -> (values boolean)]]
      [effects (read heap)] [allocation none] [raises checks-only]
      [notes "The cdr walk terminates on finite chains. The loop has no cycle check."]]
 
-    [(box-cas! unsafe-box*-cas!)
+    [([box-cas! single-result] [unsafe-box*-cas! single-result])
      [signatures [([b mutable-box] [old any] [new any]) -> (values boolean)]]
      [effects (read heap) (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-car unsafe-cdr)
+    [([unsafe-car single-result] [unsafe-cdr single-result])
      [signatures [([p pair]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-vector-length unsafe-vector*-length)
+    [([unsafe-vector-length single-result] unsafe-vector*-length)
      [signatures [([v vector]) -> (values exact-nonnegative-integer)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-string-length)
+    [([unsafe-string-length single-result])
      [signatures [([s string]) -> (values exact-nonnegative-integer)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -276,7 +294,7 @@
                   [requires (vector-index-in-range v i)]]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-vector-set! unsafe-vector*-set!)
+    [([unsafe-vector-set! single-result] unsafe-vector*-set!)
      [signatures [([v vector] [i exact-nonnegative-integer] [x any]) -> (values void)
                   [requires (vector-index-in-range v i)]]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]
@@ -292,63 +310,82 @@
                   [requires (bytes-index-in-range b i)]]]
      [effects (read heap) (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(flvector-length unsafe-flvector-length)
+    [([flvector-length single-result] [unsafe-flvector-length single-result])
      [signatures [([v flvector]) -> (values exact-nonnegative-integer)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(flvector-ref unsafe-flvector-ref)
+    [([flvector-ref single-result] [unsafe-flvector-ref single-result])
      [signatures [([v flvector] [i exact-nonnegative-integer]) -> (values flonum)
                   [requires (flvector-index-in-range v i)]]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(flvector-set! unsafe-flvector-set!)
+    [([flvector-set! single-result] [unsafe-flvector-set! single-result])
      [signatures [([v flvector] [i exact-nonnegative-integer] [x flonum]) -> (values void)
                   [requires (flvector-index-in-range v i)]]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(flvector)
+    [([flvector single-result])
      [signatures [(#:rest [elements flonum]) -> (values flvector)]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
-    [(make-flvector)
+    [([make-flvector single-result])
      [signatures [([n exact-nonnegative-integer]) -> (values flvector)
                   [requires (target-vector-length-valid n)]]
                  [([n exact-nonnegative-integer] [fill flonum]) -> (values flvector)
                   [requires (target-vector-length-valid n)]]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
-    [(fxpopcount fxpopcount16 fxpopcount32 unsafe-fxpopcount unsafe-fxpopcount16 unsafe-fxpopcount32)
+    [([fxpopcount single-result]
+      [fxpopcount16 single-result]
+      [fxpopcount32 single-result]
+      [unsafe-fxpopcount single-result]
+      [unsafe-fxpopcount16 single-result]
+      [unsafe-fxpopcount32 single-result])
      [signatures [([x fixnum]) -> (values exact-nonnegative-integer)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fxabs unsafe-fxnot)
+    [([unsafe-fxabs single-result] [unsafe-fxnot single-result])
      [signatures [([x fixnum]) -> (values fixnum)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(fx+/wraparound fx*/wraparound fxlshift/wraparound fxrshift/logical
-      unsafe-fx+/wraparound unsafe-fx*/wraparound unsafe-fxlshift unsafe-fxlshift/wraparound
-      unsafe-fxrshift unsafe-fxrshift/logical)
+    [([fx+/wraparound single-result]
+      [fx*/wraparound single-result]
+      [fxlshift/wraparound single-result]
+      [fxrshift/logical single-result]
+      [unsafe-fx+/wraparound single-result]
+      [unsafe-fx*/wraparound single-result]
+      unsafe-fxlshift
+      unsafe-fxlshift/wraparound
+      unsafe-fxrshift
+      unsafe-fxrshift/logical)
      [signatures [([x fixnum] [y fixnum]) -> (values fixnum)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(fx-/wraparound unsafe-fx-/wraparound)
+    [([fx-/wraparound single-result] [unsafe-fx-/wraparound single-result])
      [signatures [([x fixnum]) -> (values fixnum)]
                  [([x fixnum] [y fixnum]) -> (values fixnum)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fxmodulo unsafe-fxquotient unsafe-fxremainder)
+    [([unsafe-fxmodulo single-result]
+      [unsafe-fxquotient single-result]
+      [unsafe-fxremainder single-result])
      [signatures [([x fixnum] [y fixnum]) -> (values fixnum) [requires (nonzero y)]]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fx+ unsafe-fx*)
+    [([unsafe-fx+ single-result] [unsafe-fx* single-result])
      [signatures [(#:rest [args fixnum]) -> (values fixnum)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-flabs unsafe-flceiling unsafe-flfloor unsafe-flround unsafe-flsingle unsafe-fltruncate)
+    [([unsafe-flabs single-result]
+      unsafe-flceiling
+      unsafe-flfloor
+      [unsafe-flround single-result]
+      [unsafe-flsingle single-result]
+      unsafe-fltruncate)
      [signatures [([x flonum]) -> (values flonum)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-flmax unsafe-flmin)
+    [([unsafe-flmax single-result] [unsafe-flmin single-result])
      [signatures [([x flonum] #:rest [rest flonum]) -> (values flonum)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -417,7 +454,7 @@
                  [([mpi module-path-index] [load? any] [src any]) -> (values resolved-module-path)]]
      [effects (read heap) (write heap)] [allocation may] [raises may] [termination guaranteed]]
 
-    [(module-path-index-split)
+    [([module-path-index-split refuse-single-result])
      [signatures [([mpi module-path-index]) -> (values any any)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -429,18 +466,18 @@
      [signatures [([path resolved-module-path]) -> (values any)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(instance-name instance-data)
+    [([instance-name single-result] [instance-data single-result])
      [signatures [([inst instance]) -> (values any)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(make-instance)
+    [([make-instance single-result])
      [signatures [([name any]) -> (values instance)]
                  [([name any] [data any]) -> (values instance)]
                  [([name any] [data any] [mode (or false (literal constant) (literal consistent))]
                    #:rest [bindings any]) -> (values instance) [requires (even-key-value-count bindings)]]]
      [effects none] [allocation (fresh mutable)] [raises may] [termination guaranteed]]
 
-    [(instance-variable-names)
+    [([instance-variable-names single-result])
      [signatures [([inst instance]) -> (values list)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -448,11 +485,11 @@
      [signatures [([inst instance] [key symbol] [create? any]) -> (values mutable-box)]]
      [effects (read heap) (write heap)] [allocation may] [raises may]]
 
-    [(instance-unset-variable!)
+    [([instance-unset-variable! single-result])
      [signatures [([inst instance] [key symbol]) -> (values void)]]
      [effects (read heap) (write heap)] [allocation may] [raises may]]
 
-    [(instance-set-variable-value!)
+    [([instance-set-variable-value! single-result])
      [signatures [([inst instance] [key symbol] [v any]) -> (values void)]
                  [([inst instance] [key symbol] [v any] [constant? any]) -> (values void)]]
      [effects (read heap) (write heap)] [allocation may] [raises may]]
@@ -581,10 +618,27 @@
      [notes "This entry changes the mask while keeping the backing slots."]]
 
     ;; Numeric helpers. The raw Math imports resolve each host method at call time.
-    [(flacosh flasinh flatanh flcosh flsinh fltanh
-      unsafe-flacos unsafe-flacosh unsafe-flasin unsafe-flasinh unsafe-flatan unsafe-flatanh
-      unsafe-flcos unsafe-flcosh unsafe-flexp unsafe-fllog unsafe-flsin unsafe-flsinh
-      unsafe-flsqrt unsafe-fltan unsafe-fltanh)
+    [(flacosh
+      flasinh
+      flatanh
+      flcosh
+      flsinh
+      fltanh
+      unsafe-flacos
+      unsafe-flacosh
+      unsafe-flasin
+      unsafe-flasinh
+      [unsafe-flatan single-result]
+      unsafe-flatanh
+      unsafe-flcos
+      unsafe-flcosh
+      unsafe-flexp
+      [unsafe-fllog single-result]
+      unsafe-flsin
+      unsafe-flsinh
+      unsafe-flsqrt
+      unsafe-fltan
+      unsafe-fltanh)
      [signatures [([x flonum]) -> (values flonum)]]
      [effects (read external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
@@ -614,33 +668,39 @@
      [signatures [([x number]) -> (values number)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(min max)
+    [([min single-result] [max single-result])
      [signatures [([first real] #:rest [rest real]) -> (values real)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fl< unsafe-fl>)
+    [([unsafe-fl< single-result] [unsafe-fl> single-result])
      [signatures [([first flonum] #:rest [rest flonum]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fx- unsafe-fxmax unsafe-fxmin)
+    [([unsafe-fx- single-result] [unsafe-fxmax single-result] [unsafe-fxmin single-result])
      [signatures [([first fixnum] #:rest [rest fixnum]) -> (values fixnum)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-fl/)
+    [([unsafe-fl/ single-result-or-nonreturn])
      [signatures [([x flonum]) -> never]
                  [([x flonum] [y flonum]) -> (values flonum)
                   [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
                  [([x flonum] [y flonum] [z flonum] #:rest [rest flonum]) -> never]]
      [notes "The Wasm entry point implements the binary operation. The catalog retains the legacy positional range."]]
 
-    [(unsafe-fx< unsafe-fx<= unsafe-fx= unsafe-fx> unsafe-fx>=)
+    [([unsafe-fx< single-result-or-nonreturn]
+      [unsafe-fx<= single-result-or-nonreturn]
+      [unsafe-fx= single-result-or-nonreturn]
+      [unsafe-fx> single-result-or-nonreturn]
+      [unsafe-fx>= single-result-or-nonreturn])
      [signatures [([x fixnum]) -> never]
                  [([x fixnum] [y fixnum]) -> (values boolean)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
                  [([x fixnum] [y fixnum] [z fixnum] #:rest [rest fixnum]) -> never]]
      [notes "Direct lowering invokes the binary implementation. The catalog retains the legacy positional range."]]
 
-    [(unsafe-fxand unsafe-fxior unsafe-fxxor)
+    [([unsafe-fxand single-result-or-nonreturn]
+      [unsafe-fxior single-result-or-nonreturn]
+      [unsafe-fxxor single-result-or-nonreturn])
      [signatures [() -> never]
                  [([first fixnum] #:rest [rest fixnum]) -> (values fixnum)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]]
@@ -704,11 +764,11 @@
      [signatures [([xs list]) -> (values any) [requires (list-index-in-range xs (literal 14))]]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(length)
+    [([length single-result])
      [signatures [([xs list]) -> (values fixnum)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(reverse alt-reverse permutations)
+    [([reverse single-result] alt-reverse permutations)
      [signatures [([xs list]) -> (values list)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -749,7 +809,7 @@
                   [requires (pair-prefix-length xs n)]]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(split-at)
+    [([split-at refuse-single-result])
      [signatures [([xs any] [n exact-nonnegative-integer]) -> (values list any)
                   [requires (pair-prefix-length xs n)]]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
@@ -764,7 +824,7 @@
      [effects (read heap)] [allocation may] [raises may]
      [notes "The finished prefix preserves the non-pair tail of the original chain."]]
 
-    [(split-at-right)
+    [([split-at-right refuse-single-result])
      [signatures [([xs any] [n exact-nonnegative-integer]) -> (values list any)]]
      [effects (read heap)] [allocation may] [raises may]
      [notes "The right-edge walk depends on reaching a non-pair tail."]]
@@ -820,7 +880,7 @@
      [signatures [([keep? procedure] [xs list]) -> (values list)]]
      [effects (read heap) (invoke keep?)] [allocation may] [raises may] [termination may-diverge]]
 
-    [(partition)
+    [([partition refuse-single-result])
      [signatures [([keep? procedure] [xs list]) -> (values list list)]]
      [effects (read heap) (invoke keep?)] [allocation may] [raises may] [termination may-diverge]]
 
@@ -976,7 +1036,7 @@
      [notes "The key path returns the result of vector-copy!."]]
 
     ;; Compatibility wrappers expose the target behavior of supported calls.
-    [(hash-weak?)
+    [([hash-weak? single-result])
      [signatures [([table hash]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -1012,7 +1072,7 @@
      [effects (read heap)] [allocation may] [raises may]
      [notes "The helper checks the required procedure arities and returns the original hash table. The legacy invoker has a dispatch gap."]]
 
-    [(make-impersonator-property)
+    [([make-impersonator-property refuse-single-result])
      [signatures [([name symbol]) -> (values impersonator-property procedure procedure)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]
      [notes "The predicate and accessor are shared compatibility procedures."]]
@@ -1023,7 +1083,7 @@
                   [allocation may] [raises may] [termination may-diverge]]]
      [notes "A procedure fallback supplies the full result. The one-argument form raises a contract error."]]
 
-    [(impersonator-property-accessor-procedure?)
+    [([impersonator-property-accessor-procedure? single-result])
      [signatures [([v any]) -> (values boolean)]]
      [effects (read runtime-state)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -1033,17 +1093,22 @@
      [allocation may] [raises may] [termination guaranteed]
      [notes "The target raises an unsupported-operation exception."]]
 
-    [(make-hash-placeholder make-hasheq-placeholder make-hasheqv-placeholder make-hashalw-placeholder)
+    [([make-hash-placeholder single-result]
+      [make-hasheq-placeholder single-result]
+      [make-hasheqv-placeholder single-result]
+      [make-hashalw-placeholder single-result])
      [signatures [([entries association-list]) -> (values hash-placeholder)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(make-weak-hasheq make-weak-hasheqv make-ephemeron-hasheq)
+    [([make-weak-hasheq single-result]
+      [make-weak-hasheqv single-result]
+      [make-ephemeron-hasheq single-result])
      [signatures [() -> (values mutable-hash) [effects none]]
                  [([entries association-list]) -> (values mutable-hash) [effects (read heap)]]]
      [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]
      [notes "The target creates a strong mutable table with the corresponding key comparison."]]
 
-    [(make-weak-hash make-weak-hashalw)
+    [([make-weak-hash single-result] [make-weak-hashalw single-result])
      [signatures [() -> (values mutable-hash) [effects none]
                   [raises checks-only] [termination guaranteed]]
                  [([entries association-list]) -> (values mutable-hash)
@@ -1051,7 +1116,7 @@
      [allocation (fresh mutable)]
      [notes "The target builds a strong table. Hashing and comparing keys can use structure properties."]]
 
-    [(make-reader-graph)
+    [([make-reader-graph single-result])
      [signatures [([value any]) -> (values any)]]
      [effects (read heap) (read runtime-state) (write runtime-state) (control continuations)]
      [allocation may] [raises may] [termination guaranteed]
@@ -1070,12 +1135,12 @@
      [signatures [([proc primitive-procedure]) -> (values any)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(procedure-result-arity)
+    [([procedure-result-arity single-result])
      [signatures [([proc procedure]) -> (values any)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]
      [notes "Only primitive procedures supply the stored result-arity field."]]
 
-    [(custom-write? custom-print-quotable?)
+    [([custom-write? single-result] [custom-print-quotable? single-result])
      [signatures [([v any]) -> (values boolean)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -1118,7 +1183,8 @@
      [signatures [([ref variable-reference]) -> (values (literal 0))]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(variable-reference-constant? variable-reference-from-unsafe?)
+    [([variable-reference-constant? single-result]
+      [variable-reference-from-unsafe? single-result])
      [signatures [([ref variable-reference]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -1169,7 +1235,9 @@
      [effects (read runtime-state) (write runtime-state) (read heap)]
      [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(exn:break? exn:break:hang-up? exn:break:terminate?)
+    [([exn:break? single-result]
+      [exn:break:hang-up? single-result]
+      [exn:break:terminate? single-result])
      [signatures [([v any]) -> (values boolean)]]
      [effects (read runtime-state) (write runtime-state) (read heap)]
      [allocation may] [raises checks-only] [termination guaranteed]]
@@ -1263,12 +1331,12 @@
      [signatures [([stx syntax]) -> (values list)]]
      [effects (read runtime-state) (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(bytes-open-converter)
+    [([bytes-open-converter single-result])
      [signatures [([from string] [to string]) -> (values bytes-converter)]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]
      [notes "The target allocates a passthrough converter."]]
 
-    [(bytes-close-converter)
+    [([bytes-close-converter single-result])
      [signatures [([converter bytes-converter]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -1305,7 +1373,7 @@
      [effects (read heap)] [allocation may] [raises may]
      [notes "The compatibility helper copies the selected input bytes. A destination buffer receives the copy in place."]]
 
-    [(environment-variables-ref)
+    [([environment-variables-ref single-result])
      [signatures [([env environment-variables] [name bytes]) -> (values false)]]
      [effects (read heap)] [allocation none] [raises may]
      [notes "The compatibility entry validates that the name excludes null and equals bytes."]]
@@ -1318,7 +1386,7 @@
      [signatures [([v any]) -> (values boolean)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(string->unreadable-symbol)
+    [([string->unreadable-symbol single-result])
      [signatures [([name string]) -> (values symbol)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
@@ -1330,7 +1398,7 @@
                   -> (values (or symbol fixnum string false immutable-vector)) [allocation may]]]
      [effects none] [raises checks-only] [termination guaranteed]]
 
-    [(continuation-prompt-available?)
+    [([continuation-prompt-available? single-result-or-nonreturn])
      [signatures [([tag continuation-prompt-tag]) -> (values (literal #t))
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
                  [([tag continuation-prompt-tag] [continuation any]) -> never
@@ -1367,7 +1435,7 @@
      [effects (read heap)] [allocation may] [raises may]
      [notes "The target validates the inputs and returns false."]]
 
-    [(resolve-path)
+    [([resolve-path single-result])
      [signatures [([p path-string]) -> (values path)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]
      [notes "The target performs a representation conversion to a path."]]
@@ -1452,7 +1520,7 @@
                  [([p (or path string)] [must-exist? any]) -> (values (or false (literal file) (literal directory)))]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
-    [(file-size)
+    [([file-size single-result])
      [signatures [([p (or path string)]) -> (values fixnum)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
@@ -1660,7 +1728,7 @@
      [signatures [([text string] [part string]) -> (values boolean)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(string-find)
+    [([string-find single-result])
      [signatures [([text string] [part string]) -> (values (or fixnum false))]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
@@ -1719,7 +1787,7 @@
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]
      [notes "An empty explicit separator returns promptly, including with repeated trimming enabled."]]
 
-    [(number->string)
+    [([number->string single-result])
      [signatures [([n number]) -> (values string)]
                  [([n number] [radix exact-integer]) -> (values string)]]
      [effects (read external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]
@@ -1933,13 +2001,13 @@
      [effects (read heap) (read parameters) (invoke-stored-procedure) (invoke-host)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(fprintf)
+    [([fprintf single-result])
      [signatures [([out output-port] [pattern string] #:rest [args any]) -> (values void)]]
      [effects (read heap) (read parameters) (read ports) (write ports) (io ports)
               (invoke-stored-procedure) (invoke-host)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(print-values)
+    [([print-values refuse-single-result])
      [signatures [(#:rest [args any]) -> (same-values args)]]
      [effects (read parameters) (read heap) (invoke-stored-procedure)]
      [allocation may] [raises may] [termination may-diverge]
@@ -1950,7 +2018,7 @@
      [effects (read heap) (read parameters) (io external) (invoke-host) (invoke-stored-procedure)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(port-display-handler port-write-handler)
+    [([port-display-handler single-result] [port-write-handler single-result])
      [signatures [([out output-port]) -> (values procedure)
                   [effects (read heap) (read runtime-state)]]
                  [([out output-port] [handler procedure]) -> (values void)
@@ -1958,7 +2026,7 @@
      [allocation may] [raises may]
      [notes "The compatibility getter returns the default. The setter validates its arguments and returns void."]]
 
-    [(port-print-handler)
+    [([port-print-handler single-result])
      [signatures [([out output-port]) -> (values procedure)
                   [effects (read heap) (read runtime-state)]]
                  [([out output-port] [handler procedure]) -> (values void)
@@ -2074,25 +2142,25 @@
      [notes "Decoding allocates composite values and can intern identifiers."]]
 
     ;; Exception-reporting primitives have no normal return.
-    [(raise-argument-error)
+    [([raise-argument-error single-result-or-nonreturn])
      [signatures [([who any] [expected any] [value-or-position any] #:rest [args any]) -> never]]
      [effects (read heap) (read parameters) (read runtime-state) (write runtime-state)
               (invoke-stored-procedure) (invoke-host) (control continuations)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(raise-argument-error*)
+    [([raise-argument-error* single-result-or-nonreturn])
      [signatures [([who any] [realm any] [expected any] [value-or-position any] #:rest [args any]) -> never]]
      [effects (read heap) (read parameters) (read runtime-state) (write runtime-state)
               (invoke-stored-procedure) (invoke-host) (control continuations)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(raise-arguments-error)
+    [([raise-arguments-error single-result-or-nonreturn])
      [signatures [([who any] [message any] #:rest [fields any]) -> never]]
      [effects (read heap) (read parameters) (read runtime-state) (write runtime-state)
               (invoke-stored-procedure) (invoke-host) (control continuations)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(error)
+    [([error single-result-or-nonreturn])
      [signatures [([message any] #:rest [args any]) -> never]]
      [effects (read heap) (read parameters) (read runtime-state) (write runtime-state)
               (invoke-stored-procedure) (invoke-host) (control continuations)]
@@ -2187,16 +2255,16 @@
      [signatures [([table immutable-hash] [cursor pair]) -> (values pair)]]
      [effects (read heap)] [allocation may] [raises may]]
 
-    [(unsafe-immutable-hash-iterate-key+value)
+    [([unsafe-immutable-hash-iterate-key+value refuse-single-result])
      [signatures [([table immutable-hash] [cursor pair]) -> (values any any)]]
      [effects (read heap)] [allocation may] [raises may]]
 
-    [(unsafe-struct*-ref unsafe-struct-ref)
+    [([unsafe-struct*-ref single-result] unsafe-struct-ref)
      [signatures [([v struct] [index fixnum]) -> (values any)
                   [requires (struct-field-index-in-range v index)]]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-struct*-set! unsafe-struct-set!)
+    [([unsafe-struct*-set! single-result] unsafe-struct-set!)
      [signatures [([v struct] [index fixnum] [field any]) -> (values void)
                   [requires (struct-field-index-in-range v index)]]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
@@ -2206,7 +2274,7 @@
                   [requires (struct-field-index-in-range v index)]]]
      [effects (read heap) (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-vector-copy)
+    [([unsafe-vector-copy single-result])
      [signatures [([v vector]) -> (values mutable-vector) [raises checks-only] [termination guaranteed]]
                  [([v vector] [start exact-nonnegative-integer]) -> (values mutable-vector) [raises may]]
                  [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
@@ -2233,7 +2301,7 @@
      [allocation may] [raises may]
      [notes "The helper delegates to the checked property factory, which constructs the descriptor, predicate, and accessor."]]
 
-    [(floating-point-bytes->real)
+    [([floating-point-bytes->real single-result])
      [signatures [([data bytes]) -> (values flonum)]
                  [([data bytes] [big-endian? any]) -> (values flonum)]
                  [([data bytes] [big-endian? any] [start exact-nonnegative-integer]) -> (values flonum)]
@@ -2242,7 +2310,7 @@
      [effects (read heap)] [allocation may] [raises may]
      [notes "The helper checks the bounds and accepts a four- or eight-byte span. The first-class ABI gap remains."]]
 
-    [(real->floating-point-bytes)
+    [([real->floating-point-bytes single-result])
      [signatures [([n real] [size (or (literal 4) (literal 8))]) -> (values mutable-bytes)
                   [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
                  [([n real] [size (or (literal 4) (literal 8))] [big-endian? any]) -> (values mutable-bytes)
@@ -2269,7 +2337,7 @@
      [signatures [() -> (values list)]]
      [effects (read runtime-state)] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(raise)
+    [([raise single-result-or-nonreturn])
      [signatures [([v any]) -> never]
                  [([v any] [barrier any]) -> never]]
      [effects (control continuations)] [allocation none] [raises may] [termination guaranteed]]))

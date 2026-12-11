@@ -3,7 +3,8 @@
 ;; Test-only generation and interpretation. The compiler does not import this
 ;; module. Observers classify runtime values independently of the metadata, and
 ;; native Racket supplies a second oracle for the finite, resource-bounded probes.
-(require "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
+(require (only-in racket/treelist list->treelist)
+         "../../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
          (only-in "typed-count-cases.rkt" typed-count-primitives)
          (only-in "primitive-arithmetic-cases.rkt" arithmetic-primitives)
          (only-in "primitive-pair-list-cases.rkt" pair-list-primitives)
@@ -678,6 +679,7 @@
     [(memq 'box tags)
      ((if (cadr payload) box-immutable box) (descriptor-value (caddr payload)))]
     [(memq 'pair tags) (cons (descriptor-value (cadr payload)) (descriptor-value (caddr payload)))]
+    [(memq 'treelist tags) (list->treelist (map descriptor-value (cdr payload)))]
     [(memq 'output-port tags) (open-output-string)]
     [(memq 'input-port tags) (open-input-string "")]
     [(memq 'procedure tags) (lambda args (void))]
@@ -847,10 +849,22 @@
             (unless (and (= (length results) 1) (equal? (cadar results) expected))
               (fail! name id 'predicate expected)))
           (match (primitive-behavior-fold behavior)
+            ['(portable host-identity)
+             (unless (and (equal? results args) (member aliases '(((#t)) ((unspecified)))))
+               (fail! name id 'fold 'identity-did-not-return-its-operand))]
             [`(,mode ,evaluator)
-             (define result (apply (hash-ref evaluators evaluator) (map descriptor-value args)))
-             (unless (and (= (length results) 1) (equal? result (descriptor-value (car results))))
-               (fail! name id 'fold `(,mode ,evaluator ,result)))]
+             (define oracle (hash-ref evaluators evaluator))
+             ;; Serialized observations retain scalar identity but omit the
+             ;; contents and identity of opaque objects such as hash tables.
+             ;; Dedicated equality regressions exercise those original values.
+             (when (and (for/and ([argument (in-list args)]) (not (eq? (cadr argument) 'opaque)))
+                        (or (not (memq evaluator '(wr-eq? wr-eqv? wr-equal?)))
+                            (for/and ([argument (in-list args)])
+                              (for/or ([type (in-list '(fixnum boolean symbol char keyword))])
+                                (memq type (car argument))))))
+               (define result (apply oracle (map descriptor-value args)))
+               (unless (and (= (length results) 1) (equal? result (descriptor-value (car results))))
+                 (fail! name id 'fold `(,mode ,evaluator ,result))))]
             ['never (void)]
             [_ (fail! name id 'fold 'unreviewed-evaluator-shape)])])]))
   ;; These positive witnesses establish particular reads/freshness properties.

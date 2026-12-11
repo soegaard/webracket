@@ -8,11 +8,8 @@
          make-primitive-discard-table primitive-discard-ref primitive-discard-binding-key
          current-primitive-discard-mode)
 
-;; New declarations never opt in to deletion automatically.
 (define primitive-discard-pilot-names
-  (append '(not fixnum? boolean? char? null? void? eof-object? pair? string? bytes? symbol? keyword? vector? box?
-            number? real? rational? integer? exact-integer?)
-          primitive-positional-predicate-pilot-names))
+  (primitive-approved-core-names 'discard))
 
 (define discard-refinement-keys
   (for/list ([name (in-list (cons 'fixnum? primitive-positional-predicate-pilot-names))])

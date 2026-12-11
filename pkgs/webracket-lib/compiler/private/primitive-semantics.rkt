@@ -11,6 +11,7 @@
 ;; reviewed adapters can connect them to executable handlers or optimizations.
 
 (require racket/list racket/match
+         (only-in "primitive-inventory.rkt" core-primitive-registration-names)
          "primitive-behavior-facts.rkt"
          (for-syntax racket/base racket/syntax (only-in racket/list take)))
 
@@ -18,6 +19,7 @@
          parse-primitive-semantics
          build-primitive-semantics-table
          primitive-semantics-ref
+         primitive-approved-core-names
          primitive-semantics-arity
          primitive-core-positional-signature
          primitive-signature-arity
@@ -35,7 +37,7 @@
          (struct-out primitive-semantics-registry)
          (struct-out primitive-lowering-interface))
 
-(struct primitive-semantics (name binding signatures predicate rewrites lowering notes) #:transparent)
+(struct primitive-semantics (name binding signatures predicate rewrites lowering notes approvals) #:transparent)
 (struct primitive-signature (arguments rest last keywords results requirements behavior) #:transparent)
 (struct primitive-argument (name type) #:transparent)
 (struct primitive-keyword (keyword argument required?) #:transparent)
@@ -443,13 +445,38 @@
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))
 
 (define behavior-keys '(effects allocation raises termination fold))
-(define entry-keys (append '(binding signatures predicate rewrites lowering notes) behavior-keys))
+(define entry-keys (append '(binding signatures predicate rewrites lowering notes approvals) behavior-keys))
 (define case-keys (append '(requires keywords) behavior-keys))
 
 ;; bad : symbol? string? any/c ... -> nothing
 ;;   Reject a malformed declaration with its entry name in the diagnostic.
 (define (bad name message . args)
   (error 'primitive-semantics "~a: ~a" name (apply format message args)))
+
+(define optimizer-approvals
+  '(single-result single-result-or-nonreturn refuse-single-result boolean-result
+    repeatable-predicate repeatable-typed fold arithmetic-rewrites typed-comparison-rewrite
+    literal-accessor-rewrite literal-predicate-rewrite discard))
+
+;; with-optimizer-approvals : primitive-semantics? (listof symbol?) -> primitive-semantics?
+;;   Attach the explicit optimizer permissions of a reviewed core declaration.
+(define (with-optimizer-approvals entry approvals)
+  (cond
+    [(null? approvals) entry]
+    [else
+     (define name (primitive-semantics-name entry))
+     (unless (equal? (primitive-semantics-binding entry) (list 'core name))
+       (bad name "optimizer approvals require a core binding"))
+     (when (or (pair? (primitive-semantics-approvals entry)) (check-duplicates approvals))
+       (bad name "duplicate optimizer approval"))
+     (for ([approval (in-list approvals)])
+       (checked-member name 'optimizer-approval approval optimizer-approvals))
+     (define result-approvals '(single-result single-result-or-nonreturn refuse-single-result))
+     (when (> (count (lambda (approval) (memq approval result-approvals)) approvals) 1)
+       (bad name "conflicting single-result approvals"))
+     (when (and (memq 'repeatable-predicate approvals) (memq 'repeatable-typed approvals))
+       (bad name "conflicting repeatability approvals"))
+     (struct-copy primitive-semantics entry [approvals approvals])]))
 
 ;; clause-table : symbol? list? (listof symbol?) -> immutable-hash?
 ;;   Index clauses while rejecting unknown and repeated fields.
@@ -770,8 +797,11 @@
   (define lowering (one name fields 'lowering 'unknown))
   (define notes (hash-ref fields 'notes '()))
   (unless (andmap string? notes) (bad name "notes must be strings"))
-  (define entry (primitive-semantics name (copy-datum binding) signatures (copy-datum predicate)
-                                     rewrites lowering (map string->immutable-string notes)))
+  (define entry
+    (with-optimizer-approvals
+     (primitive-semantics name (copy-datum binding) signatures (copy-datum predicate)
+                          rewrites lowering (map string->immutable-string notes) '())
+     (hash-ref fields 'approvals '())))
   (unless (eq? lowering 'unknown)
     (define interface (hash-ref (primitive-semantics-registry-lowerings registry) lowering #f))
     (unless interface (bad name "unknown lowering: ~s" lowering))
@@ -3136,267 +3166,402 @@
 
 (define reviewed-primitive-behavior-entries
   (for*/list ([group (in-list reviewed-primitive-behavior-clauses)]
-              [name (in-list (car group))])
+              [declaration (in-list (car group))])
+    (match-define (cons name approvals) (if (symbol? declaration) (list declaration) declaration))
     (define clauses (cdr group))
     (define lowering
       (if (and (memq name primitive-positional-predicate-pilot-names)
                (not (assq 'lowering clauses)))
           `([lowering ,name])
           '()))
-    (parse-primitive-semantics name `([binding (core ,name)] ,@lowering ,@clauses))))
+    (parse-primitive-semantics name `([binding (core ,name)] [approvals ,@approvals] ,@lowering ,@clauses))))
 
 (define primitive-arity-only-names (map primitive-semantics-name reviewed-primitive-behavior-entries))
 
 (define reviewed-primitive-behavior-names
   (sort primitive-arity-only-names symbol<?))
 
+(define-syntax-rule (reviewed-semantics-list [(entry ...) approval ...] ...)
+  (append (map (lambda (description) (with-optimizer-approvals description '(approval ...)))
+               (list entry ...)) ...))
+
 (define typed-primitive-semantics-entries
-  (list not:semantics fixnum?:semantics vector-ref:semantics make-vector:semantics
-        box:semantics values:semantics call-with-values:semantics current-output-port:semantics
-        box-immutable:semantics vector:semantics
-        vector-immutable:semantics vector->immutable-vector:semantics
-        string:semantics make-string:semantics string-copy:semantics string->immutable-string:semantics
-        string-append-immutable:semantics symbol->immutable-string:semantics keyword->immutable-string:semantics
-        bytes:semantics make-bytes:semantics bytes->immutable-bytes:semantics
-        char-upcase:semantics char-downcase:semantics char-foldcase:semantics char-titlecase:semantics
-        integer->char:semantics char->integer:semantics string-ref:semantics string-append:semantics string->symbol:semantics
-        boolean?:semantics char?:semantics null?:semantics void?:semantics eof-object?:semantics
-        pair?:semantics string?:semantics bytes?:semantics symbol?:semantics keyword?:semantics
-        vector?:semantics box?:semantics
-        number?:semantics real?:semantics rational?:semantics integer?:semantics exact-integer?:semantics
-        +:semantics -:semantics *:semantics /:semantics add1:semantics sub1:semantics abs:semantics
-        bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics
-        cons:semantics list:semantics list*:semantics
-        car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
-        cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics list-tail:semantics
-        caaar:semantics caadr:semantics cadar:semantics cdaar:semantics cdadr:semantics cddar:semantics
-        caaaar:semantics caaadr:semantics caadar:semantics caaddr:semantics cadaar:semantics
-        cadadr:semantics caddar:semantics cdaaar:semantics cdaadr:semantics cdadar:semantics
-        cdaddr:semantics cddaar:semantics cddadr:semantics cdddar:semantics cddddr:semantics
-        append:semantics member:semantics memq:semantics memv:semantics
-        assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics remv:semantics
-        boolean=?:semantics char=?:semantics string=?:semantics symbol=?:semantics
-        bytes=?:semantics string-ci=?:semantics
-        char<?:semantics char<=?:semantics char>?:semantics char>=?:semantics
-        char-ci=?:semantics char-ci<?:semantics char-ci<=?:semantics char-ci>?:semantics char-ci>=?:semantics
-        string<?:semantics string<=?:semantics string>?:semantics string>=?:semantics
-        bytes<?:semantics bytes>?:semantics
-        =:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics
-        unbox:semantics set-box!:semantics
-        vector-length:semantics vector-empty?:semantics vector-set!:semantics vector-fill!:semantics
-        vector-copy:semantics vector-copy!:semantics string-length:semantics string-set!:semantics
-        string-fill!:semantics substring:semantics string-copy!:semantics bytes-length:semantics
-        bytes-ref:semantics bytes-set!:semantics bytes-fill!:semantics bytes-copy:semantics
-        bytes-copy!:semantics subbytes:semantics
-        immutable?:semantics mutable-box?:semantics immutable-box?:semantics
-        mutable-vector?:semantics immutable-vector?:semantics mutable-string?:semantics immutable-string?:semantics
-        mutable-bytes?:semantics immutable-bytes?:semantics mutable-hash?:semantics immutable-hash?:semantics
-        hash?:semantics hash-eq?:semantics hash-eqv?:semantics hash-equal?:semantics hash-equal-always?:semantics
-        hash:semantics hasheq:semantics hasheqv:semantics hashalw:semantics
-        make-hash:semantics make-hasheq:semantics make-hasheqv:semantics make-hashalw:semantics
-        make-immutable-hash:semantics make-immutable-hasheq:semantics
-        make-immutable-hasheqv:semantics make-immutable-hashalw:semantics
-        hash-count:semantics hash-copy:semantics hash-empty?:semantics hash-has-key?:semantics
-        hash-set:semantics hash-set!:semantics hash-remove:semantics hash-remove!:semantics
-        hash-clear:semantics hash-clear!:semantics hash-ref:semantics hash-ref-key:semantics
-        eq?:semantics eqv?:semantics equal?:semantics equal-always?:semantics
-        eq-hash-code:semantics eqv-hash-code:semantics equal-hash-code:semantics equal-always-hash-code:semantics
-        hash-iterate-first:semantics hash-iterate-next:semantics hash-iterate-key:semantics hash-iterate-value:semantics
-        hash-iterate-pair:semantics hash-iterate-key+value:semantics
-        hash->list:semantics hash-keys:semantics hash-values:semantics hash-keys-subset?:semantics
-        hash-ref!:semantics hash-update:semantics hash-update!:semantics
-        hash-for-each:semantics hash-map:semantics hash-filter:semantics hash-filter-keys:semantics hash-filter-values:semantics
-        exn:semantics make-exn:semantics exn?:semantics
-        exn:fail:semantics make-exn:fail:semantics exn:fail?:semantics
-        exn:fail:contract:semantics make-exn:fail:contract:semantics exn:fail:contract?:semantics
-        exn:fail:contract:arity:semantics make-exn:fail:contract:arity:semantics exn:fail:contract:arity?:semantics
-        exn:fail:contract:continuation:semantics make-exn:fail:contract:continuation:semantics
-        exn:fail:contract:continuation?:semantics
-        exn:fail:contract:divide-by-zero:semantics make-exn:fail:contract:divide-by-zero:semantics
-        exn:fail:contract:divide-by-zero?:semantics
-        exn:fail:contract:non-fixnum-result:semantics make-exn:fail:contract:non-fixnum-result:semantics
-        exn:fail:contract:non-fixnum-result?:semantics
-        exn:fail:contract:variable:semantics make-exn:fail:contract:variable:semantics
-        exn:fail:contract:variable?:semantics exn:fail:contract:variable-id:semantics
-        exn-message:semantics exn-continuation-marks:semantics
-        exn:fail:read:semantics make-exn:fail:read:semantics exn:fail:read?:semantics
-        exn:fail:read:eof:semantics make-exn:fail:read:eof:semantics exn:fail:read:eof?:semantics
-        exn:fail:read:non-char:semantics make-exn:fail:read:non-char:semantics
-        exn:fail:read:non-char?:semantics exn:fail:read-srclocs:semantics
-        exn:fail:out-of-memory:semantics make-exn:fail:out-of-memory:semantics exn:fail:out-of-memory?:semantics
-        exn:fail:unsupported:semantics make-exn:fail:unsupported:semantics exn:fail:unsupported?:semantics
-        exn:fail:user:semantics make-exn:fail:user:semantics exn:fail:user?:semantics
-        exn:fail:filesystem:semantics make-exn:fail:filesystem:semantics exn:fail:filesystem?:semantics
-        exn:fail:filesystem:exists:semantics make-exn:fail:filesystem:exists:semantics
-        exn:fail:filesystem:exists?:semantics
-        exn:fail:filesystem:version:semantics make-exn:fail:filesystem:version:semantics
-        exn:fail:filesystem:version?:semantics
-        exn:fail:filesystem:errno:semantics make-exn:fail:filesystem:errno:semantics
-        exn:fail:filesystem:errno?:semantics
-        exn:fail:filesystem:missing-module:semantics make-exn:fail:filesystem:missing-module:semantics
-        exn:fail:filesystem:missing-module?:semantics
-        exn:fail:network:semantics make-exn:fail:network:semantics exn:fail:network?:semantics
-        exn:fail:network:errno:semantics make-exn:fail:network:errno:semantics exn:fail:network:errno?:semantics
-        exn:fail:filesystem:errno-errno:semantics exn:fail:filesystem:missing-module-path:semantics
-        exn:fail:network:errno-errno:semantics
-        exn:fail:syntax:semantics make-exn:fail:syntax:semantics exn:fail:syntax?:semantics
-        exn:fail:syntax:missing-module:semantics make-exn:fail:syntax:missing-module:semantics
-        exn:fail:syntax:missing-module?:semantics
-        exn:fail:syntax:unbound:semantics make-exn:fail:syntax:unbound:semantics
-        exn:fail:syntax:unbound?:semantics
-        exn:fail:syntax-exprs:semantics exn:fail:syntax:missing-module-path:semantics
-        srcloc:semantics make-srcloc:semantics srcloc?:semantics srcloc-source:semantics srcloc-line:semantics
-        srcloc-column:semantics srcloc-position:semantics srcloc-span:semantics srcloc->string:semantics
-        syntax?:semantics identifier?:semantics datum->syntax:semantics syntax-e:semantics
-        syntax->datum:semantics syntax->list:semantics
-        syntax-source:semantics syntax-line:semantics syntax-column:semantics syntax-position:semantics
-        syntax-span:semantics syntax-srcloc:semantics syntax-srclocs:semantics exn:srclocs?:semantics
-        exn:srclocs-accessor:semantics
-        make-prefab-struct:semantics prefab-key?:semantics prefab-struct-key:semantics
-        prefab-struct-type-key+field-count:semantics
-        make-struct-type:semantics make-struct-field-accessor:semantics make-struct-field-mutator:semantics
-        struct-type?:semantics struct-type-authentic?:semantics procedure-struct-type?:semantics
-        struct-constructor-procedure?:semantics struct-predicate-procedure?:semantics
-        struct-accessor-procedure?:semantics struct-mutator-procedure?:semantics
-        make-struct-type-property:semantics struct-type-property?:semantics
-        struct-type-property-accessor-procedure?:semantics struct-type-property-predicate-procedure?:semantics
-        arity-at-least:semantics make-arity-at-least:semantics arity-at-least?:semantics arity-at-least-value:semantics
-        procedure?:semantics procedure-arity?:semantics primitive?:semantics primitive-closure?:semantics
-        procedure-arity:semantics procedure-arity-mask:semantics procedure-arity-includes?:semantics
-        procedure-reduce-arity:semantics procedure-reduce-arity-mask:semantics
-        apply:semantics compose:semantics compose1:semantics procedure-rename:semantics
-        procedure-realm:semantics procedure-specialize:semantics identity:semantics
-        date:semantics make-date:semantics date*:semantics make-date*:semantics date?:semantics date*?:semantics
-        date-second:semantics date-minute:semantics date-hour:semantics date-day:semantics date-month:semantics date-year:semantics
-        date-week-day:semantics date-year-day:semantics date-dst?:semantics date-time-zone-offset:semantics
-        date*-nanosecond:semantics date*-time-zone-name:semantics
-        current-seconds:semantics current-inexact-milliseconds:semantics current-milliseconds:semantics
-        current-process-milliseconds:semantics current-gc-milliseconds:semantics seconds->date:semantics current-date:semantics
-        print-pair-curly-braces:semantics print-mpair-curly-braces:semantics print-unreadable:semantics
-        print-graph:semantics print-struct:semantics print-box:semantics
-        print-vector-length:semantics print-hash-table:semantics print-boolean-long-form:semantics
-        print-reader-abbreviations:semantics print-as-expression:semantics read-square-bracket-as-paren:semantics
-        read-curly-brace-as-paren:semantics read-square-bracket-with-tag:semantics read-curly-brace-with-tag:semantics
-        read-accept-reader:semantics read-accept-lang:semantics read-accept-compiled:semantics
-        read-accept-box:semantics read-accept-bar-quote:semantics read-accept-graph:semantics
-        read-syntax-accept-graph:semantics read-accept-dot:semantics read-accept-infix-dot:semantics
-        read-accept-quasiquote:semantics read-cdot:semantics read-single-flonum:semantics
-        read-decimal-as-inexact:semantics read-case-sensitive:semantics error-print-source-location:semantics
-        load-on-demand-enabled:semantics use-user-specific-search-paths:semantics
-        char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
-        char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
-        char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics
-        char-blank?:semantics char-iso-control?:semantics char-extended-pictographic?:semantics
-        char-general-category:semantics char-grapheme-break-property:semantics char-utf-8-length:semantics
-        string-grapheme-span:semantics string-utf-8-length:semantics bytes-utf-8-length:semantics
-        char-grapheme-step:semantics
-        complex?:semantics flonum?:semantics double-flonum?:semantics single-flonum?:semantics
-        single-flonum-available?:semantics fixnum-for-every-system?:semantics fxzero?:semantics byte?:semantics
-        exact-nonnegative-integer?:semantics exact-positive-integer?:semantics
-        positive-integer?:semantics negative-integer?:semantics nonpositive-integer?:semantics
-        nonnegative-integer?:semantics natural?:semantics
-        positive?:semantics negative?:semantics even?:semantics odd?:semantics
-        quotient:semantics remainder:semantics modulo:semantics quotient/remainder:semantics
-        gcd:semantics lcm:semantics integer-sqrt:semantics integer-sqrt/remainder:semantics
-        round:semantics floor:semantics ceiling:semantics truncate:semantics
-        exact-round:semantics exact-floor:semantics exact-ceiling:semantics exact-truncate:semantics
-        numerator:semantics denominator:semantics
-        bitwise-not:semantics bitwise-bit-set?:semantics bitwise-first-bit-set:semantics
-        bitwise-bit-field:semantics arithmetic-shift:semantics integer-length:semantics
-        exact?:semantics inexact?:semantics inexact-real?:semantics nan?:semantics infinite?:semantics
-        exact->inexact:semantics inexact->exact:semantics real->double-flonum:semantics rationalize:semantics
-        make-rectangular:semantics make-polar:semantics real-part:semantics imag-part:semantics
-        magnitude:semantics angle:semantics conjugate:semantics
-        sqrt:semantics expt:semantics exp:semantics log:semantics
-        sin:semantics cos:semantics tan:semantics asin:semantics acos:semantics atan:semantics
-        fx+:semantics fx-:semantics fx*:semantics fxabs:semantics
-        fxquotient:semantics fxremainder:semantics fxmodulo:semantics
-        fx=:semantics fx<:semantics fx<=:semantics fx>:semantics fx>=:semantics fxmin:semantics fxmax:semantics
-        fxand:semantics fxior:semantics fxxor:semantics fxnot:semantics fxlshift:semantics fxrshift:semantics
-        fx->fl:semantics fl->fx:semantics most-positive-fixnum:semantics most-negative-fixnum:semantics
-        fl+:semantics fl-:semantics fl*:semantics fl/:semantics flabs:semantics
-        fl=:semantics fl<:semantics fl<=:semantics fl>:semantics fl>=:semantics flmin:semantics flmax:semantics
-        flround:semantics flfloor:semantics flceiling:semantics fltruncate:semantics flsingle:semantics
-        fllog:semantics flexp:semantics flsqrt:semantics
-        flsin:semantics flcos:semantics fltan:semantics flasin:semantics flacos:semantics flatan:semantics
-        flexpt:semantics ->fl:semantics fl->exact-integer:semantics flbit-field:semantics
-        string->list:semantics list->string:semantics bytes->list:semantics list->bytes:semantics
-        bytes-append:semantics bytes-append*:semantics string-append*:semantics
-        string->bytes/utf-8:semantics string->bytes/locale:semantics
-        bytes->string/utf-8:semantics bytes->string/latin-1:semantics
-        symbol->string:semantics string->uninterned-symbol:semantics
-        symbol-interned?:semantics symbol-unreadable?:semantics symbol<?:semantics gensym:semantics
-        keyword->string:semantics string->keyword:semantics keyword<?:semantics
-        port?:semantics input-port?:semantics output-port?:semantics string-port?:semantics
-        port-closed?:semantics port-counts-lines?:semantics byte-ready?:semantics char-ready?:semantics
-        open-input-string:semantics open-input-bytes:semantics open-output-string:semantics open-output-bytes:semantics
-        get-output-string:semantics get-output-bytes:semantics close-input-port:semantics close-output-port:semantics
-        current-input-port:semantics current-error-port:semantics port-count-lines!:semantics port-next-location:semantics
-        read-byte:semantics read-char:semantics peek-byte:semantics peek-char:semantics
-        write-byte:semantics write-char:semantics
-        read-bytes:semantics read-string:semantics read-bytes!:semantics read-string!:semantics
-        read-bytes-avail!:semantics read-bytes-avail!*:semantics
-        peek-bytes:semantics peek-string:semantics peek-bytes!:semantics peek-string!:semantics
-        peek-bytes-avail!:semantics peek-bytes-avail!*:semantics
-        read-line:semantics read-bytes-line:semantics write-bytes:semantics write-string:semantics
-        newline:semantics flush-output:semantics progress-evt?:semantics
-        port-provides-progress-evts?:semantics port-writes-atomic?:semantics port-writes-special?:semantics
-        file-stream-port?:semantics terminal-port?:semantics
-        path?:semantics path-for-some-system?:semantics path-string?:semantics path-element?:semantics
-        absolute-path?:semantics relative-path?:semantics complete-path?:semantics path-has-extension?:semantics
-        string->path:semantics bytes->path:semantics path->string:semantics path->bytes:semantics
-        string->path-element:semantics bytes->path-element:semantics
-        path-element->string:semantics path-element->bytes:semantics path-convention-type:semantics
-        build-path:semantics build-path/convention-type:semantics split-path:semantics explode-path:semantics
-        path->directory-path:semantics cleanse-path:semantics path-only:semantics
-        path-replace-extension:semantics path-add-extension:semantics path-get-extension:semantics
-        path-replace-suffix:semantics path-add-suffix:semantics
-        treelist?:semantics treelist:semantics make-treelist:semantics
-        treelist-empty?:semantics treelist-length:semantics treelist-ref:semantics
-        treelist-first:semantics treelist-last:semantics treelist-add:semantics treelist-set:semantics
-        treelist-take:semantics treelist-drop:semantics treelist-split-at:semantics treelist-append:semantics
-        treelist-cons:semantics treelist-insert:semantics treelist-delete:semantics
-        treelist-take-right:semantics treelist-drop-right:semantics treelist-sublist:semantics
-        treelist-reverse:semantics treelist-rest:semantics treelist-append*:semantics treelist-flatten:semantics
-        vector->treelist:semantics treelist->vector:semantics list->treelist:semantics treelist->list:semantics
-        treelist-sort:semantics treelist-map:semantics treelist-for-each:semantics treelist-filter:semantics
-        treelist-find:semantics treelist-member?:semantics treelist-index-of:semantics
-        vector*-length:semantics vector*-ref:semantics vector*-set!:semantics
-        vector->list:semantics list->vector:semantics vector->values:semantics
-        vector-append:semantics vector-extend:semantics vector-set/copy:semantics
-        vector-take:semantics vector-take-right:semantics vector-drop:semantics vector-drop-right:semantics
-        vector-split-at:semantics vector-split-at-right:semantics vector-memq:semantics vector-memv:semantics
-        build-vector:semantics vector-map:semantics vector-map!:semantics vector-count:semantics
-        vector-argmin:semantics vector-argmax:semantics vector-filter:semantics vector-filter-not:semantics
-        print-syntax-width:semantics error-print-width:semantics current-print:semantics
-        current-read-interaction:semantics current-readtable:semantics error-value->string-handler:semantics
-        error-syntax->string-handler:semantics error-syntax->name-handler:semantics
-        error-module-path->string-handler:semantics
-        current-namespace:semantics current-compile-realm:semantics current-compile-target-machine:semantics
-        current-directory:semantics current-directory-for-user:semantics
-        current-load-relative-directory:semantics current-environment-variables:semantics
-        current-pseudo-random-generator:semantics
-        current-logger:semantics current-thread-group:semantics current-custodian:semantics
-        current-security-guard:semantics
-        current-parameterization:semantics parameter?:semantics parameterization?:semantics
-        call-with-parameterization:semantics
-        make-pseudo-random-generator:semantics pseudo-random-generator?:semantics
-        random:semantics random-seed:semantics flrandom:semantics
-        make-thread-group:semantics thread-group?:semantics
-        make-thread-cell:semantics thread-cell?:semantics thread-cell-ref:semantics thread-cell-set!:semantics
-        make-custodian:semantics custodian?:semantics custodian-shutdown-all:semantics custodian-shut-down?:semantics
-        make-custodian-box:semantics custodian-box?:semantics custodian-box-value:semantics
-        make-security-guard:semantics security-guard?:semantics
-        make-logger:semantics logger?:semantics logger-name:semantics log-level?:semantics log-max-level:semantics
-        log-message:semantics make-log-receiver:semantics log-receiver?:semantics
-        make-channel:semantics channel?:semantics channel-put-evt?:semantics channel-put:semantics
-        channel-get:semantics channel-try-get:semantics channel-put-evt:semantics
-        make-semaphore:semantics semaphore?:semantics semaphore-peek-evt?:semantics semaphore-post:semantics
-        semaphore-try-wait?:semantics call-with-semaphore:semantics semaphore-peek-evt:semantics
-        evt?:semantics handle-evt?:semantics handle-evt:semantics sync:semantics sync/timeout:semantics
-        make-will-executor:semantics will-executor?:semantics will-register:semantics
-        will-try-execute:semantics will-execute:semantics
-        vector-member:semantics))
+  (reviewed-semantics-list
+   [(not:semantics fixnum?:semantics) single-result boolean-result repeatable-predicate fold discard]
+   [(vector-ref:semantics) single-result literal-accessor-rewrite]
+   [(make-vector:semantics box:semantics) single-result]
+   [(values:semantics call-with-values:semantics) refuse-single-result]
+   [(current-output-port:semantics box-immutable:semantics vector:semantics
+     vector-immutable:semantics vector->immutable-vector:semantics) single-result]
+   [(string:semantics) single-result repeatable-typed]
+   [(make-string:semantics) single-result]
+   [(string-copy:semantics string->immutable-string:semantics string-append-immutable:semantics)
+    single-result repeatable-typed]
+   [(symbol->immutable-string:semantics keyword->immutable-string:semantics bytes:semantics
+     make-bytes:semantics bytes->immutable-bytes:semantics) single-result]
+   [(char-upcase:semantics char-downcase:semantics char-foldcase:semantics char-titlecase:semantics
+     integer->char:semantics char->integer:semantics) single-result repeatable-typed]
+   [(string-ref:semantics) single-result repeatable-typed literal-accessor-rewrite]
+   [(string-append:semantics string->symbol:semantics) single-result repeatable-typed]
+   [(boolean?:semantics char?:semantics null?:semantics)
+    single-result boolean-result repeatable-predicate fold discard]
+   [(void?:semantics eof-object?:semantics) single-result boolean-result repeatable-predicate discard]
+   [(pair?:semantics string?:semantics bytes?:semantics symbol?:semantics)
+    single-result boolean-result repeatable-predicate fold discard]
+   [(keyword?:semantics) single-result boolean-result repeatable-predicate discard]
+   [(vector?:semantics box?:semantics number?:semantics real?:semantics rational?:semantics
+     integer?:semantics) single-result boolean-result repeatable-predicate fold discard]
+   [(exact-integer?:semantics) single-result boolean-result repeatable-predicate discard]
+   [(+:semantics -:semantics *:semantics /:semantics) single-result fold arithmetic-rewrites]
+   [(add1:semantics sub1:semantics abs:semantics) single-result]
+   [(bitwise-and:semantics bitwise-ior:semantics bitwise-xor:semantics)
+    single-result arithmetic-rewrites]
+   [(cons:semantics list:semantics list*:semantics) single-result]
+   [(car:semantics cdr:semantics caar:semantics cdar:semantics cadr:semantics caddr:semantics
+     cddr:semantics cadddr:semantics cdddr:semantics list-ref:semantics)
+    single-result literal-accessor-rewrite]
+   [(list-tail:semantics caaar:semantics caadr:semantics cadar:semantics cdaar:semantics
+     cdadr:semantics cddar:semantics caaaar:semantics caaadr:semantics caadar:semantics
+     caaddr:semantics cadaar:semantics cadadr:semantics caddar:semantics cdaaar:semantics
+     cdaadr:semantics cdadar:semantics cdaddr:semantics cddaar:semantics cddadr:semantics
+     cdddar:semantics cddddr:semantics append:semantics member:semantics memq:semantics
+     memv:semantics assoc:semantics assq:semantics assv:semantics remove:semantics remq:semantics
+     remv:semantics) single-result]
+   [(boolean=?:semantics) single-result boolean-result fold typed-comparison-rewrite]
+   [(char=?:semantics) single-result boolean-result typed-comparison-rewrite]
+   [(string=?:semantics symbol=?:semantics) single-result boolean-result fold typed-comparison-rewrite]
+   [(bytes=?:semantics string-ci=?:semantics char<?:semantics char<=?:semantics char>?:semantics
+     char>=?:semantics char-ci=?:semantics char-ci<?:semantics char-ci<=?:semantics
+     char-ci>?:semantics char-ci>=?:semantics) single-result boolean-result]
+   [(string<?:semantics string<=?:semantics string>?:semantics string>=?:semantics)
+    single-result boolean-result fold]
+   [(bytes<?:semantics bytes>?:semantics) single-result boolean-result]
+   [(=:semantics <:semantics <=:semantics >:semantics >=:semantics zero?:semantics)
+    single-result boolean-result fold]
+   [(unbox:semantics set-box!:semantics) single-result]
+   [(vector-length:semantics) single-result literal-accessor-rewrite]
+   [(vector-empty?:semantics) single-result boolean-result literal-accessor-rewrite]
+   [(vector-set!:semantics vector-fill!:semantics vector-copy:semantics vector-copy!:semantics)
+    single-result]
+   [(string-length:semantics) single-result literal-accessor-rewrite]
+   [(string-set!:semantics string-fill!:semantics substring:semantics string-copy!:semantics)
+    single-result]
+   [(bytes-length:semantics bytes-ref:semantics) single-result literal-accessor-rewrite]
+   [(bytes-set!:semantics bytes-fill!:semantics bytes-copy:semantics bytes-copy!:semantics
+     subbytes:semantics) single-result]
+   [(immutable?:semantics mutable-box?:semantics immutable-box?:semantics mutable-vector?:semantics
+     immutable-vector?:semantics mutable-string?:semantics immutable-string?:semantics
+     mutable-bytes?:semantics immutable-bytes?:semantics)
+    single-result boolean-result literal-predicate-rewrite]
+   [(mutable-hash?:semantics immutable-hash?:semantics hash?:semantics hash-eq?:semantics
+     hash-eqv?:semantics hash-equal?:semantics hash-equal-always?:semantics)
+    single-result boolean-result]
+   [(hash:semantics hasheq:semantics hasheqv:semantics hashalw:semantics make-hash:semantics
+     make-hasheq:semantics make-hasheqv:semantics make-hashalw:semantics
+     make-immutable-hash:semantics make-immutable-hasheq:semantics make-immutable-hasheqv:semantics
+     make-immutable-hashalw:semantics hash-count:semantics hash-copy:semantics) single-result]
+   [(hash-empty?:semantics hash-has-key?:semantics) single-result boolean-result]
+   [(hash-set:semantics hash-set!:semantics hash-remove:semantics hash-remove!:semantics
+     hash-clear:semantics hash-clear!:semantics) single-result]
+   [(hash-ref:semantics hash-ref-key:semantics)]
+   [(eq?:semantics eqv?:semantics equal?:semantics) single-result boolean-result fold]
+   [(equal-always?:semantics) single-result boolean-result]
+   [(eq-hash-code:semantics eqv-hash-code:semantics equal-hash-code:semantics
+     equal-always-hash-code:semantics hash-iterate-first:semantics hash-iterate-next:semantics
+     hash-iterate-key:semantics hash-iterate-value:semantics hash-iterate-pair:semantics) single-result]
+   [(hash-iterate-key+value:semantics) refuse-single-result]
+   [(hash->list:semantics hash-keys:semantics hash-values:semantics) single-result]
+   [(hash-keys-subset?:semantics) single-result boolean-result]
+   [(hash-ref!:semantics hash-update:semantics hash-update!:semantics hash-for-each:semantics
+     hash-map:semantics hash-filter:semantics hash-filter-keys:semantics
+     hash-filter-values:semantics exn:semantics make-exn:semantics) single-result]
+   [(exn?:semantics) single-result boolean-result]
+   [(exn:fail:semantics make-exn:fail:semantics) single-result]
+   [(exn:fail?:semantics) single-result boolean-result]
+   [(exn:fail:contract:semantics make-exn:fail:contract:semantics) single-result]
+   [(exn:fail:contract?:semantics) single-result boolean-result]
+   [(exn:fail:contract:arity:semantics make-exn:fail:contract:arity:semantics) single-result]
+   [(exn:fail:contract:arity?:semantics) single-result boolean-result]
+   [(exn:fail:contract:continuation:semantics make-exn:fail:contract:continuation:semantics)
+    single-result]
+   [(exn:fail:contract:continuation?:semantics) single-result boolean-result]
+   [(exn:fail:contract:divide-by-zero:semantics make-exn:fail:contract:divide-by-zero:semantics)
+    single-result]
+   [(exn:fail:contract:divide-by-zero?:semantics) single-result boolean-result]
+   [(exn:fail:contract:non-fixnum-result:semantics
+     make-exn:fail:contract:non-fixnum-result:semantics) single-result]
+   [(exn:fail:contract:non-fixnum-result?:semantics) single-result boolean-result]
+   [(exn:fail:contract:variable:semantics make-exn:fail:contract:variable:semantics) single-result]
+   [(exn:fail:contract:variable?:semantics) single-result boolean-result]
+   [(exn:fail:contract:variable-id:semantics exn-message:semantics exn-continuation-marks:semantics
+     exn:fail:read:semantics make-exn:fail:read:semantics) single-result]
+   [(exn:fail:read?:semantics) single-result boolean-result]
+   [(exn:fail:read:eof:semantics make-exn:fail:read:eof:semantics) single-result]
+   [(exn:fail:read:eof?:semantics) single-result boolean-result]
+   [(exn:fail:read:non-char:semantics make-exn:fail:read:non-char:semantics) single-result]
+   [(exn:fail:read:non-char?:semantics) single-result boolean-result]
+   [(exn:fail:read-srclocs:semantics exn:fail:out-of-memory:semantics
+     make-exn:fail:out-of-memory:semantics) single-result]
+   [(exn:fail:out-of-memory?:semantics) single-result boolean-result]
+   [(exn:fail:unsupported:semantics make-exn:fail:unsupported:semantics) single-result]
+   [(exn:fail:unsupported?:semantics) single-result boolean-result]
+   [(exn:fail:user:semantics make-exn:fail:user:semantics) single-result]
+   [(exn:fail:user?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:semantics make-exn:fail:filesystem:semantics) single-result]
+   [(exn:fail:filesystem?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:exists:semantics make-exn:fail:filesystem:exists:semantics) single-result]
+   [(exn:fail:filesystem:exists?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:version:semantics make-exn:fail:filesystem:version:semantics) single-result]
+   [(exn:fail:filesystem:version?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:errno:semantics make-exn:fail:filesystem:errno:semantics) single-result]
+   [(exn:fail:filesystem:errno?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:missing-module:semantics make-exn:fail:filesystem:missing-module:semantics)
+    single-result]
+   [(exn:fail:filesystem:missing-module?:semantics) single-result boolean-result]
+   [(exn:fail:network:semantics make-exn:fail:network:semantics) single-result]
+   [(exn:fail:network?:semantics) single-result boolean-result]
+   [(exn:fail:network:errno:semantics make-exn:fail:network:errno:semantics) single-result]
+   [(exn:fail:network:errno?:semantics) single-result boolean-result]
+   [(exn:fail:filesystem:errno-errno:semantics exn:fail:filesystem:missing-module-path:semantics
+     exn:fail:network:errno-errno:semantics exn:fail:syntax:semantics
+     make-exn:fail:syntax:semantics) single-result]
+   [(exn:fail:syntax?:semantics) single-result boolean-result]
+   [(exn:fail:syntax:missing-module:semantics make-exn:fail:syntax:missing-module:semantics)
+    single-result]
+   [(exn:fail:syntax:missing-module?:semantics) single-result boolean-result]
+   [(exn:fail:syntax:unbound:semantics make-exn:fail:syntax:unbound:semantics) single-result]
+   [(exn:fail:syntax:unbound?:semantics) single-result boolean-result]
+   [(exn:fail:syntax-exprs:semantics exn:fail:syntax:missing-module-path:semantics srcloc:semantics
+     make-srcloc:semantics) single-result]
+   [(srcloc?:semantics) single-result boolean-result]
+   [(srcloc-source:semantics srcloc-line:semantics srcloc-column:semantics
+     srcloc-position:semantics srcloc-span:semantics srcloc->string:semantics) single-result]
+   [(syntax?:semantics identifier?:semantics) single-result boolean-result]
+   [(datum->syntax:semantics syntax-e:semantics syntax->datum:semantics syntax->list:semantics
+     syntax-source:semantics syntax-line:semantics syntax-column:semantics
+     syntax-position:semantics syntax-span:semantics syntax-srcloc:semantics
+     syntax-srclocs:semantics) single-result]
+   [(exn:srclocs?:semantics) single-result boolean-result]
+   [(exn:srclocs-accessor:semantics make-prefab-struct:semantics) single-result]
+   [(prefab-key?:semantics) single-result boolean-result]
+   [(prefab-struct-key:semantics prefab-struct-type-key+field-count:semantics) single-result]
+   [(make-struct-type:semantics) refuse-single-result]
+   [(make-struct-field-accessor:semantics make-struct-field-mutator:semantics) single-result]
+   [(struct-type?:semantics struct-type-authentic?:semantics procedure-struct-type?:semantics
+     struct-constructor-procedure?:semantics struct-predicate-procedure?:semantics
+     struct-accessor-procedure?:semantics struct-mutator-procedure?:semantics)
+    single-result boolean-result]
+   [(make-struct-type-property:semantics) refuse-single-result]
+   [(struct-type-property?:semantics struct-type-property-accessor-procedure?:semantics
+     struct-type-property-predicate-procedure?:semantics) single-result boolean-result]
+   [(arity-at-least:semantics make-arity-at-least:semantics) single-result]
+   [(arity-at-least?:semantics) single-result boolean-result]
+   [(arity-at-least-value:semantics) single-result]
+   [(procedure?:semantics) single-result boolean-result fold]
+   [(procedure-arity?:semantics primitive?:semantics primitive-closure?:semantics)
+    single-result boolean-result]
+   [(procedure-arity:semantics procedure-arity-mask:semantics) single-result]
+   [(procedure-arity-includes?:semantics) single-result boolean-result]
+   [(procedure-reduce-arity:semantics procedure-reduce-arity-mask:semantics) single-result]
+   [(apply:semantics)]
+   [(compose:semantics compose1:semantics procedure-rename:semantics procedure-realm:semantics
+     procedure-specialize:semantics) single-result]
+   [(identity:semantics) single-result fold]
+   [(date:semantics make-date:semantics date*:semantics make-date*:semantics) single-result]
+   [(date?:semantics date*?:semantics) single-result boolean-result fold]
+   [(date-second:semantics date-minute:semantics date-hour:semantics date-day:semantics
+     date-month:semantics date-year:semantics date-week-day:semantics date-year-day:semantics)
+    single-result]
+   [(date-dst?:semantics) single-result boolean-result]
+   [(date-time-zone-offset:semantics date*-nanosecond:semantics date*-time-zone-name:semantics
+     current-seconds:semantics current-inexact-milliseconds:semantics
+     current-milliseconds:semantics current-process-milliseconds:semantics
+     current-gc-milliseconds:semantics seconds->date:semantics current-date:semantics
+     print-pair-curly-braces:semantics print-mpair-curly-braces:semantics
+     print-unreadable:semantics print-graph:semantics print-struct:semantics print-box:semantics
+     print-vector-length:semantics print-hash-table:semantics print-boolean-long-form:semantics
+     print-reader-abbreviations:semantics print-as-expression:semantics
+     read-square-bracket-as-paren:semantics read-curly-brace-as-paren:semantics
+     read-square-bracket-with-tag:semantics read-curly-brace-with-tag:semantics
+     read-accept-reader:semantics read-accept-lang:semantics read-accept-compiled:semantics
+     read-accept-box:semantics read-accept-bar-quote:semantics read-accept-graph:semantics
+     read-syntax-accept-graph:semantics read-accept-dot:semantics read-accept-infix-dot:semantics
+     read-accept-quasiquote:semantics read-cdot:semantics read-single-flonum:semantics
+     read-decimal-as-inexact:semantics read-case-sensitive:semantics
+     error-print-source-location:semantics load-on-demand-enabled:semantics
+     use-user-specific-search-paths:semantics) single-result]
+   [(char-alphabetic?:semantics char-lower-case?:semantics char-upper-case?:semantics
+     char-title-case?:semantics char-numeric?:semantics char-symbolic?:semantics
+     char-punctuation?:semantics char-graphic?:semantics char-whitespace?:semantics
+     char-blank?:semantics char-iso-control?:semantics char-extended-pictographic?:semantics)
+    single-result boolean-result]
+   [(char-general-category:semantics char-grapheme-break-property:semantics
+     char-utf-8-length:semantics string-grapheme-span:semantics string-utf-8-length:semantics
+     bytes-utf-8-length:semantics) single-result]
+   [(char-grapheme-step:semantics)]
+   [(complex?:semantics flonum?:semantics) single-result boolean-result fold]
+   [(double-flonum?:semantics single-flonum?:semantics single-flonum-available?:semantics
+     fixnum-for-every-system?:semantics fxzero?:semantics byte?:semantics
+     exact-nonnegative-integer?:semantics exact-positive-integer?:semantics
+     positive-integer?:semantics negative-integer?:semantics nonpositive-integer?:semantics
+     nonnegative-integer?:semantics natural?:semantics) single-result boolean-result]
+   [(positive?:semantics negative?:semantics) single-result boolean-result fold]
+   [(even?:semantics odd?:semantics) single-result boolean-result]
+   [(quotient:semantics remainder:semantics modulo:semantics) single-result]
+   [(quotient/remainder:semantics) refuse-single-result]
+   [(gcd:semantics lcm:semantics integer-sqrt:semantics) single-result]
+   [(integer-sqrt/remainder:semantics)]
+   [(round:semantics floor:semantics ceiling:semantics truncate:semantics exact-round:semantics
+     exact-floor:semantics exact-ceiling:semantics exact-truncate:semantics numerator:semantics
+     denominator:semantics bitwise-not:semantics) single-result]
+   [(bitwise-bit-set?:semantics) single-result boolean-result]
+   [(bitwise-first-bit-set:semantics bitwise-bit-field:semantics arithmetic-shift:semantics
+     integer-length:semantics) single-result]
+   [(exact?:semantics inexact?:semantics) single-result boolean-result fold]
+   [(inexact-real?:semantics nan?:semantics infinite?:semantics) single-result boolean-result]
+   [(exact->inexact:semantics inexact->exact:semantics real->double-flonum:semantics
+     rationalize:semantics make-rectangular:semantics make-polar:semantics real-part:semantics
+     imag-part:semantics magnitude:semantics angle:semantics conjugate:semantics sqrt:semantics
+     expt:semantics exp:semantics log:semantics sin:semantics cos:semantics tan:semantics
+     asin:semantics acos:semantics atan:semantics fx+:semantics fx-:semantics fx*:semantics
+     fxabs:semantics fxquotient:semantics fxremainder:semantics fxmodulo:semantics) single-result]
+   [(fx=:semantics fx<:semantics fx<=:semantics fx>:semantics fx>=:semantics)
+    single-result boolean-result]
+   [(fxmin:semantics fxmax:semantics fxand:semantics fxior:semantics fxxor:semantics
+     fxnot:semantics fxlshift:semantics fxrshift:semantics fx->fl:semantics fl->fx:semantics
+     most-positive-fixnum:semantics most-negative-fixnum:semantics fl+:semantics fl-:semantics
+     fl*:semantics fl/:semantics flabs:semantics) single-result]
+   [(fl=:semantics fl<:semantics fl<=:semantics fl>:semantics fl>=:semantics)
+    single-result boolean-result]
+   [(flmin:semantics flmax:semantics flround:semantics flfloor:semantics flceiling:semantics
+     fltruncate:semantics flsingle:semantics fllog:semantics flexp:semantics flsqrt:semantics
+     flsin:semantics flcos:semantics fltan:semantics flasin:semantics flacos:semantics
+     flatan:semantics flexpt:semantics ->fl:semantics fl->exact-integer:semantics
+     flbit-field:semantics string->list:semantics list->string:semantics bytes->list:semantics
+     list->bytes:semantics bytes-append:semantics bytes-append*:semantics string-append*:semantics
+     string->bytes/utf-8:semantics string->bytes/locale:semantics bytes->string/utf-8:semantics
+     bytes->string/latin-1:semantics symbol->string:semantics string->uninterned-symbol:semantics)
+    single-result]
+   [(symbol-interned?:semantics symbol-unreadable?:semantics symbol<?:semantics)
+    single-result boolean-result]
+   [(gensym:semantics keyword->string:semantics string->keyword:semantics) single-result]
+   [(keyword<?:semantics port?:semantics input-port?:semantics output-port?:semantics
+     string-port?:semantics port-closed?:semantics port-counts-lines?:semantics
+     byte-ready?:semantics char-ready?:semantics) single-result boolean-result]
+   [(open-input-string:semantics open-input-bytes:semantics open-output-string:semantics
+     open-output-bytes:semantics get-output-string:semantics get-output-bytes:semantics
+     close-input-port:semantics close-output-port:semantics current-input-port:semantics
+     current-error-port:semantics port-count-lines!:semantics) single-result]
+   [(port-next-location:semantics) refuse-single-result]
+   [(read-byte:semantics read-char:semantics peek-byte:semantics peek-char:semantics
+     write-byte:semantics write-char:semantics read-bytes:semantics read-string:semantics
+     read-bytes!:semantics read-string!:semantics read-bytes-avail!:semantics
+     read-bytes-avail!*:semantics peek-bytes:semantics peek-string:semantics peek-bytes!:semantics
+     peek-string!:semantics peek-bytes-avail!:semantics peek-bytes-avail!*:semantics
+     read-line:semantics read-bytes-line:semantics write-bytes:semantics write-string:semantics
+     newline:semantics flush-output:semantics) single-result]
+   [(progress-evt?:semantics port-provides-progress-evts?:semantics port-writes-atomic?:semantics
+     port-writes-special?:semantics file-stream-port?:semantics terminal-port?:semantics
+     path?:semantics path-for-some-system?:semantics path-string?:semantics path-element?:semantics
+     absolute-path?:semantics relative-path?:semantics complete-path?:semantics
+     path-has-extension?:semantics) single-result boolean-result]
+   [(string->path:semantics bytes->path:semantics path->string:semantics path->bytes:semantics
+     string->path-element:semantics bytes->path-element:semantics path-element->string:semantics
+     path-element->bytes:semantics path-convention-type:semantics build-path:semantics
+     build-path/convention-type:semantics) single-result]
+   [(split-path:semantics) refuse-single-result]
+   [(explode-path:semantics path->directory-path:semantics cleanse-path:semantics
+     path-only:semantics path-replace-extension:semantics path-add-extension:semantics
+     path-get-extension:semantics path-replace-suffix:semantics path-add-suffix:semantics)
+    single-result]
+   [(treelist?:semantics) single-result boolean-result fold]
+   [(treelist:semantics make-treelist:semantics) single-result]
+   [(treelist-empty?:semantics) single-result boolean-result]
+   [(treelist-length:semantics treelist-ref:semantics treelist-first:semantics
+     treelist-last:semantics treelist-add:semantics treelist-set:semantics treelist-take:semantics
+     treelist-drop:semantics) single-result]
+   [(treelist-split-at:semantics) refuse-single-result]
+   [(treelist-append:semantics treelist-cons:semantics treelist-insert:semantics
+     treelist-delete:semantics treelist-take-right:semantics treelist-drop-right:semantics
+     treelist-sublist:semantics treelist-reverse:semantics treelist-rest:semantics
+     treelist-append*:semantics treelist-flatten:semantics vector->treelist:semantics
+     treelist->vector:semantics list->treelist:semantics treelist->list:semantics
+     treelist-sort:semantics treelist-map:semantics treelist-for-each:semantics
+     treelist-filter:semantics treelist-find:semantics) single-result]
+   [(treelist-member?:semantics) single-result boolean-result]
+   [(treelist-index-of:semantics vector*-length:semantics vector*-ref:semantics
+     vector*-set!:semantics vector->list:semantics list->vector:semantics) single-result]
+   [(vector->values:semantics) refuse-single-result]
+   [(vector-append:semantics vector-extend:semantics vector-set/copy:semantics
+     vector-take:semantics vector-take-right:semantics vector-drop:semantics
+     vector-drop-right:semantics) single-result]
+   [(vector-split-at:semantics vector-split-at-right:semantics) refuse-single-result]
+   [(vector-memq:semantics vector-memv:semantics build-vector:semantics vector-map:semantics
+     vector-map!:semantics vector-count:semantics vector-argmin:semantics vector-argmax:semantics
+     vector-filter:semantics vector-filter-not:semantics print-syntax-width:semantics
+     error-print-width:semantics current-print:semantics current-read-interaction:semantics
+     current-readtable:semantics error-value->string-handler:semantics
+     error-syntax->string-handler:semantics error-syntax->name-handler:semantics
+     error-module-path->string-handler:semantics current-namespace:semantics
+     current-compile-realm:semantics current-compile-target-machine:semantics
+     current-directory:semantics current-directory-for-user:semantics
+     current-load-relative-directory:semantics current-environment-variables:semantics
+     current-pseudo-random-generator:semantics current-logger:semantics
+     current-thread-group:semantics current-custodian:semantics current-security-guard:semantics
+     current-parameterization:semantics) single-result]
+   [(parameter?:semantics parameterization?:semantics) single-result boolean-result]
+   [(call-with-parameterization:semantics)]
+   [(make-pseudo-random-generator:semantics) single-result]
+   [(pseudo-random-generator?:semantics) single-result boolean-result]
+   [(random:semantics random-seed:semantics flrandom:semantics make-thread-group:semantics)
+    single-result]
+   [(thread-group?:semantics) single-result boolean-result fold]
+   [(make-thread-cell:semantics) single-result]
+   [(thread-cell?:semantics) single-result boolean-result]
+   [(thread-cell-ref:semantics thread-cell-set!:semantics make-custodian:semantics) single-result]
+   [(custodian?:semantics) single-result boolean-result fold]
+   [(custodian-shutdown-all:semantics) single-result]
+   [(custodian-shut-down?:semantics) single-result boolean-result]
+   [(make-custodian-box:semantics) single-result]
+   [(custodian-box?:semantics) single-result boolean-result fold]
+   [(custodian-box-value:semantics make-security-guard:semantics) single-result]
+   [(security-guard?:semantics) single-result boolean-result fold]
+   [(make-logger:semantics) single-result]
+   [(logger?:semantics) single-result boolean-result]
+   [(logger-name:semantics) single-result]
+   [(log-level?:semantics) single-result boolean-result]
+   [(log-max-level:semantics log-message:semantics make-log-receiver:semantics) single-result]
+   [(log-receiver?:semantics) single-result boolean-result]
+   [(make-channel:semantics) single-result]
+   [(channel?:semantics channel-put-evt?:semantics) single-result boolean-result]
+   [(channel-put:semantics channel-get:semantics channel-try-get:semantics
+     channel-put-evt:semantics make-semaphore:semantics) single-result]
+   [(semaphore?:semantics semaphore-peek-evt?:semantics) single-result boolean-result]
+   [(semaphore-post:semantics) single-result]
+   [(semaphore-try-wait?:semantics) single-result boolean-result]
+   [(call-with-semaphore:semantics)]
+   [(semaphore-peek-evt:semantics) single-result]
+   [(evt?:semantics handle-evt?:semantics) single-result boolean-result]
+   [(handle-evt:semantics) single-result]
+   [(sync:semantics sync/timeout:semantics)]
+   [(make-will-executor:semantics) single-result]
+   [(will-executor?:semantics) single-result boolean-result fold]
+   [(will-register:semantics) single-result]
+   [(will-try-execute:semantics will-execute:semantics)]
+   [(vector-member:semantics) single-result]))
+
 (define primitive-semantics-entries
   (append typed-primitive-semantics-entries reviewed-primitive-behavior-entries))
 (define primitive-semantics-table (build-primitive-semantics-table primitive-semantics-entries))
+
+;; primitive-approved-core-names : symbol? ... -> (listof symbol?)
+;;   Return the core bindings explicitly approved for any of the requested uses.
+(define (primitive-approved-core-names . approvals)
+  (sort
+   (for/list ([name (in-list core-primitive-registration-names)]
+              #:do [(define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))]
+              #:when (and entry
+                          (for/or ([approval (in-list approvals)])
+                            (memq approval (primitive-semantics-approvals entry)))))
+     name)
+   symbol<?))

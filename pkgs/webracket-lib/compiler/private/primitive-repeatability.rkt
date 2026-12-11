@@ -14,17 +14,13 @@
             number? real? rational? integer? exact-integer?)
           primitive-positional-predicate-pilot-names))
 
-(define predicate-pilot-names
-  (append '(not boolean? char? string? symbol?) primitive-repeatability-refinement-names))
-
 (define character-case-names '(char-upcase char-downcase char-foldcase char-titlecase))
 
 (define typed-comparison-pilot-names
-  (append character-case-names
-          '(integer->char char->integer string-ref string string-copy string-append
-             string-append-immutable string->immutable-string string->symbol)))
+  (primitive-approved-core-names 'repeatable-typed))
 
-(define primitive-repeatability-pilot-names (append predicate-pilot-names typed-comparison-pilot-names))
+(define primitive-repeatability-pilot-names
+  (primitive-approved-core-names 'repeatable-predicate 'repeatable-typed))
 
 ;; typed-comparison-repeatability? : symbol? primitive-semantics? primitive-signature? -> boolean?
 ;;   Require explicit approval and the result and effect shape of the reviewed comparison.

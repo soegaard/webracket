@@ -22,52 +22,21 @@
 (struct primitive-fold-success (value) #:transparent)
 (struct primitive-fold-declined () #:transparent)
 
-(define approved-evaluators
-  (hasheq 'not '(portable host-not) 'fixnum? '(target wr-signed-fixnum?)
-          'boolean? '(portable host-boolean?) 'char? '(portable host-char?)
-          'null? '(portable host-null?) 'pair? '(portable host-pair?)
-          'string? '(portable host-string?) 'bytes? '(portable host-bytes?)
-          'symbol? '(portable host-symbol?) 'vector? '(portable host-vector?)
-          'box? '(portable host-box?) 'number? '(portable host-number?)
-          'real? '(portable host-real?) 'rational? '(portable host-rational?)
-          'integer? '(portable host-integer?)
-          'complex? '(portable host-complex?) 'flonum? '(portable host-flonum?)
-          'exact? '(portable host-exact?) 'inexact? '(portable host-inexact?)
-          'positive? '(portable host-positive?) 'negative? '(portable host-negative?)
-          'regexp? '(portable host-regexp?) 'pregexp? '(portable host-pregexp?)
-          'byte-regexp? '(portable host-byte-regexp?) 'byte-pregexp? '(portable host-byte-pregexp?)
-          'flvector? '(portable host-flvector?)
-          'bytes-converter? '(portable host-bytes-converter?)
-          'continuation-mark-key? '(portable host-continuation-mark-key?)
-          'continuation-mark-set? '(portable host-continuation-mark-set?)
-          'continuation-prompt-tag? '(portable host-continuation-prompt-tag?)
-          'security-guard? '(portable host-security-guard?)
-          'custodian? '(portable host-custodian?) 'custodian-box? '(portable host-custodian-box?)
-          'date? '(portable host-date?) 'date*? '(portable host-date*?)
-          'procedure? '(portable host-procedure?)
-          'thread? '(portable host-thread?) 'thread-group? '(portable host-thread-group?)
-          'treelist? '(portable host-treelist?) 'will-executor? '(portable host-will-executor?)
-          'identity '(portable host-identity)
-          '$stencil-vector? '(target wr-any-stencil-vector?)
-          '$system-stencil-vector? '(target wr-system-stencil-vector?)
-          'stencil-vector? '(target wr-stencil-vector?)
-          'stencil-vector-mask-width '(target wr-stencil-vector-mask-width)
-          '+ '(portable host-add) '- '(portable host-subtract)
-          '* '(portable host-multiply) '/ '(portable host-divide)
-          'boolean=? '(portable host-boolean=?) 'string=? '(portable host-string=?)
-          'string<? '(portable host-string<?) 'string<=? '(portable host-string<=?)
-          'string>? '(portable host-string>?) 'string>=? '(portable host-string>=?)
-          'symbol=? '(portable host-symbol=?) 'zero? '(portable host-zero?)
-          'eq? '(target wr-eq?) 'eqv? '(target wr-eqv?) 'equal? '(target wr-equal?)
-          'chaperone? '(target wr-false-on-quoted-datum) 'continuation? '(target wr-false-on-quoted-datum)
-          'fxvector? '(target wr-false-on-quoted-datum) 'subprocess? '(target wr-false-on-quoted-datum)
-          '= '(portable host-=) '< '(portable host-<) '<= '(portable host-<=)
-          '> '(portable host->) '>= '(portable host->=)))
+(define primitive-fold-pilot-names (primitive-approved-core-names 'fold))
 
-(define primitive-fold-pilot-names (sort (hash-keys approved-evaluators) symbol<?))
+(define approved-evaluators
+  (for/hasheq ([name (in-list primitive-fold-pilot-names)])
+    (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
+    (match (primitive-semantics-signatures entry)
+      [(list signature)
+       (define plan (primitive-behavior-fold (primitive-signature-behavior signature)))
+       (unless (memq (and (pair? plan) (car plan)) '(portable target))
+         (error 'primitive-fold "missing approved evaluator for ~s" name))
+       (values name plan)]
+      [_ (error 'primitive-fold "expected one signature for ~s" name)])))
 
 ;; primitive-fold-approved? : symbol? -> boolean?
-;;   Read the reviewed evaluator inventory independently of the metadata projection.
+;;   Recognize core bindings with an approved constant evaluator.
 (define (primitive-fold-approved? name)
   (hash-has-key? approved-evaluators name))
 
@@ -92,7 +61,8 @@
           '> '(real variadic) '>= '(real variadic)
           'identity '(any 1 any) 'stencil-vector-mask-width '(any 0 (literal 26))))
 
-(define primitive-typed-comparison-rewrite-names '(boolean=? char=? string=? symbol=?))
+(define primitive-typed-comparison-rewrite-names
+  (primitive-approved-core-names 'typed-comparison-rewrite))
 
 ;; reviewed-predicate-signature : primitive-semantics? -> (or/c primitive-signature? #f)
 ;;   Require one unrestricted operand and one boolean result.
@@ -238,17 +208,8 @@
          (define canonical (canonical-identifier name))
          (and canonical (free-identifier=? id canonical) (list 'core name)))))
 
-;; The order is the reviewed precedence when more than one rule can apply.
-(define approved-arithmetic-rewrites
-  '([+ unary-identity regroup-exact-integers drop-zero]
-    [* unary-identity zero-annihilator regroup-exact-integers drop-one]
-    [- subtract-zero regroup-subtraction]
-    [/ divide-by-one regroup-division]
-    [bitwise-and unary-identity zero-annihilator regroup-bitwise-constants drop-minus-one]
-    [bitwise-ior unary-identity regroup-bitwise-constants drop-zero]
-    [bitwise-xor unary-identity regroup-bitwise-constants drop-zero]))
-
-(define primitive-arithmetic-rewrite-names (map car approved-arithmetic-rewrites))
+(define primitive-arithmetic-rewrite-names
+  (primitive-approved-core-names 'arithmetic-rewrites))
 
 ;; reviewed-arithmetic-signature : symbol? primitive-semantics? -> (or/c primitive-signature? #f)
 ;;   Validate the core lowering and the complete numeric or bitwise call shape.
@@ -273,14 +234,14 @@
 ;; make-primitive-arithmetic-rewrite-table : hash? -> immutable-hash?
 ;;   Admit reviewed rules in their original order for the declared signature.
 (define (make-primitive-arithmetic-rewrite-table table)
-  (for/hash ([row (in-list approved-arithmetic-rewrites)])
-    (define name (car row))
+  (for/hash ([name (in-list primitive-arithmetic-rewrite-names)])
     (define key (list 'core name))
     (define entry (primitive-semantics-ref table key))
+    (define declaration (primitive-semantics-ref primitive-semantics-table key))
     (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
     (values key
             (if (reviewed-arithmetic-signature name entry)
-                (for/list ([rule (in-list (cdr row))]
+                (for/list ([rule (in-list (primitive-semantics-rewrites declaration))]
                            #:when (memq rule (primitive-semantics-rewrites entry)))
                   rule)
                 '()))))
@@ -316,13 +277,16 @@
     (cdddr (pair) any #f)
     (list-ref (pair exact-nonnegative-integer) any #f)))
 
-(define primitive-literal-accessor-rewrite-names (map car literal-accessor-shapes))
+(define primitive-literal-accessor-rewrite-names
+  (primitive-approved-core-names 'literal-accessor-rewrite))
 
 ;; make-primitive-literal-accessor-rewrite-table : hash? -> immutable-hash?
 ;;   Check the declared permission and signature for each reviewed literal accessor.
 (define (make-primitive-literal-accessor-rewrite-table table)
-  (for/hash ([shape (in-list literal-accessor-shapes)])
-    (match-define (list name argument-types result-type range-check) shape)
+  (for/hash ([name (in-list primitive-literal-accessor-rewrite-names)])
+    (match-define (list _ argument-types result-type range-check)
+      (or (assq name literal-accessor-shapes)
+          (error 'primitive-fold "missing literal accessor implementation: ~s" name)))
     (define key (list 'core name))
     (define entry (primitive-semantics-ref table key))
     (unless entry (error 'primitive-fold "missing approved declaration: ~s" key))
@@ -344,8 +308,7 @@
                    [_ #f])))))
 
 (define primitive-literal-predicate-rewrite-names
-  '(immutable? mutable-box? immutable-box? mutable-vector? immutable-vector?
-    mutable-string? immutable-string? mutable-bytes? immutable-bytes?))
+  (primitive-approved-core-names 'literal-predicate-rewrite))
 
 ;; make-primitive-literal-predicate-rewrite-table : hash? -> immutable-hash?
 ;;   Require explicit permission and a unary boolean signature for each reviewed predicate.

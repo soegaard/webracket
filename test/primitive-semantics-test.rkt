@@ -94,8 +94,25 @@
   (check-equal? (primitive-semantics-predicate description) 'unknown)
   (check-equal? (primitive-semantics-lowering description) 'unknown)
   (check-equal? (primitive-semantics-rewrites description) '())
+  (check-equal? (primitive-semantics-approvals description) '())
   (check-false (primitive-signature-result-arity sig 1))
   (check-false (primitive-signature-result-arity sig 2)))
+
+(test-case "optimizer approvals are explicit and belong to verified core declarations"
+  (define approved
+    (parse '([binding (core probe)] [signatures [([x any]) -> (values boolean)]]
+             [approvals single-result boolean-result])))
+  (check-equal? (primitive-semantics-approvals approved) '(single-result boolean-result))
+  (check-false (memq 'probe (primitive-approved-core-names 'boolean-result)))
+  (check-bad #rx"optimizer approvals require a core binding"
+             '([binding (provider example/not probe)] [signatures [() -> unknown]] [approvals discard]))
+  (check-bad #rx"duplicate optimizer approval"
+             '([binding (core probe)] [signatures [() -> unknown]] [approvals discard discard]))
+  (check-bad #rx"optimizer-approval"
+             '([binding (core probe)] [signatures [() -> unknown]] [approvals magic]))
+  (check-bad #rx"conflicting single-result approvals"
+             '([binding (core probe)] [signatures [() -> unknown]]
+               [approvals single-result refuse-single-result])))
 
 (test-case "core, provider, and unrelated same-named bindings stay separate"
   (define provider

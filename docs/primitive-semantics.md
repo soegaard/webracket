@@ -22,7 +22,9 @@ The positional catalog originally supplied only argument counts for 648
 primitives. Their declarations in `private/primitive-behavior-facts.rkt` now
 record the runtime facts established by source review. The review describes
 each supported call shape and records uncertainty where the implementation
-leaves a field open. Optimizer adapters use independent lists of adopted facts.
+leaves a field open. The reviewed declarations carry explicit permissions for
+single-result and boolean-result proofs, repeatability, folding, and unused-call
+elimination.
 The validation checks observed behavior, audits runtime helpers, and compares
 the existing compiler tables.
 Module and module-free programs run in both runtimes, with simplification
@@ -44,6 +46,7 @@ for the source evidence, dispatch limits, and negative controls.
   [predicate type]
   [fold fold-spec]
   [rewrites rule-id ...]
+  [approvals approval-id ...]
   [lowering lowering-id]
   [notes string ...])
 ```
@@ -126,6 +129,7 @@ return `#f` from this query; neither is treated as zero or one result.
 | `predicate` | `unknown` (default) or a target type |
 | `fold` | `never` (default) or an evaluator description |
 | `rewrites` | No rules by default |
+| `approvals` | No optimizer permissions by default |
 | `lowering` | `unknown` by default |
 
 Effects include `(read region)`, `(write region)`, `(io region)`,
@@ -295,6 +299,14 @@ synthetic kernel export and core runtime symbol lists. The positions preserve
 the established symbol order independently of the compiler's registration
 order. Use the next unused position when adding a name to both lists.
 
+An optional third field controls first-class core procedure objects.
+`direct-only` marks the 17 helpers that have only a direct calling convention.
+`keep-core-object` marks the 54 registrations whose core objects are emitted
+even when an FFI declaration uses the same name. A compiler-only row with a
+policy uses `#f` for its position. The registry produces 1,426 core objects
+with no active foreign declarations. The arity evidence suite tracks 28
+dispatch gaps independently of procedure-object availability.
+
 The ten entries in `kernel-compatibility-symbols` retain their existing module
 and symbol roles. They include the `prop:procedure` value and the façade or
 expander names for collection lookup and syntax. Compiler-only registrations
@@ -309,26 +321,32 @@ The inventory regression checks compiler registration against the core
 semantics records, exercises the FFI call, and links a procedure-property
 module from published artifacts after its source is removed.
 
-## First compiler consumer: argument arity
+## Argument arity and Wasm call shapes
 
-`private/primitive-arity.rkt` projects argument counts for 1,443 explicitly approved
-core entries. The projection drops every other fact. Source identifiers require
+`private/primitive-arity.rkt` projects argument counts by walking all 1,443 core
+registrations and requiring a semantics declaration for each. Source identifiers require
 verified binding identity, including renamed imports; bare spelling does not
 establish ownership. Existing compiler-owned primitive IDs use explicit `(core
-name)` keys. FFI declarations and provider-owned aliases retain their existing
-handling, and references outside the adoption list use the legacy lookup.
-Existing runtime primitive objects use the same arity projection as the compiler.
-Their result-count metadata comes from `priminfo.rkt`, which also determines
-whether the runtime creates a first-class object for a primitive.
-`letrec` lowering and simplifier profiling also read behavior from this
-module's signatures.
+name)` keys. FFI declarations and compiler-internal debug helpers supply their
+own arities. Provider ownership still governs whether a source call can use the
+core arity. The 648 original positional entries come from their reviewed
+behavior declarations. The original positional and Wasm dispatch audit is in
+`test/support/primitive-arity-catalog.rkt`.
+
+The Wasm generator uses the same arity projection for each procedure object.
+Core objects carry `#f` in the guest-visible result-arity field. The inlining
+table derives the full argument range for 403 of its 418 entries. Fifteen direct
+Wasm entry points have explicit ranges that differ from their reported arities.
+The backend supplies optional argument defaults, rest argument placement, and
+first-class invokers.
 
 The adapter's internal `current-primitive-arity-mode` parameter supports `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the legacy answer and
 raises on disagreement with a declaration. For 17 direct-only helpers, comparison
 accepts the audited target shape when the legacy lookup returns `#f`. Metadata
-mode uses the declared arity without consulting host reflection. This is a
-verification interface, not a CLI option. Arity memoization distinguishes modes
+mode uses the declared arity. The regression harness supplies an independent
+reflection reference in `test/support/primitive-reflection-reference.rkt` for
+legacy and comparison modes. Arity memoization distinguishes modes
 and ownership exclusions, and the existing per-parse FFI reset clears the cache.
 Comparison checks apply when queries execute; verification must not bypass those
 queries by reusing already compiled output. The migration was exercised in
@@ -343,6 +361,11 @@ the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
 The compiler-source fingerprints include the inventory, metadata, and adapters.
+Editing only the independent reflection reference yields an ordinary cache hit
+and a separate-compilation no-op.
+Separate expansion records the primitive façade's source when available. It
+then detects an edit before the host bytecode loader runs. A comment-only edit
+can refresh expansion while reusing the existing Wasm.
 It also publishes a dependency, removes its source, and verifies that a new
 consumer compiles and runs using the published artifacts, followed by a no-op.
 That dependency exercises single-result proofs, including vector reads across
@@ -370,12 +393,14 @@ twenty-one additional pair selectors, the sixteen mutability and hash
 predicates, twenty-two core hash operations, eighteen Unicode queries,
 nineteen numeric predicates, and twenty-two operations for division, roots,
 rounding, rational queries, and bits.
-Every declared signature must have exactly one fixed
-result. Both the getter and setter signatures of
+The `single-result` approval requires exactly one fixed result for every
+declared signature. Both the getter and setter signatures of
 `current-output-port` must satisfy this check. Result types do not cross the
-adapter boundary. Unknown, `never`, conditional and varying result counts produce
-no proof; a missing entry uses the legacy lookup. A present entry with no proof
-does not fall back to a more optimistic answer.
+adapter boundary. Unknown, conditional, and varying results give a conservative
+answer. The 22 decisions formerly supplied by reflection now have explicit
+approvals. `single-result-or-nonreturn` lets the one-result check also accept an
+audited signature marked `never`, such as `raise` or the two-argument
+`continuation-prompt-available?` path. The call still runs and can raise.
 
 The adapter records a refusal for the 19 reviewed primitives that can return
 multiple values or have an unknown result count. Examples include
@@ -386,9 +411,10 @@ have reviewed single-result proofs.
 The compiler's `single-valued-primitive?` query uses this projection for verified
 core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are
-excluded before consulting the cache. Other primitives retain the independent
-`single-valued-primitive?/legacy` decision, including `values` and
-`call-with-values`. Neither the SCC result-count adapter nor the unary `values`
+excluded before consulting the cache. Primitives without a proof receive the
+conservative answer, including `values` and `call-with-values`. The 489
+registrations outside the approval projection agree on that answer with the
+independent reference. Neither the SCC result-count adapter nor the unary `values`
 identity adapter changes this query. Using call-specific result counts in the
 simplifier's single-value proof would require another reviewed change.
 
@@ -402,6 +428,23 @@ and discrepancies for other bindings. The original five entries agree with the
 legacy proof; comparison was exercised before selecting the metadata default.
 Memoization distinguishes modes and is cleared by the per-parse FFI reset.
 The evidence report uses the legacy query so comparison stays independent.
+
+### Optimizer approvals
+
+The typed declarations attach approvals in their entry roster. The reviewed
+positional catalog records them beside each approved binding. An
+`[approvals ...]` clause can also specify permissions in an individual
+declaration. Each adapter projects its own permissions and validates the
+signature and behavior required by its optimization.
+
+| Approval | Consumer |
+| --- | --- |
+| `single-result`, `single-result-or-nonreturn`, `refuse-single-result` | Primitive-wide result-count proofs |
+| `boolean-result` | Boolean-valued expression simplification |
+| `repeatable-predicate`, `repeatable-typed` | Comparison simplification with repeatable operands |
+| `fold` | The declared constant evaluator and its operand guards |
+| `arithmetic-rewrites`, `typed-comparison-rewrite`, `literal-accessor-rewrite`, `literal-predicate-rewrite` | The named rewrite family and its shape checks |
+| `discard` | Unused-call elimination after operand and result checks |
 
 The first five entries change where an existing proof comes from. Adopting
 `vector-ref` adds precision: Racket CS can reflect an unconstrained result count,

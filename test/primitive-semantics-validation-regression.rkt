@@ -4,6 +4,7 @@
 ;; Run with tools/verify-separate.py tests and an explicit --racket.
 (require json rackunit racket/runtime-path
          (only-in racket/bool boolean=? symbol=?)
+         (only-in racket/treelist treelist?)
          "support/primitive-semantics-validation.rkt"
          "support/primitive-boolean-result-cases.rkt"
          "support/primitive-fold-cases.rkt"
@@ -286,11 +287,19 @@
                  (returned #t))))))
 
 (define evaluators
+  ;; Compare scalar equality independently. The identity-sensitive literal
+  ;; cases are in primitive-remaining-fold-regression.rkt.
   (hash-set* unary-fold-evaluators 'host-not not 'wr-signed-fixnum? wr-signed-fixnum?
              'host-add + 'host-subtract - 'host-multiply * 'host-divide /
              'host-boolean=? boolean=? 'host-string=? string=? 'host-symbol=? symbol=? 'host-zero? zero?
              'host-string<? string<? 'host-string<=? string<=? 'host-string>? string>? 'host-string>=? string>=?
-             'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
+             'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=
+             'wr-eq? eq? 'wr-eqv? eqv? 'wr-equal? equal?
+             'host-procedure? procedure? 'host-date? date? 'host-date*? date*? 'host-treelist? treelist?
+             'host-complex? complex? 'host-flonum? flonum? 'host-positive? positive?
+             'host-negative? negative? 'host-exact? exact? 'host-inexact? inexact?
+             'host-thread-group? thread-group? 'host-custodian? custodian? 'host-custodian-box? custodian-box?
+             'host-security-guard? security-guard? 'host-will-executor? will-executor?))
 
 ;; boolean-cases-for : boolean? -> list?
 ;;   Include the renamed and foreign comparison cases for module programs.
@@ -985,6 +994,7 @@
       ,@(if (eq? (primitive-semantics-predicate entry) 'unknown) '()
             `([predicate ,(primitive-semantics-predicate entry)]))
       [rewrites ,@(primitive-semantics-rewrites entry)]
+      [approvals ,@(primitive-semantics-approvals entry)]
       [lowering ,(primitive-semantics-lowering entry)]
       [notes ,@(primitive-semantics-notes entry)]))
   (parse-primitive-semantics (primitive-semantics-name entry) clauses))
