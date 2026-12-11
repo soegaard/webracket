@@ -126,11 +126,9 @@
 ;; runtime-primitive-initializer-bindings : (listof symbol?) -> (listof list?)
 ;;   Return primitive global initializer metadata in runtime emission order.
 (define (runtime-primitive-initializer-bindings active-described-primitives)
-  (for/list ([pr (in-list active-described-primitives)]
-             #:do [(define desc (primitive->description pr))])
-    (list pr
-          (primitive-arity-ref (list 'core pr) (lambda () (primitive-description-arity desc)))
-          (primitive-description-result-arity desc))))
+  (for/list ([pr (in-list active-described-primitives)])
+    (list pr (primitive-arity-ref (list 'core pr)
+                                 (lambda () (primitive-description-arity (primitive->description pr)))))))
 
 ;; runtime-ffi-primitive-initializer-bindings : (listof foreign?) -> (listof list?)
 ;;   Return FFI primitive global initializer metadata in active foreign order.
@@ -224,9 +222,7 @@
   (check-equal? (hash-ref (runtime-ffi-global->symbol sample-foreigns) '$prim:ffi-a)
                 'ffi-a)
   (check-equal? (runtime-primitive-initializer-bindings '(cons))
-                (list (list 'cons
-                            (primitive-description-arity (primitive->description 'cons))
-                            (primitive-description-result-arity (primitive->description 'cons)))))
+                '((cons 2)))
   (check-equal? (runtime-ffi-primitive-initializer-bindings sample-foreigns)
                 '((ffi-a 1)
                   (ffi-b 2)))

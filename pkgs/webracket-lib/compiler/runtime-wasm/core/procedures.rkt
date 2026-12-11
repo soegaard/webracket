@@ -400,13 +400,12 @@
   (for/list ([pr (in-list primitive-names)])
     `(global ,(ffi-global-name pr) (mut (ref eq)) ,(Imm (undefined)))))
 
-;; procedure-primitive-initializer-forms : (listof (list/c symbol? any/c any/c)) -> (listof datum?)
+;; procedure-primitive-initializer-forms : (listof (list/c symbol? procedure-arity?)) -> (listof datum?)
 ;;   Initialize primitive globals as $PrimitiveProcedure values.
 (define (procedure-primitive-initializer-forms primitive-arities)
   (for/list ([entry (in-list primitive-arities)])
     (define pr           (first entry))
     (define ar           (second entry))
-    (define result-arity (third entry))
     (define shape        (primitive-arity->shape pr ar))
     (define $name ($ (string->symbol (~a "symbol:" pr))))
     `(global.set ,($ (prim: pr))
@@ -419,8 +418,7 @@
                   #;(ref.func $primitive-invoke)
                   (ref.func ,($ (shape->invoker shape)))
                   (ref.func ,($ pr))
-                  ,(Imm #f
-                        #;(arity->internal-representation result-arity))))))
+                  ,(Imm #f)))))
 
 ;; procedure-ffi-primitive-initializer-forms : (listof (list/c symbol? exact-nonnegative-integer?)) -> (listof datum?)
 ;;   Initialize FFI primitive globals as $PrimitiveProcedure values.
@@ -4505,7 +4503,7 @@
 
   (define primitive-init
     (first (procedure-primitive-initializer-forms
-            (list (list 'foo 2 1)))))
+            '((foo 2)))))
   (check-equal? (first primitive-init) 'global.set)
   (check-equal? (second primitive-init) '$prim:foo)
   (check-true (tree-member? '(ref.func $primitive-invoke:shape-2) primitive-init))
@@ -4513,7 +4511,7 @@
 
   (define peek-bytes-avail-init
     (first (procedure-primitive-initializer-forms
-            (list (list 'peek-bytes-avail! '(2 3 4 5 6) 1)))))
+            '((peek-bytes-avail! (2 3 4 5 6))))))
   (check-true (tree-member? '(ref.func $primitive-invoke:shape-33)
                             peek-bytes-avail-init))
 

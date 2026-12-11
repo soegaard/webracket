@@ -108,7 +108,7 @@
        "(define-foreign error #:module \"standard\" #:name \"truthy?\" (-> (boolean) (boolean)))\n"
        ffi)
       (define bootstrap (build-path work "bootstrap.rkt"))
-      (display-to-file "(displayln (format \"value=~a\" 7))\n" bootstrap)
+      (display-to-file "(displayln (format \"value=~a\" 7))\n(displayln (primitive-result-arity cons))\n" bootstrap)
       (define property (build-path work "property.rkt"))
       (display-to-file
        #<<RKT
@@ -125,7 +125,7 @@ RKT
       (display-to-file "#lang webracket/base\n(displayln (format \"a~\\n    b\"))\n" provider)
       (define ordinary-cases
         (list (list 'ffi ffi-source (list "--no-io-format-provider" "--ffi" ffi) "(#t #f)\n#<void>\n")
-              (list 'bootstrap bootstrap '("--no-io-format-provider") "value=7\n#<void>\n")
+              (list 'bootstrap bootstrap '("--no-io-format-provider") "value=7\n#f\n#<void>\n")
               (list 'property property '("--no-io-format-provider") "(5 4 5)\n#<void>\n")
               (list 'provider provider '("--io-format-provider") "ab\n#<void>\n")))
       (for* ([runtime '(monolithic split)]

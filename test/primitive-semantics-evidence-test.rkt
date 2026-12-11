@@ -74,7 +74,8 @@
          "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-helper-index.rkt"
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/shared-types.rkt" generate-shared-types)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-primitives.rkt"
-                  runtime-described-primitives runtime-primitive-initializer-bindings)
+                  runtime-described-primitives runtime-primitive-initializer-bindings
+                  runtime-primitive-initializer-forms)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/ffi.rkt"
                   unsafe-ffi-runtime-only-helper-forms)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core/linklets.rkt"
@@ -610,14 +611,17 @@
     (check-false (null? packs))
     (check-true (andmap (lambda (form) (= (caddr form) count)) packs))))
 
-(test-case "runtime primitive objects retain their legacy initialization data"
+(test-case "runtime primitive objects retain their legacy arities and emit unknown result arity"
   (define names (runtime-described-primitives (map primitive-semantics-name primitive-semantics-entries)))
   (define legacy
-    (parameterize ([current-primitive-arity-mode 'legacy])
-      (runtime-primitive-initializer-bindings names)))
-  (for ([mode '(compare metadata)])
+    (for/list ([name (in-list names)])
+      (list name (primitive-description-arity (primitive->description name)))))
+  (for ([mode '(legacy compare metadata)])
     (parameterize ([current-primitive-arity-mode mode])
-      (check-equal? (runtime-primitive-initializer-bindings names) legacy (symbol->string mode)))))
+      (check-equal? (runtime-primitive-initializer-bindings names) legacy (symbol->string mode))))
+  (for ([form (in-list (runtime-primitive-initializer-forms names))])
+    (check-equal? (last (caddr form)) `(ref.i31 (i32.const ,(immediate-rep #f)))
+                  (symbol->string (cadr form)))))
 
 (test-case "all typed roots and reviewed support helpers are in the runtime inventory"
   (check-equal? (sort (hash-keys inventories) symbol<?) (sort (map primitive-semantics-name typed-entries) symbol<?))
