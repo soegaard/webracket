@@ -470,14 +470,38 @@
          (close-input-port in)
          (close-output-port out)
          (list before (list (port-closed? in) (port-closed? out)) (observe-port-status #f))))
+
+(struct wrapped-input (port) #:property prop:input-port 0)
+(struct duplex (in out) #:property prop:input-port 0 #:property prop:output-port 1)
+
+;; observe-input-wrapper-status : procedure? -> list?
+;;   Query a wrapper and its nested alias around the same concrete input port.
+(define (observe-input-wrapper-status wrap)
+  (define in (open-input-bytes #"ABC"))
+  (define alias (wrap in))
+  (define nested (wrapped-input alias))
+  (define before (list (observe-port-status alias) (observe-port-status nested)))
+  (close-input-port in)
+  (list before (list (observe-port-status alias) (observe-port-status nested))))
+
+(probe 'port-closed-property-input
+       (lambda () (observe-input-wrapper-status wrapped-input)))
+(probe 'port-closed-property-input-direct
+       (lambda ()
+         (observe-input-wrapper-status
+          (lambda (p)
+            (struct direct-input () #:property prop:input-port p)
+            (direct-input)))))
 (probe 'port-closed-property-dual
        (lambda ()
-         (struct duplex (in out) #:property prop:input-port 0 #:property prop:output-port 1)
          (define in (open-input-bytes #""))
          (define out (open-output-bytes))
          (define both (duplex in out))
+         (define before (observe-port-status both))
          (close-output-port out)
-         (list (port-closed? in) (port-closed? out) (observe-port-status both))))
+         (define after-output (observe-port-status both))
+         (close-input-port in)
+         (list before after-output (observe-port-status both))))
 RKT
   )
 
@@ -550,12 +574,16 @@ RKT
     (port-closed-property-concrete ((#f #f) (#t #t)))
     (port-closed-property-direct ((#f #f) (#t #t)))
     (port-closed-plain ((#f #f) (#t #t) contract))
-    (port-closed-property-dual (#f #t contract))))
+    (port-closed-property-input ((#f #f) (#t #t)))
+    (port-closed-property-input-direct ((#f #f) (#t #t)))
+    (port-closed-property-dual (#f #f #t))))
 
 (define discard-close-source
   #<<RKT
 (struct wrapped-output (port) #:property prop:output-port 0)
 (struct another-output (port) #:property prop:output-port 0)
+(struct wrapped-input (port) #:property prop:input-port 0)
+(struct duplex (in out) #:property prop:input-port 0 #:property prop:output-port 1)
 
 (define (observe thunk)
   (catch exn:fail? (lambda (e) (if (exn:fail:contract? e) 'contract 'closed)) thunk))
@@ -583,6 +611,10 @@ RKT
        (list (observe (lambda () (port-closed? a)))
              (observe (lambda () (port-closed? b)))
              (observe (lambda () (port-closed? new-alias))))))
+(displayln
+ (list 'port-closed-property-empty-input
+       (observe (lambda () (port-closed? (wrapped-input #f))))
+       (observe (lambda () (port-closed? (duplex #f new-alias))))))
 RKT
   )
 
@@ -664,5 +696,6 @@ RKT
     (test-case discard-label
       (check-program! discard-label discard-text
                       '((close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0))
-                        (port-closed-property-discard (#f #f) (#t #t #t)))
+                        (port-closed-property-discard (#f #f) (#t #t #t))
+                        (port-closed-property-empty-input #f #f))
                       options))))

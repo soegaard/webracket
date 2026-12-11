@@ -200,6 +200,7 @@
     $struct-has-property?/i32
     $input-port-like?/i32
     $output-port-like?/i32
+    $prop-port-target
     $prop-output-port-target
     $resolve-output-port/who
     $port-like?/i32
@@ -586,14 +587,15 @@
                  (ref.cast (ref $StructTypeProperty)
                            (global.get $prop:output-port))))
 
-     ;; prop-output-port-target : any/c -> (or/c output-port? #f)
-     ;;   Follow direct properties and indexed fields to a concrete output port.
-     ;;   Return #f when no concrete port is reachable. For a recognized wrapper
-     ;;   with an unusable field, Racket uses a discard port.
-     (func $prop-output-port-target
-           (param $v (ref eq))
-           (result   (ref eq))
+     ;; prop-port-target : any/c i32 -> (or/c port? #f)
+     ;;   Follow one port property through direct values and indexed fields.
+     ;;   Return #f when no concrete port in the selected direction is reachable.
+     (func $prop-port-target
+           (param $v      (ref eq)) ;; value to resolve
+           (param $input? i32)      ;; 1 for input, 0 for output
+           (result        (ref eq))
 
+           (local $property   (ref $StructTypeProperty))
            (local $struct     (ref $Struct))
            (local $prop-val   (ref eq))
            (local $idx        i32)
@@ -602,18 +604,25 @@
            (local $interval   i32)
            (local $distance   i32)
 
-           (if (ref.test (ref $OutputPort) (local.get $v))
-               (then (return (local.get $v))))
+           (local.set $property
+                      (ref.cast (ref $StructTypeProperty)
+                                (if (result (ref eq)) (local.get $input?)
+                                    (then (global.get $prop:input-port))
+                                    (else (global.get $prop:output-port)))))
            (local.set $checkpoint (local.get $v))
            (local.set $interval (i32.const 1))
            (loop $resolve
+                 (if (if (result i32) (local.get $input?)
+                         (then (ref.test (ref $InputPort) (local.get $v)))
+                         (else (ref.test (ref $OutputPort) (local.get $v))))
+                     (then (return (local.get $v))))
                  (if (i32.eqz (ref.test (ref $Struct) (local.get $v)))
                      (then (return (global.get $false))))
                  (local.set $struct (ref.cast (ref $Struct) (local.get $v)))
                  (local.set $prop-val
                             (call $struct-type-property-lookup
                                   (struct.get $Struct $type (local.get $struct))
-                                  (ref.cast (ref $StructTypeProperty) (global.get $prop:output-port))
+                                  (local.get $property)
                                   (global.get $false)))
                  (if (call $fixnum?/i32 (local.get $prop-val))
                      (then
@@ -625,8 +634,6 @@
                           (then (return (global.get $false))))
                       (local.set $v (array.get $Array (local.get $fields) (local.get $idx))))
                      (else (local.set $v (local.get $prop-val))))
-                 (if (ref.test (ref $OutputPort) (local.get $v))
-                     (then (return (local.get $v))))
                  ;; Compare against checkpoints at doubling intervals to detect cycles.
                  (if (ref.eq (local.get $v) (local.get $checkpoint))
                      (then (return (global.get $false))))
@@ -637,6 +644,13 @@
                            (local.set $distance (i32.const 0))))
                  (br $resolve))
            (unreachable))
+
+     ;; prop-output-port-target : any/c -> (or/c output-port? #f)
+     ;;   Follow output wrappers to their concrete port or return #f for the fallback.
+     (func $prop-output-port-target
+           (param $v (ref eq)) ;; value to resolve
+           (result   (ref eq))
+           (return_call $prop-port-target (local.get $v) (i32.const 0)))
 
      ;; resolve-output-port/who : symbol? any/c -> (or/c output-port? #f)
      ;;   Validate the argument and resolve wrappers, returning #f for the discard port.
@@ -737,25 +751,30 @@
                      (unreachable))))
 
      ;; port-closed? : port? -> boolean?
-     ;;   Read the closed state of a concrete port or an output wrapper's target.
+     ;;   Read the closed state of a concrete port or a wrapper's target.
      (func $port-closed? (type $Prim1)
            (param $p (ref eq)) ;; port?
            (result   (ref eq))
 
+           (local $input? i32)
+
            (if (i32.eqz (ref.test (ref $Port) (local.get $p)))
                (then
                 ;; Racket selects the input side for wrappers with both properties.
-                (if (i32.or (call $input-port-like?/i32 (local.get $p))
-                            (i32.eqz (call $output-port-like?/i32 (local.get $p))))
+                (local.set $input? (call $input-port-like?/i32 (local.get $p)))
+                (if (i32.eqz (i32.or (local.get $input?)
+                                    (call $output-port-like?/i32 (local.get $p))))
                     (then (call $raise-argument-error1
                                 (global.get $symbol:port-closed?)
                                 (global.get $string:port?)
                                 (local.get $p))
                           (unreachable)))
-                (local.set $p (call $prop-output-port-target (local.get $p)))))
+                (local.set $p (call $prop-port-target (local.get $p) (local.get $input?)))))
            (if (result (ref eq))
                (if (result i32) (ref.eq (local.get $p) (global.get $false))
-                   (then (global.get $discard-output-port-closed))
+                   ;; The empty-input fallback is open in this status path.
+                   (then (i32.and (i32.eqz (local.get $input?))
+                                  (global.get $discard-output-port-closed)))
                    (else (struct.get $Port $closed (ref.cast (ref $Port) (local.get $p)))))
                (then (global.get $true))
                (else (global.get $false))))
