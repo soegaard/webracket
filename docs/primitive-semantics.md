@@ -4,7 +4,7 @@
 arities for all 1,443 registered core primitives. The compiler also consumes
 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-65 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
 permissions, 40 fixed result counts and the call-specific count for `values`, its unary
 identity simplification, 53 comparison-repeatability decisions, and
@@ -550,7 +550,7 @@ their normal runtime checks and evaluation.
 
 ## Fourth compiler consumer: constant folding
 
-`private/primitive-fold.rkt` uses 65 reviewed constant-fold policies, including
+`private/primitive-fold.rkt` uses 69 reviewed constant-fold policies, including
 predicate, arithmetic, comparison, identity, and stencil calls.
 The compiler supplies explicit host and target evaluators, including
 `wr-signed-fixnum?`. The metadata parser records symbolic evaluator names.
@@ -579,9 +579,9 @@ valid argument. As a result, `(boolean? (quote-syntax marker))` and
 Source queries verify binding identity, including renamed imports, and exclude
 provider aliases and FFI overrides. Nonconstant operands, operand effects,
 zero/multiple operand values and lexical shadows retain their existing handling.
-The reviewed evaluator inventory supplies legacy permission for the 65 adopted
-folds. The four remaining `foldable` flags in `primitives-db.rkt` supply permission
-for the legacy fallback, which evaluates calls through `webracket/primitives`.
+The reviewed evaluator inventory supplies legacy permission for all 69 adopted
+folds. The independent legacy evaluator uses `webracket/primitives` for host
+evaluation, with target operand checks where needed.
 Discardability and repeatability have their own adapters.
 
 The internal `current-primitive-fold-mode` parameter provides `legacy`, `compare`
@@ -626,9 +626,13 @@ representations. `eqv?` also admits exact integers outside the fixnum range.
 and boxes whose contents pass a bounded walk. Hashes, including hashes nested
 in containers, reach the runtime's key comparisons.
 
-The remaining flags cover `fxvector?`, `chaperone?`, `continuation?`, and
-`subprocess?`.
-[Reproductions and proposed fixes](primitive-semantics-validation.md#remaining-foldable-flags)
+Parsing validates runtime quotation data before the optional simplifier.
+The quotation lowerer uses the same literal classification and child
+traversal. The `fxvector?`, `chaperone?`, `continuation?`, and `subprocess?`
+policies fold supported quoted operands to the target result `#f`. These
+adoptions complete the removal of the `foldable` property from the primitive
+database.
+[Quotation validation regressions](primitive-semantics-validation.md#quotation-validation-and-constant-false-folds)
 
 ### Constant folding and repeatability for the reviewed unary predicates
 

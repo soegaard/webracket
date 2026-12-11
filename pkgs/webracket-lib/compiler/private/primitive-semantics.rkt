@@ -98,6 +98,7 @@
            'host-identity 'portable 'wr-stencil-vector-mask-width 'target
            'wr-any-stencil-vector? 'target 'wr-system-stencil-vector? 'target 'wr-stencil-vector? 'target
            'wr-eq? 'target 'wr-eqv? 'target 'wr-equal? 'target
+           'wr-false-on-quoted-datum 'target
            'host-add 'portable 'host-subtract 'portable 'host-multiply 'portable 'host-divide 'portable
            'host-boolean=? 'portable 'host-string=? 'portable 'host-symbol=? 'portable 'host-zero? 'portable
            'host-string<? 'portable 'host-string<=? 'portable 'host-string>? 'portable 'host-string>=? 'portable
@@ -437,6 +438,7 @@
                                  (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))
                                  ($stencil-vector? . 1) ($system-stencil-vector? . 1)
                                  (stencil-vector? . 1) (stencil-vector-mask-width . 0)
+                                 (chaperone? . 1) (continuation? . 1) (fxvector? . 1) (subprocess? . 1)
                                  ,@(for/list ([name (in-list primitive-positional-predicate-pilot-names)])
                                      (cons name 1))))])
      (values (car entry) (primitive-lowering-interface (cdr entry) '() '())))))

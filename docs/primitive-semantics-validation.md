@@ -5,7 +5,7 @@ This review covers the metadata in
 The compiler uses 1,443 positional arities, 913 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
-65 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call permissions,
 40 fixed result counts, and the call-specific result count and unary identity rules for `values`,
 53 comparison-repeatability decisions, and the mutable normal result
@@ -2472,33 +2472,40 @@ references, operand evaluation order, arity errors, and lexical shadowing.
 [Compiler regression](../test/primitive-fold-migration-test.rkt)
 [Runtime regression](../test/primitive-remaining-fold-regression.rkt)
 
-## Remaining foldable flags
+## Quotation validation and constant-false folds
 
-Four existing flags still supply legacy folding permission. In each repro,
-host folding hides a quoted value the target cannot represent.
+The original probes use a host fxvector, a chaperoned procedure, an escape
+continuation, and a subprocess handle. With simplification enabled, the old
+predicates folded to `#t` and erased those values. Quotation lowering rejected
+the values when simplification was disabled.
 
-| Flag | Reproduction and cause |
-| --- | --- |
-| `fxvector?` | A quoted host `(fxvector 1 2)` folds to `#t`. Quotation lowering rejects the fxvector when the predicate call is retained. |
-| `chaperone?` | A quoted host chaperoned procedure folds to `#t`. Quotation lowering rejects the procedure when the call is retained. |
-| `continuation?` | A quoted host escape continuation folds to `#t`. Quotation lowering rejects the continuation when the call is retained. |
-| `subprocess?` | A quoted host subprocess handle folds to `#t`. Quotation lowering rejects the handle when the call is retained. |
+The parser now validates runtime quotation payloads, including payloads of
+`quote-syntax`. Validation and lowering share the literal kinds and child
+traversal for pairs, vectors, boxes, prefab fields, hashes, keywords, and
+regexps. Validation checks shared objects by identity, and lowering retains
+its deterministic hash entry order. Both runtime modes now report the same
+source-located diagnostic with simplification enabled or disabled, including
+for an unsupported object nested in a vector, hash key, or syntax payload.
 
-Run the host-literal probe with Racket 9.3.0.2 and this checkout's collections
-on `PLTCOLLECTS`. It prints the
-quotation error with simplification off and the actual Wasm output `#t` with
-simplification on, separately for each host object.
-[Host literal probe](../test/repro-primitive-fold-blockers/host-literals.rkt)
+The four remaining legacy flags have been replaced with checked policies for
+`fxvector?`, `chaperone?`, `continuation?`, and `subprocess?`. Their target
+signature requires a single `#f` result for a representable operand. A refused
+fold is distinct from a successful fold to `#f`. The comparison checks cover
+permissions, results, refusals, and simplified output in all three modes.
 
-For these four predicates, validate the target's supported quotation domain before
-folding, so erased operands and ordinary calls follow the same admission rule.
-Then review the target false-result policies for supported inputs.
+The runtime regressions exercise actual supported quotation results, including
+the four hash equality modes, flvectors, prefab fields, regexps, syntax
+payloads, and the unsafe-undefined marker. They also check direct and
+first-class calls to the four predicates on supported inputs, including
+operand evaluation and arity errors.
+[Quotation and diagnostic regression](../test/repro-primitive-fold-blockers/host-literals.rkt)
+[Predicate runtime regression](../test/primitive-remaining-fold-regression.rkt)
 
 ## Before further adoption
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
-65 constant-fold policies, 21 arithmetic partial folds, four typed comparison
+69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
 call-specific result count and unary identity rules for `values`, plus
 53 comparison-repeatability decisions and result mutability for

@@ -59,6 +59,8 @@
           'string>? '(portable host-string>?) 'string>=? '(portable host-string>=?)
           'symbol=? '(portable host-symbol=?) 'zero? '(portable host-zero?)
           'eq? '(target wr-eq?) 'eqv? '(target wr-eqv?) 'equal? '(target wr-equal?)
+          'chaperone? '(target wr-false-on-quoted-datum) 'continuation? '(target wr-false-on-quoted-datum)
+          'fxvector? '(target wr-false-on-quoted-datum) 'subprocess? '(target wr-false-on-quoted-datum)
           '= '(portable host-=) '< '(portable host-<) '<= '(portable host-<=)
           '> '(portable host->) '>= '(portable host->=)))
 
@@ -84,6 +86,8 @@
           'string<? '(string variadic) 'string<=? '(string variadic)
           'string>? '(string variadic) 'string>=? '(string variadic)
           'eq? '(any 2) 'eqv? '(any 2) 'equal? '(any 2)
+          'chaperone? '(any 1 false) 'continuation? '(any 1 false)
+          'fxvector? '(any 1 false) 'subprocess? '(any 1 false)
           '= '(number variadic) '< '(real variadic) '<= '(real variadic)
           '> '(real variadic) '>= '(real variadic)
           'identity '(any 1 any) 'stencil-vector-mask-width '(any 0 (literal 26))))
@@ -197,10 +201,11 @@
       [(and expected (equal? plan expected) arity-ok?)
        (define evaluator (hash-ref evaluators (cadr plan) #f))
        ;; result? : any/c -> boolean?
-       ;;   Check the returned literal or that identity returned its operand itself.
+       ;;   Check that the result matches the evaluator's reviewed shape.
        (define (result? value)
          (match shape
            [(list _ _ (list 'literal expected)) (eqv? value expected)]
+           [(list _ _ 'false) (eq? value #f)]
            [_ (case name
                 [(identity) (eq? value (car arguments))]
                 [(+ - * /) (number? value)]

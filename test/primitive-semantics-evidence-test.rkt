@@ -443,6 +443,8 @@
   (check-equal? (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?)
                 (sort (remove-duplicates old:primitives) symbol<?)))
 
+(define quoted-false-fold-names '(chaperone? continuation? fxvector? subprocess?))
+
 ;; expected-additional-fold : symbol? -> datum?
 ;;   Check the final migration policies independently of the other behavior facts.
 (define (expected-additional-fold name)
@@ -450,6 +452,7 @@
     [(memq name remaining-fold-resource-predicates)
      (list 'portable (unary-fold-evaluator-name name))]
     [(assq name remaining-fold-stencil-policies) => cadr]
+    [(memq name quoted-false-fold-names) '(target wr-false-on-quoted-datum)]
     [(eq? name 'identity) '(portable host-identity)]
     [else 'never]))
 
@@ -463,7 +466,9 @@
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (check-eq? (primitive-semantics-predicate entry) 'unknown label)
     (check-eq? (primitive-semantics-lowering entry)
-               (if (or (memq name positional-predicate-names) (assq name remaining-fold-stencil-policies))
+               (if (or (memq name positional-predicate-names)
+                       (assq name remaining-fold-stencil-policies)
+                       (memq name quoted-false-fold-names))
                    name
                    'unknown) label)
     (check-equal? (primitive-semantics-rewrites entry) '() label)

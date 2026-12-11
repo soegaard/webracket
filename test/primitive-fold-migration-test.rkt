@@ -1,7 +1,8 @@
 #lang racket
 
-(require rackunit file/sha1 (only-in racket/flonum flvector?)
+(require rackunit file/sha1 (only-in racket/flonum flvector flvector?)
          "support/primitive-fold-cases.rkt"
+         (only-in "repro-primitive-fold-blockers/host-literals.rkt" host-literal-operands)
          (only-in "support/primitive-remaining-fold-cases.rkt"
                   remaining-fold-resource-predicates remaining-fold-stencil-policies)
          (prefix-in provider: (only-in "../pkgs/webracket/function.rkt" identity))
@@ -131,7 +132,7 @@
     (check-true (primitive-fold-declined?
                  (primitive-fold-evaluate '(core not) '(7) unexpected #:evaluators (hasheq))))))
 
-(test-case "the sixty-five reviewed folds use descriptors without database flags"
+(test-case "the sixty-nine reviewed folds use descriptors without database flags"
   (define projection (make-primitive-fold-table primitive-semantics-table))
   (define stencil-policies
     (for/hash ([row (in-list remaining-fold-stencil-policies)])
@@ -150,11 +151,15 @@
                           '(core >) '(portable host->) '(core >=) '(portable host->=)
                           '(core identity) '(portable host-identity)
                           '(core eq?) '(target wr-eq?) '(core eqv?) '(target wr-eqv?)
-                          '(core equal?) '(target wr-equal?))])
+                          '(core equal?) '(target wr-equal?)
+                          '(core chaperone?) '(target wr-false-on-quoted-datum)
+                          '(core continuation?) '(target wr-false-on-quoted-datum)
+                          '(core fxvector?) '(target wr-false-on-quoted-datum)
+                          '(core subprocess?) '(target wr-false-on-quoted-datum))])
              ([name (in-list (append unary-fold-names numeric-fold-names literal-type-fold-names
                                      remaining-fold-resource-predicates))])
      (hash-set plans (list 'core name) (list 'portable (unary-fold-evaluator-name name)))))
-  (check-equal? (hash-count projection) 65)
+  (check-equal? (hash-count projection) 69)
   (check-true (immutable? projection))
   (for ([key (in-hash-keys projection)])
     (define name (cadr key))
@@ -352,17 +357,28 @@
         (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold 'equal? (list value value)))))))
   (check-equal? reads 0))
 
-(test-case "the four blocked policies still use the legacy fallback"
-  (define projection (make-primitive-fold-table primitive-semantics-table))
-  (for ([row '((chaperone? (#f) #f) (continuation? (#f) #f) (fxvector? (#f) #f) (subprocess? (#f) #f))])
-    (match-define (list name arguments result) row)
-    (check-false (hash-has-key? projection (list 'core name)))
-    (check-not-false (compiler:primitive-has-property? name 'foldable))
-    (for ([mode '(legacy compare metadata)])
-      (parameterize ([current-primitive-fold-mode mode])
-        (check-true (compiler:foldable? name))
-        (check-equal? (compiler:evaluate-primitive-fold name arguments)
-                      (primitive-fold-success result))))))
+(test-case "false-result policies admit Wasm datums and decline host-only quotations"
+  (define operands (host-literal-operands))
+  (define cycle (make-vector 1))
+  (vector-set! cycle 0 cycle)
+  (for* ([mode '(legacy compare metadata)] [row (in-list operands)])
+    (parameterize ([current-primitive-fold-mode mode])
+      (match-define (list name host-value) row)
+      (for ([value (in-list (list #f '#(1 two) (flvector 1.25) '#s(item 7) '#hasheq((key . 11))))])
+        (check-equal? (compiler:evaluate-primitive-fold name (list value)) (primitive-fold-success #f))
+        (check-equal? (simplified (datum->syntax #f `(,name (quote ,value))) mode) '(quote #f)))
+      (for ([args (in-list (list '() '(#f #t) (list host-value)
+                                (list (hasheq host-value 'entry)) (list cycle)))])
+        (check-true (primitive-fold-declined? (compiler:evaluate-primitive-fold name args)))))))
+
+(test-case "false-result descriptors decline any other evaluator result"
+  (parameterize ([current-primitive-fold-mode 'metadata])
+    (for ([name '(chaperone? continuation? fxvector? subprocess?)])
+      (check-true
+       (primitive-fold-declined?
+        (primitive-fold-evaluate (list 'core name) '(#f)
+                                 (lambda () (error 'false-fold "unexpected fallback"))
+                                 #:evaluators (hasheq 'wr-false-on-quoted-datum (lambda (_) #t))))))))
 
 (test-case "comparison reports wrong results and wrong refusal decisions"
   (parameterize ([current-primitive-fold-mode 'compare])

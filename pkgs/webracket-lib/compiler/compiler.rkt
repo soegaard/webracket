@@ -2,6 +2,7 @@
 (module+ test (require rackunit))
 (provide (all-defined-out))
 (require (only-in racket/flonum flvector? in-flvector)
+         (only-in racket/fixnum fxvector?)
          (only-in racket/bool boolean=? symbol=?)
          racket/set
          racket/list
@@ -1031,6 +1032,106 @@
 (define (unsafe-undefined-literal-marker? v)
   (eq? v unsafe-undefined-literal-marker))
 
+;; quoted-datum-kind : any/c -> (or/c symbol? #f)
+;;   Classify a datum using the literal forms that quotation lowering can emit.
+(define (quoted-datum-kind v)
+  (cond
+    [(impersonator? v) #f]
+    [(number? v) 'number]
+    [(or (host-unsafe-undefined? v) (unsafe-undefined-literal-marker? v)) 'unsafe-undefined]
+    [(or (boolean? v) (char? v) (null? v) (void? v) (string? v) (bytes? v)
+         (symbol? v) (unsafe-undefined? v)) 'literal]
+    [(byte-pregexp? v) 'byte-pregexp]
+    [(byte-regexp? v) 'byte-regexp]
+    [(pregexp? v) 'pregexp]
+    [(regexp? v) 'regexp]
+    [(pair? v) 'pair]
+    [(vector? v) 'vector]
+    [(flvector? v) 'flvector]
+    [(box? v) 'box]
+    [(keyword? v) 'keyword]
+    [(hash? v)
+     (cond
+       [(hash-eq? v) 'hasheq]
+       [(hash-eqv? v) 'hasheqv]
+       [(hash-equal? v) 'hash]
+       [(hash-equal-always? v) 'hashalw]
+       [else #f])]
+    [(prefab-struct-key v) 'prefab]
+    [else #f]))
+
+;; for-each-quoted-child : symbol? any/c (-> any/c void?) [#:ordered-hash? boolean?] -> void?
+;;   Visit the datums needed to construct a compound quotation.
+;; Hash order matters for emission. Validation can use the default unsorted walk.
+(define (for-each-quoted-child kind v visit #:ordered-hash? [ordered-hash? #f])
+  (case kind
+    [(regexp pregexp byte-regexp byte-pregexp) (visit (object-name v))]
+    [(pair) (visit (car v)) (visit (cdr v))]
+    [(vector) (for ([entry (in-vector v)]) (visit entry))]
+    [(flvector) (for ([entry (in-flvector v)]) (visit entry))]
+    [(box) (visit (unbox v))]
+    [(keyword) (visit (keyword->string v))]
+    [(prefab)
+     (visit (prefab-struct-key v))
+     ;; Include inherited and automatic fields, skipping the type name.
+     (for ([field (in-vector (struct->vector v) 1)]) (visit field))]
+    [(hasheq hasheqv hash hashalw)
+     (cond
+       [ordered-hash?
+        (for ([entry (in-list (stable-hash-entries v))])
+          (visit (car entry))
+          (visit (cdr entry)))]
+       [else
+        (for ([(key val) (in-hash v)]) (visit key) (visit val))])]
+    [else (error 'for-each-quoted-child "unknown compound quotation kind: ~s" kind)]))
+
+;; unsupported-quoted-datum : any/c -> string?
+;;   Describe an unsupported value without invoking its host printer.
+(define (unsupported-quoted-datum v)
+  (cond
+    [(chaperone? v) "host chaperone"]
+    [(impersonator? v) "host impersonator"]
+    [(fxvector? v) "host fxvector"]
+    [(continuation? v) "host continuation"]
+    [(subprocess? v) "host subprocess"]
+    [(procedure? v) "host procedure"]
+    [(hash? v) "unsupported hash key comparison"]
+    [else "host value has no Wasm literal representation"]))
+
+;; quoted-datum-problem : any/c mutable-hash? -> (or/c string? #f)
+;;   Check an entire quotation, sharing successful checks by datum identity.
+(define (quoted-datum-problem root checked)
+  (define root-kind (quoted-datum-kind root))
+  (cond
+    [(memq root-kind '(literal number unsafe-undefined)) #f]
+    [else
+     (let/ec reject
+       (let visit ([value root] [kind root-kind])
+         (cond
+           [(not kind) (reject (unsupported-quoted-datum value))]
+           [(memq kind '(literal number unsafe-undefined)) (void)]
+           [else
+            (case (hash-ref checked value #f)
+              [(checked) (void)]
+              [(visiting) (reject "cyclic datum")]
+              [else
+               (hash-set! checked value 'visiting)
+               (for-each-quoted-child kind value
+                 (lambda (child) (visit child (quoted-datum-kind child))))
+               (hash-set! checked value 'checked)])]))
+       #f)]))
+
+;; raise-unsupported-quotation : syntax? string? -> nothing
+;;   Report the quotation's location without printing the unrepresentable datum.
+(define (raise-unsupported-quotation source problem)
+  (raise-syntax-error 'quote (~a "unsupported Wasm quotation: " problem)
+                      (datum->syntax #f 'quote source)))
+
+;; quoted-datum-representable? : any/c -> boolean?
+;;   Check an isolated datum supplied to a folding evaluator.
+(define (quoted-datum-representable? v)
+  (not (quoted-datum-problem v (make-hasheq))))
+
 ;;;
 ;;; CONSTANTS
 ;;;
@@ -1197,12 +1298,11 @@
        (memq prop (primitive-info-properties info))))
 
 ;; foldable?/legacy : (or/c syntax? variable? symbol?) -> boolean?
-;;   Use approved evaluator names and the flags for the remaining legacy folds.
+;;   Use the approved evaluator inventory independently of the metadata projection.
 (define (foldable?/legacy v)
   (define sym (primitive-symbol v))
   (and (primitive? sym)
-       (or (primitive-fold-approved? sym)
-           (and (primitive-has-property? sym 'foldable) #t))))
+       (primitive-fold-approved? sym)))
 
 ;; foldable? : (or/c syntax? variable? symbol?) -> boolean?
 ;;   Consult reviewed folding permissions after establishing core ownership.
@@ -1672,15 +1772,19 @@
           'wr-eq? (target-equality-fold-evaluator 'eq? eq?)
           'wr-eqv? (target-equality-fold-evaluator 'eqv? eqv?)
           'wr-equal? (target-equality-fold-evaluator 'equal? equal?)
+          'wr-false-on-quoted-datum
+          (lambda (value)
+            (if (quoted-datum-representable? value) #f (primitive-fold-declined)))
           'host-= = 'host-< < 'host-<= <= 'host-> > 'host->= >=))
 
 ;; evaluate-primitive-fold/legacy : symbol? list? -> (or/c primitive-fold-success? primitive-fold-declined?)
-;;   Use the independent host evaluator after checking arity and target equality operands.
+;;   Use the independent host evaluator after checking arity and target operands.
 (define (evaluate-primitive-fold/legacy sym vals)
   (cond
     [(and (primitive-arity-accepts? sym (length vals))
           (case sym
             [(eq? eqv? equal?) (andmap (lambda (value) (equality-fold-operand? sym value)) vals)]
+            [(chaperone? continuation? fxvector? subprocess?) (quoted-datum-representable? (car vals))]
             [else #t]))
      (with-handlers ([exn:fail? (lambda (_) (primitive-fold-declined))])
        (call-with-values
@@ -4738,7 +4842,14 @@
     (reset-runtime-constants)
     (define source-assigned (make-free-id-table))
     (define variable-references? #f)
-    (define (Datum E d)                (datum E (syntax->datum d)))
+    (define checked-quotations (make-hasheq))
+    ;; Datum : syntax? syntax? -> datum?
+    ;;   Validate runtime quotation payloads before simplification can erase them.
+    (define (Datum E d)
+      (define v (syntax->datum d))
+      (define problem (quoted-datum-problem v checked-quotations))
+      (when problem (raise-unsupported-quotation E problem))
+      (datum E v))
     (define (Expr* es)                 (map Expr              (stx->list es)))
     (define (Expr** ess)               (map Expr*             (stx->list ess)))
     (define (Formals* fs)              (map Formals           (stx->list fs)))
@@ -9044,7 +9155,9 @@
       (cond
         [(hash-ref quotation-vars v #f) => values]
         [else
-         (define deferred? (or (regexp? v) (byte-regexp? v)))
+         (define kind (quoted-datum-kind v))
+         (unless kind (raise-unsupported-quotation s (unsupported-quoted-datum v)))
+         (define deferred? (memq kind '(regexp pregexp byte-regexp byte-pregexp)))
          ;; loop : any/c -> LFE Expr
          ;;   Reference a child and propagate its constructor dependencies.
          (define (loop child)
@@ -9052,7 +9165,7 @@
            (when (hash-ref deferred-quotations child #f)
              (set! deferred? #t))
            e)
-         (define e (datum->construction-expr s v loop))
+         (define e (datum->construction-expr s v kind loop))
          (nanopass-case (LFE Expr) e
            [(quote ,s ,d) e]
            [else
@@ -9083,82 +9196,40 @@
                  id]))
             (hash-set! quotation-vars v reference)
             reference])]))
-    ;; datum->construction-expr : syntax? any/c (any/c -> LFE Expr) -> LFE Expr
+    ;; datum->construction-expr : syntax? any/c symbol? (any/c -> LFE Expr) -> LFE Expr
     ;;   Construct a literal using shared references for its nested objects.
-    (define (datum->construction-expr s v loop)
+    (define (datum->construction-expr s v kind loop)
       (with-output-language (LFE Expr)
-        (match v
-          ; this should match the definition of wr-datum?
-          [(and (or (? wr-signed-fixnum?)
-                    (? flonum?)
-                    (? boolean?)
-                    (? char?)
-                    (? null?)
-                    (? void?)
-                    (? unsafe-undefined?)
-                    (? host-unsafe-undefined?)
-                    (? number?))) ; a bignum or rational number
-           (if (number? v)
-               (cond
-                 [(not (real? v))
-                  `(quote ,s ,(datum s v))]
-                 [(exact-integer? v)
-                  `(quote ,s ,(datum s v))]
-                 [(and (rational? v) (exact? v))
-                  `(quote ,s ,(datum s v))]
-                 [(and (real? v)
-                       (inexact? v)
-                       (not (flonum? v)))
-                  `(quote ,s ,(datum s (* 1.0 v)))] ; coerce inexact reals to flonums
-                 [else
-                  `(quote ,s ,(datum s v))])        ; fixnum or flonum
-               `(quote ,s ,(datum s (if (host-unsafe-undefined? v)
-                                         datum:unsafe-undefined
-                                         v))))]     ; other literals
-          [(? string? cs)  `(quote ,s ,(datum s v))]
-          [(? bytes?  bs)  `(quote ,s ,(datum s v))]
-          [(? byte-pregexp? rx) `(app ,h ,(variable #'byte-pregexp) ,(loop (object-name rx)))]
-          [(? byte-regexp?  rx) `(app ,h ,(variable #'byte-regexp)  ,(loop (object-name rx)))]
-          [(? pregexp?      rx) `(app ,h ,(variable #'pregexp)      ,(loop (object-name rx)))]
-          [(? regexp?       rx) `(app ,h ,(variable #'regexp)       ,(loop (object-name rx)))]
-          [(? unsafe-undefined-literal-marker?)
-           `(quote ,s ,(datum s datum:unsafe-undefined))]
-          [(? symbol? sym) `(quote ,s ,(datum s v))]
-          [(? pair? p)
-           ;; A quotation must build a core pair even if the program
-           ;; registers a foreign primitive called cons.
-           (define constructor (variable (syntax-property (variable-id (var:cons)) 'webracket-literal-pair #t)))
-           `(app ,h ,constructor ,(loop (car p)) ,(loop (cdr p)))]
-          [(? vector? v)   (let ([vs (map loop (vector->list v))])
-                             `(app ,h ,(var:vector-immutable) ,vs ...))]
-          [(? flvector? v) `(app ,h ,(var:flvector) ,(for/list ([x (in-flvector v)]) (loop x)) ...)]
-          [(? box? b)       `(app ,h ,(var:box-immutable) ,(loop (unbox b)))]
-          [(? keyword? kw) (let ([s (loop (keyword->string kw))])
-                             `(app ,h ,(var:string->keyword) ,s))]
-          [(? prefab-struct-key p)
-           (define key (loop (prefab-struct-key p)))
-           ;; The vector's first slot is its type name. The remaining slots
-           ;; include inherited and automatic fields, in storage order.
-           (define fields (struct->vector p))
-           (define es (for/list ([field (in-vector fields 1)]) (loop field)))
-           `(app ,h ,(var:make-prefab-struct) ,key ,es ...)]
-          [(? hash? ht)    (define kvs
-                              (for*/list ([kv (in-list (stable-hash-entries ht))]
-                                           [v  (in-list (list (car kv) (cdr kv)))])
-                                (loop v)))
-                            ;; Quoted hash literals are immutable. Preserve that
-                            ;; shape, because demodded expander sets are encoded
-                            ;; as immutable hash literals plus functional
-                            ;; `hash-set`.
-                            (cond
-                              [(hash-eq? ht)           `(app ,h ,(var:hasheq) ,kvs ...)]
-                              [(hash-eqv? ht)          `(app ,h ,(var:hasheqv) ,kvs ...)]
-                              [(hash-equal? ht)        `(app ,h ,(var:hash) ,kvs ...)]
-                              [(hash-equal-always? ht) `(app ,h ,(var:hashalw) ,kvs ...)]
-                              [else
-                               (error 'datum->construction-expr
-                                      "unsupported hash table: ~a" ht)])]
-          [else            (error 'datum->construction-expr "got: ~a" v)]))))
+        (case kind
+          [(literal) `(quote ,s ,(datum s v))]
+          [(number) `(quote ,s ,(datum s (normalize-folded-constant-value v)))]
+          [(unsafe-undefined) `(quote ,s ,(datum s datum:unsafe-undefined))]
+          [else
+           (define constructor
+             (case kind
+               [(byte-pregexp) (variable #'byte-pregexp)]
+               [(byte-regexp) (variable #'byte-regexp)]
+               [(pregexp) (variable #'pregexp)]
+               [(regexp) (variable #'regexp)]
+               [(pair)
+                ;; A quotation must build a core pair even if a foreign
+                ;; primitive is registered under the same name.
+                (variable (syntax-property (variable-id (var:cons)) 'webracket-literal-pair #t))]
+               [(vector) (var:vector-immutable)]
+               [(flvector) (var:flvector)]
+               [(box) (var:box-immutable)]
+               [(keyword) (var:string->keyword)]
+               [(prefab) (var:make-prefab-struct)]
+               ;; Preserve the immutable hash constructors and their key modes.
+               [(hasheq) (var:hasheq)]
+               [(hasheqv) (var:hasheqv)]
+               [(hash) (var:hash)]
+               [(hashalw) (var:hashalw)]))
+           (define reversed-operands '())
+           (for-each-quoted-child kind v
+             (lambda (child) (set! reversed-operands (cons (loop child) reversed-operands)))
+             #:ordered-hash? #t)
+           `(app ,h ,constructor ,(reverse reversed-operands) ...)]))))
   (Expr : Expr (e) -> Expr ()
     [(quote ,s ,d)
      (datum->expression s (datum-value d))]

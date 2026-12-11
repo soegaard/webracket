@@ -30,12 +30,6 @@
 ;;   allocation can matter for ordering and optimization.  The letrec
 ;;   classifier uses `allocates` to recognize simple allocating RHSs, provided
 ;;   the primitive is not also marked `restricted`.
-;;
-;;   `foldable`
-;;   A `foldable` primitive is safe to evaluate at compile time when all
-;;   arguments are compile-time constants and the primitive returns a single
-;;   value. This property is intended for early local simplification and is
-;;   separate from motion-oriented properties like `pure` or `restricted`.
 
 (provide primitive-db
          define-primitive
@@ -188,7 +182,7 @@
 (define-primitive evt?                                      (pure))
 (define-primitive handle-evt                                (allocates))
 (define-primitive handle-evt?                               (pure))
-(define-primitive chaperone?                                (pure foldable))
+(define-primitive chaperone?                                (pure))
 (define-primitive cdr                                       (pure restricted))
 (define-primitive ceiling                                   ())
 (define-primitive cache-configuration                       ())
@@ -271,7 +265,7 @@
 (define-primitive continuation-mark-set?                    (pure))
 (define-primitive continuation-prompt-available?            (pure))
 (define-primitive continuation-prompt-tag?                  (pure))
-(define-primitive continuation?                             (pure foldable))
+(define-primitive continuation?                             (pure))
 (define-primitive current-security-guard                    ())
 (define-primitive security-guard?                           (pure))
 (define-primitive make-security-guard                       (allocates))
@@ -636,7 +630,7 @@
 (define-primitive fxremainder                               (pure))
 (define-primitive fxrshift                                  (pure))
 (define-primitive fxrshift/logical                          (pure))
-(define-primitive fxvector?                                 (pure foldable))
+(define-primitive fxvector?                                 (pure))
 (define-primitive fxxor                                     (pure))
 (define-primitive fxzero?                                   (pure))
 (define-primitive gcd                                       ())
@@ -1231,7 +1225,7 @@
 (define-primitive struct?                                   (pure))
 (define-primitive sub1                                      (pure))
 (define-primitive subbytes                                  (allocates))
-(define-primitive subprocess?                               (pure foldable))
+(define-primitive subprocess?                               (pure))
 (define-primitive substring                                 (allocates))
 (define-primitive symbol->immutable-string                  (allocates))
 (define-primitive symbol->string                            (allocates))

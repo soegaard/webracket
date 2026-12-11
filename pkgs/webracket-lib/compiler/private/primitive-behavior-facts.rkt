@@ -37,10 +37,16 @@
      [signatures [([v any]) -> (values boolean)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(chaperone? compiled-expression? compiled-module-expression? continuation?
-      fxvector? impersonator? internal-definition-context? liberal-define-context?
+    ,@(for/list ([name (in-list '(chaperone? continuation? fxvector? subprocess?))])
+        `[(,name)
+          [signatures [([v any]) -> (values false)]]
+          [effects none] [allocation none] [raises checks-only] [termination guaranteed]
+          [lowering ,name] [fold (target wr-false-on-quoted-datum)]])
+
+    [(compiled-expression? compiled-module-expression?
+      impersonator? internal-definition-context? liberal-define-context?
       procedure-impersonator*? readtable? rename-transformer? set!-transformer?
-      special-comment? subprocess? primitive-lookup webracket-impersonator-property-predicate)
+      special-comment? primitive-lookup webracket-impersonator-property-predicate)
      [signatures [([v any]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
