@@ -2,7 +2,10 @@
 
 ;; Run with an explicit Racket executable through tools/verify-separate.py.
 (require json rackunit racket/runtime-path
+         (only-in "../pkgs/webracket-lib/compiler/cli-lib.rkt"
+                  parse-webracket-cli run-webracket-cli-command)
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" primitives)
+         (only-in "../pkgs/webracket-lib/compiler/driver.rkt" list-available-primitives)
          (only-in "../pkgs/webracket-lib/compiler/private/define-foreign.rkt" ffi-wrapper-name)
          "../pkgs/webracket-lib/compiler/private/primitive-inventory.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt"
@@ -107,6 +110,30 @@
       (display-to-file
        "(define-foreign error #:module \"standard\" #:name \"truthy?\" (-> (boolean) (boolean)))\n"
        ffi)
+      (test-case "a second compilation in the same process restores core error"
+        (define core-source (build-path work "core-error.rkt"))
+        (define listed-core-names (list-available-primitives))
+        (display-to-file
+         "(displayln (catch exn:fail? (lambda (e) 'core-error) (lambda () (error \"probe\"))))\n"
+         core-source)
+        (for* ([runtime '("--split-runtime" "--no-split-runtime")]
+               [simplify? '(#f #t)])
+          (for ([source (in-list (list ffi-source core-source))]
+                [extra (in-list (list (list "--ffi" ffi) '()))]
+                [expected (in-list '("(#t #f)\n#<void>\n" "core-error\n#<void>\n"))])
+            (define dest (make-temporary-file "same-process-~a" 'directory work))
+            (define filename (file-name-from-path source))
+            (define label (format "same process ~a ~a simplify=~a" filename runtime simplify?))
+            (define options
+              (append (list "--node" "--no-stdlib" "--no-io-format-provider" runtime "--dest" dest)
+                      (if simplify? '("--enable-simplify") '())
+                      extra (list source)))
+            (check-equal?
+             (parameterize ([current-directory repo])
+               (run-webracket-cli-command (parse-webracket-cli (list->vector (map ~a options)))))
+             0 label)
+            (check-output! label (build-path dest (path-replace-extension filename ".js")) expected)
+            (check-equal? (list-available-primitives) listed-core-names label))))
       (define bootstrap (build-path work "bootstrap.rkt"))
       (display-to-file "(displayln (format \"value=~a\" 7))\n(displayln (primitive-result-arity cons))\n" bootstrap)
       (define property (build-path work "property.rkt"))

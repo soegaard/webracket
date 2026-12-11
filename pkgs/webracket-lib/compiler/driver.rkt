@@ -4422,12 +4422,6 @@
     (append-map (λ (ffi-filename)
                   (foreigns->primitive-names (ffi-file->foreigns ffi-filename)))
                 resolved-ffi-files))
-  ; `primitives` may already include previously registered ffi primitives.
-  ; Keep core primitives stable, then add only explicitly requested ffi primitives.
-  (define core-primitives
-    (filter (λ (sym) (not (memq sym ffi-primitives)))
-            primitives))
-  
   (sort (remove-duplicates (append core-primitives requested-ffi-primitives))
         symbol<?))
 

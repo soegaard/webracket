@@ -54,6 +54,7 @@
 
 (require "expander.rkt"       ; provides topexpand
          "assembler.rkt"
+         (only-in racket/set [set-add symbol-set-add])
          (only-in "private/primitive-inventory.rkt" core-primitive-procedure-object?)
          (only-in "private/primitive-arity.rkt"
                   core-primitive-arity primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
@@ -1235,7 +1236,7 @@
 ;; variable reference to the primitive.
 
 (define primitives '())  ; includes the ffi-primitives
-(define primitives-set (mutable-seteq))
+(define primitives-set (seteq))
 
 ;; Verification can switch modes in one process. Keep cached legacy answers
 ;; from bypassing the comparison or the metadata path.
@@ -2273,7 +2274,7 @@
          (begin
            ; add the primitive (as a symbol) to the primitives list
            (set! primitives (cons 'name primitives))
-           (set-add! primitives-set 'name)
+           (set! primitives-set (symbol-set-add primitives-set 'name))
            (define (var:name) (variable #'name)))))]))
 
 (define-syntax (define-primitives stx)
@@ -2309,6 +2310,10 @@
 
 (define-core-primitives)
 
+;; Save the core registry so each parse can replace the previous FFI names.
+(define core-primitives primitives)
+(define core-primitives-set primitives-set)
+
 ;;;
 ;;; FFI Primitives
 ;;;
@@ -2326,24 +2331,30 @@
               #:when (eq? (foreign-racket-name ff) sym))
     ff))
 
+;; define-ffi-primitive : symbol? -> void?
+;;   Mark an active foreign name, sharing the registry entry for a core collision.
 (define (define-ffi-primitive name)
-  ; 1. There is no `var:name` since `var:name` is only used
-  ;    in "compiler.rkt" to generate code.
-  (set!     primitives (cons name     primitives))
-  (set-add! primitives-set name)
-  (set! ffi-primitives (cons name ffi-primitives))
-  (set-add! ffi-primitives-set name))
+  (unless (ffi-primitive? name)
+    (set! ffi-primitives (cons name ffi-primitives))
+    (set-add! ffi-primitives-set name)
+    (unless (set-member? primitives-set name)
+      (set! primitives (cons name primitives))
+      (set! primitives-set (symbol-set-add primitives-set name)))))
 
 ;; Primitives declared using ffi-files.
 
 (define (define-ffi-primitives names)
   (for-each define-ffi-primitive names))
 
+;; reset-ffi-primitives : -> void?
+;;   Install the current foreign declarations and clear cached primitive decisions before parsing.
 (define (reset-ffi-primitives)
-  ; called by `parse` before parsing begins
   (hash-clear! primitive-arity-cache)
   (hash-clear! primitive-single-value-cache)
   (hash-clear! primitive-boolean-value-cache)
+  (set! primitives core-primitives)
+  (set! primitives-set core-primitives-set)
+  (set! ffi-primitives '())
   (set-clear! ffi-primitives-set)
   (define-ffi-primitives (foreigns->primitive-names (current-ffi-foreigns))))
 

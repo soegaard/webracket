@@ -317,9 +317,15 @@ the existing import rules.
 FFI wrapper naming reserves the union of compiler registrations and synthetic
 kernel names. For example, an FFI declaration named `error` gets the Wasm name
 `$ffi:primitive:error`, leaving `$error` available for the core implementation.
-The inventory regression checks compiler registration against the core
-semantics records, exercises the FFI call, and links a procedure-property
-module from published artifacts after its source is removed.
+At the start of each parse, the compiler restores the core registry and
+installs the current compilation's foreign names. A foreign name that shares
+a core spelling uses the same registry entry. `--list-primitives` starts from
+the core registry and adds only the foreign names requested for that listing.
+The inventory regression builds two programs in a single Racket process and
+checks that the second can call core `error` after the first uses the foreign
+declaration. It also checks the registry against the core semantics records and
+links a procedure-property module from published artifacts after its source is
+removed.
 
 ## Argument arity and Wasm call shapes
 

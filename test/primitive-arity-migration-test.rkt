@@ -51,6 +51,7 @@
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
                                       comp compiler-primitive? primitive-arity primitive-arity/legacy reset-ffi-primitives
+                                      primitives ffi-primitives ffi-primitive?
                                       internal-treelist-debug-shape-symbol internal-immutable-hash-debug-shape-symbol
                                       internal-immutable-hamt-packed-bits-symbol internal-immutable-hash-root-metadata-symbol
                                       simplify-primitive-identifier primitive-direct-call-args)))
@@ -330,6 +331,31 @@
       (check-equal? (compiler:primitive-arity 'not) 1)))
   (for ([name '(+ string-ref void)])
     (check-equal? (compiler:primitive-arity name) (compiler:primitive-arity/legacy name))))
+
+(test-case "FFI-only names leave the registry when the declarations change"
+  (define core-names compiler:primitives)
+  (define foreign-names '(ffi-reset-first ffi-reset-second))
+  (dynamic-wind
+    void
+    (lambda ()
+      (for ([name (in-list foreign-names)])
+        (parameterize ([current-ffi-foreigns
+                        (list (foreign 'not "probe" "foreignNot" '(value value) '(value))
+                              (foreign name "probe" "foreignOnly" '(value) '(value)))])
+          (compiler:reset-ffi-primitives)
+          (check-equal? compiler:primitives (cons name core-names))
+          (check-equal? compiler:ffi-primitives (list name 'not))
+          (for ([candidate (in-list foreign-names)])
+            (check-equal? (compiler:compiler-primitive? candidate) (eq? candidate name))
+            (check-equal? (compiler:ffi-primitive? candidate) (eq? candidate name))))))
+    compiler:reset-ffi-primitives)
+  (check-equal? compiler:primitives core-names)
+  (check-equal? compiler:ffi-primitives '())
+  (check-true (compiler:compiler-primitive? 'not))
+  (check-false (compiler:ffi-primitive? 'not))
+  (for ([name (in-list foreign-names)])
+    (check-false (compiler:compiler-primitive? name))
+    (check-false (compiler:ffi-primitive? name))))
 
 (test-case "optional direct-call padding remains unchanged in every mode"
   (for ([mode '(legacy compare metadata)])
