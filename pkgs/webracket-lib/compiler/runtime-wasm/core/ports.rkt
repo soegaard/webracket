@@ -736,21 +736,27 @@
                                  (global.get $string:input-port-closed-suffix)))
                      (unreachable))))
 
+     ;; port-closed? : port? -> boolean?
+     ;;   Read the closed state of a concrete port or an output wrapper's target.
      (func $port-closed? (type $Prim1)
            (param $p (ref eq)) ;; port?
            (result   (ref eq))
 
-           (local $port (ref $Port))
-
            (if (i32.eqz (ref.test (ref $Port) (local.get $p)))
-               (then (call $raise-argument-error1
-                           (global.get $symbol:port-closed?)
-                           (global.get $string:port?)
-                           (local.get $p))
-                     (unreachable)))
-           (local.set $port (ref.cast (ref $Port) (local.get $p)))
+               (then
+                ;; Racket selects the input side for wrappers with both properties.
+                (if (i32.or (call $input-port-like?/i32 (local.get $p))
+                            (i32.eqz (call $output-port-like?/i32 (local.get $p))))
+                    (then (call $raise-argument-error1
+                                (global.get $symbol:port-closed?)
+                                (global.get $string:port?)
+                                (local.get $p))
+                          (unreachable)))
+                (local.set $p (call $prop-output-port-target (local.get $p)))))
            (if (result (ref eq))
-               (struct.get $Port $closed (local.get $port))
+               (if (result i32) (ref.eq (local.get $p) (global.get $false))
+                   (then (global.get $discard-output-port-closed))
+                   (else (struct.get $Port $closed (ref.cast (ref $Port) (local.get $p)))))
                (then (global.get $true))
                (else (global.get $false))))
 

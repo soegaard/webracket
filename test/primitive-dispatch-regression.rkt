@@ -443,6 +443,41 @@
          (define persisted (read-bytes 4 in))
          (close-input-port in)
          (list wrote before closed? (port-closed? p) (bytes->list persisted))))
+
+;; observe-port-status : any/c -> (or/c boolean? 'contract)
+;;   Record a port's closed state or the rejection of a status query.
+(define (observe-port-status p)
+  (catch exn:fail:contract? (lambda (_) 'contract) (lambda () (port-closed? p))))
+
+;; observe-wrapper-status : procedure? -> list?
+;;   Observe a wrapper and its nested alias before and after closing their port.
+(define (observe-wrapper-status wrap)
+  (define out (wrap (open-output-bytes)))
+  (define nested (wrapped-output out))
+  (define before (list (observe-port-status out) (observe-port-status nested)))
+  (close-output-port out)
+  (list before (list (observe-port-status out) (observe-port-status nested))))
+
+(probe 'port-closed-property-concrete
+       (lambda () (observe-wrapper-status wrapped-output)))
+(probe 'port-closed-property-direct
+       (lambda () (observe-wrapper-status direct-output-wrapper)))
+(probe 'port-closed-plain
+       (lambda ()
+         (define in (open-input-bytes #""))
+         (define out (open-output-bytes))
+         (define before (list (port-closed? in) (port-closed? out)))
+         (close-input-port in)
+         (close-output-port out)
+         (list before (list (port-closed? in) (port-closed? out)) (observe-port-status #f))))
+(probe 'port-closed-property-dual
+       (lambda ()
+         (struct duplex (in out) #:property prop:input-port 0 #:property prop:output-port 1)
+         (define in (open-input-bytes #""))
+         (define out (open-output-bytes))
+         (define both (duplex in out))
+         (close-output-port out)
+         (list (port-closed? in) (port-closed? out) (observe-port-status both))))
 RKT
   )
 
@@ -511,7 +546,11 @@ RKT
     (close-output-property-direct (#t #t #t #t 1))
     (close-output-property-nested (#t #t #t #t 1))
     (close-output-property-invalid #t)
-    (close-output-property-file (3 0 #t #t (65 66 67)))))
+    (close-output-property-file (3 0 #t #t (65 66 67)))
+    (port-closed-property-concrete ((#f #f) (#t #t)))
+    (port-closed-property-direct ((#f #f) (#t #t)))
+    (port-closed-plain ((#f #f) (#t #t) contract))
+    (port-closed-property-dual (#f #t contract))))
 
 (define discard-close-source
   #<<RKT
@@ -526,6 +565,8 @@ RKT
 (define before
   (list (output-port? a) (void? (write-byte 65 b))
         (write-bytes #"ABC" b) (void? (flush-output b))))
+(define status-before
+  (list (observe (lambda () (port-closed? a))) (observe (lambda () (port-closed? b)))))
 (define closed (observe (lambda () (void? (close-output-port a)))))
 (define new-alias (another-output #f))
 (define repeated (observe (lambda () (void? (close-output-port new-alias)))))
@@ -537,6 +578,11 @@ RKT
         (write-bytes #"" new-alias)
         (write-string "" b)))
 (displayln (list 'close-output-property-discard before closed repeated after))
+(displayln
+ (list 'port-closed-property-discard status-before
+       (list (observe (lambda () (port-closed? a)))
+             (observe (lambda () (port-closed? b)))
+             (observe (lambda () (port-closed? new-alias))))))
 RKT
   )
 
@@ -617,5 +663,6 @@ RKT
       (check-program! label text rows options))
     (test-case discard-label
       (check-program! discard-label discard-text
-                      '((close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0)))
+                      '((close-output-property-discard (#t #t 3 #t) #t #t (closed closed closed closed 0 0))
+                        (port-closed-property-discard (#f #f) (#t #t #t)))
                       options))))
