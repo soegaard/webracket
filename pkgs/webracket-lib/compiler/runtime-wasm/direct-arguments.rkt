@@ -2,7 +2,7 @@
 
 (require racket/list racket/match)
 
-(provide make-direct-entries register-direct-entry! specialize-direct-calls)
+(provide make-direct-entries register-direct-entry! register-tail-helper! specialize-direct-calls)
 
 ;; Keep the checked entry for exports and calls with unknown counts.
 ;; Exact direct calls and unary or binary closures can share a scalar body.
@@ -60,19 +60,107 @@
     [`(array.new_fixed $Args ,n ,args ...) #:when (equal? n (length args)) args]
     [_ #f]))
 
-;; specialize-direct-calls : (listof datum?) hash? -> (listof datum?)
+(struct tail-site (label type captures args))
+
+;; register-tail-helper! : hash? list? symbol? symbol? natural? -> void?
+;;   Keep only an immediate exact tail call of the singleton direct binding.
+;;   Reuse the emitted operands so that capture order and boxed locations agree
+;;   with ordinary closure construction. Reject patches and intervening effects.
+(define (register-tail-helper! sites block label var arity)
+  ;; independent? : datum? -> boolean?
+  ;;   Reject a second use hidden in an operand, even inside a scoped RHS.
+  (define (independent? d)
+    (if (pair? d) (andmap independent? d) (not (eq? d var))))
+  (match block
+    [`(block (result (ref eq))
+             (local.set ,(== var) (ref.i31 (i32.const ,_)))
+             (local.set ,(== var)
+                        (struct.new ,(and type (or '$Closure1 '$Closure2 '$Closure3))
+                                    (i32.const 0) (global.get ,_)
+                                    (struct.new $ProcedureInfo (ref.i31 (i32.const ,_))
+                                                (global.get ,_) (ref.func $invoke-closure))
+                                    (global.get $false) (ref.func ,(== label)) ,captures ...))
+             (return_call ,(== label) (ref.cast (ref $Closure) (local.get ,(== var)))
+                          (array.new_fixed $Args ,(== arity) ,args ...)))
+     (when (and (= arity (length args))
+                (= (length captures) (case type [($Closure1) 1] [($Closure2) 2] [else 3]))
+                (andmap independent? captures) (andmap independent? args))
+       (hash-set! sites block (tail-site label type captures args)))]
+    [_ (void)]))
+
+;; helper-name : tail-site? -> symbol?
+;;   Encode the number of hidden parameters separately from the source arity.
+(define (helper-name site)
+  (string->symbol (format "~a.env~a.scalar" (tail-site-label site)
+                          (length (tail-site-captures site)))))
+
+;; tail-helper-functions : tail-site? entry? list? -> (or/c #f list?)
+;;   Move a scalar body to a private entry only if every use of its environment
+;;   is a field read or an exact tail call to itself. Keep the checked export.
+(define (tail-helper-functions site target function)
+  (let/ec reject
+    (define label (tail-site-label site))
+    (define type (tail-site-type site))
+    (define width (length (tail-site-captures site)))
+    (define name (helper-name site))
+    (define env (take '($env0 $env1 $env2) width))
+    (define gets (for/list ([x (in-list env)]) `(local.get ,x)))
+    (define reads
+      (for/list ([field (in-list '($free0 $free1 $free2))] [x (in-list env)])
+        `(struct.get ,type ,field (ref.cast (ref ,type) (local.get $clos)))))
+    (define recursive? #f)
+    ;; lower : datum? -> datum?
+    ;;   Retain ordinary direct calls for the existing specialization pass.
+    (define (lower d)
+      (match d
+        [`(return_call ,(== label) (local.get $clos) (array.new_fixed $Args ,n ,args ...))
+         (unless (= n (entry-arity target) (length args)) (reject #f))
+         (set! recursive? #t)
+         `(return_call ,name ,@gets ,@(map lower args))]
+        [(cons 'struct.get _)
+         (define i (index-of reads d))
+         (if i (list-ref gets i) (map lower d))]
+        [(? pair?) (map lower d)]
+        [_ (when (or (eq? d '$clos) (eq? d label) (memq d env)) (reject #f))
+           d]))
+    (match-define (list adapter scalar) ((entry-split target) (last function) values))
+    (match-define `(func ,_ (type ,_) (param $clos (ref $Closure)) ,body ...) scalar)
+    (define lowered (map lower body))
+    (match-define `(return_call ,_ (local.get $clos) ,args ...) (last adapter))
+    (and recursive?
+         (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
+               `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
+
+;; specialize-direct-calls : (listof datum?) hash? [hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
-(define (specialize-direct-calls functions entries)
-  (define targets
-    (for/hasheq ([f (in-list functions)] #:when (hash-has-key? entries f))
-      (values (cadr f) (hash-ref entries f))))
+(define (specialize-direct-calls functions entries [sites (hasheq)])
+  (define candidates
+    (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
+  ;; Only candidate bodies need an extra visit. A replaced function no longer
+  ;; has its original entry, so both sides retain their ordinary convention.
+  (define helpers (make-hasheq))
+  (define targets (make-hasheq))
+  (for ([f (in-list functions)] #:when (hash-has-key? entries f))
+    (define label (cadr f))
+    (define target (hash-ref entries f))
+    (define site (hash-ref candidates label #f))
+    (define helper
+      (and site (entry-closure-type target) (= (entry-arity target) (length (tail-site-args site)))
+           (tail-helper-functions site target f)))
+    (if helper (hash-set! helpers label helper) (hash-set! targets label target)))
+  (define replacements
+    (for/hasheq ([(block site) (in-hash sites)]
+                 #:when (hash-has-key? helpers (tail-site-label site)))
+      (values block `(return_call ,(helper-name site)
+                                ,@(tail-site-captures site) ,@(tail-site-args site)))))
   (define used (make-hasheq))
   ;; rewrite : datum? -> datum?
   ;;   Rewrite nested operands first, retaining untouched subtrees by identity.
   (define (rewrite form)
     (cond
       [(not (pair? form)) form]
+      [(and (eq? (car form) 'block) (hash-ref replacements form #f)) => rewrite]
       [else
        (define a (rewrite (car form)))
        (define d (rewrite (cdr form)))
@@ -103,10 +191,15 @@
                  [else original]))]
          [else original])]))
   ;; Decide which adapters to emit only after visiting all call sites.
-  (define rewritten (map rewrite functions))
+  (define rewritten
+    (for/list ([f (in-list functions)])
+      (cond
+        [(hash-ref helpers (cadr f) #f) => (lambda (fs) (map rewrite fs))]
+        [else (rewrite f)])))
   (append*
    (for/list ([f (in-list functions)] [f* (in-list rewritten)])
      (cond
+       [(hash-has-key? helpers (cadr f)) f*]
        [(hash-ref used (cadr f) #f)
         ((entry-split (hash-ref entries f)) (last f*) rewrite)]
        [else (list f*)]))))
@@ -162,6 +255,41 @@
     (check-equal? (third scalar) '(type $UnaryClosureCode))
     (define replaced (append (drop-right g 1) '((return (global.get $false)))))
     (check-equal? (specialize-direct-calls (list make replaced) entries) (list make replaced)))
+  (test-case "a tail helper keeps its checked entry and requires an independent call"
+    (define clos '((param $clos (ref $Closure))))
+    (define h
+      `(func $loop (export "loop") (type $ClosureCode) ,@clos (param $args (ref $Args)) (result (ref eq))))
+    (define read '(struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos))))
+    (define recur `(return_call $loop (local.get $clos) (array.new_fixed $Args 1 ,read)))
+    (define loop `(,@h ,@locals ,@prologue (local.set $x ,load) ,recur))
+    (register-direct-entry! entries loop h clos '((param $x (ref eq))) locals '() prologue)
+    ;; site : datum? -> list?
+    ;;   Construct the single binding and its immediate call with argument arg.
+    (define (site arg)
+      `(block (result (ref eq))
+              (local.set $v (ref.i31 (i32.const 79)))
+              (local.set $v (struct.new $Closure1 (i32.const 0) (global.get $false)
+                                       (struct.new $ProcedureInfo (ref.i31 (i32.const 2))
+                                                   (global.get $false) (ref.func $invoke-closure))
+                                       (global.get $false) (ref.func $loop) (call $capture)))
+              (return_call $loop (ref.cast (ref $Closure) (local.get $v))
+                           (array.new_fixed $Args 1 ,arg))))
+    (define sites (make-hasheq))
+    (register-tail-helper! sites (site '(block (result (ref eq)) (local.get $v))) '$loop '$v 1)
+    (check-true (hash-empty? sites))
+    (define block (site '(call $arg)))
+    (register-tail-helper! sites block '$loop '$v 1)
+    (define outer `(func $outer ,block))
+    (match-define (list caller adapter worker)
+      (specialize-direct-calls (list outer loop) entries sites))
+    (check-equal? caller '(func $outer (return_call $loop.env1.scalar (call $capture) (call $arg))))
+    (check-equal? adapter `(,@h ,@prologue (return_call $loop.env1.scalar ,read ,load)))
+    (check-equal? (last worker)
+                  '(return_call $loop.env1.scalar (local.get $env0) (local.get $env0)))
+    ;; A changed callee invalidates the plan even if the caller survived.
+    (define replaced (append (drop-right loop 1) '((return (local.get $x)))))
+    (check-equal? (specialize-direct-calls (list outer replaced) entries sites)
+                  (list outer replaced)))
   (check-equal? (specialize-direct-calls (list caller fallback f) entries)
                 `((func $caller (return_call $f.scalar (call $env) (call $arg)))
                   ,fallback

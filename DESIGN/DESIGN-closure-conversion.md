@@ -703,8 +703,8 @@ counts for every other allocation source and length were unchanged.
 
 The [direct argument pass](../pkgs/webracket-lib/compiler/runtime-wasm/direct-arguments.rkt)
 specializes fixed-arity lifted labels with exact direct callers at arities
-0–4. The environment prefix stays the same (closure, no environment,
-or one environment value). Each argument becomes a separate `(ref eq)`
+0–4. Ordinary calls retain their environment prefix (a closure,
+no environment, or one environment value). Each argument becomes a separate `(ref eq)`
 parameter. The numbers in `known0` and `known1` count environment values,
 independently of call arity.
 
@@ -750,6 +750,30 @@ Binary calls deserve priority. One loop in chunk 3 accounts for 6,210
 of the 11,018 exact binary calls to generated procedures (56.36%).
 Arity 3 adds at most 178 exact generated calls per mode (0.24% of all
 arrays). Check other workloads before expanding the set of arities.
+
+#### Non-escaping tail-recursive helpers
+
+A singleton direct `letrec-values` binding may still allocate a closure
+solely to transport its captures. The compiler records a candidate when
+the only external use is an immediate exact tail call, the helper takes
+one or two arguments, and the final payload contains one to three fields
+with no recursive links. Assignment conversion and direct classification
+exclude mutable bindings and first-class uses. Debug allocation and
+procedure modes keep the ordinary calls and probes.
+
+The direct argument pass inspects only the candidate bodies. Each use of
+`$clos` must read an inline field or pass the same environment to an
+exact self tail call. At least one such call is required. Any additional
+use, including a non-tail self call, leaves the closure in place.
+
+For a helper with two captures and two arguments the private entry
+`$label.N.env2.scalar` receives `(env0 env1 arg0 arg1)`. The initial
+call evaluates the original captures once, in layout order, before its
+operands. Recursive calls forward the environment parameters unchanged.
+A box therefore remains shared. The exported entry retains its original
+arity check and supplies the same fields from the caller's closure.
+Both paths use one body. The benchmark profiler excludes the hidden
+parameters when counting source arguments.
 
 #### Indirect calls and safeguards
 

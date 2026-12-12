@@ -34,7 +34,8 @@ def instructions(text):
 #   Count generated calls once, excluding generic-to-scalar adapters and dispatch internals.
 def call_key(caller, head, children, text):
     target = head[2]
-    if caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar':
+    if (caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar'
+            or target.startswith(caller + '.env')):
         return None
     if target in ('$dispatch-unary', '$dispatch-binary'):
         arity = 1 if target == '$dispatch-unary' else 2
@@ -42,8 +43,10 @@ def call_key(caller, head, children, text):
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
         if target.endswith('.scalar'):
-            # Ordinary and known1 calls pass a closure or an environment first.
-            arity = len(children) - (0 if '.known0.' in target else 1)
+            # Private tail helpers pass their captures before the source operands.
+            worker = re.search(r'\.env([123])\.scalar$', target)
+            prefix = int(worker[1]) if worker else (0 if '.known0.' in target else 1)
+            arity = len(children) - prefix
         else:
             args = children[1] if kind == 'indirect' else children[-1]
             fixed = FIXED.match(text, args.start())

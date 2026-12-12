@@ -18308,6 +18308,7 @@
     ;; handler per lifted label and Wasm instance, leaving the list itself fresh.
     (define handler-caches (make-hasheq))
     (define direct-entries (make-direct-entries))
+    (define tail-helper-sites (make-hasheq))
     (define uses-unary-dispatch? #f)
     (define uses-binary-dispatch? #f)
 
@@ -20450,8 +20451,9 @@
        (for ([x x*])
          (emit-local x)))
      
-     (let* ([u* (for/list ([x* x**]) (Undefined))]
-            [e  (Expr e dd cd)])                     
+     (define u* (for/list ([x* x**]) (Undefined)))
+     (define body (Expr e dd cd))
+     (define block
        `(block ,@(match dd                               ; <--
                    ['<effect> (list)]
                    ['<value>  (list '(result (ref eq)))]
@@ -20488,7 +20490,19 @@
                        '()]
                       [else
                        (FillClosure ce x)])))
-               ,e))])
+               ,body))
+     ;; A direct binding is immutable and used only as an operator. Exclude
+     ;; recursive links (including a nested capture of the helper itself).
+     ;; Register the exact block so startup rewrites can invalidate the site.
+     (when (and (eq? cd '<return>) (eq? dd <value>)
+                (pair? x*) (null? (cdr x*)) (null? letrec-edges)
+                (not (current-debug-allocations?)) (not (current-debug-procedures?)))
+       (nanopass-case (LANF+closure AExpr) (car ce*)
+         [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
+          (when (and (eq? k 'direct) (memv ar '(1 2)) (<= 1 (length ae1) 3))
+            (register-tail-helper! tail-helper-sites block (Label l) (Var (car x*)) ar))]
+         [else (void)]))
+     block])
      
   (ConvertedAbstraction : ConvertedAbstraction (cab module-initializer?) -> * ()
     [(λ ,s ,ar (formals (,x ...)) ,e)
@@ -20949,7 +20963,7 @@
   (define dls
     (time-gen "specialize-direct-calls"
       (λ ()
-        (define functions (specialize-direct-calls lifted-forms direct-entries))
+        (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites))
         (append (if uses-unary-dispatch?
                     (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
                     '())

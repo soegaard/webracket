@@ -3,7 +3,8 @@
 Both prototypes started from the [same baseline](BASELINE.md), including
 the required change to `entry-support.rkt`. Each experiment compares its
 own control with a single change. The [combined run](#combined-run)
-measures the two changes together in the production compiler.
+measures the two changes together in the production compiler. The
+[tail helper comparison](#non-escaping-tail-helpers) starts from that compiler.
 
 ## Protocol
 
@@ -157,7 +158,7 @@ arrays (33.33%) and 763,296 of 1,908,240 array slots (40.00%) in `cpstak`.
 Three slots per affected third callback move inline. This estimate concerns
 environment storage. The callbacks themselves still escape to `tak`.
 
-## Where escape analysis could help
+## Candidates for escape analysis
 
 Four local recursive helpers in [lattice2](kernels/lattice2.sch) account
 for most ordinary closure allocations. Per-site counters
@@ -174,19 +175,9 @@ first-class value.
 | `zulu-select` → `select-a` | `test` | 155,357 | 0.69% |
 | **Total** | | **20,090,968** | **89.13%** |
 
-Start with a local loop transformation for `check`. The two captures
-are invariant throughout a run of the loop. A private entry could accept
-both as parameters and forward them unchanged on recursive calls.
-Alternatively, a local Wasm loop inside `lex-fixed` could keep them in
-locals. Require a single immutable binding, exact calls, no use as data,
-no nested capture of the helper itself, and tail-only self recursion.
-Preserve operand order and debug behavior. Validate against the same
-site counters before extending the optimization. These counts describe
-opportunities, not measured savings.
-
-The two `map-and` callbacks in `maps-1` are different. They are passed as
-arguments, so removing them requires reasoning about how another function
-uses its parameters. Leave those outside the first experiment.
+The [tail helper optimization](#non-escaping-tail-helpers) eliminated all
+four allocations. The two callbacks supplied to `map-and` in `maps-1` still
+require reasoning about how another function uses its parameters.
 
 ## Combined run
 
@@ -228,6 +219,62 @@ Arrays fell from 7,410 to 7,147 (3.55%) and slots from 10,081 to 9,215
 (8.59%). The runtime still allocated 5,464 arrays. The two existing false
 assertions were `inexact-real?` and `printer boolean parameters`.
 
-Keep the three-capture cutoff for now. Removing the recursive reference
-from `cpstak` and the allocation of `check` in `lattice2` would target
-the causes of the measured allocation patterns.
+## Non-escaping tail helpers
+
+Compared with `bf747f45b`, the [direct argument pass](../../pkgs/webracket-lib/compiler/runtime-wasm/direct-arguments.rkt)
+now passes up to three captures directly to eligible recursive helpers.
+Site counters confirmed the four reductions in `lattice2` above, including
+all 18,071,616 allocations of `check`. The same rule eliminated all 34,750
+allocations of [foldl-aux](kernels/mazefun.sch#L28) in `mazefun`. Every
+other site retained its previous count.
+
+| Workload | Closures before | After | Saved | Reduction | Before ms | After ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 0 | 0 | 0 | — | 8.66 | 8.70 |
+| cpstak | 381,664 | 381,664 | 0 | 0% | 10.36 | 10.30 |
+| scheme-c2 | 116,501 | 116,501 | 0 | 0% | 8.07 | 8.02 |
+| scheme-i2 | 1 | 1 | 0 | 0% | 55.31 | 54.85 |
+| lattice2 | 22,541,652 | 2,450,684 | 20,090,968 | 89.13% | 3,480.67 | 3,403.81 |
+| mazefun | 75,651 | 40,901 | 34,750 | 45.93% | 68.29 | 68.79 |
+| nfa | 30,001 | 30,001 | 0 | 0% | 60.51 | 61.33 |
+| **Total** | **23,145,470** | **3,019,752** | **20,125,718** | **86.95%** | **3,691.87** | **3,615.80** |
+
+Argument arrays (2,671,348), environment arrays (537,005) and call counts
+by source arity and tail position were unchanged. All five batches of every
+workload matched Racket, including the instrumented copies.
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Program bytes | 178,435 | 178,115 | −0.18% |
+| Runtime bytes | 1,090,885 | 1,090,885 | 0% |
+| Combined bytes | 1,269,320 | 1,269,000 | −0.03% |
+| WebRacket build, ms | 3,973.03 | 3,887.68 | −2.15% |
+| V8 compilation, ms | 4.053 | 4.197 | +3.56% |
+| Execution, ms | 3,691.87 | 3,615.80 | −2.06% |
+
+These measurements used isolated copies of both compilers. Six warm build
+rounds rotated the program order and alternated which compiler ran first.
+Each workload ran in three fresh Node processes per compiler, retaining
+nine samples per mode. Totals sum the workload medians and count the
+shared runtime once. Compare build times within this pair, since the
+isolated compilation setup has different overhead from the ordinary
+checkout. The small timing differences give limited evidence about
+compiler speed. The lower `lattice2` execution time held in all three pairs.
+The `mazefun` median increased by 0.50 ms (0.74%).
+
+Across the six `test-basics` chunks, one two-capture `remove` helper in
+chunk 4 qualified. Including startup and runtime allocations, closure
+counts fell from 2,664 to 2,663 (0.04%). Argument arrays remained at 7,147
+and environment arrays at 414. Each chunk produced byte-identical output,
+including the existing `inexact-real?` and `printer boolean parameters`
+failures. The sum of median warm compile times over three alternating
+rounds rose from 7,777.19 ms to 7,819.23 ms (0.54%).
+
+One diagnostic build took 397 ms for `top-level-forms` in chunk 4.
+Eight additional pairs with `--timings` gave medians of 173.5 ms before
+and 171 ms after (−1.44%) for that phase. The direct-call pass rose from
+2 ms to 3 ms (+1 ms, with millisecond rounding). The median whole build
+in these diagnostic pairs rose from 1,527.15 ms to 1,559.53 ms (+2.12%).
+Two of the eight optimized builds spent at least 370 ms in garbage collection,
+compared with a median of 191.5 ms. The repeated measurements do not
+establish a cause for the original outlier.
