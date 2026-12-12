@@ -187,6 +187,34 @@
                   functions))
     (check-equal? (map second operations) '($-/2)))
 
+  (test-case "only proven single-result primitives skip binding checks"
+    ;; checks : syntax? -> list?
+    ;;   Inspect the emitted operations before any simplifier can remove the binding.
+    (define (checks stx)
+      (define functions
+        (parameterize ([current-enable-simplify? #f]
+                       [current-frontend-cache-enabled? #f])
+          (lifted-functions (comp stx))))
+      (map second
+           (find-forms (lambda (form)
+                         (match form
+                           [`(,(or 'call 'return_call)
+                              ,(or '$-/2 '$</2 '$not '$expect-one-value
+                                   '$expect-zero-values '$expect-n-values) ,_ ...) #t]
+                           [_ #f]))
+                       functions)))
+    (check-equal? (checks #'(lambda (x y)
+                              (let* ([d (- x y)] [b (< d x)] [r (not b)]) r)))
+                  '($-/2 $</2 $not))
+    (check-not-false (memq '$expect-one-value
+                          (checks #'(lambda (- x) (let ([v (- x x)]) v)))))
+    (check-not-false (memq '$expect-one-value
+                          (checks #'(lambda (x) (let ([v (values x x)]) v)))))
+    (check-not-false (memq '$expect-zero-values
+                          (checks #'(lambda (x) (let-values ([() (not x)]) x)))))
+    (check-not-false (memq '$expect-n-values
+                          (checks #'(lambda (x) (let-values ([(a b) (- x x)]) a))))))
+
   (test-case "only functions reading the capture array load it"
     (define mod
       (parameterize ([current-enable-simplify? #f]
@@ -562,7 +590,14 @@
            (define (mark x) (set! seen (cons x seen)) x)
            (define (compare x y)
              (list (= x y) (< x y) (> x y) (<= x y) (>= x y)))
+           (define answer (- (mark 50) (mark 8)))
+           (define (consume x)
+             (let* ([cell (box x)]
+                    [ignored (set-box! cell (mark 41))]
+                    [n (unbox cell)])
+               (list (void? ignored) n (< n x))))
            (list (collect '()) (collect '(1)) (collect '(2 3))
+                 answer (consume answer)
                  (compare 2 2.0) (compare 3 4) (compare 5 4)
                  (< (mark 6) (mark 7))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'left)])
@@ -586,9 +621,10 @@
                          cache lane #t))
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout))
-                    '(() (1) (2 3) (#t #f #f #t #t) (#f #t #f #t #f) (#f #f #t #f #t)
+                    '(() (1) (2 3) 42 (#t 41 #t)
+                      (#t #f #f #t #t) (#f #t #f #t #f) (#f #f #t #f #t)
                       #t left right #t #t unary variadic
-                      7 1.5 -4 7 6 (2 1) minus (6 7 bad 8 10 3 2.5 bad 9))))
+                      7 1.5 -4 7 6 (2 1) minus (50 8 41 6 7 bad 8 10 3 2.5 bad 9))))
 
     (test-case (format "shared procedure info preserves names, realms and captures ~a" lane)
       (define source (build-path work "procedure-info.rkt"))

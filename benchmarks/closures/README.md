@@ -58,6 +58,8 @@ formatting and printing are outside the clock. Batch-loop overhead is included.
   vectors in scheme-i2 are vectors. `Args` and `Free` count actual array
   constructions, with lengths summed in `.slots`. `Pair` counts pair constructors,
   including rest lists built for variadic primitives. Program and runtime are separate.
+- `expect-one-value` counts calls to the single-value check after its operand
+  has returned. These are calls, excluded from the allocation totals.
 - `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
   Direct calls include specialized loops calling a known callback. Indirect
   calls include unary and binary dispatch, procedure invokers and typed

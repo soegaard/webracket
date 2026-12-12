@@ -484,6 +484,15 @@ independent reference. Neither the SCC result-count adapter nor the unary `value
 identity adapter changes this query. Using call-specific result counts in the
 simplifier's single-value proof would require another reviewed change.
 
+Wasm generation also uses this query when a local `let-values` or top-level
+`define-values` binds exactly one name. A direct `primapp` already identifies
+the primitive. If the query proves one ordinary result, the compiler stores
+it directly and omits the call to `$expect-one-value`. Operand evaluation and
+primitive error checks still run. An indirect call, a shadowing procedure or
+a primitive with unknown result count still needs the check, which also
+unpacks a one-element `$Values` bundle. Zero and multiple binders keep their
+own count checks.
+
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and
 raises on disagreement. It allows `#f` (unknown) to `#t` (one result) for

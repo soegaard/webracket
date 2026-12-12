@@ -18341,12 +18341,15 @@
                 [else #f]))]
         [else #f]))
 
-    ;; closure-allocation? : Expr -> boolean?
-    ;;   Recognize allocations that always return a single closure reference.
-    (define (closure-allocation? e)
+    ;; known-single-result? : Expr -> boolean?
+    ;;   Recognize ordinary results that need no $Values check or unpacking.
+    (define (known-single-result? e)
       (nanopass-case (LANF+closure Expr) e
         [(closure ,s ,k ,in ,l ,ar ,ae1 ...) #t]
         [(case-closure ,s ,in ,l [,ar ,ca] ...) #t]
+        ;; Only primapp establishes primitive identity. The metadata proof
+        ;; covers every normal return and says nothing about operand checks.
+        [(primapp ,s ,pr ,ae ...) (single-valued-primitive? (primitive-symbol pr))]
         [else #f]))
 
     ;; used-prologue-locals : datum? (listof datum?) -> (set/c symbol?)
@@ -20095,7 +20098,7 @@
              [(list x)
               (define raw-store (CExpr ce x <stat>))
               (cond
-                [(closure-allocation? ce) `(block ,raw-store)]
+                [(known-single-result? ce) `(block ,raw-store)]
                 [else
                  (define checked-store (Store! x `(call $expect-one-value ,(Reference x))))
                  (match raw-store
@@ -20672,7 +20675,7 @@
                       (set-add! entry-result-locals (LocalVar vals))
                       `(block
                         ,(Expr e vals <stat>)
-                        ,(Store! x0 (if (closure-allocation? e)
+                        ,(Store! x0 (if (known-single-result? e)
                                         (Reference vals)
                                         `(call $expect-one-value ,(Reference vals)))))]
        #;[(list x0)     `(block

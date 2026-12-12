@@ -94,6 +94,8 @@ def instrument(source, dest, module):
             edits.extend([(head.start(), f'(call $observe{target[1:]} '), (end, ')')])
         elif op == 'struct.new' and target == '$Pair':
             edits.append((end - 1, increment('Pair')))
+        elif op in ('call', 'return_call') and target == '$expect-one-value':
+            edits.append((end - 1, increment('expect-one-value')))
         elif op == 'struct.new' and target in (
                 '$Closure', '$Closure1', '$Closure2', '$Closure3', '$ArrayClosure'):
             if target == '$ArrayClosure':

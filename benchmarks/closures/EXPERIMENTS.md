@@ -357,3 +357,72 @@ bounds the number of worker templates and caches failed analyses. Its
 regression checks that 128 sites targeting one worker through two
 receivers emit one loop for a common capture count, whether the sites
 use a single label or 128 distinct labels.
+
+## Binary subtraction and single-result checks
+
+Starting from `38829a2df`, the first change passes both operands of binary
+`-` directly to `$-/2`. The second omits `$expect-one-value` at single-name
+bindings of direct primitives with a reviewed [single-result proof](../../docs/primitive-semantics.md#second-compiler-consumer-single-result-proofs).
+The last column compares both changes with the starting compiler.
+
+### Seven closure benchmarks
+
+| Metric | Baseline | Binary minus | Both | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Pairs | 10,808,179 | 6,982,833 | 6,982,833 | -35.39% |
+| Tracked allocations | 14,706,222 | 10,880,876 | 10,880,876 | -26.01% |
+| Single-value checks | 807,651,168 | 807,651,168 | 248,496,505 | -69.23% |
+| Program bytes | 180,911 | 180,789 | 178,838 | -1.15% |
+| Bytes including shared runtime | 1,271,796 | 1,271,674 | 1,269,723 | -0.16% |
+| WebRacket build (ms) | 1,091.794 | 1,104.744 | 1,056.439 | -3.24% |
+| V8 compilation (ms) | 4.103 | 4.123 | 4.153 | +1.21% |
+| Execution (ms) | 3,608.550 | 3,601.987 | 2,899.036 | -19.66% |
+
+Tracked allocations count executed pair, closure, argument-array and
+capture-array constructors. The last three counts held at 689,690,
+2,671,348 and 537,005. The earlier tables omit pairs from their totals.
+
+| Workload | Pairs removed | Checks removed | Baseline ms | Binary minus ms | Both ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 381,648 | 1,399,407 | 8.595 | 7.864 | 6.370 | -25.88% |
+| cpstak | 381,648 | 1,399,407 | 10.304 | 9.654 | 8.031 | -22.06% |
+| scheme-c2 | 50,000 | 378,499 | 8.072 | 7.780 | 7.400 | -8.33% |
+| scheme-i2 | 50,000 | 6,389,999 | 54.752 | 54.838 | 48.007 | -12.32% |
+| lattice2 | 0 | 517,321,553 | 3,397.279 | 3,398.090 | 2,744.470 | -19.22% |
+| mazefun | 2,962,050 | 10,655,799 | 67.581 | 62.684 | 49.069 | -27.39% |
+| nfa | 0 | 21,609,999 | 61.968 | 61.078 | 35.690 | -42.40% |
+| Total | 3,825,346 | 559,154,663 | 3,608.550 | 3,601.987 | 2,899.036 | -19.66% |
+
+### Six test-basics chunks
+
+| Metric | Baseline | Binary minus | Both | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Pairs | 430,100 | 428,461 | 428,461 | -0.38% |
+| Tracked allocations | 440,324 | 438,685 | 438,685 | -0.37% |
+| Single-value checks | 130,842 | 130,842 | 63,899 | -51.16% |
+| Program bytes | 2,109,332 | 2,109,200 | 2,024,337 | -4.03% |
+| Bytes including shared runtime | 3,200,217 | 3,200,085 | 3,115,222 | -2.66% |
+| WebRacket build (ms) | 5,607.839 | 5,477.088 | 5,290.043 | -5.67% |
+| V8 compilation (ms) | 7.142 | 7.301 | 7.151 | +0.13% |
+| Execution (ms) | 163.901 | 164.196 | 156.663 | -4.42% |
+
+All three versions produced byte-identical result trees, including the
+existing failures for `inexact-real?` and `printer boolean parameters`.
+The six chunks still allocated 2,663 closures, 7,147 argument arrays and
+414 capture arrays.
+
+### How to read the measurements
+
+Racket 9.3.0.2 and Node 26.3.1 ran on Apple Silicon. Each compiler built
+the programs in three warm rounds with rotating program order. Revisions
+were built separately, so small build-time differences may reflect machine
+load. Each suite counts the 1,090,885-byte shared runtime once in its
+Wasm size and V8 compilation time.
+
+Execution rotated the three versions through fresh Node processes.
+The [closure protocol](README.md) uses three processes per program,
+each contributing three measured batches after two warmups. For each
+test-basics chunk, nine fresh processes timed the Wasm entry call,
+including result construction. Totals sum per-program medians. Separate
+instrumented copies counted operations in one batch or chunk and checked
+the same answers.
