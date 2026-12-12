@@ -172,6 +172,21 @@
                  functions)
      '()))
 
+  (test-case "binary subtraction needs neither a rest pair nor its allocation probe"
+    (define functions
+      (parameterize ([current-debug-allocations? #t]
+                     [current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions (comp #'(lambda (x y) (- x y))))))
+    (define operations
+      (find-forms (lambda (form)
+                    (match form
+                      [`(,(or 'call 'return_call) ,(or '$- '$-/2 '$debug-allocation-tick) ,_ ...) #t]
+                      [`(struct.new $Pair ,_ ...) #t]
+                      [_ #f]))
+                  functions))
+    (check-equal? (map second operations) '($-/2)))
+
   (test-case "only functions reading the capture array load it"
     (define mod
       (parameterize ([current-enable-simplify? #f]
@@ -536,7 +551,7 @@
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
 
-    (test-case (format "values and numeric comparison argument handling ~a" lane)
+    (test-case (format "values and numeric argument handling ~a" lane)
       (define source (build-path work "values-comparisons.rkt"))
       (write-program source
         '(begin
@@ -559,6 +574,12 @@
                    (> 'bad))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'variadic)])
                    (< 2 1 'bad))
+                 (- (mark 10) (mark 3))
+                 (- (mark 2.5) 1)
+                 (- 4) (- 12 3 2) (apply - '(10 4))
+                 (let ([- (lambda (x y) (list y x))]) (- 1 2))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'minus)])
+                   (- (mark 'bad) (mark 9)))
                  (reverse seen))))
       (define-values (status stdout stderr wat)
         (compile-and-run source (build-path work (format "comparisons-~a" lane))
@@ -566,7 +587,8 @@
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout))
                     '(() (1) (2 3) (#t #f #f #t #t) (#f #t #f #t #f) (#f #f #t #f #t)
-                      #t left right #t #t unary variadic (6 7 bad 8))))
+                      #t left right #t #t unary variadic
+                      7 1.5 -4 7 6 (2 1) minus (6 7 bad 8 10 3 2.5 bad 9))))
 
     (test-case (format "shared procedure info preserves names, realms and captures ~a" lane)
       (define source (build-path work "procedure-info.rkt"))

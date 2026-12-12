@@ -92,6 +92,8 @@ def instrument(source, dest, module):
             continue
         if op.startswith('array.new') and target in ('$Args', '$Free'):
             edits.extend([(head.start(), f'(call $observe{target[1:]} '), (end, ')')])
+        elif op == 'struct.new' and target == '$Pair':
+            edits.append((end - 1, increment('Pair')))
         elif op == 'struct.new' and target in (
                 '$Closure', '$Closure1', '$Closure2', '$Closure3', '$ArrayClosure'):
             if target == '$ArrayClosure':

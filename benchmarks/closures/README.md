@@ -56,7 +56,8 @@ formatting and printing are outside the clock. Batch-loop overhead is included.
 - `closure.N` counts ordinary Wasm closure constructors with N stored captures.
   A width unavailable statically is recorded as `dynamic`. Guest-language
   vectors in scheme-i2 are vectors. `Args` and `Free` count actual array
-  constructions, with lengths summed in `.slots`. Program and runtime are separate.
+  constructions, with lengths summed in `.slots`. `Pair` counts pair constructors,
+  including rest lists built for variadic primitives. Program and runtime are separate.
 - `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
   Direct calls include specialized loops calling a known callback. Indirect
   calls include unary and binary dispatch, procedure invokers and typed
