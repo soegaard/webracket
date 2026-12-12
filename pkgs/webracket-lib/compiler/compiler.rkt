@@ -16786,6 +16786,7 @@
        cab)
     (+ ca
        cca
+       (self-ref x)
        (free-ref x i)))
   (CExpr (ce)
     (- (closedapp s ab ae1 ...))
@@ -16812,7 +16813,6 @@
     (define (label-of ab) (hash-ref labels-ht ab))
     (define (free-of ab)  (id-set->list (hash-ref free-ht ab)))
     (define (kind-of ab)  (hash-ref kind-ht ab 'closed))
-    (define (binder-of ab) (hash-ref binder-ht ab #f))
     (define (extended-of ab)
       (id-set->list (hash-ref extended-ht ab empty-set)))
 
@@ -16827,12 +16827,10 @@
     (define (remove-variable xs x)
       (filter (λ (y) (not (id=? x y))) xs))
 
-    ;; self-binder-free-of : any/c -> (listof variable?)
-    ;;   Return ab's free variables, excluding its own direct binder when known.
-    (define (self-binder-free-of ab)
-      (match (binder-of ab)
-        [#f (free-of ab)]
-        [x  (remove-variable (free-of ab) x)]))
+    ;; current-self : (parameter/c (or/c variable? #f))
+    ;;   Identify a recursive binding whose value is this entry's actual $clos.
+    (define current-self (make-parameter #f))
+    (define self-binders (make-hasheq))
 
     ;; direct-self-binder-removable/local? : any/c -> boolean?
     ;;   Check whether ab can drop its own binder from the closure layout.
@@ -16890,11 +16888,6 @@
     ;; `body-layout-of`, which describes the lifted body's env view.
     (define (closure-env-of ab)
       (current-closure-env-free-of ab))
-
-    ;; closure-env-aexprs-of : any/c -> (listof any/c)
-    ;;   Convert ab's closure environment variables to closure-converted aexprs.
-    (define (closure-env-aexprs-of ab)
-      (map AExpr (closure-env-of ab)))
 
     ;; direct-target-uses-dummy-closure/local? : any/c -> boolean?
     ;;   Check whether direct calls to ab can pass `$dummy-closure` because the
@@ -17465,7 +17458,19 @@
      (define abs   (map cdr pairs))
      (parameterize ([current-direct-env
                      (env-bind* (current-direct-env) xs abs)])
-       (define ce**  (map CExpr ce*))
+       ;; Assignment conversion boxes mutable bindings before this pass.
+       ;; Only a plain closure-backed lambda receives its own binding as
+       ;; $clos. A direct entry may receive a dummy and a case arm receives
+       ;; the arm, not the enclosing dispatcher.
+       (for ([binders (in-list x)] [rhs (in-list ce*)])
+         (nanopass-case (LANF CExpr) rhs
+           [,ab
+            (when (and (= (length binders) 1)
+                       (eq? (kind-of ab) 'closed)
+                       (set-in? (car binders) (hash-ref free-ht ab)))
+              (hash-set! self-binders ab (car binders)))]
+           [else (void)]))
+       (define ce** (map CExpr ce*))
        `(letrec-values ,s
           ([(,x ...) ,ce**] ...)
           ,(Expr e)))])
@@ -17501,14 +17506,21 @@
        (hash-set! (current-known1-only-labels)
                   (syntax-e (variable-id l))
                   #t))
-     (define xs (closure-env-aexprs-of AB))
+     ;; Use the same compact layout for allocation and free-ref indices.
+     ;; Convert captures in the enclosing context so a nested lambda can
+     ;; capture the parent's $clos before installing its own current-self.
+     (define self (hash-ref self-binders AB #f))
+     (define env (closure-env-of AB))
+     (define payload (if self (remove-variable env self) env))
+     (define xs (map AExpr payload))
      (define inline-small-arity (inline-small-closure-arity/local k xs))
      (when inline-small-arity
        (hash-set! (current-inline-small-closure-arities)
                   (syntax-e (variable-id l))
                   inline-small-arity))
      (define body
-       (parameterize ([current-free (body-layout-of AB)]
+       (parameterize ([current-free (if self payload (body-layout-of AB))]
+                      [current-self self]
                       [current-abstraction AB]
                       [current-direct-abstraction (and (eq? k 'direct) AB)]
                       [current-direct-env
@@ -17546,9 +17558,10 @@
   (AExpr : AExpr (AE) -> AExpr ()
     [,x ; note: x is kept for debugging purposes
      (define xs (current-free))  ; set by the enclosing abstraction
-     (match (index-of x xs)
-       [#f x] ; refers to argument
-       [i `(free-ref ,x ,(index-of x xs))])])
+     (cond
+       [(and (current-self) (id=? x (current-self))) `(self-ref ,x)]
+       [(index-of x xs) => (lambda (i) `(free-ref ,x ,i))]
+       [else x])])
   (begin
     (parameterize ([current-closure-conversion-progress-start-ms
                     (current-inexact-milliseconds)])
@@ -17750,6 +17763,7 @@
     ;       need to be stored in closures.
     [(top ,s ,x)                  #f]
     [(variable-reference ,s ,vrx) #f]
+    [(self-ref ,x)                #f]
     [(free-ref ,x ,i)             #f])
 
   (CExpr : CExpr (CE) -> * ()
@@ -18945,6 +18959,7 @@
                            (program-primitive-reference x)]
                           [else
                            (Reference x)]))] ; reference to non-free variable
+    [(self-ref ,x) '(local.get $clos)]
     [(free-ref ,x ,i)
      (cond
        [(eq? (current-known-direct-env-arity) 1)

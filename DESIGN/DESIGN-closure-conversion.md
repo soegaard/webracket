@@ -557,6 +557,60 @@ That is why the current design distinguishes:
 This representation split is now more important than the older
 “everything is a closure” story.
 
+### 7.7 Sharing immutable procedure metadata (experiment)
+
+The strongest candidate is a per-instance descriptor containing `$arity`,
+`$realm` and `$invoke`. Keep `$hash`, `$name`, `$debug-id`, `$code` and
+captures on their current objects. The mutable identity hash belongs to
+one object. Names vary too much to share efficiently. The split runtime
+has 1,445 primitive constructor sites with 1,444 distinct name/arity/realm
+combinations, 37 arity/realm combinations and 47 arity/realm/invoker
+combinations.
+
+An isolated Wasm experiment rewrote both sides of the split boundary
+after self-capture elimination. Each variant replaced the selected fields
+in the common `$Procedure` prefix with one descriptor reference. A lazy
+getter per constant tuple shared the descriptor within the module
+instance. Dynamic tuples such as wrappers with a caller-provided realm
+received fresh descriptors. The production layout is unchanged.
+
+The counters covered 5,390 generated closures and 20,018 runtime-created
+objects across the two runs. The latter include primitive procedures and
+instances of `$Struct`, which also inherits `$Procedure`. The table counts
+all fixed fields on these 25,408 objects plus fields on new descriptors.
+It excludes global initializers, array elements, cache globals, object
+headers and alignment. The baseline was 182,396 fields. The binary totals
+include six programs and one runtime per mode.
+
+| Shared fields | Extra descriptors | Fields saved, off | Fields saved, on | Total field change | Wasm bytes changed |
+|---|---:|---:|---:|---:|---:|
+| Arity, realm | 831 (+3.27%) | 11,938 | 11,808 | −23,746 (−13.02%) | −14,747 (−0.23%) |
+| Arity, realm, invoker | 962 (+3.79%) | 24,094 | 23,836 | −47,930 (−26.28%) | −21,846 (−0.34%) |
+| Name, arity, realm | 18,558 (+73.04%) | −2,363 | −2,495 | +4,858 (+2.66%) | +168,114 (+2.60%) |
+
+For generated closures alone, the three-field arity/realm/invoker
+descriptor saved 5,366 of 21,212 fields with analysis off and 5,108 of
+20,260 with analysis on. That includes 52 and 50 descriptors respectively.
+All 36 program outputs matched the unmodified build, both with and without
+counters. [Experiment](../local/closure-self-production/experiment.py) ·
+[Measurements](../local/closure-self-production/studies/)
+
+Moving `$invoke` adds a dependent read to generic calls. A Node 26.3.1 loop
+made two million indirect calls per sample with analysis enabled. Across
+six fresh processes per variant, discarding two warmups and retaining
+five samples each, median times were 43 ms for the baseline and 42 ms for
+both arity-first variants. This small difference does not establish a
+speedup. [Workload](../local/closure-self-production/workload.rkt) ·
+[Samples](../local/closure-self-production/bench/times.json)
+
+Before changing the shared ABI, measure browser dispatch and retained
+heap on a larger application. Initialize descriptors only once their
+realm symbols are ready. Share arity arrays only where their contents
+remain private and immutable. Preserve dynamic names, realms, arity
+errors and debug identities. Check runtime-created wrappers and applicable
+structures, then rebuild the core and its consumers together and verify
+source-free linking.
+
 ## 8. Another example
 
 Source:
@@ -803,6 +857,7 @@ And then later code generation support for:
 - `closure`
 - `case-closure`
 - `free-ref`
+- `self-ref`
 - `closedapp`
 - `define-label`
 - the current known-helper entry paths
@@ -931,10 +986,9 @@ closure path.
 
 ### 9.5 Current free-variable references
 
-Inside closure-backed lifted code, captured variables are still read via
-`free-ref`.
-
-That is still the ordinary closure-conversion mechanism.
+Inside closure-backed lifted code, `free-ref` reads a capture. A reference
+to the procedure itself can use `self-ref`, which reads the incoming
+`$clos` parameter without indexing the environment.
 
 For direct known-helper paths, the implementation may instead source env
 values from specialized operands such as unary known-helper env passing.
@@ -1014,6 +1068,33 @@ report.
 
 
 ### 9.8 Current `letrec-values` status
+
+Both pipelines eliminate self-captures in a single-binder recursive
+clause whose RHS is a plain lambda classified as `closed`. Assignment
+conversion has already boxed mutable bindings. The compiler removes
+the binder from both the payload and the lifted body's index map.
+Nested closures capture the outer `$clos` while their operands are being
+converted. Their own bodies then use their own environment. A direct
+entry may receive a dummy closure, and a `case-lambda` arm receives the
+arm rather than the dispatcher. These paths keep their existing rules.
+
+The six `test-basics` chunks in each mode produced byte-identical output
+to `d1c29fdfa`. The first two rows count emitted inline capture writes,
+including accesses through initializer frames. The remaining rows count
+runtime executions. Capture counts include array elements.
+
+| Measure | Analysis off | Analysis on | Combined | Reduction |
+|---|---:|---:|---:|---:|
+| Writes of a closure to itself | 63 → 0 | 2 → 0 | 65 → 0 | 100% |
+| Writes of sibling references | 1 → 1 | 1 → 1 | 2 → 2 | 0% |
+| Generated closures | 2,761 → 2,761 | 2,629 → 2,629 | 5,390 → 5,390 | 0% |
+| Captured values | 2,028 → 1,896 | 1,870 → 1,868 | 3,898 → 3,764 | 3.44% |
+| Capture arrays | 20 → 15 | 15 → 15 | 35 → 30 | 14.29% |
+
+Five closures moved from four captures to three, removing their separate
+arrays. Identity, tail recursion, nested callbacks, mutation and sibling
+links are covered by [allocation regressions](../test/debug-allocation-regression.rkt).
+[Before and after counts](../local/closure-self-production/summary.json)
 
 The compiler has improved analysis for direct `letrec` groups, but it
 still treats recursive known-only lowering as a separate problem.

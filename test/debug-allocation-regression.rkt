@@ -245,7 +245,42 @@
         (check-equal? (second (assq 'closures counters)) 3)
         (check-equal? (second (assq 'free-arrays counters)) 0)
         (check-true (string-contains? wat "(struct.new $Closure1 "))
-        (check-true (string-contains? wat "(struct.set $Closure1 $free0 ")))
+        (check-false (string-contains? wat "(struct.set $Closure1 $free0 ")))
+
+      (test-case (format "escaping self is the enclosing closure, including in callbacks ~a cc=~a" lane cc?)
+        (define source (build-path work "recursive-self.rkt"))
+        (write-program source
+          '(begin
+             (define (make-loop a b c)
+               (letrec ([loop (lambda (n . rest)
+                                (if (zero? n)
+                                    (list a b c rest (lambda () loop)
+                                          ((lambda (loop) loop) 'shadow))
+                                    (loop (sub1 n) 'again)))])
+                 loop))
+             (define (reassigned)
+               (letrec ([f (lambda () f)])
+                 (let ([old f])
+                   (set! f 'changed)
+                   (old))))
+             (webracket-debug-allocation-budget! 1000)
+             (let* ([loop (make-loop 11 22 33)]
+                    [other (make-loop 1 2 3)]
+                    [result (loop 2)]
+                    [saved ((list-ref result 4))])
+               (list (eq? loop saved) (eq? other saved)
+                     (car result) (cadr result) (caddr result) (list-ref result 3)
+                     (list-ref result 5) (reassigned)
+                     (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "self-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (define results (read (open-input-string stdout)))
+        (check-equal? (take results 8) '(#t #f 11 22 33 (again) shadow changed))
+        (check-equal? (second (assq 'free-arrays (last results))) 0)
+        (check-true (string-contains? wat "(struct.new $Closure3 "))
+        (check-false (string-contains? wat "(struct.set $Closure3 ")))
 
       (test-case (format "two and three inline captures share mutation and patch recursive links ~a cc=~a" lane cc?)
         (define source (build-path work "multiple-captures.rkt"))
@@ -310,7 +345,30 @@
         (check-equal? (take results 6) '(#t (1 2 3 4) #f #f #f #f))
         (check-equal? (second (assq 'free-arrays (last results))) 1)
         (check-true (string-contains? wat "(struct.new $ArrayClosure "))
-        (check-true (string-contains? wat "(array.set $Free ")))
+        (check-false (string-contains? wat "(array.set $Free ")))
+
+      (test-case (format "array closures keep recursive sibling links ~a cc=~a" lane cc?)
+        (define source (build-path work "recursive-siblings.rkt"))
+        (write-program source
+          '(begin
+             (define (make-pair a b c)
+               (letrec ([left (lambda () (list left right a b c))]
+                        [right (lambda () (list right left c b a))])
+                 (cons left right)))
+             (webracket-debug-allocation-budget! 1000)
+             (let* ([p (make-pair 11 22 33)]
+                    [l ((car p))] [r ((cdr p))])
+               (list (eq? (car l) (car p)) (eq? (cadr l) (cdr p))
+                     (eq? (car r) (cdr p)) (eq? (cadr r) (car p))
+                     (cddr l) (cddr r) (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "siblings-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (define results (read (open-input-string stdout)))
+        (check-equal? (take results 6) '(#t #t #t #t (11 22 33) (33 22 11)))
+        (check-equal? (second (assq 'free-arrays (last results))) 2)
+        (check-equal? (length (regexp-match* #rx"[(]array.set [$]Free " wat)) 1))
 
       (test-case (format "recursive case closure and arms are counted ~a cc=~a" lane cc?)
         (define source (build-path work "recursive-case.rkt"))
