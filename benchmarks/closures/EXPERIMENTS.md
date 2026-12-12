@@ -470,3 +470,117 @@ are sensitive to process order and background load.
 `lattice2` accounted for 94.6% of baseline execution time and ran in
 nearly the same time with both changes. The other six workloads together
 fell from 153.856 ms to 119.839 ms (−22.11%).
+
+## Symbol comparisons, lexical copies and binary helpers
+
+Baseline `b489fcaa0` includes the guarded fixnum operations above.
+`deb731bc3` uses Wasm reference equality when either operand of the
+core `equal?` is a quoted symbol. The final compiler (`6eee6ea1f`) also
+skips repeated value-count checks on lexical copies, passes two operands
+directly to `*`, `/`, `min`, `max`, `gcd` and `lcm`, and drops the final
+identity operation in even-length bitwise folds. Percentages compare
+the final compiler with the baseline.
+
+| Workload | Pairs removed | Baseline ms | Symbols ms | Final ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 0 | 3.088 | 3.135 | 3.050 | -1.23% |
+| cpstak | 0 | 4.913 | 5.045 | 5.005 | +1.87% |
+| scheme-c2 | 0 | 6.644 | 5.602 | 5.731 | -13.75% |
+| scheme-i2 | 0 | 47.730 | 13.054 | 12.977 | -72.81% |
+| lattice2 | 0 | 2,675.125 | 1,097.223 | 932.412 | -65.15% |
+| mazefun | 6,000 | 24.377 | 24.274 | 24.209 | -0.69% |
+| nfa | 0 | 34.712 | 34.853 | 34.732 | +0.06% |
+| Closure total | 6,000 | 2,796.588 | 1,183.186 | 1,018.115 | -63.59% |
+| test-basics | 24,989 | 152.733 | 153.053 | 153.391 | +0.43% |
+| Total | 30,989 | 2,949.321 | 1,336.239 | 1,171.507 | -60.28% |
+
+| Metric | Baseline | Symbols | Final | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Closure suite · Tracked allocations | 9,899,354 | 9,899,354 | 9,893,354 | -0.06% |
+| Closure suite · Single-value checks | 248,496,505 | 248,496,505 | 137,212,379 | -44.78% |
+| Closure suite · Program bytes | 178,722 | 178,879 | 178,838 | +0.06% |
+| Closure suite · Bytes including shared runtime | 1,269,891 | 1,270,048 | 1,270,007 | +0.01% |
+| Closure suite · WebRacket build (ms) | 1,265.779 | 1,100.712 | 1,072.814 | -15.24% |
+| Closure suite · V8 compilation (ms) | 4.160 | 4.096 | 4.194 | +0.82% |
+| test-basics · Tracked allocations | 386,709 | 386,709 | 361,720 | -6.46% |
+| test-basics · Single-value checks | 63,899 | 63,899 | 55,650 | -12.91% |
+| test-basics · Program bytes | 2,022,894 | 2,024,695 | 2,023,820 | +0.05% |
+| test-basics · Bytes including shared runtime | 3,114,063 | 3,115,864 | 3,114,989 | +0.03% |
+| test-basics · WebRacket build (ms) | 5,322.373 | 5,187.953 | 5,368.587 | +0.87% |
+| test-basics · V8 compilation (ms) | 6.937 | 6.932 | 6.929 | -0.12% |
+| Total · Tracked allocations | 10,286,063 | 10,286,063 | 10,255,074 | -0.30% |
+| Total · Single-value checks | 248,560,404 | 248,560,404 | 137,268,029 | -44.77% |
+| Total · Program bytes | 2,201,616 | 2,203,574 | 2,202,658 | +0.05% |
+| Total · Bytes including shared runtime | 3,292,785 | 3,294,743 | 3,293,827 | +0.03% |
+| Total · WebRacket build (ms) | 6,588.152 | 6,288.665 | 6,441.401 | -2.23% |
+| Total · V8 compilation (ms) | 8.480 | 8.381 | 8.495 | +0.17% |
+
+The two hot dispatch functions in `lattice2` had ten symbol comparisons.
+Specializing them removed 205,107,813 generic equality calls per batch,
+including 93,830,187 identity misses that previously fell through to
+structural equality. Four lexical copies removed 111,277,626 of 240,718,235
+single-value checks (46.23%). The comparison callback still needs its
+original check. Neither arithmetic nor bitwise specialization changed
+this program. Its Wasm grew from 30,894 to 30,912 bytes (+0.06%).
+
+Across all thirteen programs, binary arithmetic removed 30,989 rest
+pairs. Multiplication accounted for 30,958 (99.90%). Bitwise helper
+calls fell from twelve to six in test-basics. Closure, capture-array
+and argument-array counts stayed unchanged.
+
+The measurement protocol follows the preceding experiment. Totals sum
+program medians and count the 1,091,169-byte runtime once. Each compiler
+built programs in three warm rounds. Builds ran sequentially, so the
+timings include differences in machine load. Execution used nine samples
+per program with rotating revision order. Every closure answer matched
+Racket. All six test-basics chunks matched the baseline byte for byte,
+including the existing `inexact-real?` and `printer boolean parameters`
+failures.
+
+### What remains in lattice2
+
+The final compiler's Node profile sampled five batches at 200 µs
+intervals. Of 19,236 self samples, 9,370 (48.71%) were in `lex-first`,
+5,127 (26.65%) in the three list helpers and 1,927 (10.02%) in
+`$expect-one-value`. V8 inlining can attribute work to callers.
+
+| List helper | Program calls per batch | Self samples | Share of all samples |
+| --- | ---: | ---: | ---: |
+| `car` | 118,429,749 | 2,014 | 10.47% |
+| `cdr` | 115,602,109 | 1,645 | 8.55% |
+| `null?` | 88,344,852 | 1,468 | 7.63% |
+| Total | 322,376,710 | 5,127 | 26.65% |
+
+In `lex-first`, each of 39,355,762 comparisons checks the callback
+result and then checks a conditional whose branches return a symbol
+comparison or literal true. Proving both branches single-valued would
+remove the second check, 30.40% of the 129,440,609 remaining checks.
+The callback can still return an unexpected number of values.
+
+### List operations in copies of the final Wasm
+
+These experiments changed only the generated program. The control
+reassembled byte for byte. The null variant replaced twelve single-use
+`null?` tests immediately followed by a branch with a direct comparison
+against the empty list. The accessor variant guarded sixteen `car` and
+fourteen `cdr` sites with `ref.test` on a local. Success reads the pair
+field with a checked cast. Failure calls the original helper to preserve
+the contract error. A nonempty value alone does not establish a pair.
+
+Each variant ran in four fresh Node processes in rotating order with
+two warmup and three measured batches per process. All 80 answers were
+120549. The table compares median execution and V8 program compilation
+times with this experiment's control. WebRacket build time is unchanged
+by construction.
+
+| Variant | Program bytes | Change | V8 program ms | Change | Run ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 30,912 | 0.00% | 0.208 | 0.00% | 928.529 | 0.00% |
+| Direct `null?` branch | 30,804 | -0.35% | 0.193 | -7.12% | 832.540 | -10.34% |
+| Guarded `car` and `cdr` | 31,482 | +1.84% | 0.193 | -7.16% | 712.709 | -23.24% |
+| Both | 31,374 | +1.49% | 0.210 | +0.82% | 620.173 | -33.21% |
+
+The direct `null?` branch is the best first step for size and speed.
+Guarded accesses saved more time, at a cost of 19 bytes per site here.
+Measure the size effect on larger programs before expanding them
+everywhere. The V8 compilation differences are below 0.02 ms.
