@@ -377,6 +377,10 @@ The most important closure-related definitions are:
 (type $UnaryClosureCode (func (param $clos (ref $Closure))
                               (param $arg (ref eq))
                               (result (ref eq))))
+(type $BinaryClosureCode (func (param $clos (ref $Closure))
+                               (param $left (ref eq))
+                               (param $right (ref eq))
+                               (result (ref eq))))
 (type $KnownCode0   (func (param $args (ref $Args))
                           (result (ref eq))))
 (type $KnownCode1   (func (param $env0 (ref eq))
@@ -442,6 +446,7 @@ field-specific and indexed accessors have different signatures.
 These definitions already show the main representation split:
 
 - eligible unary closures use `$UnaryClosureCode` and take their operand directly
+- eligible binary closures use `$BinaryClosureCode` and take both operands directly
 - other closure-backed calls use `$ClosureCode` and receive an argument array
 - known direct-helper entries use `$KnownCode0` or `$KnownCode1`
 - closure values themselves are still `$Procedure` values
@@ -698,7 +703,7 @@ counts for every other allocation source and length were unchanged.
 
 The [direct argument pass](../pkgs/webracket-lib/compiler/runtime-wasm/direct-arguments.rkt)
 specializes fixed-arity lifted labels with exact direct callers at arities
-0–2. The environment prefix stays the same (closure, no environment,
+0–4. The environment prefix stays the same (closure, no environment,
 or one environment value). Each argument becomes a separate `(ref eq)`
 parameter. The numbers in `known0` and `known1` count environment values,
 independently of call arity.
@@ -710,13 +715,14 @@ diagnostic hooks that need the raw array. An exact call keeps its original
 `call` or `return_call` instruction and operand order. Removing the array
 also removes its allocation probe.
 
-Only targets with a surviving exact call get a private scalar entry.
+An exact direct call or a surviving unary or binary closure allocation
+can require a private scalar entry.
 The original checked entry retains its export and function type. It
 checks the argument count, unpacks the array and tail-calls the same
 scalar body. Successful calls run the procedure probes in that body.
 Failed arity checks run them before raising the original error.
 
-The [production results](../local/args3/summary.json) match the
+The [initial results for arities 0–2](../local/args3/summary.json) match the
 [experiment's](../local/args-profile/experiment.py) allocation predictions.
 All twelve outputs matched `a56f2db57` byte-for-byte with and without
 counters. The table measures stage 3 alone, including one runtime and
@@ -963,6 +969,21 @@ fixed, the [size comparison](../local/struct-unary/size-delta.json)
 showed a saving of 37 bytes in the runtime and one byte in each of
 six programs, 43 bytes in total. The precise predicate code type costs
 one extra byte per module compared with the prototype's `(ref func)`.
+
+#### Binary dispatch and wider direct calls
+
+The [closure benchmarks](../benchmarks/closures/README.md) motivated
+extending direct calls through arity four and adding indirect binary
+dispatch. A binary call evaluates the operator and both operands once.
+The compiler emits one `$dispatch-binary` helper when needed. A closure
+with a `$BinaryClosureCode` entry receives the two scalar operands via
+`return_call_ref`. The generated body records the invocation. Other
+targets receive a fresh argument array through their original invoker.
+
+A generic invocation checks arity before reading either operand from
+an existing array. Case dispatch selects the matching arm first. Both
+paths can tail-call the same binary body. Known helpers keep their
+environment conventions and never advertise a binary closure entry.
 
 ## 8. Another example
 

@@ -18309,6 +18309,7 @@
     (define handler-caches (make-hasheq))
     (define direct-entries (make-direct-entries))
     (define uses-unary-dispatch? #f)
+    (define uses-binary-dispatch? #f)
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -18587,30 +18588,33 @@
        '(ref $Args)
        `(array.new_fixed $Args ,n ,@args)))
 
-    ;; unary-dispatch-function : -> datum?
-    ;;   Receive the validated procedure and evaluated operand exactly once.
-    ;;   Generated unary closures, structure predicates and field-specific
-    ;;   accessors share the fast path. Other invokers receive an array.
-    (define (unary-dispatch-function)
-      `(func $dispatch-unary
-             (param $proc (ref $Procedure)) (param $arg (ref eq)) (result (ref eq))
+    ;; dispatch-function : symbol? symbol? (listof symbol?) -> datum?
+    ;;   Tail-call matching scalar code. Pack only the generic fallback.
+    (define (dispatch-function label type params)
+      (define args (for/list ([p (in-list params)]) `(local.get ,p)))
+      `(func ,label
+             (param $proc (ref $Procedure))
+             ,@(for/list ([p (in-list params)]) `(param ,p (ref eq)))
+             (result (ref eq))
              (local $clos (ref $Closure))
              (local $code (ref func))
              (if (ref.test (ref $Closure) (local.get $proc))
                  (then
                   (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))
                   (local.set $code (struct.get $Closure $code (local.get $clos)))
-                  (if (ref.test (ref $UnaryClosureCode) (local.get $code))
+                  (if (ref.test (ref ,type) (local.get $code))
                       (then
-                       ,@(if (current-debug-procedures?)
+                       ;; Binary code always enters a generated body with its
+                       ;; own probe. Preserve the existing unary probe policy.
+                       ,@(if (and (eq? type '$UnaryClosureCode) (current-debug-procedures?))
                              '((global.set $debug-current-procedure (local.get $proc))
                                (call $debug-invoke-tick))
                              '())
-                       (return_call_ref $UnaryClosureCode (local.get $clos) (local.get $arg)
-                                        (ref.cast (ref $UnaryClosureCode) (local.get $code)))))))
+                       (return_call_ref ,type (local.get $clos) ,@args
+                                        (ref.cast (ref ,type) (local.get $code)))))))
              (return_call_ref $ProcedureInvoker
                               (local.get $proc)
-                              ,(generated-args-array 1 '((local.get $arg)))
+                              ,(generated-args-array (length args) args)
                               (struct.get $ProcedureInfo $invoke
                                           (struct.get $Procedure $info (local.get $proc))))))
 
@@ -19698,6 +19702,9 @@
          [(list arg)
           (set! uses-unary-dispatch? #t)
           `(,(if tc 'return_call 'call) $dispatch-unary (local.get ,proc) ,arg)]
+         [(list left right)
+          (set! uses-binary-dispatch? #t)
+          `(,(if tc 'return_call 'call) $dispatch-binary (local.get ,proc) ,left ,right)]
          [_
           (define args (generated-args-array (length operands) operands))
           `(,(if tc 'return_call_ref 'call_ref) $ProcedureInvoker (local.get ,proc) ,args
@@ -20943,7 +20950,13 @@
     (time-gen "specialize-direct-calls"
       (λ ()
         (define functions (specialize-direct-calls lifted-forms direct-entries))
-        (if uses-unary-dispatch? (cons (unary-dispatch-function) functions) functions))))
+        (append (if uses-unary-dispatch?
+                    (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
+                    '())
+                (if uses-binary-dispatch?
+                    (list (dispatch-function '$dispatch-binary '$BinaryClosureCode '($left $right)))
+                    '())
+                functions))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()

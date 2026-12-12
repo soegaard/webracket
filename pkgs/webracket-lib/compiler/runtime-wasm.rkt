@@ -544,12 +544,12 @@
 
     ;; Split modules already collect ref.func uses. In a monolithic module
     ;; the exported array adapter only declares itself, not its private body.
-    (define unary-code-refs
+    (define scalar-code-refs
       (if (current-split-runtime?)
           '()
           (for/list ([f (in-list dls)]
                      #:when (match f
-                              [(list* 'func _ '(type $UnaryClosureCode) _) #t]
+                              [(list* 'func _ (list 'type (or '$UnaryClosureCode '$BinaryClosureCode)) _) #t]
                               [_ #f]))
             `(ref.func ,(cadr f)))))
 
@@ -2110,7 +2110,7 @@
                ;;;
 
                ;; Top level `(define-label ...)
-               ,@(if (null? unary-code-refs) '() `((elem declare funcref ,@unary-code-refs)))
+               ,@(if (null? scalar-code-refs) '() `((elem declare funcref ,@scalar-code-refs)))
                ,@dls
 
                ;; $entry

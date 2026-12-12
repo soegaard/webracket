@@ -5,8 +5,8 @@
 (provide make-direct-entries register-direct-entry! specialize-direct-calls)
 
 ;; Keep the checked entry for exports and calls with unknown counts.
-;; An exact direct call or a unary closure can use the same scalar body.
-(struct entry (name arity prefix unary-closure? split))
+;; Exact direct calls and unary or binary closures can share a scalar body.
+(struct entry (name arity prefix closure-type split))
 
 ;; make-direct-entries : -> hash?
 ;;   Index eligible lifted functions by identity so rewritten startup functions
@@ -20,8 +20,13 @@
   (define name (string->symbol (format "~a.scalar" (cadr function))))
   (define arity (length params))
   ;; Known helpers use a different environment convention. Only ordinary
-  ;; fixed-arity closure code may advertise the unary calling convention.
-  (define unary-closure? (and (= arity 1) (member '(type $ClosureCode) header) #t))
+  ;; fixed-arity closure code may advertise a scalar calling convention.
+  (define closure-type
+    (and (member '(type $ClosureCode) header)
+         (case arity
+           [(1) '$UnaryClosureCode]
+           [(2) '$BinaryClosureCode]
+           [else #f])))
   ;; split : datum? (datum? -> datum?) -> (listof datum?)
   ;;   Share one body. Successful entries run the probes there, while a failed
   ;;   arity check runs them immediately before raising the original error.
@@ -40,11 +45,11 @@
     (define scalar-locals
       (filter (lambda (local) (not (memq (cadr local) names))) locals))
     (define scalar
-      `(func ,name ,@(if unary-closure? '((type $UnaryClosureCode)) '())
+      `(func ,name ,@(if closure-type `((type ,closure-type)) '())
              ,@environment ,@params (result (ref eq))
              ,@scalar-locals ,@probes ,@(rewrite (cdr prologue)) ,body))
     (list adapter scalar))
-  (hash-set! entries function (entry name arity (length environment) unary-closure? split)))
+  (hash-set! entries function (entry name arity (length environment) closure-type split)))
 
 ;; packed-operands : datum? -> (or/c #f list?)
 ;;   Remove only the compiler's exact array constructor and its optional probe.
@@ -79,7 +84,7 @@
                           ,hash ,name ,info ,debug (ref.func ,label) ,captures ...)
              (define target (hash-ref targets label #f))
              (cond
-               [(and target (entry-unary-closure? target))
+               [(and target (entry-closure-type target))
                 (hash-set! used label #t)
                 `(struct.new ,type ,hash ,name ,info ,debug
                              (ref.func ,(entry-name target)) ,@captures)]

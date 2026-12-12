@@ -2109,13 +2109,20 @@
                    (then
                     (call $raise-arity-mismatch/proc (local.get $clos) (local.get $arg-count))))
                ;; Generic callers (including apply) have already packed the
-               ;; operand. Only unpack after the ordinary arity check.
+               ;; operands. Only unpack after the ordinary arity check.
                (if (ref.test (ref $UnaryClosureCode) (local.get $code))
                    (then
                     (return_call_ref $UnaryClosureCode
                                      (local.get $clos)
                                      (array.get $Args (local.get $args) (i32.const 0))
                                      (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
+               (if (ref.test (ref $BinaryClosureCode) (local.get $code))
+                   (then
+                    (return_call_ref $BinaryClosureCode
+                                     (local.get $clos)
+                                     (array.get $Args (local.get $args) (i32.const 0))
+                                     (array.get $Args (local.get $args) (i32.const 1))
+                                     (ref.cast (ref $BinaryClosureCode) (local.get $code)))))
                ;; Step 5: repack arguments (if variadic)
                (local.set $args-repacked
                           (call $repack-arguments
@@ -2945,6 +2952,13 @@
                                              (local.get $arm)
                                              (array.get $Args (local.get $args) (i32.const 0))
                                              (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
+                       (if (ref.test (ref $BinaryClosureCode) (local.get $code))
+                           (then
+                            (return_call_ref $BinaryClosureCode
+                                             (local.get $arm)
+                                             (array.get $Args (local.get $args) (i32.const 0))
+                                             (array.get $Args (local.get $args) (i32.const 1))
+                                             (ref.cast (ref $BinaryClosureCode) (local.get $code)))))
                        (local.set $out (call $repack-arguments (local.get $args) (local.get $m)))
                        (return_call_ref $ClosureCode (local.get $arm) (local.get $out)
                                         (ref.cast (ref $ClosureCode) (local.get $code))))

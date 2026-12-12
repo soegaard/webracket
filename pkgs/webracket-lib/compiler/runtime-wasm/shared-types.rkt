@@ -375,6 +375,11 @@
           (type $UnaryClosureCode (func (param $clos (ref $Closure))
                                          (param $arg (ref eq))
                                          (result (ref eq))))
+          ;; Only generated fixed-arity binary closures advertise this signature.
+          (type $BinaryClosureCode (func (param $clos (ref $Closure))
+                                          (param $arg0 (ref eq))
+                                          (param $arg1 (ref eq))
+                                          (result (ref eq))))
           (type $KnownCode0   (func (param $args (ref $Args))
                                     (result (ref eq))))
           (type $KnownCode1   (func (param $env0 (ref eq))

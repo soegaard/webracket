@@ -1,9 +1,9 @@
 # Closure calling convention experiments
 
-Both prototypes start from the [same baseline](BASELINE.md), including the
-required local change to `entry-support.rkt`. Neither changes the production
-compiler. Each experiment compares its own control with a single change.
-Do not add the observed speedups.
+Both prototypes started from the [same baseline](BASELINE.md), including
+the required change to `entry-support.rkt`. Each experiment compares its
+own control with a single change. The [combined run](#combined-run)
+measures the two changes together in the production compiler.
 
 ## Protocol
 
@@ -188,14 +188,45 @@ The two `map-and` callbacks in `maps-1` are different. They are passed as
 arguments, so removing them requires reasoning about how another function
 uses its parameters. Leave those outside the first experiment.
 
-## Recommendation
+## Combined run
 
-Start with direct arities three and four. This reuses the existing scalar
-transformation and adds 467 bytes across the seven programs. Then test
-binary dispatch in application workloads, keeping its fallback cost and
-the large `lattice2` skew visible. The two sets of eligible calls are
-disjoint in the baseline. Their combined projection is 2,671,348 arrays
-remaining (97.44% removed). A combined build still needs measurement.
+The [combined measurements](combined.json) reproduce the projection
+exactly. Stage 1 eliminated 20,441,339 argument arrays at direct calls.
+Stage 2 eliminated another 81,293,892 at indirect binary calls. Every
+workload retained the same call counts by arity and tail position, closure
+counts by capture width and environment array counts as the [baseline](baseline.json).
+
+| Program | Baseline arrays | Combined arrays | Reduction | Baseline ms | Combined ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 508,872 | 0 | 100% | 8.84 | 8.88 |
+| cpstak | 508,880 | 0 | 100% | 11.46 | 10.44 |
+| scheme-c2 | 352,000 | 352,000 | 0.00% | 8.15 | 8.04 |
+| scheme-i2 | 103,000 | 0 | 100% | 54.75 | 55.08 |
+| lattice2 | 102,063,827 | 2,300,798 | 97.75% | 3,679.44 | 3,506.66 |
+| mazefun | 870,000 | 18,550 | 97.87% | 68.54 | 67.92 |
+| nfa | 0 | 0 | — | 60.57 | 62.17 |
+| **Total** | **104,406,579** | **2,671,348** | **97.44%** | **3,891.75** | **3,719.19** |
+
+| Metric | Baseline | Combined | Change |
+| --- | ---: | ---: | ---: |
+| Argument slots | 228,735,688 | 4,062,408 | −98.22% |
+| Program bytes | 177,532 | 178,435 | +0.51% |
+| Runtime bytes | 1,090,746 | 1,090,885 | +0.01% |
+| Combined bytes | 1,268,278 | 1,269,320 | +0.08% |
+| WebRacket build, ms | 1,313.31 | 1,140.91 | −13.13% |
+| Engine compilation, ms | 4.093 | 4.085 | −0.18% |
+| Execution, ms | 3,891.75 | 3,719.19 | −4.43% |
+
+Both runs used the [standard suite protocol](README.md) in the regular
+checkout. Their timings were collected separately. The execution difference
+comes almost entirely from `lattice2`. The paired experiments above give
+better evidence for individual speedups. The build-time difference alone
+does not establish a compiler speedup.
+
+All six `test-basics` chunks produced identical output to the baseline.
+Arrays fell from 7,410 to 7,147 (3.55%) and slots from 10,081 to 9,215
+(8.59%). The runtime still allocated 5,464 arrays. The two existing false
+assertions were `inexact-real?` and `printer boolean parameters`.
 
 Keep the three-capture cutoff for now. Removing the recursive reference
 from `cpstak` and the allocation of `check` in `lattice2` would target
