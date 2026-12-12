@@ -19433,10 +19433,11 @@
           ;; introduced by case, even when its scrutinee is not a symbol.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
-         [(and (memq sym '(+ - = < > <= >=)) (= (length ae1) 2))
-          ;; The binary helpers check both operands in order. For + the
-          ;; variadic fold starts with exact zero, an identity in $+/2.
-          (inline-prim/fixed (string->symbol (~a sym "/2")) ae1 2)]
+         [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
+          ;; The binary helpers check both operands in order. They already
+          ;; handle signs for gcd and lcm. Division's helper is named $/2.
+          (define helper (if (eq? sym '/) '/2 (string->symbol (~a sym "/2"))))
+          (inline-prim/fixed helper ae1 2)]
          [spec
           (inline-prim/spec spec sym ae1)]
          [else

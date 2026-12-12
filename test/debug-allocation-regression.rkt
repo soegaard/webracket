@@ -187,20 +187,26 @@
      2)
     (check-equal? (length (find-forms (lambda (x) (eq? x '$equal?)) functions)) 1))
 
-  (test-case "binary addition and subtraction need no rest pairs or allocation probes"
+  (test-case "binary arithmetic needs no rest pairs or allocation probes"
     (define functions
       (parameterize ([current-debug-allocations? #t]
                      [current-enable-simplify? #f]
                      [current-frontend-cache-enabled? #f])
-        (lifted-functions (comp #'(lambda (x y) (+ (+ 1 x) (- (+ y 1) x)))))))
+        (lifted-functions
+         (comp #'(lambda (x y)
+                   (begin (+ (+ 1 x) (- (+ y 1) x))
+                          (* x y) (/ x y) (min x y) (max x y) (gcd x y) (lcm x y)))))))
     (define operations
       (find-forms (lambda (form)
                     (match form
-                      [`(,(or 'call 'return_call) ,(or '$+ '$+/2 '$- '$-/2 '$debug-allocation-tick) ,_ ...) #t]
+                      [`(,(or 'call 'return_call)
+                         ,(or '$+ '$+/2 '$- '$-/2 '$*/2 '$/2 '$min/2 '$max/2
+                              '$gcd/2 '$lcm/2 '$debug-allocation-tick) ,_ ...) #t]
                       [`(struct.new $Pair ,_ ...) #t]
                       [_ #f]))
                   functions))
-    (check-equal? (map second operations) '($+/2 $+/2 $-/2 $+/2)))
+    (check-equal? (map second operations)
+                  '($+/2 $+/2 $-/2 $+/2 $*/2 $/2 $min/2 $max/2 $gcd/2 $lcm/2)))
 
   (test-case "only proven single results skip binding checks"
     ;; checks : syntax? -> list?
@@ -650,6 +656,34 @@
       (write-program source program)
       (define-values (status stdout stderr wat)
         (compile-and-run source (build-path work (format "arithmetic-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
+
+    (test-case (format "binary arithmetic and variadic fallbacks ~a" lane)
+      (define source (build-path work "binary-arithmetic.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           (define (mark n) (set! seen (cons n seen)) n)
+           (define (probe x y)
+             (list (* x y) (/ x y) (min x y) (max x y) (gcd x y) (lcm x y)))
+           (list (probe -6 4) (probe -2/3 4/9) (probe 0 -7) (probe -6.0 4)
+                 (* (mark 536870911) (mark 3)) (* (mark 2+3i) 4)
+                 (eqv? (* (mark -0.0) 3) -0.0) (* (mark 0) +inf.0)
+                 (/ (mark 9) (mark 2)) (*) (* 2 3 4) (/ 4) (/ 12 2 3)
+                 (min 2) (max 1 4 3) (gcd) (lcm) (apply gcd '(-6 4))
+                 (let ([* (lambda (x y) (list y x))]) (* 1 2))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'bad-left)])
+                   (* (mark 'bad) (mark 7)))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'bad-right)])
+                   (lcm (mark 0) (mark 'bad)))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'div-zero)])
+                   (/ (mark 3) (mark 0)))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "binary-arithmetic-~a" lane))
                          cache lane #f))
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
