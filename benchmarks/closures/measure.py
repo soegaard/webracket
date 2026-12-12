@@ -1,0 +1,91 @@
+"""Measure ordinary split modules and verify a separately instrumented copy."""
+
+import json
+import os
+from pathlib import Path
+import platform
+from statistics import median
+import subprocess
+import sys
+
+from profile_wat import instrument
+
+
+# execute : dict, bool -> dict
+#   Check all five answers against Racket, including the two warmups.
+def execute(case, probe=False):
+    env = os.environ.copy()
+    env['BENCH_PROBE'] = '1' if probe else ''
+    result = subprocess.run(['node', '--require', Path(__file__).with_suffix('.cjs'),
+                             case['name'] + '.js'], env=env, capture_output=True,
+                            text=True, timeout=180)
+    if result.returncode or result.stdout.strip() != case['expected']:
+        raise ValueError(f"{case['name']} probe={probe}: expected {case['expected']}, "
+                         f"got {result.stdout} {result.stderr[:1200]}")
+    line, = [s for s in result.stderr.splitlines() if s.startswith('BENCH ')]
+    data = json.loads(line.removeprefix('BENCH '))
+    if len(data['compileMs']) != 2 or len(data['samples']) != 5:
+        raise ValueError(f"Unexpected compilation or clock markers for {case['name']}")
+    if any(bool(sample['counts']) != probe for sample in data['samples']):
+        raise ValueError('Timing and profiling builds must be separate')
+    return data
+
+
+# profile : dict -> dict
+#   Check that counters agree across batches before reporting a single batch.
+def profile(case):
+    instrument(Path(case['name'] + '.wat'), 'program.probe.wasm', 'program')
+    samples = execute(case, probe=True)['samples']
+    counts = samples[0]['counts']
+    if any(s['counts'] != counts for s in samples[1:]):
+        raise ValueError(f"Unstable counters for {case['name']}")
+    if not any(k.startswith('program.direct.') and n for k, n in counts.items()):
+        raise ValueError(f"No direct calls observed in {case['name']}")
+    return {k: v for k, v in sorted(counts.items()) if v}
+
+
+# main : Path -> None
+#   Preserve the raw timing samples and one shared runtime size in a JSON receipt.
+def main(output):
+    config = json.loads(Path('inputs.json').read_text())
+    cases = config['cases']
+    runtime, = Path.cwd().glob('webracket-runtime-*.wasm')
+    rows = {}
+    core_ms = []
+    for case in cases:
+        name = case['name']
+        rows[name] = dict(iterations=case['iterations'], build_ms=config['builds'][name],
+                          wasm_bytes=Path(name + '.wasm').stat().st_size,
+                          engine_ms=[], run_ms=[])
+    for round_no in range(3):
+        offset = round_no % len(cases)
+        for case in cases[offset:] + cases[:offset]:
+            data = execute(case)
+            row = rows[case['name']]
+            core, program = data['compileMs']
+            core_ms.append(core)
+            row['engine_ms'].append(program)
+            row['run_ms'].extend(s['ms'] for s in data['samples'][2:])
+        print('Timing round', round_no + 1, 'checked', flush=True)
+
+    instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
+    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args')
+    for case in cases:
+        name = case['name']
+        row = rows[name]
+        counts = row['counts'] = profile(case)
+        closures = sum(v for k, v in counts.items() if '.closure.' in k)
+        free = sum(v for k, v in counts.items() if k.endswith('.Free'))
+        args = sum(v for k, v in counts.items() if k.endswith('.Args'))
+        print(f"{name:12} {median(row['build_ms']):8.2f} {median(row['engine_ms']):8.3f} "
+              f"{median(row['run_ms']):9.2f} {row['wasm_bytes']:9} {closures:10} "
+              f"{free:10} {args:11}", flush=True)
+
+    report = dict(racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
+                  platform=platform.platform(), runtime_bytes=runtime.stat().st_size,
+                  runtime_engine_ms=core_ms, cases=rows)
+    output.write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))

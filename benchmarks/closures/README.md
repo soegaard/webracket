@@ -1,0 +1,75 @@
+# Closure benchmarks
+
+These seven Scheme programs exercise closure allocation, calling conventions
+and recursive helpers. Use them alongside the broader primitive checks in
+`test/test-basics.rkt`.
+
+## Running the suite
+
+Run from the repository root with a selected Racket installation, Python 3.9+
+as `python3`, Node with Wasm GC and tail calls, and `wasm-tools` on PATH.
+
+```sh
+python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/run.rkt
+```
+
+Set `CLOSURE_CASES='tak cpstak'` to focus on specific workloads. The test log
+prints the reference results and the path of a JSON receipt under
+`local/closure-benchmarks/`. The runner removes its generated sources, caches
+and Wasm modules on exit. It leaves the verification tool's shared host cache
+alone. [Baseline measurements](BASELINE.md) include all seven programs.
+The [calling convention experiments](EXPERIMENTS.md) compare binary
+dispatch with a separate extension to direct calls.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| tak | 8 | Direct Takeuchi recursion on (18, 12, 6), returning 7 |
+| cpstak | 8 | The same computation using unary continuation closures |
+| scheme-c2 | 500 | Compile a Y-combinator countdown to closures and execute it |
+| scheme-i2 | 500 | Interpret the same countdown using vectors for guest closures |
+| lattice2 | 1 | Enumerate order-preserving maps, returning 120549 |
+| mazefun | 50 | Generate a deterministic 11×11 maze using folds and callbacks |
+| nfa | 10,000 | Run local recursive states over 133 copies of a followed by bc |
+
+The countdown depth is 100. Its recursive call is under addition, so increasing
+the depth also increases the Wasm stack requirement. Each batch repeats the
+work from scratch. The host checks the last answer of every batch against
+Racket, including the complete maze. Definitions, NFA input construction,
+formatting and printing are outside the clock. Batch-loop overhead is included.
+
+## Measurement protocol
+
+- One untimed compiler warmup populates the shared split runtime cache. Three
+  rounds rotate program order. `build_ms` includes the CLI compilation in a
+  loaded Racket process, with the flags in [run.rkt](run.rkt).
+- Each of three fresh Node processes per workload compiles the original runtime
+  and program. `runtime_engine_ms` and `engine_ms` measure the two
+  `WebAssembly.compile` calls separately. They exclude instantiation and later JIT work.
+- [measure.cjs](measure.cjs) uses two clock imports to delimit a batch and
+  reads Node's monotonic clock. Discard two warmups per process and retain
+  three samples each, giving nine `run_ms` observations. Sizes are raw binary
+  bytes from the ordinary build. Count the shared runtime once.
+- [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
+  both modules. The runner validates them, checks their answers, and requires
+  all five batch deltas to agree. Each receipt reports one batch. Missing keys
+  have count zero.
+- `closure.N` counts ordinary Wasm closure constructors with N stored captures.
+  A width unavailable statically is recorded as `dynamic`. Guest-language
+  vectors in scheme-i2 are vectors. `Args` and `Free` count actual array
+  constructions, with lengths summed in `.slots`. Program and runtime are separate.
+- `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
+  Direct calls target lifted labels. Indirect calls use unary dispatch or a
+  procedure invoker, including calls to primitive values. The counters exclude
+  internal dispatch and scalar adapters, direct primitive instructions and
+  calls issued inside the runtime. `binary_exact_closure` counts the subset
+  of indirect binary calls reaching a closure with exact arity two. That is a
+  candidate count, not a measured improvement.
+
+## Sources
+
+The [kernels](kernels/) are adapted from Racket's
+[common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
+under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
+retained. The definitions are unchanged apart from whitespace. The driver
+replaces upstream file input, timing forms and repetition counts, shares
+the two countdown expressions and uses matched Takeuchi inputs.

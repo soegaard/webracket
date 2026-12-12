@@ -1,0 +1,309 @@
+{
+  "racket": "9.3.0.2",
+  "node": "v26.3.1",
+  "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+  "runtime_bytes": 1090746,
+  "runtime_engine_ms": [
+    3.81741599999998,
+    2.837458000000005,
+    2.5081659999999957,
+    2.843834000000001,
+    2.5032089999999982,
+    3.219541999999997,
+    2.5405409999999975,
+    2.819749999999999,
+    2.712999999999994,
+    2.686,
+    2.774166000000001,
+    2.527333999999996,
+    2.7139159999999976,
+    2.468625000000003,
+    2.6180829999999986,
+    2.594875000000002,
+    2.5143330000000006,
+    2.4855420000000024,
+    2.546624999999999,
+    2.478500000000004,
+    2.722875000000002
+  ],
+  "cases": {
+    "tak": {
+      "iterations": 8,
+      "build_ms": [
+        176.51299999999992,
+        152.29899999999998,
+        172.8040000000001
+      ],
+      "wasm_bytes": 15971,
+      "engine_ms": [
+        0.15758299999998826,
+        0.16816599999999937,
+        0.1734170000000006
+      ],
+      "run_ms": [
+        9.377375,
+        9.281083000000024,
+        9.201750000000004,
+        8.835290999999998,
+        8.752750000000006,
+        8.764250000000004,
+        8.927166999999997,
+        8.812167000000002,
+        8.819541999999998
+      ],
+      "counts": {
+        "program.Args": 508872,
+        "program.Args.slots": 1526616,
+        "program.direct.normal.1": 1,
+        "program.direct.normal.3": 381656,
+        "program.direct.tail.1": 7,
+        "program.direct.tail.3": 127216
+      }
+    },
+    "cpstak": {
+      "iterations": 8,
+      "build_ms": [
+        160.24699999999984,
+        268.50099999999975,
+        176.52699999999913
+      ],
+      "wasm_bytes": 17475,
+      "engine_ms": [
+        0.18895799999999952,
+        0.18720900000000285,
+        0.1772500000000008
+      ],
+      "run_ms": [
+        11.462292000000005,
+        11.727790999999996,
+        11.268500000000003,
+        11.488708000000003,
+        11.56708300000001,
+        11.535541999999992,
+        11.325040999999999,
+        11.064708999999993,
+        11.15991600000001
+      ],
+      "counts": {
+        "program.Args": 508880,
+        "program.Args.slots": 2035512,
+        "program.Free": 381648,
+        "program.Free.slots": 1908240,
+        "program.closure.0": 8,
+        "program.closure.1": 8,
+        "program.closure.4": 127216,
+        "program.closure.5": 127216,
+        "program.closure.6": 127216,
+        "program.direct.normal.1": 1,
+        "program.direct.normal.3": 8,
+        "program.direct.tail.1": 7,
+        "program.direct.tail.4": 508872,
+        "program.indirect.tail.1": 381656
+      }
+    },
+    "scheme-c2": {
+      "iterations": 500,
+      "build_ms": [
+        204.8699999999999,
+        212.52400000000034,
+        203.95399999999972
+      ],
+      "wasm_bytes": 32850,
+      "engine_ms": [
+        0.2888330000000039,
+        0.23595799999999656,
+        0.3915000000000006
+      ],
+      "run_ms": [
+        8.326499999999996,
+        8.563917000000004,
+        8.487875000000003,
+        8.15295900000001,
+        8.123249999999999,
+        8.592875000000006,
+        7.846208000000004,
+        7.655749999999998,
+        7.735957999999997
+      ],
+      "counts": {
+        "program.Args": 352000,
+        "program.Args.slots": 352000,
+        "program.closure.1": 6001,
+        "program.closure.2": 110000,
+        "program.closure.3": 500,
+        "program.direct.normal.1": 1,
+        "program.direct.normal.2": 30000,
+        "program.direct.tail.1": 499,
+        "program.indirect.normal.1": 706500,
+        "program.indirect.tail.1": 455500
+      }
+    },
+    "scheme-i2": {
+      "iterations": 500,
+      "build_ms": [
+        194.10199999999986,
+        207.663,
+        180.8789999999999
+      ],
+      "wasm_bytes": 29361,
+      "engine_ms": [
+        0.24087500000000261,
+        0.25841700000000145,
+        0.17779200000000372
+      ],
+      "run_ms": [
+        54.751333999999986,
+        54.814415999999994,
+        54.453417,
+        55.26429200000001,
+        55.846709000000004,
+        55.27887500000003,
+        54.18475000000001,
+        54.37795799999998,
+        53.43070799999998
+      ],
+      "counts": {
+        "program.Args": 103000,
+        "program.Args.slots": 309000,
+        "program.closure.1": 1,
+        "program.direct.normal.1": 606001,
+        "program.direct.normal.2": 706500,
+        "program.direct.tail.1": 499,
+        "program.direct.tail.2": 253500,
+        "program.direct.tail.3": 103000
+      }
+    },
+    "lattice2": {
+      "iterations": 1,
+      "build_ms": [
+        178.48399999999992,
+        196.64199999999983,
+        186.14000000000033
+      ],
+      "wasm_bytes": 29406,
+      "engine_ms": [
+        0.20066599999999823,
+        0.20037500000000108,
+        0.16883400000000393
+      ],
+      "run_ms": [
+        3679.4397499999995,
+        3772.374791,
+        3735.6224999999995,
+        3655.4297500000002,
+        3649.135375,
+        3711.6319170000006,
+        3718.1147499999997,
+        3667.742375,
+        3671.060208000001
+      ],
+      "counts": {
+        "program.Args": 101753087,
+        "program.Args.slots": 221588870,
+        "program.Free": 155357,
+        "program.Free.slots": 1242856,
+        "program.binary_exact_closure": 81225342,
+        "program.closure.0": 10,
+        "program.closure.1": 1708641,
+        "program.closure.2": 20522287,
+        "program.closure.3": 155357,
+        "program.closure.8": 155357,
+        "program.direct.normal.0": 1,
+        "program.direct.normal.1": 3,
+        "program.direct.normal.2": 1553313,
+        "program.direct.normal.3": 310714,
+        "program.direct.normal.4": 155357,
+        "program.direct.normal.6": 2,
+        "program.direct.tail.1": 3437217,
+        "program.direct.tail.2": 37538082,
+        "program.direct.tail.3": 18071616,
+        "program.direct.tail.6": 275940,
+        "program.indirect.normal.1": 9267372,
+        "program.indirect.normal.2": 59941196,
+        "program.indirect.tail.1": 551914,
+        "program.indirect.tail.2": 21284146,
+        "runtime.Args": 310740,
+        "runtime.Args.slots": 310740
+      }
+    },
+    "mazefun": {
+      "iterations": 50,
+      "build_ms": [
+        192.8409999999999,
+        212.23800000000028,
+        228.39300000000003
+      ],
+      "wasm_bytes": 31990,
+      "engine_ms": [
+        0.2579589999999996,
+        0.2043340000000029,
+        0.21583299999998928
+      ],
+      "run_ms": [
+        69.617458,
+        71.07304199999999,
+        70.756416,
+        68.54379200000002,
+        68.28091599999999,
+        67.14916700000003,
+        69.39095900000004,
+        68.42320899999999,
+        68.135875
+      ],
+      "counts": {
+        "program.Args": 858050,
+        "program.Args.slots": 2596250,
+        "program.binary_exact_closure": 68550,
+        "program.closure.0": 100,
+        "program.closure.1": 35351,
+        "program.closure.2": 7200,
+        "program.closure.3": 33000,
+        "program.direct.normal.1": 61901,
+        "program.direct.normal.2": 326900,
+        "program.direct.normal.3": 607200,
+        "program.direct.normal.4": 33000,
+        "program.direct.tail.1": 5949,
+        "program.direct.tail.2": 2675100,
+        "program.direct.tail.3": 78450,
+        "program.direct.tail.4": 64250,
+        "program.indirect.normal.1": 13200,
+        "program.indirect.normal.2": 62500,
+        "program.indirect.tail.2": 12650,
+        "runtime.Args": 11950,
+        "runtime.Args.slots": 16700
+      }
+    },
+    "nfa": {
+      "iterations": 10000,
+      "build_ms": [
+        155.5239999999999,
+        176.1869999999999,
+        166.6260000000002
+      ],
+      "wasm_bytes": 20479,
+      "engine_ms": [
+        0.1717920000000035,
+        0.18079199999999673,
+        0.173250000000003
+      ],
+      "run_ms": [
+        61.43654200000003,
+        62.383167000000014,
+        63.411541,
+        60.403166999999996,
+        60.424041999999986,
+        60.24695800000001,
+        60.647208000000006,
+        60.56558400000003,
+        60.30925000000002
+      ],
+      "counts": {
+        "program.closure.0": 20000,
+        "program.closure.1": 1,
+        "program.closure.2": 10000,
+        "program.direct.normal.1": 2700001,
+        "program.direct.tail.1": 1359999
+      }
+    }
+  }
+}

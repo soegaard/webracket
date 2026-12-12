@@ -1,0 +1,202 @@
+# Closure calling convention experiments
+
+Both prototypes start from the [same baseline](BASELINE.md), including the
+required local change to `entry-support.rkt`. Neither changes the production
+compiler. Each experiment compares its own control with a single change.
+Do not add the observed speedups.
+
+## Protocol
+
+The [seven workloads](README.md) ran in split mode on the baseline machine.
+For each workload the control and prototype alternated first position in fresh
+Node processes. Each process discarded two warmups and contributed three timed
+batches. The tables use the median of those batch times and sum the seven
+medians for the total. `lattice2` dominates the total, so inspect individual
+rows as well.
+
+Both comparisons used four process pairs for `lattice2`. For the other six
+programs the binary experiment used ten pairs and the direct experiment six.
+All timings exclude allocation probes. A separate instrumented build checked
+the dynamic counts in five batches for each workload. The checks include full
+output comparison with Racket, even for warmups. The allocation tables count
+one batch per workload.
+
+WebRacket build time sums per-program medians after a warmup, with six
+alternating compile pairs for binary dispatch and four for wider direct calls.
+The isolated compiler copies had higher build times than the regular checkout.
+Compare within each experiment. Engine time sums the program compile medians
+and one shared runtime compile median. Small changes in these measurements
+are within observed run-to-run variation.
+
+## Indirect calls with two arguments
+
+The prototype gives ordinary
+fixed binary closures a `$BinaryClosureCode` entry in their existing code
+field. Generated binary calls pass both operands to a shared helper. If the
+code type matches, the helper tail-calls it directly. Otherwise it allocates
+`$Args` and uses the original invoker. The runtime can unpack an existing
+array after checking arity or selecting a case arm. Direct calls and the
+unary helper keep their original calling conventions.
+
+| Workload | Before ms | After ms | Time | Before arrays | After arrays | Arrays | Program bytes added |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 9.08 | 9.08 | +0.08% | 508,872 | 508,872 | 0.00% | 19 |
+| cpstak | 11.47 | 11.29 | -1.62% | 508,880 | 508,880 | 0.00% | 19 |
+| scheme-c2 | 7.92 | 7.86 | -0.76% | 352,000 | 352,000 | 0.00% | 17 |
+| scheme-i2 | 54.93 | 54.89 | -0.06% | 103,000 | 103,000 | 0.00% | 18 |
+| lattice2 | 3,713.44 | 3,415.41 | -8.03% | 102,063,827 | 20,838,485 | -79.58% | 130 |
+| mazefun | 70.24 | 70.23 | -0.01% | 870,000 | 801,450 | -7.88% | 215 |
+| nfa | 61.05 | 60.82 | -0.39% | 0 | 0 | — | 19 |
+| **Total** | 3,928.14 | 3,629.59 | -7.60% | 104,406,579 | 23,112,687 | -77.86% | 437 |
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| WebRacket build, ms | 3,826.50 | 3,842.30 | +0.41% |
+| Engine compilation, ms | 4.08 | 3.98 | -2.39% |
+| Program bytes | 177,532 | 177,969 | +0.25% |
+| Runtime bytes | 1,090,746 | 1,090,885 | +0.01% |
+| Combined bytes | 1,268,278 | 1,268,854 | +0.05% |
+| Argument slots | 228,735,688 | 66,147,904 | -71.08% |
+
+The paired samples show a
+consistent benefit in `lattice2`. All four process pairs improved, with
+a median paired change of −7.55%. The program contains seven indirect binary
+sites. They avoided 81,225,342 arrays, including 21,284,146 tail calls.
+The five sites in `mazefun` avoided 68,550 arrays, with 6,600 generic
+fallbacks. The timing change there was negligible. The other five programs
+had no indirect binary calls. Their timing changes provide a check on noise.
+
+The total saving was 81,293,892 arrays and 162,587,784 slots. Outside
+`lattice2`, the saving was 2.93% of arrays. Program and runtime size together
+grew 576 bytes.
+
+## Direct calls with three or four arguments
+
+The second prototype raises
+the existing limit on scalar parameters from two to four. It uses the
+existing direct-call transformation only when an eligible body, the number
+of arguments and the packed operands are known. The checked array adapter
+remains available to generic callers. This needs no new runtime type or
+indirect dispatch test.
+
+| Workload | Before ms | After ms | Time | Before arrays | After arrays | Arrays | Program bytes added |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 9.28 | 8.63 | -6.97% | 508,872 | 0 | -100.00% | 24 |
+| cpstak | 11.47 | 10.28 | -10.37% | 508,880 | 0 | -100.00% | 61 |
+| scheme-c2 | 8.10 | 8.10 | -0.08% | 352,000 | 352,000 | 0.00% | 0 |
+| scheme-i2 | 54.83 | 54.93 | +0.18% | 103,000 | 0 | -100.00% | 34 |
+| lattice2 | 3,698.29 | 3,689.52 | -0.24% | 102,063,827 | 83,526,140 | -18.16% | 108 |
+| mazefun | 69.75 | 68.58 | -1.67% | 870,000 | 87,100 | -89.99% | 240 |
+| nfa | 60.97 | 61.26 | +0.48% | 0 | 0 | — | 0 |
+| **Total** | 3,912.68 | 3,901.29 | -0.29% | 104,406,579 | 83,965,240 | -19.58% | 467 |
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| WebRacket build, ms | 4,403.62 | 4,304.85 | -2.24% |
+| Engine compilation, ms | 4.06 | 4.05 | -0.18% |
+| Program bytes | 177,532 | 177,999 | +0.26% |
+| Runtime bytes | 1,090,746 | 1,090,746 | 0.00% |
+| Combined bytes | 1,268,278 | 1,268,745 | +0.04% |
+| Argument slots | 228,735,688 | 166,650,192 | -27.14% |
+
+The direct-call measurements
+showed lower times in all six paired processes for `tak`, `cpstak` and
+`mazefun`. Removing 103,000 arrays from `scheme-i2` had little effect
+on execution time. Direct calls with three arguments saved 19,679,860
+arrays and those with four saved 761,479. Together they avoided 20,441,339
+arrays and 62,085,496 slots. The measurements show no clear overall
+build-time penalty or improvement. The first direct build round overlapped
+counter collection for the binary experiment. Timed Node runs were separate.
+
+## Correctness and cost on test-basics
+
+All six `test-basics` chunks matched the existing outputs byte for byte
+with and without allocation counters, including the two existing false
+assertions. These are fresh size measurements. Constant ordering can vary
+between builds.
+
+| Version | Arrays | Saved | Combined bytes | Size change |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 7,410 | 0 | 3,197,387 | — |
+| Binary | 7,405 | 5 (0.07%) | 3,199,748 | +2,361 (0.074%) |
+| Direct | 7,152 | 258 (3.48%) | 3,197,831 | +444 (0.014%) |
+
+The focused probes checked both monolithic and split output, including
+callbacks, `apply`, case arms, arity failures, evaluation order and deep
+tail calls. The initial binary helper duplicated the generated body's
+debug invocation tick. The corrected patch leaves it to the body and
+preserves the existing unary behavior. Both runtime modes now report the
+same invocation counts as the control. This correction affects only builds
+with procedure debugging enabled.
+
+## Why cpstak carries four to six captures
+
+The [kernel](kernels/cpstak.sch) nests three callbacks. The current lifted
+`tak` takes a closure argument whose only field points back to itself.
+Each callback carries this same procedure reference in addition to its data.
+
+| Callback | Captured values | Width now | Without tak |
+| --- | --- | ---: | ---: |
+| Receives v1 | x, y, z, k, tak | 5 | 4 |
+| Receives v2 | x, y, z, k, v1, tak | 6 | 5 |
+| Receives v3 | k, v1, v2, tak | 4 | 3 |
+
+The [direct self-binding guard](../../pkgs/webracket-lib/compiler/compiler.rkt#L13648)
+conservatively retains the binder when a nested lambda captures it. Replacing
+the parent's self field with its `$clos` alone would leave all three callback
+widths unchanged. To remove the reference throughout the chain, prove that the
+immutable recursive binding occurs only as the operator of exact direct calls,
+including in descendants. Verify that the lifted body needs no other environment,
+preserve arity diagnostics and debug probes, then use a label-only call and
+recompute layouts. Any observable use of the procedure or possible assignment
+must block the rewrite.
+
+Each callback is created 127,216 times. This change could move the third
+callback into the three-field layout, avoiding 127,216 of 381,648 `$Free`
+arrays (33.33%) and 763,296 of 1,908,240 array slots (40.00%) in `cpstak`.
+Three slots per affected third callback move inline. This estimate concerns
+environment storage. The callbacks themselves still escape to `tak`.
+
+## Where escape analysis could help
+
+Four local recursive helpers in [lattice2](kernels/lattice2.sch) account
+for most ordinary closure allocations. Per-site counters
+attribute each allocation to its exact lifted function. In the baseline
+Wasm each helper is immediately called directly and recurs by a direct
+tail call. None of these four uses requires exposing the helper as a
+first-class value.
+
+| Helper | Captures | Closures | Share of lattice2 |
+| --- | --- | ---: | ---: |
+| `lex-fixed` → `check` | `base`, `fixed` | 18,071,616 | 80.17% |
+| `map-and` → `drudge` | `proc` | 1,553,281 | 6.89% |
+| `select-map` → `select-a` | `test`, `func` | 310,714 | 1.38% |
+| `zulu-select` → `select-a` | `test` | 155,357 | 0.69% |
+| **Total** | | **20,090,968** | **89.13%** |
+
+Start with a local loop transformation for `check`. The two captures
+are invariant throughout a run of the loop. A private entry could accept
+both as parameters and forward them unchanged on recursive calls.
+Alternatively, a local Wasm loop inside `lex-fixed` could keep them in
+locals. Require a single immutable binding, exact calls, no use as data,
+no nested capture of the helper itself, and tail-only self recursion.
+Preserve operand order and debug behavior. Validate against the same
+site counters before extending the optimization. These counts describe
+opportunities, not measured savings.
+
+The two `map-and` callbacks in `maps-1` are different. They are passed as
+arguments, so removing them requires reasoning about how another function
+uses its parameters. Leave those outside the first experiment.
+
+## Recommendation
+
+Start with direct arities three and four. This reuses the existing scalar
+transformation and adds 467 bytes across the seven programs. Then test
+binary dispatch in application workloads, keeping its fallback cost and
+the large `lattice2` skew visible. The two sets of eligible calls are
+disjoint in the baseline. Their combined projection is 2,671,348 arrays
+remaining (97.44% removed). A combined build still needs measurement.
+
+Keep the three-capture cutoff for now. Removing the recursive reference
+from `cpstak` and the allocation of `check` in `lattice2` would target
+the causes of the measured allocation patterns.

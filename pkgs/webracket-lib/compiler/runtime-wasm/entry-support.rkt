@@ -81,18 +81,19 @@
 (define (entry-result-global-forms result)
   `((global ,result (mut (ref eq)) (global.get $void))))
 
-;; entry-local-initializer-forms : (listof list?) -> (listof datum?)
-;;   Initialize entry locals before running the compiled program body.
-(define (entry-local-initializer-forms entry-locals)
-  (for/list ([x (in-list entry-locals)])
-    (match x
-      [(list v t)
-       (if (equal? t '(ref eq))
-           `(local.set ,(entry-local-name v)
-                       ,(Undefined))
-           `(nop))]
-      [(list v t init)
-       `(local.set ,(entry-local-name v) ,init)])))
+;; entry-local-initializer-forms : (listof list?) [mutable-set? or #f] -> (listof datum?)
+;;   Initialize locals in order and optionally record generated undefined prefills.
+(define (entry-local-initializer-forms locals [synthetic-prefills #f])
+  (filter-map
+   (match-lambda
+     [(list _ _ #f) #f] ; Declaration only. Its scoped RHS owns the initialization.
+     [(list v '(ref eq))
+      (define name (entry-local-name v))
+      (when synthetic-prefills (set-add! synthetic-prefills name))
+      `(local.set ,name ,(Undefined))]
+     [(list _ _) '(nop)]
+     [(list v _ init) `(local.set ,(entry-local-name v) ,init)])
+   locals))
 
 ;; entry-run-body-form : datum? -> datum?
 ;;   Run the compiled entry body under the top-level exception handler.

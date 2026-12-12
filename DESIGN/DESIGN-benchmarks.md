@@ -3,6 +3,10 @@
 This document captures the checklist for small microbenchmarks so we can
 interpret results consistently and avoid over-reading one-off numbers.
 
+For WebRacket closures, see the [seven-workload suite](../benchmarks/closures/README.md)
+and its [baseline](../benchmarks/closures/BASELINE.md). It measures ordinary
+Wasm builds and checks separate instrumented copies against Racket.
+
 ## What A Benchmark Must Hold Constant
 
 - Measure the same work in both cases.
