@@ -18589,8 +18589,8 @@
 
     ;; unary-dispatch-function : -> datum?
     ;;   Receive the validated procedure and evaluated operand exactly once.
-    ;;   Only generated unary bodies have this code type. Other invokers
-    ;;   retain their own arity checks and allocate an array on this path.
+    ;;   Generated unary closures, structure predicates and field-specific
+    ;;   accessors share the fast path. Other invokers receive an array.
     (define (unary-dispatch-function)
       `(func $dispatch-unary
              (param $proc (ref $Procedure)) (param $arg (ref eq)) (result (ref eq))

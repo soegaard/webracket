@@ -370,8 +370,8 @@
           (type $ClosureCode  (func (param $clos (ref $Closure))
                                     (param $args (ref $Args))
                                     (result (ref eq))))
-          ;; Generated unary closures store this entry in the existing code field.
-          ;; Case dispatchers and structure procedures retain their array entry.
+          ;; Generated unary closures, structure predicates and field-specific
+          ;; accessors use this signature in the existing code field.
           (type $UnaryClosureCode (func (param $clos (ref $Closure))
                                          (param $arg (ref eq))
                                          (result (ref eq))))
@@ -536,7 +536,7 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       (field $code   (ref $UnaryClosureCode))
                        (field $free   (ref $Free)))))
 
           (type $StructAccessorProcedure
@@ -546,7 +546,9 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       ;; Indexed accessors use $ClosureCode, field-specific
+                       ;; accessors use $UnaryClosureCode.
+                       (field $code   (ref func))
                        (field $free   (ref $Free)))))
 
           (type $StructMutatorProcedure

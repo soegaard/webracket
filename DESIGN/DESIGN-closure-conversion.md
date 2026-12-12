@@ -407,8 +407,10 @@ The most important closure-related definitions are:
 ```
 
 Each subtype repeats the five fields of `$Closure`, shown as `...` below.
-Case dispatchers and structure procedures narrow the immutable code
-field to `(ref $ClosureCode)`.
+Case dispatchers, structure constructors and mutators narrow the immutable
+code field to `(ref $ClosureCode)`. Structure predicates use
+`(ref $UnaryClosureCode)`. Structure accessors retain `(ref func)` because
+field-specific and indexed accessors have different signatures.
 
 ```wat
 (type $ArrayClosure
@@ -926,14 +928,41 @@ Across 16 rounds, median entry times were 163.42 ms for the baseline,
 both. Engine compilation took 20.15–20.29 ms per round. Neither run
 establishes a reliable improvement in overall suite latency.
 
-Prioritize the structure changes. They remove 2,313 arrays with no
-new dispatch test and reduce mixed-loop time by 13.44%. Adding primitive
+The structure prototype removed 2,313 arrays with no new dispatch
+test and reduced mixed-loop time by 13.44%. Adding primitive
 specialization saves 115 more arrays and another 3.26% of mixed-loop
 time, but some fallback calls get slower. Relative to the baseline,
 the primitive-only variant slowed indirect `list` by 10.45% and
 `hash-keys` by 6.14%. Before adopting it, check application workloads
 and preserve invocation probes and generic arity errors. The experiment
 measured ordinary builds with debug probes disabled.
+
+#### Unary structure predicates and field accessors
+
+The [runtime](../pkgs/webracket-lib/compiler/runtime-wasm/core/structs.rkt)
+now passes the operand directly to both unary entries. The existing
+`$dispatch-unary` test selects them. The two-argument indexed accessor
+still receives an array. The [regression](../test/debug-allocation-regression.rkt)
+checks both paths, including invocation counts, inherited fields,
+callbacks and errors, in monolithic and split builds.
+
+Across all six `test-basics` chunks, [allocation counts](../local/struct-unary/summary.json)
+matched the prediction for 593 predicates and 1,720 field accesses.
+Output matched `d06ee29c6` with and without counters.
+
+| Metric | Before | After | Saved |
+|---|---:|---:|---:|
+| Program arrays | 4,259 | 1,946 | 2,313 (54.31%) |
+| Runtime arrays | 5,464 | 5,464 | 0 (0.00%) |
+| Total arrays | 9,723 | 7,410 | 2,313 (23.79%) |
+| Element slots | 12,394 | 10,081 | 2,313 (18.66%) |
+
+This brings the cumulative reduction since `bdd408afc` to 67,967 of
+75,377 arrays (90.17%). Holding program bodies and constant ordering
+fixed, the [size comparison](../local/struct-unary/size-delta.json)
+showed a saving of 37 bytes in the runtime and one byte in each of
+six programs, 43 bytes in total. The precise predicate code type costs
+one extra byte per module compared with the prototype's `(ref func)`.
 
 ## 8. Another example
 

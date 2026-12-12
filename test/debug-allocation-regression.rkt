@@ -264,6 +264,50 @@
       (check-regexp-match #rx"[(]return_call [$]dispatch-unary " wat)
       (check-regexp-match #rx"[(]return_call_ref [$]UnaryClosureCode " wat))
 
+    (test-case (format "structure predicates and field accessors take unary operands ~a" lane)
+      (define source (build-path work "unary-structures.rkt"))
+      (write-program source
+        '(let ()
+           (struct point (x))
+           (struct colored point (color))
+           (define p (point 5))
+           (define c (colored 7 'blue))
+           (define-values (type make-item item? indexed-ref indexed-set!)
+             (make-struct-type 'item #f 2 0))
+           (define item (make-item 10 20))
+           (define get-second (make-struct-field-accessor indexed-ref 1 'second))
+           ;; Read both inherited and local fields. Take snapshots before
+           ;; exercising the generic apply and callback paths.
+           (webracket-debug-allocation-budget! 1000)
+           (webracket-debug-invoke-budget! 1000)
+           (let* ([yes (point? c)] [no (colored? p)] [other (point? 42)]
+                  [x (point-x c)] [color (colored-color c)] [field (get-second item)]
+                  [unary (webracket-debug-allocation-counters)]
+                  [indexed (indexed-ref item 0)]
+                  [both (webracket-debug-allocation-counters)])
+             (webracket-debug-invoke-budget! 0)
+             (list unary both yes no other x color field indexed
+                   (map point-x (list p c)) (apply colored-color (list c))
+                   (apply point? (list c)) (procedure-arity indexed-ref)
+                   (procedure-arity get-second)
+                   (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-type)])
+                     (colored-color p))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (e) 'missing)])
+                     (apply point? '()))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (e) 'extra)])
+                     (get-second item 0))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (e) 'indexed)])
+                     (indexed-ref item))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "unary-structures-~a" lane))
+                         cache lane #t #:extra-flags '("--debug-procedures")))
+      (check-equal? status 0 stderr)
+      (match-define (list* unary both results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays unary)) 0)
+      (check-equal? (second (assq 'invocations unary)) 6)
+      (check-equal? (second (assq 'arg-arrays both)) 1)
+      (check-equal? results '(#t #f #f 7 blue 20 10 (5 7) blue #t 2 1 wrong-type missing extra indexed)))
+
     (test-case (format "direct scalar arguments and checked fallbacks ~a" lane)
       (define source (build-path work "direct-arguments.rkt"))
       (write-program source

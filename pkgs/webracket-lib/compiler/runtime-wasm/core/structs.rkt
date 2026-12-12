@@ -5784,22 +5784,18 @@
                        (local.get $free)))
 
 
-     (func $struct-predicate  ; closure code
-           (type $ClosureCode)
-
+     (func $struct-predicate (type $UnaryClosureCode)
            (param $clos (ref $Closure))
-           (param $args (ref $Args))
+           (param $v    (ref eq))
            (result      (ref eq))
 
            (local $free (ref $Free))
            (local $std  (ref $StructType))
-           (local $v    (ref eq))
            (local $ok   i32)
 
            (local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $std  (ref.cast (ref $StructType)
                                       (array.get $Free (local.get $free) (i32.const 0))))
-           (local.set $v    (array.get $Args (local.get $args) (i32.const 0)))
            (local.set $ok   (if (result i32)
                                 (ref.test (ref $Struct) (local.get $v))
                                 (then ;; Is $struct a subtype of $std
@@ -6030,11 +6026,10 @@
                        (ref.func $struct-field-accessor/specialized)
                        (local.get $free)))
 
-     (func $struct-field-accessor/specialized
-           (type $ClosureCode)
-           (param $clos (ref $Closure))
-           (param $args (ref $Args))
-           (result      (ref eq))
+     (func $struct-field-accessor/specialized (type $UnaryClosureCode)
+           (param $clos   (ref $Closure))
+           (param $target (ref eq))
+           (result        (ref eq))
 
            (local $free              (ref $Free))
            (local $std               (ref $StructType))
@@ -6043,7 +6038,6 @@
            (local $expected-contract (ref eq))
            (local $super-count       i32)
            (local $field-index       i32)
-           (local $target            (ref eq))
            (local $struct            (ref $Struct))
            (local $fields            (ref $Array))
            (local $who               (ref eq))
@@ -6064,7 +6058,6 @@
                                   (ref.cast (ref i31) (local.get $field-index-fx)))
                                  (i32.const 1)))
 
-           (local.set $target (array.get $Args (local.get $args) (i32.const 0)))
            (if (i32.eqz (ref.test (ref $Struct) (local.get $target)))
                (then (call $raise-argument-error1
                            (local.get $who)
