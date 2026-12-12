@@ -107,6 +107,7 @@
                   remove-redundant-initializer-prefills)
          (only-in "runtime-wasm/initializer-splitting.rkt"
                   split-startup-initializers)
+         "runtime-wasm/direct-arguments.rkt"
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
                   defer-private-undefined-diagnostics)
          "private/define-foreign.rkt"
@@ -18338,6 +18339,7 @@
     ;; A generated handler list is private to catch*. Cache its closed unary
     ;; handler per lifted label and Wasm instance, leaving the list itself fresh.
     (define handler-caches (make-hasheq))
+    (define direct-entries (make-direct-entries))
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -20583,8 +20585,10 @@
                                           (if synthetic-prefills
                                               (remove-redundant-initializer-prefills
                                                local-initializers synthetic-prefills σ)
-                                              local-initializers)
-                                          (InitArgs* x))
+                                              local-initializers))
+                                 ,(InitArgs* x)
+                                 ,(and (not module-initializer?) (<= 0 ar 2) (= ar (length x))
+                                       (Formal* x))
                                  ,σ)))
          #;`(func (param ,#'_free) (param ,#'_tc) (param ,@x))              
          #;`(lambda (,#'_free ,_tc ,x ...)
@@ -20688,19 +20692,20 @@
                                           (syntax-e (variable-id l)))))
      (define (converted->func name type export-name conv)
        (match conv
-         [(list 'converted-abstraction formals locals init-locals body-expr)
-          `(func ,name
-                 ,@(if export-name
-                       `((export ,export-name))
-                       '())
-                 (type ,type)
-                 ,@formals
-                 (result (ref eq))
-                 ,@locals
-                 ,@(procedure-entry-probes l '(global.get $false))
-                 ,@(watched-label-entry-probe l)
-                 ,@init-locals
-                 ,body-expr)]
+         [(list 'converted-abstraction formals locals prologue bindings scalar-params body-expr)
+          (define header
+            `(func ,name
+                   ,@(if export-name `((export ,export-name)) '())
+                   (type ,type) ,@formals (result (ref eq))))
+          (define probes (procedure-entry-probes l '(global.get $false)))
+          (define watch (watched-label-entry-probe l))
+          (define function
+            `(,@header ,@locals ,@probes ,@watch ,@prologue ,@bindings ,body-expr))
+          ;; The watched label needs the original argument array for diagnostics.
+          (when (and scalar-params (null? watch))
+            (register-direct-entry! direct-entries function header (drop-right formals 1)
+                                    scalar-params locals probes prologue))
+          function]
          [x
           (pretty-print x)
           (error 'generate-code-Top "got: ~a" x)]))
@@ -20938,10 +20943,13 @@
   
   (define result #'$result) ; holds result in $entry
 
-  (define-values (dls tms entry-body)
+  (define-values (lifted-forms tms entry-body)
     (time-gen "top-level-forms"
       (λ ()
         (TopLevelForm T result))))
+  (define dls
+    (time-gen "specialize-direct-calls"
+      (λ () (specialize-direct-calls lifted-forms direct-entries))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()
@@ -23302,43 +23310,33 @@
           [else
            #f])))
 
+  ;; module-has-label-call? : datum? regexp? natural? [boolean?] -> boolean?
+  ;;   Recognize direct user calls under both conventions. Exclude the checked
+  ;;   adapter's own tail call to its scalar body. The dummy check defaults off.
+  (define (module-has-label-call? mod pattern prefix [dummy? #f])
+    (for/or ([form (in-list (cdr mod))] #:when (eq? (car form) 'func))
+      (define own-body (string->symbol (~a (cadr form) ".scalar")))
+      (sexp-any?
+       (match-lambda
+         [(list (or 'call 'return_call) (? symbol? label) operands ...)
+          (and (not (eq? label own-body))
+               (regexp-match? pattern (symbol->string label))
+               (>= (length operands) prefix)
+               (or (not dummy?) (equal? (car operands) '(global.get $dummy-closure)))
+               (if (regexp-match? #rx"[.]scalar$" (symbol->string label))
+                   (<= (- (length operands) prefix) 2)
+                   (match (drop operands prefix)
+                     [(list (list 'array.new_fixed '$Args _ ...)) #t]
+                     [(list (list 'call '$repack-arguments (list 'array.new_fixed '$Args _ ...) _)) #t]
+                     [_ #f])))]
+         [_ #f])
+       form)))
+
   (define (module-has-direct-dummy-closure-call? mod)
-    (define (direct-dummy-closure-call? x)
-      (match x
-        [(list 'call label '(global.get $dummy-closure) args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\." (symbol->string label))
-              (pair? args)
-              (eq? (car args) 'array.new_fixed))]
-        [(list 'return_call label '(global.get $dummy-closure) args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\." (symbol->string label))
-              (pair? args)
-              (eq? (car args) 'array.new_fixed))]
-        [_ #f]))
-    (sexp-any? direct-dummy-closure-call? mod))
+    (module-has-label-call? mod #rx"^\\$label[.][0-9]+([.]scalar)?$" 1 #t))
 
   (define (module-has-direct-label-call? mod)
-    (define (direct-call-args? x)
-      (match x
-        [(list 'array.new_fixed '$Args _ ...) #t]
-        [(list 'call '$repack-arguments inner _)
-         (direct-call-args? inner)]
-        [_ #f]))
-    (define (direct-label-call? x)
-      (match x
-        [(list 'call label clos args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\." (symbol->string label))
-              (direct-call-args? args)
-              (not (eq? clos #f)))]
-        [(list 'return_call label clos args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\." (symbol->string label))
-              (direct-call-args? args)
-              (not (eq? clos #f)))]
-        [_ #f]))
-    (sexp-any? direct-label-call? mod))
+    (module-has-label-call? mod #rx"^\\$label[.][0-9]+([.]scalar)?$" 1))
 
   (define (module-has-return-call-to-primitive? mod primitive-label)
     (define (return-call-to-primitive? x)
@@ -23547,46 +23545,10 @@
           [_ #f]))))
 
   (define (module-has-known0-label-call? mod)
-    (define (direct-call-args? x)
-      (match x
-        [(list 'array.new_fixed '$Args _ ...) #t]
-        [(list 'call '$repack-arguments inner _)
-         (direct-call-args? inner)]
-        [_ #f]))
-    (define (known0-label-call? x)
-      (match x
-        [(list 'call label args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\..*\\.known0$" (symbol->string label))
-              (direct-call-args? args))]
-        [(list 'return_call label args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\..*\\.known0$" (symbol->string label))
-              (direct-call-args? args))]
-        [_ #f]))
-    (sexp-any? known0-label-call? mod))
+    (module-has-label-call? mod #rx"^\\$label[.][0-9]+[.]known0([.]scalar)?$" 0))
 
   (define (module-has-known1-label-call? mod)
-    (define (direct-call-args? x)
-      (match x
-        [(list 'array.new_fixed '$Args _ ...) #t]
-        [(list 'call '$repack-arguments inner _)
-         (direct-call-args? inner)]
-        [_ #f]))
-    (define (known1-label-call? x)
-      (match x
-        [(list 'call label env0 args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\..*\\.known1$" (symbol->string label))
-              (direct-call-args? args)
-              (not (equal? env0 #f)))]
-        [(list 'return_call label env0 args)
-         (and (symbol? label)
-              (regexp-match? #rx"^\\$label\\..*\\.known1$" (symbol->string label))
-              (direct-call-args? args)
-              (not (equal? env0 #f)))]
-        [_ #f]))
-    (sexp-any? known1-label-call? mod))
+    (module-has-label-call? mod #rx"^\\$label[.][0-9]+[.]known1([.]scalar)?$" 1))
 
   (define (closure-converted-has-selfapp? stx)
     (define cc-sexp
@@ -23718,7 +23680,7 @@
                (comp #'(letrec ([x 12]
                                 [f (lambda () x)])
                          (f))))])
-    (check-true (module-has-direct-label-call? mod))
+    (check-true (module-has-known1-label-call? mod))
     (check-false (module-has-known1-base-sibling? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod)))
@@ -23839,7 +23801,8 @@
   (check-not-false escaping-closure-initializer-body)
 
   (for ([name (in-list '($entry $entry-initialize12 $label.100
-                        $label.100.known0 $label.100.known1))])
+                        $label.100.known0 $label.100.known1
+                        $label.100.scalar $label.100.known0.scalar $label.100.known1.scalar))])
     (test-case (format "local closure allocation scope: program function ~a" name)
       (check-true
        (module-has-local-closure-allocation?

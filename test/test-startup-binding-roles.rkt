@@ -51,10 +51,23 @@
     ;; Reproduce the old lost-role path and compare the actual generated code.
     (define before (generate (hasheq)))
     (define after (generate recovered))
-    (define wrappers (matching primitive-wrapper? before))
-    (define labels (list->seteq (map second wrappers)))
-    (check-equal? (list->seteq (map second (matching primitive-wrapper? after))) labels
+    ;; wrapper-exports : datum? -> hash?
+    ;;   Follow a checked entry to its private scalar body when present.
+    (define (wrapper-exports mod)
+      (define bodies (list->seteq (map second (matching primitive-wrapper? mod))))
+      (for/hasheq ([f (in-list (cdr mod))]
+                   #:when (match f
+                            [`(func ,name (export ,_) ,_ ... (return_call ,callee ,_ ...))
+                             (or (set-member? bodies name) (set-member? bodies callee))]
+                            [`(func ,name (export ,_) ,_ ...) (set-member? bodies name)]
+                            [_ #f]))
+        (values (second f) (third f))))
+    (define exports (wrapper-exports before))
+    (check-true (>= (hash-count exports) 32))
+    (check-equal? (wrapper-exports after) exports
                   "exports and debug identities stay intact")
+    (define labels
+      (list->seteq (append (hash-keys exports) (map second (matching primitive-wrapper? before)))))
     (define (wrapper-call? x)
       (match x [`(call ,callee ,_ ...) (set-member? labels callee)] [_ #f]))
     (check-true (>= (length (matching wrapper-call? before)) 32) "confirmed lost-role repro")

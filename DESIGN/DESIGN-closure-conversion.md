@@ -685,30 +685,45 @@ counts for every other allocation source and length were unchanged.
 | On | 75,377 | 25,441 | 49,936 (66.25%) | 6,883 (15.04%) |
 | Total | 150,754 | 50,882 | 99,872 (66.25%) | 13,766 (15.04%) |
 
-#### Stage 3 experiment with direct calls
+#### Stage 3 direct calls
 
-Give fixed-arity lifted labels with exact direct callers a scalar
-entry for arities 0–2. Preserve the existing environment prefix
-(closure, no environment, or one environment value) and pass each
-argument as a separate `(ref eq)`. The numbers in `known0` and
-`known1` count environment values, independently of call arity.
-Emit the body once. Keep the existing checked array entry wherever
-referenced or exported. It unpacks the arguments and tail-calls the
-scalar body. Rewrite only calls whose arity matches the fixed formals.
-This removes a further 213 arrays with analysis off (0.28% of the
-original baseline) and 12,812 with analysis on (17.00%). Of the latter,
-11,099 (86.63%) are tail calls.
+The [direct argument pass](../pkgs/webracket-lib/compiler/runtime-wasm/direct-arguments.rkt)
+specializes fixed-arity lifted labels with exact direct callers at arities
+0–2. The environment prefix stays the same (closure, no environment,
+or one environment value). Each argument becomes a separate `(ref eq)`
+parameter. The numbers in `known0` and `known1` count environment values,
+independently of call arity.
 
-In the [Wasm experiment covering all three stages](../local/args-profile/experiment.py) all twelve
-outputs matched the baseline byte-for-byte, both with counters and
-without. The [measurements](../local/args-profile/summary.json) cover one
-runtime and six programs per mode. Binary sizes exclude instrumentation.
+The compiler registers eligible functions during code generation and
+rewrites direct calls after startup bypasses and outlining. It skips
+module initializers, functions replaced during startup optimization and
+diagnostic hooks that need the raw array. An exact call keeps its original
+`call` or `return_call` instruction and operand order. Removing the array
+also removes its allocation probe.
+
+Only targets with a surviving exact call get a private scalar entry.
+The original checked entry retains its export and function type. It
+checks the argument count, unpacks the array and tail-calls the same
+scalar body. Successful calls run the procedure probes in that body.
+Failed arity checks run them before raising the original error.
+
+The [production results](../local/args3/summary.json) match the
+[experiment's](../local/args-profile/experiment.py) allocation predictions.
+All twelve outputs matched `a56f2db57` byte-for-byte with and without
+counters. The table measures stage 3 alone, including one runtime and
+six programs per mode. Binary sizes exclude instrumentation.
 
 | Analysis | Baseline | Remaining | Arrays saved | Element slots saved | Wasm bytes added |
 |---|---:|---:|---:|---:|---:|
-| Off | 75,377 | 25,228 | 50,149 (66.53%) | 6,884 (15.04%) | 7,382 (0.23%) |
-| On | 75,377 | 12,629 | 62,748 (83.25%) | 30,468 (66.57%) | 12,570 (0.40%) |
-| Total | 150,754 | 37,857 | 112,897 (74.89%) | 37,352 (40.81%) | 19,952 (0.31%) |
+| Off | 25,441 | 25,228 | 213 (0.84%) | 1 (<0.01%) | 7,506 (0.23%) |
+| On | 25,441 | 12,629 | 12,812 (50.36%) | 23,585 (60.65%) | 9,943 (0.31%) |
+| Total | 50,882 | 37,857 | 13,025 (25.60%) | 23,586 (30.33%) | 17,449 (0.27%) |
+
+With analysis enabled, 240 calls took zero arguments, 1,559 took one
+and 11,013 took two. Of these calls, 11,099 (86.63%) were tail calls.
+Across all three stages the reduction from the original 75,377 arrays
+per mode is 50,149 (66.53%) off and 62,748 (83.25%) on, totaling
+112,897 of 150,754 (74.89%).
 
 Binary calls deserve priority. One loop in chunk 3 accounts for 6,210
 of the 11,018 exact binary calls to generated procedures (56.36%).

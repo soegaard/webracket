@@ -197,8 +197,8 @@
           (if reads? 1 0)))
       (check-equal? readers 1 "only the four-capture rest procedure reads the array")))
 
-  ;; The original compiler-test matcher is deliberately strict: the default
-  ;; argument must be the allocation itself, without a probe-only block.
+  ;; A unary direct call passes the value itself. Arity three still needs an
+  ;; array and, only in debug mode, its allocation probe.
   (for ([debug? (in-list '(#f #t #f))])
     (parameterize ([current-debug-allocations? debug?]
                    [current-enable-cc-analysis? #t]
@@ -207,12 +207,16 @@
       (define mod (comp (datum->syntax #f repro)))
       (define calls (find-forms direct-dummy-call? mod))
       (check-equal? (length calls) 1)
-      (if debug?
-          (check-match (fourth (car calls))
-            '(block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5))
-                    (array.new_fixed $Args 1 (ref.i31 (i32.const 2)))))
-          (check-equal? (fourth (car calls))
-                        '(array.new_fixed $Args 1 (ref.i31 (i32.const 2)))))
+      (check-regexp-match #rx"[.]scalar$" (symbol->string (second (car calls))))
+      (check-equal? (fourth (car calls)) '(ref.i31 (i32.const 2)))
+      (define wide (comp #'((lambda (x y z) x) 1 2 3)))
+      (define packed (fourth (first (find-forms direct-dummy-call? wide))))
+      (define array
+        '(array.new_fixed $Args 3 (ref.i31 (i32.const 2)) (ref.i31 (i32.const 4)) (ref.i31 (i32.const 6))))
+      (check-equal? packed
+                    (if debug?
+                        `(block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) ,array)
+                        array))
       (check-equal? (pair? (find-forms allocation-tick? mod)) debug?)
       ;; Rendering the already-loaded runtime registry must honor each mode.
       (define core (generate-core-runtime))
@@ -226,6 +230,36 @@
 
   (for ([lane (in-list '(monolithic split))])
     (for ([cc? '(#f #t)])
+      (test-case (format "direct scalar arguments and checked fallbacks ~a cc=~a" lane cc?)
+        (define source (build-path work "direct-arguments.rkt"))
+        (write-program source
+          '(begin
+             (define seen '())
+             (define (mark x) (set! seen (cons x seen)) x)
+             (define (run seed)
+               (let ([x seed])
+                 ((lambda (a b) (set! x (+ x a))) (mark 3) (mark 4))
+                 (list ((lambda () x)) ((lambda (a) (+ x a)) 5)
+                       ((lambda (a b) (- a b)) (mark 9) (mark 2)))))
+             (define (choose)
+               (let ([f (case-lambda [() 0] [(x) (add1 x)] [(x y) (- x y)])])
+                 (list (f) (f 10) (f 8 3) (apply f '(7 1)))))
+             (define (loop-test)
+               (let loop ([n 100000] [acc 0])
+                 (if (zero? n) acc (loop (sub1 n) (add1 acc)))))
+             (list (run 10) (reverse seen) (choose) (loop-test)
+                   ((lambda (x . rest) rest) 1 2)
+                   ((lambda (a b c) (list a b c)) 7 8 9)
+                   (with-handlers ([exn:fail:contract:arity? (lambda (e) 'arity)])
+                     ((lambda (x y) x) 1)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "scalar-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc? #:extra-flags '("--debug-procedures")))
+        (check-equal? status 0 stderr)
+        (check-equal? (read (open-input-string stdout))
+                      '((13 18 7) (3 4 9 2) (0 11 5 6) 100000 (2) (7 8 9) arity))
+        (check-regexp-match #rx"[(]call [$]label[.][0-9]+[.]scalar " wat))
+
       (test-case (format "values and numeric comparison argument handling ~a cc=~a" lane cc?)
         (define source (build-path work "values-comparisons.rkt"))
         (write-program source
@@ -518,7 +552,10 @@
           (compile-and-run repro-path destination cache lane debug?))
         (check-equal? status 0 stderr)
         (check-equal? (string-trim stdout) "1")
-        (check-equal? (regexp-match? #rx"\\(call \\$debug-allocation-tick " wat) debug?))))
+        ;; Split output contains only the program. Its sole argument now
+        ;; travels directly. The monolithic runtime retains its own probes.
+        (check-equal? (regexp-match? #rx"\\(call \\$debug-allocation-tick " wat)
+                      (and (eq? lane 'monolithic) debug?)))))
 
   (for ([lane (in-list '(monolithic split))])
     (for ([debug? (in-list '(#f #t))])
