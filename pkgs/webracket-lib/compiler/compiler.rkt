@@ -18308,6 +18308,7 @@
     ;; handler per lifted label and Wasm instance, leaving the list itself fresh.
     (define handler-caches (make-hasheq))
     (define direct-entries (make-direct-entries))
+    (define uses-unary-dispatch? #f)
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -18585,6 +18586,33 @@
        5
        '(ref $Args)
        `(array.new_fixed $Args ,n ,@args)))
+
+    ;; unary-dispatch-function : -> datum?
+    ;;   Receive the validated procedure and evaluated operand exactly once.
+    ;;   Only generated unary bodies have this code type. Other invokers
+    ;;   retain their own arity checks and allocate an array on this path.
+    (define (unary-dispatch-function)
+      `(func $dispatch-unary
+             (param $proc (ref $Procedure)) (param $arg (ref eq)) (result (ref eq))
+             (local $clos (ref $Closure))
+             (local $code (ref func))
+             (if (ref.test (ref $Closure) (local.get $proc))
+                 (then
+                  (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))
+                  (local.set $code (struct.get $Closure $code (local.get $clos)))
+                  (if (ref.test (ref $UnaryClosureCode) (local.get $code))
+                      (then
+                       ,@(if (current-debug-procedures?)
+                             '((global.set $debug-current-procedure (local.get $proc))
+                               (call $debug-invoke-tick))
+                             '())
+                       (return_call_ref $UnaryClosureCode (local.get $clos) (local.get $arg)
+                                        (ref.cast (ref $UnaryClosureCode) (local.get $code)))))))
+             (return_call_ref $ProcedureInvoker
+                              (local.get $proc)
+                              ,(generated-args-array 1 '((local.get $arg)))
+                              (struct.get $ProcedureInfo $invoke
+                                          (struct.get $Procedure $info (local.get $proc))))))
 
     ;; generated-values-array : natural? (listof any/c) -> any/c
     ;;   Allocate a generated $Values array, optionally with a budget probe.
@@ -19653,11 +19681,7 @@
 
      (define tc (eq? cd '<return>))
 
-     ;; Build user-argument vector (no header, no repack)
-     (define args
-       (generated-args-array
-        (length ae1)
-        (for/list ([ae ae1]) (AExpr3 ae <value>))))
+     (define operands (for/list ([ae ae1]) (AExpr3 ae <value>)))
 
      ;; Hold the callee as a (ref $Procedure) 
      (define proc-var (new-var '$app-proc))
@@ -19668,14 +19692,16 @@
      (define proc-raw (syntax-e (variable-id proc-raw-var)))
      (emit-local proc-raw '(ref eq) '(global.get $false))
 
-     ;; The dynamic invoker for the procedure
-     (define inv `(struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get ,proc))))
-
-     ;; Tail-call the invoker with raw args
+     ;; Preserve tail position on both sides of the dispatch helper.
      (define work
-       (if tc
-           `(return_call_ref $ProcedureInvoker (local.get ,proc) ,args ,inv)
-           `(call_ref        $ProcedureInvoker (local.get ,proc) ,args ,inv)))
+       (match operands
+         [(list arg)
+          (set! uses-unary-dispatch? #t)
+          `(,(if tc 'return_call 'call) $dispatch-unary (local.get ,proc) ,arg)]
+         [_
+          (define args (generated-args-array (length operands) operands))
+          `(,(if tc 'return_call_ref 'call_ref) $ProcedureInvoker (local.get ,proc) ,args
+            (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get ,proc))))]))
 
      ;; Validate callee before casting to procedure.
      (define (set-proc w)
@@ -20915,7 +20941,9 @@
         (TopLevelForm T result))))
   (define dls
     (time-gen "specialize-direct-calls"
-      (λ () (specialize-direct-calls lifted-forms direct-entries))))
+      (λ ()
+        (define functions (specialize-direct-calls lifted-forms direct-entries))
+        (if uses-unary-dispatch? (cons (unary-dispatch-function) functions) functions))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()

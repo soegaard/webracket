@@ -4,9 +4,9 @@
 
 (provide make-direct-entries register-direct-entry! specialize-direct-calls)
 
-;; Keep the checked entry for exports, ref.func, and calls with unknown counts.
-;; Only a surviving, exactly matching direct call justifies a scalar body.
-(struct entry (name arity prefix split))
+;; Keep the checked entry for exports and calls with unknown counts.
+;; An exact direct call or a unary closure can use the same scalar body.
+(struct entry (name arity prefix unary-closure? split))
 
 ;; make-direct-entries : -> hash?
 ;;   Index eligible lifted functions by identity so rewritten startup functions
@@ -19,6 +19,9 @@
 (define (register-direct-entry! entries function header environment params locals probes prologue)
   (define name (string->symbol (format "~a.scalar" (cadr function))))
   (define arity (length params))
+  ;; Known helpers use a different environment convention. Only ordinary
+  ;; fixed-arity closure code may advertise the unary calling convention.
+  (define unary-closure? (and (= arity 1) (member '(type $ClosureCode) header) #t))
   ;; split : datum? (datum? -> datum?) -> (listof datum?)
   ;;   Share one body. Successful entries run the probes there, while a failed
   ;;   arity check runs them immediately before raising the original error.
@@ -37,10 +40,11 @@
     (define scalar-locals
       (filter (lambda (local) (not (memq (cadr local) names))) locals))
     (define scalar
-      `(func ,name ,@environment ,@params (result (ref eq))
+      `(func ,name ,@(if unary-closure? '((type $UnaryClosureCode)) '())
+             ,@environment ,@params (result (ref eq))
              ,@scalar-locals ,@probes ,@(rewrite (cdr prologue)) ,body))
     (list adapter scalar))
-  (hash-set! entries function (entry name arity (length environment) split)))
+  (hash-set! entries function (entry name arity (length environment) unary-closure? split)))
 
 ;; packed-operands : datum? -> (or/c #f list?)
 ;;   Remove only the compiler's exact array constructor and its optional probe.
@@ -69,6 +73,18 @@
        (define d (rewrite (cdr form)))
        (define original (if (and (eq? a (car form)) (eq? d (cdr form))) form (cons a d)))
        (cond
+         [(eq? a 'struct.new)
+          (match original
+            [`(struct.new ,(and type (or '$Closure '$ArrayClosure '$Closure1 '$Closure2 '$Closure3))
+                          ,hash ,name ,info ,debug (ref.func ,label) ,captures ...)
+             (define target (hash-ref targets label #f))
+             (cond
+               [(and target (entry-unary-closure? target))
+                (hash-set! used label #t)
+                `(struct.new ,type ,hash ,name ,info ,debug
+                             (ref.func ,(entry-name target)) ,@captures)]
+               [else original])]
+            [_ original])]
          [(and (memq a '(call return_call)) (pair? d) (hash-ref targets (car d) #f))
           => (lambda (target)
                (define operands (cdr d))
@@ -121,6 +137,26 @@
                     (block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5))
                            (array.new_fixed $Args 1 (call $arg))))))
   (check-equal? (specialize-direct-calls (list f fallback) entries) (list f fallback))
+  (test-case "only the code field of a surviving unary closure changes"
+    (define clos '((param $clos (ref $Closure))))
+    (define h
+      `(func $g (export "g") (type $ClosureCode) ,@clos (param $args (ref $Args)) (result (ref eq))))
+    (define g `(,@h ,@locals ,@prologue (local.set $x ,load) (return (local.get $x))))
+    (register-direct-entry! entries g h clos '((param $x (ref eq))) locals '() prologue)
+    (define make
+      '(func $make (ref.func $g)
+             (struct.new $Closure1 (i32.const 0) (global.get $false) (call $info)
+                         (global.get $false) (ref.func $g) (local.get $capture))))
+    (match-define (list factory adapter scalar)
+      (specialize-direct-calls (list make g) entries))
+    (check-equal? factory
+                  '(func $make (ref.func $g)
+                         (struct.new $Closure1 (i32.const 0) (global.get $false) (call $info)
+                                     (global.get $false) (ref.func $g.scalar) (local.get $capture))))
+    (check-equal? (last adapter) `(return_call $g.scalar (local.get $clos) ,load))
+    (check-equal? (third scalar) '(type $UnaryClosureCode))
+    (define replaced (append (drop-right g 1) '((return (global.get $false)))))
+    (check-equal? (specialize-direct-calls (list make replaced) entries) (list make replaced)))
   (check-equal? (specialize-direct-calls (list caller fallback f) entries)
                 `((func $caller (return_call $f.scalar (call $env) (call $arg)))
                   ,fallback

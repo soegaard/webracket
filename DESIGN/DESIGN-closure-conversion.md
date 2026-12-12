@@ -374,6 +374,9 @@ The most important closure-related definitions are:
 (type $ClosureCode  (func (param $clos (ref $Closure))
                           (param $args (ref $Args))
                           (result (ref eq))))
+(type $UnaryClosureCode (func (param $clos (ref $Closure))
+                              (param $arg (ref eq))
+                              (result (ref eq))))
 (type $KnownCode0   (func (param $args (ref $Args))
                           (result (ref eq))))
 (type $KnownCode1   (func (param $env0 (ref eq))
@@ -400,10 +403,12 @@ The most important closure-related definitions are:
              (field $name     (ref eq))
              (field $info     (ref $ProcedureInfo))
              (field $debug-id (ref eq))
-             (field $code     (ref $ClosureCode)))))
+             (field $code     (ref func)))))
 ```
 
 Each subtype repeats the five fields of `$Closure`, shown as `...` below.
+Case dispatchers and structure procedures narrow the immutable code
+field to `(ref $ClosureCode)`.
 
 ```wat
 (type $ArrayClosure
@@ -434,7 +439,8 @@ Each subtype repeats the five fields of `$Closure`, shown as `...` below.
 
 These definitions already show the main representation split:
 
-- ordinary closure-backed calls go through `$ClosureCode`
+- eligible unary closures use `$UnaryClosureCode` and take their operand directly
+- other closure-backed calls use `$ClosureCode` and receive an argument array
 - known direct-helper entries use `$KnownCode0` or `$KnownCode1`
 - closure values themselves are still `$Procedure` values
 - captured env payload may live in `$Free` or in the inline
@@ -450,8 +456,8 @@ its own layout.
 
 Runtime procedures with array-based payloads, including structure operations,
 also use `$ArrayClosure` or a subtype. Property reflection tests for
-`$ArrayClosure` before reading the array. All layouts retain the same
-`$ClosureCode` calling convention.
+`$ArrayClosure` before reading the array. The number of captures is
+independent of the entry's calling convention.
 
 ### 7.2 Ordinary closure-backed helpers
 
@@ -817,17 +823,117 @@ in milliseconds describe these loops only.
 | Structure field accessor | 14.33 | 14.18 | 14.72 |
 | Primitive `add1` | 7.39 | 8.11 | 8.14 |
 
-Start with unary calls. They deliver 85.80% of the possible savings.
-Check the primitive fallback cost and a workload outside these hash
-tests before enabling the optimization. Adding zero arguments costs
+Unary calls deliver 85.80% of the possible savings. Adding zero arguments costs
 29,004 bytes for 476 calls, each to a different target. Adding two
 arguments costs another 5,049 bytes for five calls.
 
-For production, retain left-to-right single evaluation, tail calls,
-debug allocation accounting and arity errors. Test both direct and
-escaping uses of one label, deep recursion, captured mutation,
-wrong arity, zero and multiple values, rest arguments, case-lambda,
-comparison errors, and split and monolithic execution.
+#### Unary dispatch in the compiler
+
+The [scalar entry pass](../pkgs/webracket-lib/compiler/runtime-wasm/direct-arguments.rkt)
+rewrites the code field of a generated unary closure only when its
+original lifted function survives startup optimization. Direct calls
+and closures share the same body. The exported label still checks an
+array and tail-calls that body. The two entries share a debug identity.
+
+The compiler emits one `$dispatch-unary` helper in programs that use it.
+An exact code-type match preserves the invocation probe and skips the
+array and its allocation probe. All other targets go through the
+procedure's invoker. The [runtime](../pkgs/webracket-lib/compiler/runtime-wasm/core/procedures.rkt)
+also recognizes unary code after checking the arity of a generic call
+or selecting a case arm. This handles `apply` and callbacks with
+arguments already in an array.
+
+Across the six chunks, [production measurements](../local/unary/summary.json)
+show 188 indirect unary call sites and 492 unary entries. Compared
+with `a19999ac6`, arrays fell from 12,629 to 9,723 (23.01%) and element
+slots from 15,300 to 12,394 (18.99%). The runtime still allocated 5,464
+arrays. Combined Wasm size rose from 3,182,695 to 3,197,444 bytes
+(0.46%). Outputs matched with and without counters.
+
+The [same microbenchmark](../local/unary/times.json) measured 8.66 ms
+before and 3.24 ms after for the identity closure. The indirect
+`add1` fallback increased from 7.48 ms to 8.24 ms. Structure predicates
+and accessors changed by less than 2%. Check other workloads before
+extending specialization to additional arities.
+
+#### Comparing unary runtime procedures
+
+The [experiment](../local/dispatch-study/experiment.py) used an isolated
+compiler copy. The baseline already specialized generated unary closures.
+All four variants matched the six baseline outputs with and without
+allocation counters. The [mixed workload](../local/dispatch-study/mix-source.rkt)
+also checked inheritance, wrong types and arities, `apply` and `map` in
+both split and monolithic builds.
+
+**Structure operations** can reuse the existing dispatch test. Give
+`$struct-predicate` and `$struct-field-accessor/specialized` the
+`$UnaryClosureCode` signature and read the operand from the parameter.
+Preserve the type hierarchy check, inherited field offset, error contract
+and procedure name. The indexed accessor still takes two arguments.
+The prototype widened the code fields of the predicate and accessor
+subtypes and kept their payloads and shared metadata intact.
+
+**Exact unary primitives** used a subtype of `$PrimitiveProcedure` with
+the same fields and a non-null `$Prim1` code reference. Only built-ins
+with the exact unary invoker (shape 1) qualified. One additional test in
+`$dispatch-unary` selected that path after the closure check. Of 123
+indirect unary primitive calls, [115 qualified](../local/dispatch-study/primitives.json).
+`car` and `cdr` accounted for 48 each. Optional, variadic, FFI and
+custom invokers kept their array path.
+
+| Variant | Arrays left | Saved | Wasm bytes | WebRacket build | Mixed loop |
+|---|---:|---:|---:|---:|---:|
+| Current | 9,723 | 0 | 3,197,411 | 5.702 s | 106.04 ms |
+| Structures | 7,410 | 2,313 (23.79%) | 3,197,361 | 5.732 s | 91.79 ms |
+| Primitives | 9,608 | 115 (1.18%) | 3,197,818 | 5.664 s | 105.60 ms |
+| Both | 7,295 | 2,428 (24.97%) | 3,197,768 | 5.645 s | 88.80 ms |
+
+[Sizes](../local/dispatch-study/controlled.json) include one shared
+runtime and six programs. Holding unrelated program code and constant
+ordering fixed isolates the small changes. Structure operations saved
+38 runtime bytes and two bytes per program. Primitive support added
+76 runtime bytes, 36 bytes per program and another 23 bytes per program
+containing the dispatch helper. None of these changes add object fields.
+
+[Build times](../local/dispatch-study/build.jsonl) are medians of six
+rotating rounds compiling all chunks with a warm compiler and separate
+runtime caches on Racket 9.3.0.2. The differences were within run-to-run
+variation. The [mixed loop](../local/dispatch-study/mixed-loop.json)
+ran two million iterations, each calling a predicate, field accessor and
+`add1` indirectly. Medians cover 16 fresh Node 26.3.1 processes per variant.
+
+| Target | Current | Structures | Primitives | Both |
+|---|---:|---:|---:|---:|
+| Generated identity | 3.38 | 3.40 | 3.36 | 3.38 |
+| Structure predicate | 12.15 | 6.41 | 13.15 | 6.43 |
+| Structure field accessor | 14.91 | 8.96 | 15.85 | 8.87 |
+| Primitive `add1` | 8.48 | 8.53 | 4.61 | 4.56 |
+| Primitive `cdr` | 2.02 | 2.02 | 0.93 | 0.91 |
+| Variadic `list` | 1.96 | 1.97 | 2.17 | 2.18 |
+| Optional `hash-keys` | 3.53 | 3.59 | 3.74 | 3.80 |
+
+These are median milliseconds for [two million calls](../local/dispatch-study/micro.json)
+in each of the first four rows and [500,000 calls](../local/dispatch-study/fallback.json)
+in each of the last three. Each target had 40 measured samples across
+eight processes. Compare variants within a row.
+
+For the [full suite](../local/dispatch-study/suite.json), median entry
+time rose by 0.84–1.52% across the three variants. A second run
+[holding unrelated program code fixed](../local/dispatch-study/fixed.json)
+reversed the direction. Each round summed six fresh Node processes.
+Across 16 rounds, median entry times were 163.42 ms for the baseline,
+161.28 ms for structures, 161.39 ms for primitives and 161.53 ms for
+both. Engine compilation took 20.15–20.29 ms per round. Neither run
+establishes a reliable improvement in overall suite latency.
+
+Prioritize the structure changes. They remove 2,313 arrays with no
+new dispatch test and reduce mixed-loop time by 13.44%. Adding primitive
+specialization saves 115 more arrays and another 3.26% of mixed-loop
+time, but some fallback calls get slower. Relative to the baseline,
+the primitive-only variant slowed indirect `list` by 10.45% and
+`hash-keys` by 6.14%. Before adopting it, check application workloads
+and preserve invocation probes and generic arity errors. The experiment
+measured ordinary builds with debug probes disabled.
 
 ## 8. Another example
 

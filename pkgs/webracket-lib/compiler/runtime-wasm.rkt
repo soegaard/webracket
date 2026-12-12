@@ -542,6 +542,17 @@
     (define program-function-names
       (module-func-names dls))
 
+    ;; Split modules already collect ref.func uses. In a monolithic module
+    ;; the exported array adapter only declares itself, not its private body.
+    (define unary-code-refs
+      (if (current-split-runtime?)
+          '()
+          (for/list ([f (in-list dls)]
+                     #:when (match f
+                              [(list* 'func _ '(type $UnaryClosureCode) _) #t]
+                              [_ #f]))
+            `(ref.func ,(cadr f)))))
+
     (define linklet-body-reserved-symbols
       (runtime-linklet-body-reserved-symbols all-primitives))
 
@@ -2099,6 +2110,7 @@
                ;;;
 
                ;; Top level `(define-label ...)
+               ,@(if (null? unary-code-refs) '() `((elem declare funcref ,@unary-code-refs)))
                ,@dls
 
                ;; $entry

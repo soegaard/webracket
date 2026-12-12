@@ -2081,7 +2081,7 @@
                (result      (ref eq))
 
                (local $clos          (ref $Closure))
-               (local $code          (ref $ClosureCode))
+               (local $code          (ref func))
                (local $arity-i31     (ref i31))
                (local $arity-i32     i32)
                (local $arg-count     i32)
@@ -2108,6 +2108,14 @@
                           (local.get $arg-count)))
                    (then
                     (call $raise-arity-mismatch/proc (local.get $clos) (local.get $arg-count))))
+               ;; Generic callers (including apply) have already packed the
+               ;; operand. Only unpack after the ordinary arity check.
+               (if (ref.test (ref $UnaryClosureCode) (local.get $code))
+                   (then
+                    (return_call_ref $UnaryClosureCode
+                                     (local.get $clos)
+                                     (array.get $Args (local.get $args) (i32.const 0))
+                                     (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
                ;; Step 5: repack arguments (if variadic)
                (local.set $args-repacked
                           (call $repack-arguments
@@ -2117,7 +2125,7 @@
                (return_call_ref $ClosureCode
                                 (local.get $clos)
                                 (local.get $args-repacked)
-                                (local.get $code)))
+                                (ref.cast (ref $ClosureCode) (local.get $code))))
 
          (func $invoke-reduced-procedure
                (type $ProcedureInvoker)
@@ -2237,13 +2245,13 @@
                (param $args (ref $Args))
                (result      (ref eq))
 
-               (local $clos (ref $Closure))
+               (local $clos (ref $CaseClosure))
                (local $code (ref $ClosureCode))
                (global.set $debug-current-procedure (local.get $proc))
                (call $debug-invoke-tick)
                ;; Cast and fetch code pointer
-               (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))
-               (local.set $code (struct.get $Closure $code (local.get $clos)))
+               (local.set $clos (ref.cast (ref $CaseClosure) (local.get $proc)))
+               (local.set $code (struct.get $CaseClosure $code (local.get $clos)))
                ;; Tail-call the dispatcher
                (return_call_ref $ClosureCode
                                 (local.get $clos)
@@ -2899,7 +2907,7 @@
                (local $m        i32)
                (local $arm      (ref $Closure))
                (local $out      (ref $Args))
-               (local $code     (ref $ClosureCode))
+               (local $code     (ref func))
 
                ; Get arities and arms (closures)
                (local.set $cclos   (ref.cast (ref $CaseClosure) (local.get $clos)))
@@ -2930,9 +2938,16 @@
                        ;; Match → repack once and tail-call arm's *code*
                        (local.set $arm  (ref.cast (ref $Closure)
                                                   (array.get $Array (local.get $arms) (local.get $i))))
-                       (local.set $out  (call $repack-arguments (local.get $args) (local.get $m)))
                        (local.set $code (struct.get $Closure $code (local.get $arm)))
-                       (return_call_ref $ClosureCode (local.get $arm) (local.get $out) (local.get $code)))
+                       (if (ref.test (ref $UnaryClosureCode) (local.get $code))
+                           (then
+                            (return_call_ref $UnaryClosureCode
+                                             (local.get $arm)
+                                             (array.get $Args (local.get $args) (i32.const 0))
+                                             (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
+                       (local.set $out (call $repack-arguments (local.get $args) (local.get $m)))
+                       (return_call_ref $ClosureCode (local.get $arm) (local.get $out)
+                                        (ref.cast (ref $ClosureCode) (local.get $code))))
                       (else
                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
                        (br $scan))))

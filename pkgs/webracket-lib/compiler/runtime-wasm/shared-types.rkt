@@ -370,6 +370,11 @@
           (type $ClosureCode  (func (param $clos (ref $Closure))
                                     (param $args (ref $Args))
                                     (result (ref eq))))
+          ;; Generated unary closures store this entry in the existing code field.
+          ;; Case dispatchers and structure procedures retain their array entry.
+          (type $UnaryClosureCode (func (param $clos (ref $Closure))
+                                         (param $arg (ref eq))
+                                         (result (ref eq))))
           (type $KnownCode0   (func (param $args (ref $Args))
                                     (result (ref eq))))
           (type $KnownCode1   (func (param $env0 (ref eq))
@@ -384,7 +389,7 @@
                        (field $info   (ref $ProcedureInfo))
                        ; from $Closure
                        (field $debug-id (ref eq)) ;; $false or a $Symbol used for debug lookup
-                       (field $code   (ref $ClosureCode)))))
+                       (field $code   (ref func)))))
 
           ;; Only closures backed by a capture array need the extra reference.
           (type $ArrayClosure
@@ -396,7 +401,7 @@
                        (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       (field $code   (ref func))
                        (field $free   (ref $Free)))))
 
           (type $Closure1
@@ -408,7 +413,7 @@
                        (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       (field $code   (ref func))
                        ;; inline payload for the single captured value
                        (field $free0  (mut (ref eq))))))
 
@@ -421,7 +426,7 @@
                        (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       (field $code   (ref func))
                        ;; inline payload for the two captured values
                        (field $free0  (mut (ref eq)))
                        (field $free1  (mut (ref eq))))))
@@ -435,7 +440,7 @@
                        (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       (field $code   (ref func))
                        ;; inline payload for the three captured values
                        (field $free0  (mut (ref eq)))
                        (field $free1  (mut (ref eq)))

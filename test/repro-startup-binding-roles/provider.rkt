@@ -1,7 +1,7 @@
 #lang webracket/base
 
 (provide version shared read-shared bump! order early? values-ok?
-         wr-unit-user webify-linklet-proc$1)
+         wr-unit-user webify-linklet-proc$1 make-reader)
 
 (define version 1)
 (define order '())
@@ -13,6 +13,10 @@
 ;; read-shared : -> exact-integer?
 ;;   Read the single shared mutable object through an exported procedure.
 (define (read-shared) (unbox shared))
+;; make-reader : exact-integer? -> (exact-integer? -> exact-integer?)
+;;   Return a unary closure whose environment belongs to the provider.
+(define (make-reader offset)
+  (lambda (x) (+ (read-shared) offset x)))
 ;; bump! : -> void?
 ;;   Mutate the same object seen through every import of this module.
 (define (bump!) (set-box! shared (add1 (unbox shared))))

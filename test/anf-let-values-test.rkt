@@ -32,11 +32,16 @@
     [_ #f]))
 
 ;; lifted-functions : datum? -> (listof datum?)
-;;   Find the Wasm functions generated from source procedures and compiler thunks.
+;;   Count each lifted body once, skipping its checked scalar entry adapter.
 (define (lifted-functions wasm)
   (for/list ([form (in-list (cdr wasm))]
              #:when (match form
-                      [(list* 'func label _) (regexp-match? #rx"^\\$label\\." (~a label))]
+                      [(list* 'func label _)
+                       (and (regexp-match? #rx"^\\$label\\." (~a label))
+                            (not (match (last form)
+                                   [`(return_call ,target ,_ ...)
+                                    (equal? (~a target) (~a label ".scalar"))]
+                                   [_ #f])))]
                       [_ #f]))
     form))
 
