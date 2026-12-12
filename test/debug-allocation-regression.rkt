@@ -202,7 +202,7 @@
                   functions))
     (check-equal? (map second operations) '($+/2 $+/2 $-/2 $+/2)))
 
-  (test-case "only proven single-result primitives skip binding checks"
+  (test-case "only proven single results skip binding checks"
     ;; checks : syntax? -> list?
     ;;   Inspect the emitted operations before any simplifier can remove the binding.
     (define (checks stx)
@@ -218,6 +218,11 @@
                                    '$expect-zero-values '$expect-n-values) ,_ ...) #t]
                            [_ #f]))
                        functions)))
+    (check-equal? (checks #'(lambda (x) (let* ([y x] [z y]) z))) '())
+    (check-equal? (checks #'(lambda (f) (let* ([x (f)] [y x]) y)))
+                  '($expect-one-value))
+    (check-equal? (checks #'(lambda (f) (let-values ([(x y) (f)]) (let ([z y]) z))))
+                  '($expect-n-values))
     (check-equal? (checks #'(lambda (x y)
                               (let* ([d (- x y)] [b (< d x)] [r (not b)]) r)))
                   '($-/2 $</2 $not))
@@ -603,7 +608,13 @@
            (define (probe x)
              (list (equal? 'low x) (equal? x 'low)
                    (case x [(low high) 'symbol] [("low") 'string] [else 'other])))
+           (define (copy-result f)
+             (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
+               (let* ([x (f)] [copy x]) (equal? copy 'low))))
            (list (probe 'low) (probe 'high) (probe (string->symbol "low"))
+                 (copy-result (lambda () (values)))
+                 (copy-result (lambda () (values 'low)))
+                 (copy-result (lambda () (values 'low 'high)))
                  (probe (string->uninterned-symbol "low")) (probe (string-copy "low"))
                  (probe 0) (probe #f)
                  (equal? (mark 'low) 'low) (equal? 'low (mark 'high))

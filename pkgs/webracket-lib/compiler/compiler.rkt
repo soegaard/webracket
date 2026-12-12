@@ -18345,6 +18345,9 @@
     ;;   Recognize ordinary results that need no $Values check or unpacking.
     (define (known-single-result? e)
       (nanopass-case (LANF+closure Expr) e
+        ;; Lexical references read an argument, a checked/unpacked binding
+        ;; or a letrec closure. Raw Wasm temporaries can still hold $Values.
+        [,x (local-variable? x)]
         [(closure ,s ,k ,in ,l ,ar ,ae1 ...) #t]
         [(case-closure ,s ,in ,l [,ar ,ca] ...) #t]
         ;; Only primapp establishes primitive identity. The metadata proof
