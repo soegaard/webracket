@@ -58,12 +58,13 @@ formatting and printing are outside the clock. Batch-loop overhead is included.
   vectors in scheme-i2 are vectors. `Args` and `Free` count actual array
   constructions, with lengths summed in `.slots`. Program and runtime are separate.
 - `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
-  Direct calls target lifted labels. Indirect calls use unary dispatch or a
-  procedure invoker, including calls to primitive values. The counters exclude
-  internal dispatch and scalar adapters, direct primitive instructions and
-  calls issued inside the runtime. `binary_exact_closure` counts the subset
-  of indirect binary calls reaching a closure with exact arity two. That is a
-  candidate count, not a measured improvement.
+  Direct calls include specialized loops calling a known callback. Indirect
+  calls include unary and binary dispatch, procedure invokers and typed
+  callback references. Hidden code and capture operands do not contribute
+  to source arity. The counters exclude internal dispatch and scalar
+  adapters, direct primitive instructions and calls issued inside the runtime.
+  `binary_exact_closure` counts indirect binary calls that still pass an
+  actual closure with exact arity two to procedure dispatch.
 
 ## Sources
 

@@ -18309,6 +18309,8 @@
     (define handler-caches (make-hasheq))
     (define direct-entries (make-direct-entries))
     (define tail-helper-sites (make-hasheq))
+    ;; Only generated application temporaries may disappear with a callback check.
+    (define application-locals (make-hasheq))
     (define uses-unary-dispatch? #f)
     (define uses-binary-dispatch? #f)
 
@@ -19696,6 +19698,7 @@
      (define proc-raw-var (new-var '$app-proc-raw))
      (define proc-raw (syntax-e (variable-id proc-raw-var)))
      (emit-local proc-raw '(ref eq) '(global.get $false))
+     (hash-set! application-locals proc-raw proc)
 
      ;; Preserve tail position on both sides of the dispatch helper.
      (define work
@@ -20963,7 +20966,8 @@
   (define dls
     (time-gen "specialize-direct-calls"
       (λ ()
-        (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites))
+        (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
+                                                  application-locals))
         (append (if uses-unary-dispatch?
                     (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
                     '())

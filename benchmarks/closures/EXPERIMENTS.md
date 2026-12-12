@@ -278,3 +278,82 @@ in these diagnostic pairs rose from 1,527.15 ms to 1,559.53 ms (+2.12%).
 Two of the eight optimized builds spent at least 370 ms in garbage collection,
 compared with a median of 191.5 ms. The repeated measurements do not
 establish a cause for the original outlier.
+
+## Non-escaping callbacks
+
+Starting at `4a3eb5cb0`, the [callback pass](../../pkgs/webracket-lib/compiler/runtime-wasm/callback-arguments.rkt)
+specializes a known receiver and its private tail worker. A worker with
+one eligible callback label for a capture count calls that entry directly.
+Multiple labels with the same capture count share a loop taking a typed
+function reference. A worker must use a single callback arity.
+
+| Workload | Closures before | Closures after | Removed | Reduction | Program bytes before | Program bytes after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| lattice2 | 2,450,684 | 155,372 | 2,295,312 | 93.66% | 29,408 | 31,259 |
+| mazefun | 40,901 | 6,151 | 34,750 | 84.96% | 32,360 | 33,305 |
+| Other five | 528,167 | 528,167 | 0 | 0% | 116,347 | 116,347 |
+| **Total** | **3,019,752** | **689,690** | **2,330,062** | **77.16%** | **178,115** | **180,911** |
+
+Both `map-and` and `select-map` in `lattice2` share a loop between two
+predicates. The single `zulu-select` predicate and two `foldl` callbacks
+in `mazefun` use direct calls. The latter capture different numbers of
+values. The seven sites therefore need five specialized loops. The hybrid
+saves 923 program bytes (0.51%) over direct specialization at every site
+and 150 bytes (0.08%) over always passing a code reference. All three
+strategies removed the same allocations.
+
+The seven kernels allocated 2,671,348 argument arrays and 537,005
+environment arrays in both builds. With closures included, the total
+fell from 6,228,105 to 3,898,043 (37.41%). The combined call counts by
+source arity and tail position agree. Direct calls rose by 1,615,806
+to 73,588,569 (+2.25%). Typed references still count as indirect calls.
+
+| Metric | Before | Hybrid | Change |
+| --- | ---: | ---: | ---: |
+| Program bytes | 178,115 | 180,911 | +1.57% |
+| Runtime bytes | 1,090,885 | 1,090,885 | 0% |
+| Combined bytes | 1,269,000 | 1,271,796 | +0.22% |
+| WebRacket build, ms | 3,806.48 | 3,824.03 | +0.46% |
+| V8 compilation, ms | 4.037 | 4.180 | +3.52% |
+| Execution, ms | 3,601.49 | 3,550.35 | −1.42% |
+
+Execution improved in all three pairs. Almost all the difference came
+from `lattice2`, which fell from 3,389.15 ms to 3,338.47 ms (−1.50%).
+`mazefun` went from 68.14 ms to 68.53 ms (+0.57%). These results describe
+the paired run on Node v26.3.1. Independent builds can differ in function
+order, and the measurements do not establish a general runtime speedup.
+
+The build comparison used six alternating warm rounds in isolated copies
+of the compiler. Totals sum the seven per-program medians. Averaging the
+elapsed times of whole build rounds instead gives 3,840.92 ms before and
+3,951.55 ms after (+2.88%). Five individual hybrid builds took over 700 ms
+compared with one control build. These included programs without eligible
+sites. The comparison does not isolate a cause for the longer builds.
+Execution uses three fresh Node processes per version and benchmark,
+two warmup batches and three measured batches per process. Engine
+compilation counts the shared runtime once.
+
+No callbacks qualified in the six `test-basics` chunks. The two compilers
+produced byte-identical result trees, including the existing
+`inexact-real?` and `printer boolean parameters` failures. Both allocated
+2,663 closures, 7,147 argument arrays and 414 environment arrays (10,224
+total). Across three alternating warm rounds, the sum of the median
+build times fell from 8,285.84 ms to 7,809.75 ms (−5.75%).
+
+To check scaling, a synthetic input doubled the number of registered
+sites and the length of one body together. Each result is the median of
+seven runs of the callback pass over prebuilt functions. A rejected
+worker uses the callback as data late in the loop. A rejected callback
+uses its own procedure identity and is supplied to many receivers.
+
+| Sites | Accepted, ms | Rejected worker, ms | Rejected callback, ms |
+| ---: | ---: | ---: | ---: |
+| 512 | 2.413 | 0.072 | 0.295 |
+| 1,024 | 4.380 | 0.176 | 0.549 |
+| 2,048 | 8.717 | 0.332 | 1.166 |
+
+The [pass](../../pkgs/webracket-lib/compiler/runtime-wasm/callback-arguments.rkt)
+bounds the number of worker templates and caches failed analyses. Its
+regression checks that 128 sites targeting one worker through two
+receivers emit one loop for a common capture count, whether the sites
+use a single label or 128 distinct labels.

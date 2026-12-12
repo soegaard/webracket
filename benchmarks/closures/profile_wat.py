@@ -35,16 +35,24 @@ def instructions(text):
 def call_key(caller, head, children, text):
     target = head[2]
     if (caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar'
-            or target.startswith(caller + '.env')):
+            or target.startswith(caller + '.env')
+            or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):
         return None
-    if target in ('$dispatch-unary', '$dispatch-binary'):
+    if caller.startswith('$label.lp') and target in ('$Prim2', '$Prim3', '$Prim4', '$Prim5'):
+        # The worker forwards its captures ahead of the actual arguments.
+        hidden = sum(c[2] in ('$cb0', '$cb1', '$cb2') for c in children)
+        arity = len(children) - hidden - 1  # final operand is the typed code reference
+        if arity not in (1, 2) or children[-1][2] != '$callback':
+            raise ValueError(f'Unexpected typed callback in {caller}')
+        kind = 'indirect'
+    elif target in ('$dispatch-unary', '$dispatch-binary'):
         arity = 1 if target == '$dispatch-unary' else 2
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
         if target.endswith('.scalar'):
             # Private tail helpers pass their captures before the source operands.
-            worker = re.search(r'\.env([123])\.scalar$', target)
+            worker = re.search(r'\.env([1-6])\.scalar$', target)
             prefix = int(worker[1]) if worker else (0 if '.known0.' in target else 1)
             arity = len(children) - prefix
         else:
@@ -98,7 +106,7 @@ def instrument(source, dest, module):
                 edits.append((head.end(), increment(key)))
                 # Count the subset that can plausibly benefit from binary dispatch.
                 # Read only a validated local, never re-evaluate a callee expression.
-                if key in ('indirect.normal.2', 'indirect.tail.2'):
+                if key in ('indirect.normal.2', 'indirect.tail.2') and not target.startswith('$Prim'):
                     proc = children[0]
                     if proc[1] != 'local.get':
                         raise ValueError(f'Unexpected binary call operand in {caller}')

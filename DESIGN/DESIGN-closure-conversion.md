@@ -775,6 +775,52 @@ arity check and supplies the same fields from the caller's closure.
 Both paths use one body. The benchmark profiler excludes the hidden
 parameters when counting source arguments.
 
+#### Passing callbacks to non-escaping tail helpers
+
+A literal closure passed to a higher-order function can leave its defining
+expression without becoming observable as a procedure. For example, the
+two predicates passed to `map-and` in
+[lattice2](../benchmarks/closures/kernels/lattice2.sch) capture two values
+apiece. The receiver either returns immediately or forwards the predicate
+to its private tail helper. That helper only applies the predicate and
+forwards it to itself.
+
+[Callback specialization](../pkgs/webracket-lib/compiler/runtime-wasm/callback-arguments.rkt)
+uses the surviving scalar call nodes, registered tail workers and pairs of
+application temporaries created by the compiler. It checks three bindings.
+
+1. The receiver may use its first formal only to forward it once as the
+   first environment operand of a registered worker.
+2. The worker may forward that parameter unchanged to itself and invoke
+   it at one fixed arity, either one or two. Any other use disqualifies it.
+3. The literal must have the matching fixed arity, one to three inline
+   captures and a body that uses its closure only for reads of those fields.
+
+The caller evaluates the captures in their original position, even when
+the receiver returns without running the callback. The callback body moves
+to a private entry taking those references followed by the ordinary
+arguments. Its original scalar entry can still unpack a real closure and
+tail-call the same body. The caller's value-count checks, short-circuit
+branches and the final invocation's tail position are preserved.
+Allocation and procedure debugging disable the underlying tail-helper
+transformation, leaving no eligible workers.
+
+All sites targeting the same worker with the same capture count share a
+loop. One distinct callback label allows a direct call. Two or more
+labels cause the loop to take a typed code reference alongside the
+captures. For the unary predicates above, the signature is `$Prim3`.
+The loop uses `call_ref` on intermediate elements and `return_call_ref`
+on the last one. The receiver and recursive steps forward the code and
+captures without allocating arrays.
+
+The pass caches both accepted and rejected receivers, workers and callback
+layouts. It remembers the first label per group and a bit recording whether
+a different label appeared. Each worker accepts one arity and at most
+three capture counts, bounding the number of copies even across receivers.
+With expected constant-time lookups by binding identity, the additional
+analysis, emission and space are linear in the folded Wasm input size.
+No call graph iteration or pairwise comparison of sites is needed.
+
 #### Indirect calls and safeguards
 
 The [target profile](../local/args-profile/allocations.json) identifies

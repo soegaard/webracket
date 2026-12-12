@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/list racket/match)
+(require racket/list racket/match "callback-arguments.rkt")
 
 (provide make-direct-entries register-direct-entry! register-tail-helper! specialize-direct-calls)
 
@@ -131,10 +131,10 @@
          (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
                `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
 
-;; specialize-direct-calls : (listof datum?) hash? [hash?] -> (listof datum?)
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
-(define (specialize-direct-calls functions entries [sites (hasheq)])
+(define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -154,6 +154,11 @@
                  #:when (hash-has-key? helpers (tail-site-label site)))
       (values block `(return_call ,(helper-name site)
                                 ,@(tail-site-captures site) ,@(tail-site-args site)))))
+  (define workers
+    (for/hasheq ([(label _) (in-hash helpers)])
+      (define site (hash-ref candidates label))
+      (values (helper-name site) (length (tail-site-captures site)))))
+  (define callback-calls '())
   (define used (make-hasheq))
   ;; rewrite : datum? -> datum?
   ;;   Rewrite nested operands first, retaining untouched subtrees by identity.
@@ -186,8 +191,13 @@
                                  (packed-operands (last operands))))
                (cond
                  [(and args (= (length args) (entry-arity target)))
+                  (define call `(,a ,(entry-name target) ,@(take operands prefix) ,@args))
                   (hash-set! used (car d) #t)
-                  `(,a ,(entry-name target) ,@(take operands prefix) ,@args)]
+                  ;; Register only exact calls to surviving scalar entries.
+                  (when (and (not (hash-empty? workers)) (= prefix 1)
+                             (pair? args) (pair? (car args)) (eq? (caar args) 'struct.new))
+                    (set! callback-calls (cons call callback-calls)))
+                  call]
                  [else original]))]
          [else original])]))
   ;; Decide which adapters to emit only after visiting all call sites.
@@ -196,13 +206,15 @@
       (cond
         [(hash-ref helpers (cadr f) #f) => (lambda (fs) (map rewrite fs))]
         [else (rewrite f)])))
-  (append*
-   (for/list ([f (in-list functions)] [f* (in-list rewritten)])
-     (cond
-       [(hash-has-key? helpers (cadr f)) f*]
-       [(hash-ref used (cadr f) #f)
-        ((entry-split (hash-ref entries f)) (last f*) rewrite)]
-       [else (list f*)]))))
+  (define scalar-functions
+    (append*
+     (for/list ([f (in-list functions)] [f* (in-list rewritten)])
+       (cond
+         [(hash-has-key? helpers (cadr f)) f*]
+         [(hash-ref used (cadr f) #f)
+          ((entry-split (hash-ref entries f)) (last f*) rewrite)]
+         [else (list f*)]))))
+  (specialize-callbacks scalar-functions workers applications callback-calls))
 
 (module+ test
   (require rackunit)
