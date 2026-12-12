@@ -191,6 +191,26 @@
      1)
     (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 2))
 
+  (test-case "negated null? conditions use direct branches, including in operand position"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x y)
+                   (if (not (null? x))
+                       (list (if (not (null? y)) 1 2) (not (null? x)))
+                       #f))))))
+    (check-equal?
+     (length (find-forms (lambda (form)
+                           (match form
+                             [`(ref.eq (local.get ,_) (global.get $null)) #t]
+                             [_ #f]))
+                         functions))
+     2)
+    ;; The value passed to list still needs both operations.
+    (for ([helper '($null? $not)])
+      (check-equal? (length (find-forms (lambda (x) (eq? x helper)) functions)) 1)))
+
   (test-case "pair access guards the local and keeps the original error helper"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -689,13 +709,29 @@
            (define (mark x) (set! seen (cons x seen)) x)
            (define (probe x)
              (if (null? (mark x)) (mark 'empty) (mark 'other)))
+           (define (negated x)
+             (if (not (null? (mark x))) (mark 'other) (mark 'empty)))
            (define (loop xs n)
              (if (null? xs) n (loop (cdr xs) (add1 n))))
+           (define (negated-loop xs n)
+             (if (not (null? xs)) (negated-loop (cdr xs) (add1 n)) n))
            (list (probe '()) (probe '(a)) (probe #f) (probe 0)
+                 (negated '()) (negated '(a)) (negated #f) (negated 0)
+                 (if (not (not (mark 17))) 'truthy 'false)
+                 (if (not (mark #f)) 'yes 'no)
                  (loop '(1 2 3) 0)
+                 (negated-loop '(1 2 3) 0)
                  (let ([null? (lambda (x) x)]) (if (null? 1) 'yes 'no))
+                 (let ([null? (lambda (x) #f)]) (if (not (null? '())) 'yes 'no))
+                 (let ([not (lambda (x) x)]) (if (not (null? '())) 'yes 'no))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'zero)])
+                   (if (not (values)) 'yes 'no))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'many)])
+                   (if (not (values 1 2)) 'yes 'no))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
                    (if (null? (values 1 2)) 'empty 'other))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
+                   (if (not (null? (values 1 2))) 'other 'empty))
                  (reverse seen))))
       (write-program source program)
       (define-values (status stdout stderr wat)

@@ -10867,7 +10867,18 @@
     (with-output-language (LANF CExpr)
       (nanopass-case (LFE3 Expr) E
         [(if ,s ,e0 ,e1 ,e2)
-         (Expr/name s e0 (λ (ae0) (k `(if ,s ,ae0 ,(Expr e1 id) ,(Expr e2 id)))))]
+         ;; Swap branches before naming the test so a predicate such as
+         ;; null? can feed the branch directly even with simplify disabled.
+         ;; Expr/name still checks that the operand produces one value.
+         (let branch ([test e0] [yes e1] [no e2])
+           (define operand
+             (nanopass-case (LFE3 Expr) test
+               [(primapp ,s0 ,pr ,e)
+                (and (eq? (primitive-symbol pr) 'not) (not (ffi-primitive? 'not)) e)]
+               [else #f]))
+           (if operand
+               (branch operand no yes)
+               (Expr/name s test (λ (ae0) (k `(if ,s ,ae0 ,(Expr yes id) ,(Expr no id)))))))]
         [(set! ,s ,x ,e)
          (Expr/name s e (λ (ae) (k `(set! ,s ,x ,ae))))]
         [(let-values ,s ([(,x ...) ,e] ...) ,e0)
