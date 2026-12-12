@@ -19453,6 +19453,18 @@
             [else  (generated-values-array n aes)])]
          [(memq sym '(range range-proc))
           (inline-range sym ae1)]
+         [(and (memq sym '(car cdr)) (= (length ae1) 1))
+          ;; Only repeat a plain local read. The original helper handles
+          ;; non-pairs and retains the accessor's contract error.
+          (define arg (AExpr (car ae1)))
+          (define fallback `(call ,($ sym) ,arg))
+          (match arg
+            [`(local.get ,_)
+             (define field (if (eq? sym 'car) '$a '$d))
+             `(if (result (ref eq)) (ref.test (ref $Pair) ,arg)
+                  (then (struct.get $Pair ,field (ref.cast (ref $Pair) ,arg)))
+                  (else ,fallback))]
+            [_ fallback])]
          [(and (eq? sym 'equal?) (= (length ae1) 2) (ormap quoted-symbol? ae1))
           ;; A symbol is equal only to itself. This includes the comparisons
           ;; introduced by case, even when its scrutinee is not a symbol.

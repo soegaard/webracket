@@ -191,6 +191,24 @@
      1)
     (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 2))
 
+  (test-case "pair access guards the local and keeps the original error helper"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x) (list (car x) (cdr x) (car '(a . b))))))))
+    (define guards
+      (find-forms (lambda (form)
+                    (match form
+                      [`(if (result (ref eq)) (ref.test (ref $Pair) (local.get ,x))
+                            (then (struct.get $Pair ,field (ref.cast (ref $Pair) (local.get ,x))))
+                            (else (call ,helper (local.get ,x))))
+                       (member (list field helper) '(($a $car) ($d $cdr)))]
+                      [_ #f]))
+                  functions))
+    (check-equal? (length guards) 2)
+    (check-equal? (length (find-forms (lambda (x) (eq? x '$car)) functions)) 2))
+
   (test-case "only literal symbol comparisons bypass structural equality"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -669,6 +687,32 @@
       (write-program source program)
       (define-values (status stdout stderr wat)
         (compile-and-run source (build-path work (format "list-branches-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
+
+    (test-case (format "pair access evaluates once and preserves contract errors ~a" lane)
+      (define source (build-path work "pair-access.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (head x) (car x))
+           (define (tail x) (cdr x))
+           (list (head '(a b)) (tail '(a b)) (head '(a . b)) (tail '(a . b))
+                 (car (mark '(1 . 2))) (cdr (mark '(3 . 4)))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'bad-car)])
+                   (head (mark '())))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'bad-cdr)])
+                   (tail (mark #f)))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
+                   (car (values '(a) '(b))))
+                 (let ([car (lambda (x) x)] [cdr (lambda (x) #f)])
+                   (list (car 1) (cdr 2)))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "pair-access-~a" lane))
                          cache lane #f))
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
