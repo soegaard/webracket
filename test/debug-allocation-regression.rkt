@@ -209,6 +209,19 @@
     (check-equal? (length guards) 2)
     (check-equal? (length (find-forms (lambda (x) (eq? x '$car)) functions)) 2))
 
+  (test-case "tail-position pair access keeps the direct tail call"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions (comp #'(lambda (x p) (if p (car x) (cdr x)))))))
+    (define calls
+      (find-forms (lambda (form)
+                    (match form
+                      [`(return_call ,(or '$car '$cdr) (local.get ,_)) #t]
+                      [_ #f]))
+                  functions))
+    (check-equal? (sort (map second calls) symbol<?) '($car $cdr)))
+
   (test-case "only literal symbol comparisons bypass structural equality"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -702,9 +715,9 @@
            (list (head '(a b)) (tail '(a b)) (head '(a . b)) (tail '(a . b))
                  (car (mark '(1 . 2))) (cdr (mark '(3 . 4)))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'bad-car)])
-                   (head (mark '())))
+                   (list (car (mark '()))))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'bad-cdr)])
-                   (tail (mark #f)))
+                   (list (cdr (mark #f))))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
                    (car (values '(a) '(b))))
                  (let ([car (lambda (x) x)] [cdr (lambda (x) #f)])

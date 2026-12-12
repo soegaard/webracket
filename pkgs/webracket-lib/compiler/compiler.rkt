@@ -19453,7 +19453,8 @@
             [else  (generated-values-array n aes)])]
          [(memq sym '(range range-proc))
           (inline-range sym ae1)]
-         [(and (memq sym '(car cdr)) (= (length ae1) 1))
+         [(and (memq sym '(car cdr)) (= (length ae1) 1) (not (eq? cd <return>)))
+          ;; Leave tail calls to the normal return_call lowering.
           ;; Only repeat a plain local read. The original helper handles
           ;; non-pairs and retains the accessor's contract error.
           (define arg (AExpr (car ae1)))
