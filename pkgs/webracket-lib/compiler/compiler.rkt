@@ -19410,6 +19410,10 @@
             [else  (generated-values-array n aes)])]
          [(memq sym '(range range-proc))
           (inline-range sym ae1)]
+         [(and (memq sym '(= < > <= >=)) (= (length ae1) 2))
+          ;; The variadic comparator calls this same helper for its first pair.
+          ;; Pass both operands directly, avoiding the rest array and list.
+          (inline-prim/fixed (string->symbol (~a sym "/2")) ae1 2)]
          [spec
           (inline-prim/spec spec sym ae1)]
          [else

@@ -631,6 +631,115 @@ The shared Wasm types changed, so rebuild the runtime and consumers
 together. Retained heap and browser dispatch costs on a larger application
 remain open measurements.
 
+### 7.8 Specializing calls for common arities
+
+At `bdd408afc`, both modes of closure analysis allocate 75,377 `$Args`
+arrays in the six split-runtime chunks of `test-basics`. The counters
+record each executed `array.new*` naming `$Args` in the program and core,
+including the actual length for dynamic allocations. They exclude other
+array types, pairs, and host allocations. Runtime helpers sometimes reuse
+one array for many calls. These counts measure allocations.
+
+| Source per mode | Arrays | Share |
+|---|---:|---:|
+| Empty local initializer in `$values` | 43,053 | 57.12% |
+| Generated procedure calls | 19,808 | 26.28% |
+| Primitive rest arguments | 7,052 | 9.36% |
+| Other runtime allocations | 5,464 | 7.25% |
+| Total | 75,377 | 100% |
+
+An array's length is the source arity only when it holds the complete
+argument list. For example, `(< x y)` passes `x` separately and packs
+only `y`. The procedure-call row includes raw arguments before variadic
+repacking. The second array created by `$repack-arguments` counts under
+runtime allocations.
+
+| Source arity | Procedure calls per mode | Share | Exact direct calls, off | Exact direct calls, on |
+|---|---:|---:|---:|---:|
+| 0 | 722 | 3.64% | 212 | 240 |
+| 1 | 7,034 | 35.51% | 1 | 1,559 |
+| 2 | 11,674 | 58.94% | 0 | 11,013 |
+| 3 | 188 | 0.95% | 0 | 176 |
+| 4+ | 190 | 0.96% | 0 | 88 |
+| Total | 19,808 | 100% | 213 | 13,076 |
+
+#### Implemented optimizations
+
+1. In [`$values`](../pkgs/webracket-lib/compiler/runtime-wasm/core/control-flow.rkt),
+   remove the initial empty `$Args`. Every read of `$as` follows a
+   successful cast and assignment within the same branch. Retain the
+   zero-values result. This alone removes 43,053 allocations per mode.
+2. Lower exactly two arguments to `=`, `<`, `>`, `<=` and `>=` to the
+   [existing binary helpers](../pkgs/webracket-lib/compiler/runtime-wasm/core/numbers.rkt).
+   The variadic path already calls these helpers for its first pair.
+   This removes 6,883 rest arrays per mode (9.13%) and skips their
+   conversion to lists. Keep the existing checks for other arities.
+The [production measurements for stages 1 and 2](../local/args-production/summary.json)
+used fresh builds with and without closure analysis. All 12 chunk outputs
+matched `bdd408afc` byte-for-byte, both with and without counters. The
+counts for every other allocation source and length were unchanged.
+
+| Analysis | Baseline | Remaining | Arrays saved | Element slots saved |
+|---|---:|---:|---:|---:|
+| Off | 75,377 | 25,441 | 49,936 (66.25%) | 6,883 (15.04%) |
+| On | 75,377 | 25,441 | 49,936 (66.25%) | 6,883 (15.04%) |
+| Total | 150,754 | 50,882 | 99,872 (66.25%) | 13,766 (15.04%) |
+
+#### Stage 3 experiment with direct calls
+
+Give fixed-arity lifted labels with exact direct callers a scalar
+entry for arities 0–2. Preserve the existing environment prefix
+(closure, no environment, or one environment value) and pass each
+argument as a separate `(ref eq)`. The numbers in `known0` and
+`known1` count environment values, independently of call arity.
+Emit the body once. Keep the existing checked array entry wherever
+referenced or exported. It unpacks the arguments and tail-calls the
+scalar body. Rewrite only calls whose arity matches the fixed formals.
+This removes a further 213 arrays with analysis off (0.28% of the
+original baseline) and 12,812 with analysis on (17.00%). Of the latter,
+11,099 (86.63%) are tail calls.
+
+In the [Wasm experiment covering all three stages](../local/args-profile/experiment.py) all twelve
+outputs matched the baseline byte-for-byte, both with counters and
+without. The [measurements](../local/args-profile/summary.json) cover one
+runtime and six programs per mode. Binary sizes exclude instrumentation.
+
+| Analysis | Baseline | Remaining | Arrays saved | Element slots saved | Wasm bytes added |
+|---|---:|---:|---:|---:|---:|
+| Off | 75,377 | 25,228 | 50,149 (66.53%) | 6,884 (15.04%) | 7,382 (0.23%) |
+| On | 75,377 | 12,629 | 62,748 (83.25%) | 30,468 (66.57%) | 12,570 (0.40%) |
+| Total | 150,754 | 37,857 | 112,897 (74.89%) | 37,352 (40.81%) | 19,952 (0.31%) |
+
+Binary calls deserve priority. One loop in chunk 3 accounts for 6,210
+of the 11,018 exact binary calls to generated procedures (56.36%).
+Arity 3 adds at most 178 exact generated calls per mode (0.24% of all
+arrays). Check other workloads before expanding the set of arities.
+
+#### Indirect calls and safeguards
+
+The [target profile](../local/args-profile/allocations.json) identifies
+another 15,986 calls with analysis off and 3,387 with it on that reached
+generated fixed-arity code at arities 0–2 through `$ProcedureInvoker`.
+Specializing all of those would leave 9,242 arrays per mode (87.74%
+removed overall). This is an upper bound for these paths. The experiment
+kept the indirect ABI intact.
+
+For a separate experiment, use a typed scalar code reference for eligible
+generated closures. A small dispatch helper per arity can accept the
+procedure and already evaluated arguments, test for a matching scalar
+entry, and tail-call it. Only the fallback allocates `$Args`. A signature
+change to `$code` also requires the generic invoker and case dispatcher
+to handle scalar entries reached via `apply` or runtime callbacks. Arity
+alone cannot identify suitable targets. Structures, case closures and
+other special invokers must retain their dispatch semantics. Measure
+checks, binary size and call latency before changing shared Wasm types.
+
+For production, retain left-to-right single evaluation, tail calls,
+debug allocation accounting and arity errors. Test both direct and
+escaping uses of one label, deep recursion, captured mutation,
+wrong arity, zero and multiple values, rest arguments, case-lambda,
+comparison errors, and split and monolithic execution.
+
 ## 8. Another example
 
 Source:

@@ -247,8 +247,7 @@
            (local $len       i32)
            (local $vals      (ref $Values))
 
-           ;; Initialize non-defaultable locals.
-           (local.set $as   (array.new $Args (global.get $null) (i32.const 0)))
+           ;; The $Args branch assigns $as before every use.
            (local.set $arr  (call $make-array (i32.const 0) (global.get $null)))
            (local.set $vals (array.new $Values (global.get $null) (i32.const 0)))
            (local.set $len  (i32.const 0))
@@ -810,6 +809,17 @@
         (multiple-value-runtime-helper-forms control-flow-helper-index
                                              control-flow-helper-index))
    multiple-value-runtime-only-helper-names)
+
+  (test-case "values needs no temporary argument array"
+    ;; tree-contains-args-allocation? : datum? -> boolean?
+    ;;   Detect argument array constructors anywhere in the helper body.
+    (define (tree-contains-args-allocation? form)
+      (match form
+        [`(,(or 'array.new 'array.new_fixed) $Args ,_ ...) #t]
+        [(? list?) (ormap tree-contains-args-allocation? form)]
+        [_ #f]))
+    (define form (core-runtime-helper-form control-flow-helper-index '$values))
+    (check-false (tree-contains-args-allocation? form)))
 
   (check-equal?
    (map form-name

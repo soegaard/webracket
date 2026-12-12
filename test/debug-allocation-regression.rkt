@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; Host-side checks; generated WebRacket programs have no exception handlers.
+;; Host-side checks of generated Wasm and WebRacket program output.
 ;; Run with: racket -S pkgs -l raco -- test test/debug-allocation-regression.rkt
 
 (require racket/file
@@ -140,7 +140,41 @@
 (module+ test
   (check-false (current-debug-allocations?))
 
+  ;; lifted-functions : datum? -> list?
+  ;;   Select the compiled lambdas, excluding runtime helpers and imports.
+  (define (lifted-functions mod)
+    (for/list ([form (in-list (cdr mod))]
+               #:when (match form
+                        [`(func ,(? symbol? name) ,_ ...) (regexp-match? #rx"^\\$label[.]" (symbol->string name))]
+                        [_ #f]))
+      form))
+
   (for ([cc? '(#f #t)])
+    (test-case (format "binary number comparisons skip rest arrays and probes, cc=~a" cc?)
+      (define mod
+        (parameterize ([current-enable-cc-analysis? cc?]
+                       [current-debug-allocations? #t]
+                       [current-enable-simplify? #f]
+                       [current-frontend-cache-enabled? #f])
+          (comp #'(lambda (x y) (list (= x y) (< x y) (> x y) (<= x y) (>= x y))))))
+      (define functions (lifted-functions mod))
+      (for ([helper '($=/2 $</2 $>/2 $<=/2 $>=/2)])
+        (check-equal?
+         (length (find-forms (lambda (form)
+                               (match form
+                                 [`(call ,(== helper) ,_ ,_) #t]
+                                 [_ #f]))
+                             functions))
+         1 (symbol->string helper)))
+      (check-equal?
+       (find-forms (lambda (form)
+                     (match form
+                       [`(,(or 'array.new_fixed 'array.new) $Args ,_ ...) #t]
+                       ['(call $debug-allocation-tick (i32.const 5)) #t]
+                       [_ #f]))
+                   functions)
+       '()))
+
     (test-case (format "only functions reading the capture array load it, cc=~a" cc?)
       (define mod
         (parameterize ([current-enable-cc-analysis? cc?]
@@ -151,12 +185,7 @@
                           (lambda args args)
                           (lambda (x) (+ x a))
                           (lambda (x . rest) (list d b c a x rest)))))))
-      (define functions
-        (for/list ([form (in-list (cdr mod))]
-                   #:when (match form
-                            [`(func ,(? symbol? name) ,_ ...) (regexp-match? #rx"^\\$label[.]" (symbol->string name))]
-                            [_ #f]))
-          form))
+      (define functions (lifted-functions mod))
       (check-true (>= (length functions) 4))
       (define declaration '(local $free (ref $Free)))
       (define load '(local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos)))))
@@ -197,6 +226,38 @@
 
   (for ([lane (in-list '(monolithic split))])
     (for ([cc? '(#f #t)])
+      (test-case (format "values and numeric comparison argument handling ~a cc=~a" lane cc?)
+        (define source (build-path work "values-comparisons.rkt"))
+        (write-program source
+          '(begin
+             ;; Exercise the runtime values procedure through apply.
+             (define (collect xs)
+               (call-with-values (lambda () (apply values xs)) list))
+             (define seen '())
+             (define (mark x) (set! seen (cons x seen)) x)
+             (define (compare x y)
+               (list (= x y) (< x y) (> x y) (<= x y) (>= x y)))
+             (list (collect '()) (collect '(1)) (collect '(2 3))
+                   (compare 2 2.0) (compare 3 4) (compare 5 4)
+                   (< (mark 6) (mark 7))
+                   (with-handlers ([exn:fail:contract? (lambda (e) 'left)])
+                     (< (mark 'bad) (mark 8)))
+                   (with-handlers ([exn:fail:contract? (lambda (e) 'right)])
+                     (= 1 'bad))
+                   (< 1) (< 1 2 3)
+                   (with-handlers ([exn:fail:contract? (lambda (e) 'unary)])
+                     (> 'bad))
+                   (with-handlers ([exn:fail:contract? (lambda (e) 'variadic)])
+                     (< 2 1 'bad))
+                   (reverse seen))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "comparisons-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (check-equal? (read (open-input-string stdout))
+                      '(() (1) (2 3) (#t #f #f #t #t) (#f #t #f #t #f) (#f #f #t #f #t)
+                        #t left right #t #t unary variadic (6 7 bad 8))))
+
       (test-case (format "shared procedure info preserves names, realms and captures ~a cc=~a" lane cc?)
         (define source (build-path work "procedure-info.rkt"))
         (write-program source
