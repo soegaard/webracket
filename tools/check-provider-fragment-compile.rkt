@@ -39,7 +39,6 @@
                   write-wat-to-file)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-browser?
-                  current-enable-cc-analysis?
                   current-enable-simplify?
                   current-frontend-cache-enabled?
                   current-letrec-strategy
@@ -59,7 +58,6 @@
 (define timings? #f)
 (define browser? #f)
 (define enable-simplify? #f)
-(define enable-cc-analysis? #f)
 (define frontend-cache? #f)
 (define expander-read-provider? #t)
 (define io-format-provider? #f)
@@ -119,9 +117,6 @@
  [("--enable-simplify")
   "Enable the compiler simplify pass."
   (set! enable-simplify? #t)]
- [("--enable-cc-analysis")
-  "Enable closure-conversion analysis."
-  (set! enable-cc-analysis? #t)]
  [("--frontend-cache")
   "Enable the post-unexpand frontend cache for this experiment."
   (set! frontend-cache? #t)]
@@ -297,7 +292,6 @@
 ;;   Run the ordinary compiler pipeline on the selected cached fragment datum.
 (define (compile-fragment)
   (parameterize ([current-browser? browser?]
-                 [current-enable-cc-analysis? enable-cc-analysis?]
                  [current-enable-simplify? enable-simplify?]
                  [current-frontend-cache-enabled? frontend-cache?]
                  [current-letrec-strategy 'scc]
@@ -340,7 +334,6 @@
      (module-bridge-provider-compiled-fragment-cache-key
       provider-fragment-fingerprint
       #:browser? browser?
-      #:enable-cc-analysis? enable-cc-analysis?
       #:enable-simplify? enable-simplify?
       #:split-runtime-reference? split-runtime-reference?
       #:letrec-strategy 'scc

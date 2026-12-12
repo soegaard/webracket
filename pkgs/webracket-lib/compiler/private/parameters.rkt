@@ -5,7 +5,6 @@
          current-ffi-imports-wat
          current-ffi-funcs-wat
          current-browser?
-         current-enable-cc-analysis?
          current-debug-allocations?
          current-debug-procedures?
          current-console-bridge?
@@ -46,8 +45,6 @@
 (define current-ffi-imports-wat (make-parameter '())) ; list of s-exprs
 (define current-ffi-funcs-wat   (make-parameter '())) ; list of s-exprs
 (define current-browser?        (make-parameter #f))  ; boolean? browser mode flag
-(define current-enable-cc-analysis?
-  (make-parameter #f))                                 ; boolean? enable new closure-conversion analysis
 (define current-debug-allocations? (make-parameter #f)) ; boolean? emit allocation budget probes (opt-in)
 (define current-debug-procedures? (make-parameter #f)) ; boolean? emit procedure debug probes (opt-in)
 (define current-console-bridge? (make-parameter #f))  ; boolean? install browser console bridge

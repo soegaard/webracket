@@ -25,7 +25,6 @@
          current-compiler-progress?
          current-closure-conversion-progress?
          current-closure-conversion-progress-interval
-         current-enable-cc-analysis?
          current-enable-simplify?
          current-letrec-strategy
          label-map-include-form?
@@ -55,7 +54,6 @@
                   current-closure-conversion-progress-interval
                   label-map-include-form?)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
-                  current-enable-cc-analysis?
                   current-enable-simplify?
                   current-letrec-strategy)
          "../pkgs/webracket-lib/compiler/webify/known.rkt"

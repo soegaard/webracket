@@ -308,7 +308,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 5000 \
   --compile-letrec-basic \
-  --enable-cc-analysis \
   --enable-simplify \
   --write-wat /private/tmp/webracket-expander-startup.wat \
   --write-wasm /private/tmp/webracket-expander-startup.wasm \
@@ -324,7 +323,7 @@ node --experimental-wasm-exnref \
 ```
 
 As of the expander bootstrap primitive milestone, the full compile succeeds
-with the basic letrec strategy plus closure-conversion analysis and simplify:
+with the basic letrec strategy plus simplify:
 
 ```text
 closure-conversion-progress: event=done count=26978 elapsed-ms=6548 detail=((lifted . 26978))
@@ -1719,7 +1718,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 5000 \
   --compile-letrec-basic \
-  --enable-cc-analysis \
   --enable-simplify \
   --label-map-form-labels label.102683,label.75608 \
   --write-map /private/tmp/webracket-expander-label-map.sexp \

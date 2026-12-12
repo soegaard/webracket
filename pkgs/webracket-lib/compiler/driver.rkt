@@ -134,7 +134,6 @@
                                     current-ffi-imports-wat
                                     current-ffi-funcs-wat
                                     current-browser?
-                                    current-enable-cc-analysis?
                                     current-debug-allocations?
                                     current-debug-procedures?
                                     current-console-bridge?
@@ -1734,7 +1733,7 @@
 (define module-bridge-provider-compiled-fragment-cache-version 13)
 
 ;; module-bridge-provider-compiled-fragment-cache-key :
-;;   any/c #:browser? boolean? #:enable-cc-analysis? boolean?
+;;   any/c #:browser? boolean?
 ;;   #:enable-simplify? boolean? #:split-runtime-reference? boolean?
 ;;   #:debug-allocations? boolean?
 ;;   #:debug-procedures? boolean?
@@ -1746,7 +1745,6 @@
 (define (module-bridge-provider-compiled-fragment-cache-key
          provider-fragment-fingerprint
          #:browser? [browser? #f]
-         #:enable-cc-analysis? [enable-cc-analysis? #f]
          #:enable-simplify? [enable-simplify? #f]
          #:debug-allocations? [debug-allocations? #f]
          #:debug-procedures? [debug-procedures? #f]
@@ -1766,7 +1764,6 @@
     (compiler-options ,compiler-options)
     (interface-symbols ,(and interface-symbols (sort (set->list interface-symbols) symbol<?)))
     (browser? ,browser?)
-    (enable-cc-analysis? ,enable-cc-analysis?)
     (enable-simplify? ,enable-simplify?)
     (debug-allocations? ,debug-allocations?)
     (debug-procedures? ,debug-procedures?)
@@ -3154,7 +3151,6 @@
       (module-bridge-provider-compiled-fragment-cache-key
        fingerprint
        #:browser? #f
-       #:enable-cc-analysis? #f
        #:enable-simplify? #f
        #:letrec-strategy 'scc
        #:provider-owned-primitive-aliases '(regexp? read)))
@@ -5337,7 +5333,6 @@
          ;; Compiler strategy
          #:letrec-strategy   letrec-strategy
          ;; Optimization
-         #:enable-cc-analysis? enable-cc-analysis?
          #:enable-simplify?  enable-simplify?
          #:debug-allocations? [debug-allocations? #f]
          #:debug-procedures? [debug-procedures? #f]
@@ -5406,7 +5401,6 @@
   (current-webify-bridge-stats (make-hash))
 
   (current-browser? browser?)
-  (current-enable-cc-analysis? enable-cc-analysis?)
   (current-debug-allocations? debug-allocations?)
   (current-debug-procedures? debug-procedures?)
   (current-console-bridge? console-bridge?)
@@ -5714,7 +5708,6 @@
             (vfs-preloads ,vfs-preloads)
             (vfs-mounts ,vfs-mounts)
             (letrec-strategy ,letrec-strategy)
-            (enable-cc-analysis? ,enable-cc-analysis?)
             (enable-simplify? ,enable-simplify?)
             (debug-allocations? ,debug-allocations?)
             (debug-procedures? ,debug-procedures?)
@@ -5968,7 +5961,6 @@
                              #:allow-split-program-only-fast-path?
                              [allow-split-program-only-fast-path? #t])
     (parameterize ([current-browser? browser?]
-                   [current-enable-cc-analysis? enable-cc-analysis?]
                    [current-letrec-strategy letrec-strategy]
                    [current-enable-simplify? enable-simplify?]
                    [current-debug-allocations? debug-allocations?]
@@ -6058,7 +6050,6 @@
       (module-bridge-provider-compiled-fragment-cache-key
        provider-fragment-fingerprint
        #:browser? browser?
-       #:enable-cc-analysis? enable-cc-analysis?
        #:enable-simplify? enable-simplify?
        #:debug-allocations? debug-allocations?
        #:debug-procedures? debug-procedures?

@@ -100,17 +100,15 @@
   (check-output (invoke! "native" (find-system-path 'exec-file) (list "-y" native))))
 
 (for* ([runtime '("--split-runtime" "--no-split-runtime")]
-       [strategy '("--letrec-waddell" "--letrec-scc")]
-       [cc? '(#f #t)])
-  (define label (format "~a-~a-cc-~a" (substring runtime 2) (substring strategy 2) cc?))
+       [strategy '("--letrec-waddell" "--letrec-scc")])
+  (define label (format "~a-~a" (substring runtime 2) (substring strategy 2)))
   (test-case label
     (define dest (build-path work label))
     (define compilation-output
       (invoke! (string-append label "-compile") (find-system-path 'exec-file)
-               (append (list "-y" (build-path repo "webracket.rkt") "--node" "--no-stdlib"
-                             "--no-io-format-provider" "--enable-simplify" "--timings"
-                             strategy runtime "--dest" dest)
-                       (if cc? '("--enable-cc-analysis") '()) (list source))))
+               (list "-y" (build-path repo "webracket.rkt") "--node" "--no-stdlib"
+                     "--no-io-format-provider" "--enable-simplify" "--timings"
+                     strategy runtime "--dest" dest source)))
     (check-regexp-match #rx"Diagnostic overhead.*excluded above" compilation-output)
     (define actual (invoke! label (find-executable-path "node") (list (build-path dest "probe.js"))))
     (printf "~a actual output: ~s\n" label actual)

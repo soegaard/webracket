@@ -351,8 +351,9 @@ closure-backed path is not needed.
 
 ## 7. Closure representations in the current compiler
 
-Before looking at the implementation details, it helps to separate the
-representations the compiler currently uses.
+Closure analysis runs on every compilation. The comparisons labeled
+“Analysis off” and “Analysis on” below record earlier experiments.
+The “on” column describes the behavior selected for the compiler.
 
 
 ### 7.1 Runtime type definitions
@@ -439,7 +440,7 @@ These definitions already show the main representation split:
 - captured env payload may live in `$Free` or in the inline
   `$Closure1`/`$Closure2`/`$Closure3` fields
 
-Both compiler pipelines use the converted capture list to select the
+The compiler uses the converted capture list to select the
 layout. With no captures the five fields of `$Closure` suffice. One to
 three captures go directly in mutable fields. Four or more go in the
 `$Free` array of an `$ArrayClosure`. Recursive bindings patch individual
@@ -725,6 +726,12 @@ Across all three stages the reduction from the original 75,377 arrays
 per mode is 50,149 (66.53%) off and 62,748 (83.25%) on, totaling
 112,897 of 150,754 (74.89%).
 
+After retiring the switch, compiling the same six chunks with the new
+default reproduced the former opt-in allocation profile. Compared with
+the default at `508e5cd26`, this saved 12,599 of 25,228 `$Args` arrays
+(49.94%) and 23,584 of 38,884 element slots (60.65%). All six programs
+printed the same output in all three runs.
+
 Binary calls deserve priority. One loop in chunk 3 accounts for 6,210
 of the 11,018 exact binary calls to generated procedures (56.36%).
 Arity 3 adds at most 178 exact generated calls per mode (0.24% of all
@@ -1009,8 +1016,11 @@ And then later code generation support for:
 
 ### 9.1 Analysis state before rewriting
 
-The compiler now computes more than plain free variables before the
-actual closure-conversion rewrite.
+After computing free variables, `closure-conversion-analysis` always runs
+`classify-lambdas!` and `determine-extended-free-variables!`. The first
+identifies direct calls and uses that require a procedure value. The
+second determines which variables direct helpers need from their callers.
+Escaping procedures retain their closure representation.
 
 The analysis stage records:
 
@@ -1213,7 +1223,7 @@ report.
 
 ### 9.8 Current `letrec-values` status
 
-Both pipelines eliminate self-captures in a single-binder recursive
+The compiler eliminates self-captures in a single-binder recursive
 clause whose RHS is a plain lambda classified as `closed`. Assignment
 conversion has already boxed mutable bindings. The compiler removes
 the binder from both the payload and the lifted body's index map.

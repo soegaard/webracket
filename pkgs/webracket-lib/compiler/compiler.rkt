@@ -118,7 +118,6 @@
                   current-ffi-imports-wat
                   current-ffi-funcs-wat
                   current-browser?
-                  current-enable-cc-analysis?
                   current-debug-allocations?
                   current-debug-procedures?
                   current-console-bridge?
@@ -12261,34 +12260,9 @@
 (define (closure-conversion-analysis T)
   (letv ((T free-ht abs) (determine-free-variables T))
     (define-values (kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht)
-      (if (current-enable-cc-analysis?)
-          (classify-lambdas! T free-ht abs)
-          (let ()
-            (define kind-ht             (make-hasheq))
-            (define direct-sites-ht     (make-hasheq))
-            (define direct-candidate-ht (make-hasheq))
-            (define disqualified-ht     (make-hasheq))
-            (define binder-ht           (make-hasheq))
-            (for ([ab (in-list abs)])
-              (hash-set! kind-ht ab
-                         (if (set-empty? (hash-ref free-ht ab empty-set))
-                             'trivial-closed
-                             'closed))
-              (hash-set! direct-sites-ht ab '())
-              (hash-set! direct-candidate-ht ab #f)
-              (hash-set! disqualified-ht ab #f)
-              (hash-set! binder-ht ab #f))
-            (values kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht))))
+      (classify-lambdas! T free-ht abs))
     (define-values (extended-ht direct-callees-ht)
-      (if (current-enable-cc-analysis?)
-          (determine-extended-free-variables! T free-ht abs kind-ht)
-          (let ()
-            (define extended-ht      (make-hasheq))
-            (define direct-callees-ht (make-hasheq))
-            (for ([ab (in-list abs)])
-              (hash-set! extended-ht ab (hash-ref free-ht ab empty-set))
-              (hash-set! direct-callees-ht ab '()))
-            (values extended-ht direct-callees-ht))))
+      (determine-extended-free-variables! T free-ht abs kind-ht))
     (values T free-ht abs kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht
             extended-ht direct-callees-ht)))
 
@@ -13236,8 +13210,7 @@
         (set! changed? #f)
         (for ([ab (in-list abs)]
               #:when (eq? (hash-ref kind-ht ab 'closed) 'direct))
-          (when (and (current-enable-cc-analysis?)
-                     (abstraction-fixed-arity?/safe ab)
+          (when (and (abstraction-fixed-arity?/safe ab)
                      (not (direct-self-recursive? ab))
                      (not (nested-lift-sensitive-form-present? ab))
                      (zero? (length (extended-layout-of ab)))
@@ -14626,7 +14599,7 @@
            "expander.rkt")
 
   ;; analyze-with-cc-summary : syntax? (LANF -> any/c) -> any/c
-  ;;   Run the frontend pipeline up to LANF with cc-analysis enabled, then summarize.
+  ;;   Run the frontend pipeline up to LANF, then summarize.
   (define (analyze-with-cc-summary stx summarize)
     (reset-counter!)
     (define p0  (parse (unexpand (topexpand stx))))
@@ -14644,8 +14617,7 @@
                   (assignment-conversion lr)))
     (define ca  (categorize-applications ac))
     (define an  (anormalize ca))
-    (parameterize ([current-enable-cc-analysis? #t])
-      (summarize an)))
+    (summarize an))
 
   ;; closure-analysis-summary : syntax? -> (listof list?)
   ;;   Run the pipeline up to LANF and summarize closure-conversion analysis.
@@ -16925,8 +16897,7 @@
     ;;   fixed-arity direct helper with no authoritative env needs and no
     ;;   remaining carried-body layout under the current lowering.
     (define (known0-target-eligible/local? ab)
-      (and (current-enable-cc-analysis?)
-           (eq? (kind-of ab) 'direct)
+      (and (eq? (kind-of ab) 'direct)
            (abstraction-fixed-arity? ab)
            (not (direct-self-recursive? ab free-ht binder-ht))
            (null? (extended-layout-of ab))
@@ -16949,8 +16920,7 @@
     ;;   exactly one currently carried body-layout value, where the ordinary
     ;;   closure-backed wrapper can still source that env from closure payload.
     (define (known1-target-eligible/local? ab)
-      (and (current-enable-cc-analysis?)
-           (eq? (kind-of ab) 'direct)
+      (and (eq? (kind-of ab) 'direct)
            (abstraction-fixed-arity? ab)
            (not (direct-self-recursive? ab free-ht binder-ht))
            (= (length (extended-layout-of ab)) 1)
@@ -16996,8 +16966,7 @@
     ;; - every direct callee already has a known-helper ABI path, so dropping
     ;;   carried helper binders does not force ordinary `directapp` fallback
     (define (migrated-body-layout-target-eligible/raw? ab)
-      (and (current-enable-cc-analysis?)
-           (eq? (kind-of ab) 'direct)
+      (and (eq? (kind-of ab) 'direct)
            (abstraction-fixed-arity? ab)
            (not (direct-self-recursive? ab free-ht binder-ht))
            (not (nested-lift-sensitive-form-present? ab))
@@ -17009,15 +16978,14 @@
     ;;   Check whether ab fits the currently enabled tiny direct-letrec
     ;;   representation: fixed-arity, direct, self-recursive, and empty layout.
     (define (direct-letrec-representation-eligible/local? ab)
-      (and (current-enable-cc-analysis?)
-           (eq? (kind-of ab) 'direct)
+      (and (eq? (kind-of ab) 'direct)
            (abstraction-fixed-arity? ab)
            (direct-self-recursive? ab free-ht binder-ht)
            (direct-self-binder-removable/local? ab)
            (null? (body-layout-of ab))))
 
     ;; inline-small-closure-arity/local : symbol? (listof any/c) -> (or/c 1 2 3 #f)
-    ;;   Select the inline layout from the actual captures in either pipeline.
+    ;;   Select the inline layout from the actual captures.
     (define (inline-small-closure-arity/local kind captures)
       (and (not (eq? kind 'trivial-closed))
            (match captures
@@ -20271,8 +20239,7 @@
      ;; This is safe exactly when the current letrec allocation info says the
      ;; helper has no remaining recursive-group links to patch.
      (define (final-allocate-letrec-closure? ca x)
-       (and (current-enable-cc-analysis?)
-            (eq? (letrec-closure-allocation-mode/closure ca x) 'final-only)))
+       (eq? (letrec-closure-allocation-mode/closure ca x) 'final-only))
 
      (define (closure-debug-id-expr l)
        (label-debug-id-expr l))
@@ -20307,8 +20274,7 @@
      ;;   lowering order because its remaining payload plan has no recursive
      ;;   slots left to patch.
      (define (in-order-final-allocate-letrec-closure? ca x)
-       (and (current-enable-cc-analysis?)
-            (eq? (letrec-closure-allocation-mode/closure ca x) 'patched)
+       (and (eq? (letrec-closure-allocation-mode/closure ca x) 'patched)
             (for/and ([entry (in-list (letrec-closure-payload-plan ca x))])
               (match entry
                 [(list _i kind _v)
@@ -22071,8 +22037,7 @@
                   (assignment-conversion lr)))
     (define ca  (categorize-applications ac))
     (define an  (anormalize ca))
-    (parameterize ([current-enable-cc-analysis? #t])
-      (closure-conversion an)))
+    (closure-conversion an))
   (define entries '())
   (define cc (closure-converted stx))
   (define-pass collect : LANF+closure (T) -> * ()
@@ -22584,8 +22549,7 @@
                   (assignment-conversion lr)))
     (define ca  (categorize-applications ac))
     (define an  (anormalize ca))
-    (parameterize ([current-enable-cc-analysis? #t])
-      (closure-conversion an)))
+    (closure-conversion an))
 
   (define (closure-converted-has-directapp? stx [simplify? #t])
     (define cc-sexp
@@ -23065,8 +23029,7 @@
 
   (check-true
    (module-has-direct-dummy-closure-call?
-    (parameterize ([current-enable-cc-analysis? #t])
-      (comp #'((lambda (x) x) 1)))))
+    (comp #'((lambda (x) x) 1))))
 
   (check-true
    (closure-converted-has-known0app? #'(let ([f (lambda (x) x)])
@@ -23125,33 +23088,29 @@
                                        (f 2))
                                      #f))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (lambda (x) x)])
-                         (f 2))))])
+  (let ([mod (comp #'(let ([f (lambda (x) x)])
+                       (f 2)))])
     (check-true (module-has-known0-label-call? mod))
     (check-false (module-has-direct-dummy-closure-call? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-direct-label-call? mod))
     (check-equal? (module-count-base-label-funcs mod) 0))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (case-lambda
-                                  [() 1]
-                                  [(x) x])])
-                         (f 2))))])
+  (let ([mod (comp #'(let ([f (case-lambda
+                                [() 1]
+                                [(x) x])])
+                       (f 2)))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (lambda (x) x)])
-                         (let ([g (lambda (y) (f y))])
-                           (g 1)))))])
+  (let ([mod (comp #'(let ([f (lambda (x) x)])
+                       (let ([g (lambda (y) (f y))])
+                         (g 1))))])
     (check-true (module-has-known0-label-call? mod))
     (check-false (module-has-direct-dummy-closure-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (lambda (x) x)])
-                         (let ([g (lambda () (f 1))])
-                           (g)))))])
+  (let ([mod (comp #'(let ([f (lambda (x) x)])
+                       (let ([g (lambda () (f 1))])
+                         (g))))])
     (check-true (module-has-known0-label-call? mod))
     (check-equal? (module-count-base-label-funcs mod) 0)
     (check-false (module-has-local-closure-allocation? mod)))
@@ -23161,64 +23120,55 @@
                                          (let ([f (lambda () x)])
                                            (f)))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1])
-                         (let ([f (lambda () x)])
-                           (f)))))])
+  (let ([mod (comp #'(let ([x 1])
+                       (let ([f (lambda () x)])
+                         (f))))])
     (check-true (module-has-known1-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1])
-                         ((lambda () x)))))])
+  (let ([mod (comp #'(let ([x 1])
+                       ((lambda () x))))])
     (check-true (module-has-unary-inline-closure-allocation? mod))
     (check-true (module-has-unary-inline-closure-read? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1]
-                             [y 2])
-                         ((lambda () (+ x y))))))])
+  (let ([mod (comp #'(let ([x 1]
+                           [y 2])
+                       ((lambda () (+ x y)))))])
     (check-true (module-has-binary-inline-closure-allocation? mod))
     (check-true (module-has-binary-inline-closure-read? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1]
-                             [y 2]
-                             [z 3])
-                         ((lambda () (+ x y z))))))])
+  (let ([mod (comp #'(let ([x 1]
+                           [y 2]
+                           [z 3])
+                       ((lambda () (+ x y z)))))])
     (check-true (module-has-ternary-inline-closure-allocation? mod))
     (check-true (module-has-ternary-inline-closure-read? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t]
-                            [current-enable-simplify? #f])
+  (let ([mod (parameterize ([current-enable-simplify? #f])
                (comp #'(let ([f (case-lambda
                                   [() 1]
                                   [(x) x])])
                          (f 2))))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
+  (let ([mod (comp #'(let ([f (case-lambda
+                                [xs xs])])
+                       (f 1 2 3)))])
+    (check-true (module-has-direct-label-call? mod)))
+
+  (let ([mod (parameterize ([current-enable-simplify? #f])
                (comp #'(let ([f (case-lambda
                                   [xs xs])])
                          (f 1 2 3))))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t]
-                            [current-enable-simplify? #f])
-               (comp #'(let ([f (case-lambda
-                                  [xs xs])])
-                         (f 1 2 3))))])
-    (check-true (module-has-direct-label-call? mod)))
-
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t]
-                            [current-enable-simplify? #f])
+  (let ([mod (parameterize ([current-enable-simplify? #f])
                (comp #'(letrec ([f (case-lambda
                                       [() 0]
                                       [(x) (f 0)])])
                          (f 2))))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t]
-                            [current-enable-simplify? #f])
+  (let ([mod (parameterize ([current-enable-simplify? #f])
                (comp #'(letrec ([f (case-lambda
                                       [() 0]
                                       [(x) (g)])]
@@ -23228,11 +23178,10 @@
                          (f 2))))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (case-lambda
-                                  [(x) x]
-                                  [xs xs])])
-                         (f 2))))])
+  (let ([mod (comp #'(let ([f (case-lambda
+                                [(x) x]
+                                [xs xs])])
+                       (f 2)))])
     (check-false (module-has-direct-label-call? mod)))
 
   (check-true
@@ -23263,26 +23212,24 @@
                                                           (loop)))])
                                      (loop 1))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([loop (lambda (n)
-                                        (if (zero? n)
-                                            0
-                                            (loop (- n 1))))])
-                         (loop 2))))])
+  (let ([mod (comp #'(letrec ([loop (lambda (n)
+                                      (if (zero? n)
+                                          0
+                                          (loop (- n 1))))])
+                       (loop 2)))])
     (check-true  (module-has-direct-label-call? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([even? (lambda (n)
-                                         (if (zero? n)
-                                             #t
-                                             (odd? (- n 1))))]
-                                [odd?  (lambda (n)
-                                         (if (zero? n)
-                                             #f
-                                             (even? (- n 1))))])
-                         (even? 4))))])
+  (let ([mod (comp #'(letrec ([even? (lambda (n)
+                                       (if (zero? n)
+                                           #t
+                                           (odd? (- n 1))))]
+                              [odd?  (lambda (n)
+                                       (if (zero? n)
+                                           #f
+                                           (even? (- n 1))))])
+                       (even? 4)))])
     (check-true (module-has-direct-label-call? mod)))
 
   (let-values ([(mod report)
@@ -23479,8 +23426,7 @@
                   (assignment-conversion lr)))
     (define ca  (categorize-applications ac))
     (define an  (anormalize ca))
-    (parameterize ([current-enable-cc-analysis? #t])
-      (closure-conversion an)))
+    (closure-conversion an))
 
   (define (closure-converted-has-directapp? stx)
     (define cc-sexp
@@ -23559,11 +23505,10 @@
         [_ #f]))
     (sexp-any? selfapp-form? cc-sexp))
 
-  (for ([cc? '(#f #t)])
+  (test-case "default closure conversion uses inline captures for one to three fields"
     (define mod
-      (parameterize ([current-enable-cc-analysis? cc?])
-        (comp #'(let ([x 1] [y 2] [z 3])
-                  (list (lambda () x) (lambda () (+ x y)) (lambda () (+ x y z)))))))
+      (comp #'(let ([x 1] [y 2] [z 3])
+                (list (lambda () x) (lambda () (+ x y)) (lambda () (+ x y z))))))
     (for ([type '($Closure1 $Closure2 $Closure3)]
           [fields '(($free0) ($free0 $free1) ($free0 $free1 $free2))])
       (check-true (sexp-any? (match-lambda
@@ -23576,8 +23521,7 @@
 
   (check-true
    (module-has-direct-dummy-closure-call?
-    (parameterize ([current-enable-cc-analysis? #t])
-      (comp #'((lambda (x) x) 1)))))
+    (comp #'((lambda (x) x) 1))))
 
   (check-true
    (module-has-return-call-to-primitive?
@@ -23595,9 +23539,8 @@
    (closure-converted-has-direct0app? #'(let ([f (lambda (x) x)])
                                       (f 2))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([f (lambda (x) x)])
-                         (f 2))))])
+  (let ([mod (comp #'(let ([f (lambda (x) x)])
+                       (f 2)))])
     (check-true (module-has-known0-label-call? mod))
     (check-false (module-has-direct-dummy-closure-call? mod)))
 
@@ -23606,10 +23549,9 @@
                                          (let ([f (lambda () x)])
                                            (f)))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1])
-                         (let ([f (lambda () x)])
-                           (f)))))])
+  (let ([mod (comp #'(let ([x 1])
+                       (let ([f (lambda () x)])
+                         (f))))])
     (check-true (module-has-known1-label-call? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-known1-base-sibling? mod)))
@@ -23620,11 +23562,10 @@
                                            (let ([g (lambda () (if #t x (f)))])
                                              (g))))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1])
-                         (let ([f (lambda () x)])
-                           (let ([g (lambda () (if #t x (f)))])
-                             (g))))))])
+  (let ([mod (comp #'(let ([x 1])
+                       (let ([f (lambda () x)])
+                         (let ([g (lambda () (if #t x (f)))])
+                           (g)))))])
     (check-true (module-has-known1-label-call? mod)))
 
   (check-true
@@ -23632,10 +23573,9 @@
                                          (let ([f (lambda (y) (+ x y))])
                                            (f 2)))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([x 1])
-                         (let ([f (lambda (y) (+ x y))])
-                           (f 2)))))])
+  (let ([mod (comp #'(let ([x 1])
+                       (let ([f (lambda (y) (+ x y))])
+                         (f 2))))])
     (check-true (module-has-known1-label-call? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-known1-base-sibling? mod)))
@@ -23654,102 +23594,93 @@
                                                           (loop (- n 1))))])
                                      (loop 2))))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([loop (lambda (n)
-                                        (if (zero? n)
-                                            0
-                                            (loop (- n 1))))])
-                         (loop 2))))])
+  (let ([mod (comp #'(letrec ([loop (lambda (n)
+                                      (if (zero? n)
+                                          0
+                                          (loop (- n 1))))])
+                       (loop 2)))])
     (check-true  (module-has-direct-label-call? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([even? (lambda (n)
-                                         (if (zero? n)
-                                             #t
-                                             (odd? (- n 1))))]
-                                [odd?  (lambda (n)
-                                         (if (zero? n)
-                                             #f
-                                             (even? (- n 1))))])
-                         (even? 4))))])
+  (let ([mod (comp #'(letrec ([even? (lambda (n)
+                                       (if (zero? n)
+                                           #t
+                                           (odd? (- n 1))))]
+                              [odd?  (lambda (n)
+                                       (if (zero? n)
+                                           #f
+                                           (even? (- n 1))))])
+                       (even? 4)))])
     (check-true (module-has-direct-label-call? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([x 12]
-                                [f (lambda () x)])
-                         (f))))])
+  (let ([mod (comp #'(letrec ([x 12]
+                              [f (lambda () x)])
+                       (f)))])
     (check-true (module-has-known1-label-call? mod))
     (check-false (module-has-known1-base-sibling? mod))
     (check-false (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([a (letrec ([b (lambda () (lambda () c))]
-                                            [d (b)])
-                                     d)]
-                                [c (cons 1 2)])
-                         (a))))])
+  (let ([mod (comp #'(letrec ([a (letrec ([b (lambda () (lambda () c))]
+                                          [d (b)])
+                                   d)]
+                              [c (cons 1 2)])
+                       (a)))])
     (check-true (module-has-direct-label-call? mod))
     (check-true (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([even? (lambda (n)
-                                         (if (zero? n)
-                                             #t
-                                             (odd? (- n 1))))]
-                                [odd?  (lambda (n)
-                                         (if (zero? n)
-                                             #f
-                                             (even? (- n 1))))])
-                         (even? 4))))])
+  (let ([mod (comp #'(letrec ([even? (lambda (n)
+                                       (if (zero? n)
+                                           #t
+                                           (odd? (- n 1))))]
+                              [odd?  (lambda (n)
+                                       (if (zero? n)
+                                           #f
+                                           (even? (- n 1))))])
+                       (even? 4)))])
     (check-true (module-has-direct-label-call? mod))
     (check-true (module-has-local-closure-allocation? mod)))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(let ([y 10])
-                         (letrec ([even? (lambda (n)
-                                           (if (zero? n)
-                                               y
-                                               (odd? (- n 1))))]
-                                  [odd?  (lambda (n)
-                                           (if (zero? n)
-                                               y
-                                               (even? (- n 1))))])
-                           (even? 4)))))])
+  (let ([mod (comp #'(let ([y 10])
+                       (letrec ([even? (lambda (n)
+                                         (if (zero? n)
+                                             y
+                                             (odd? (- n 1))))]
+                                [odd?  (lambda (n)
+                                         (if (zero? n)
+                                             y
+                                             (even? (- n 1))))])
+                         (even? 4))))])
     (check-true (module-has-direct-label-call? mod))
     (check-true (module-has-local-closure-allocation? mod))
     (check-equal? (module-count-local-closure-shell-allocations mod) 0)
     (check-equal? (module-count-free-patch-writes mod) 1))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([a (lambda () (b))]
-                                [b (lambda () (c))]
-                                [c (lambda () (b))])
-                         (a))))])
+  (let ([mod (comp #'(letrec ([a (lambda () (b))]
+                              [b (lambda () (c))]
+                              [c (lambda () (b))])
+                       (a)))])
     (check-true (module-has-direct-label-call? mod))
     (check-true (module-has-local-closure-allocation? mod))
     (check-equal? (module-count-local-closure-shell-allocations mod) 0)
     (check-equal? (module-count-free-patch-writes mod) 1))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([a (lambda () (begin (b) (c)))]
-                                [b (lambda () (begin (c) (a)))]
-                                [c (lambda () (begin (a) (b)))])
-                         (a))))])
+  (let ([mod (comp #'(letrec ([a (lambda () (begin (b) (c)))]
+                              [b (lambda () (begin (c) (a)))]
+                              [c (lambda () (begin (a) (b)))])
+                       (a)))])
     (check-true (module-has-direct-label-call? mod))
     (check-true (module-has-local-closure-allocation? mod))
     (check-equal? (module-count-local-closure-shell-allocations mod) 0)
     (check-equal? (module-count-free-patch-writes mod) 3))
 
-  (let ([mod (parameterize ([current-enable-cc-analysis? #t])
-               (comp #'(letrec ([loop (lambda xs
-                                        (if (null? xs)
-                                            0
-                                            (loop)))])
-                         (loop 1))))])
+  (let ([mod (comp #'(letrec ([loop (lambda xs
+                                      (if (null? xs)
+                                          0
+                                          (loop)))])
+                       (loop 1)))])
     (check-true  (module-has-direct-label-call? mod))
     (check-true  (module-has-local-closure-allocation? mod))
     (check-false (module-has-local-closure-shell-allocation? mod))))
@@ -23761,8 +23692,7 @@
   ;; compile-allocation-scope-test : syntax? -> list?
   ;;   Compile a structural test with the closure analysis and ordinary allocation forms.
   (define (compile-allocation-scope-test source)
-    (parameterize ([current-enable-cc-analysis? #t]
-                   [current-enable-simplify? #f]
+    (parameterize ([current-enable-simplify? #f]
                    [current-debug-allocations? #f]
                    [current-frontend-cache-enabled? #f]
                    [current-pass-dump-dir #f])

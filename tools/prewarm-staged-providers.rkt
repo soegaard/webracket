@@ -302,7 +302,6 @@
           #:browser? (eq? host 'browser)
           #:node? (eq? host 'node)
           #:letrec-strategy 'waddell
-          #:enable-cc-analysis? #f
           #:enable-simplify? #f
           #:module-bridge-elide-public-cells? #f
           #:tree-shake? #t
@@ -398,7 +397,6 @@
        #:browser? (eq? host 'browser)
        #:node? (eq? host 'node)
        #:letrec-strategy 'waddell
-       #:enable-cc-analysis? #f
        #:enable-simplify? #f
        #:module-bridge-elide-public-cells? #f
        #:tree-shake? #t

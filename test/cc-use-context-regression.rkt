@@ -20,7 +20,7 @@
                   reset-counter! current-assigned-analysis)
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand)
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
-                  current-enable-cc-analysis? current-letrec-strategy))
+                  current-letrec-strategy))
 
 (define-runtime-path repo-root "..")
 (define-runtime-path repro-path "repro-case-lambda-escape.rkt")
@@ -176,8 +176,7 @@
       (assignment-conversion (lower-letrec-values ar))))
   (define an (anormalize (categorize-applications ac)))
   (define-values (_ast _free abs kinds sites candidates disqualified binders _extended _callees)
-    (parameterize ([current-enable-cc-analysis? #t])
-      (closure-conversion-analysis an)))
+    (closure-conversion-analysis an))
   (define matches
     (for/list ([ab (in-list abs)]
                #:do [(define binder (hash-ref binders ab #f))]
@@ -196,9 +195,9 @@
     (lambda (out) (write expression out) (newline out))
     #:exists 'truncate/replace))
 
-;; compile-and-run : path? boolean? boolean? path? -> (values integer? string? string?)
-;;   Capture compilation and Node execution with independent optimization flags.
-(define (compile-and-run source cc? simplify? destination)
+;; compile-and-run : path? boolean? path? -> (values integer? string? string?)
+;;   Capture compilation and Node execution with the selected simplification setting.
+(define (compile-and-run source simplify? destination)
   (define transcript (open-output-string))
   (define compiled
     (parameterize ([current-directory repo-root]
@@ -209,7 +208,6 @@
         (list->vector
          (append (list "--no-stdlib" "--no-io-format-provider" "--no-split-runtime"
                        "--dest" (path->string destination))
-                 (if cc? '("--enable-cc-analysis") '())
                  (if simplify? '("--enable-simplify") '())
                  (list (path->string source))))))))
   (check-equal? compiled 0 (get-output-string transcript))
@@ -276,16 +274,15 @@
     (check-equal? (take facts 3) '(trivial-closed #t #t))
     (check-equal? (map syntax-line (fourth facts)) '(3)))
 
-  (for* ([cc? (in-list '(#f #t))] [simplify? (in-list '(#f #t))])
-    (define mode (format "cc-~a-~a" (if cc? "on" "off")
-                         (if simplify? "simplified" "unsimplified")))
+  (for ([simplify? (in-list '(#f #t))])
+    (define mode (if simplify? "simplified" "unsimplified"))
     (define destination (build-path work mode))
     (printf "Checking closure use context: ~a\n" mode)
     (flush-output)
     (for ([entry (in-list cases)] [source (in-list sources)])
       (test-case (format "~a ~a" mode (first entry))
         (define-values (status stdout stderr)
-          (compile-and-run source cc? simplify? destination))
+          (compile-and-run source simplify? destination))
         (check-equal? status 0 (string-append stdout stderr))
         (define input (open-input-string stdout))
         ;; Top-level strings are displayed without quotes, including newlines.

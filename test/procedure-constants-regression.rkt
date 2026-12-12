@@ -65,7 +65,7 @@
   (make-directory* destination)
   (define transcript (open-output-string))
   (define flags
-    (append (list "--no-stdlib" "--no-io-format-provider" "--enable-cc-analysis"
+    (append (list "--no-stdlib" "--no-io-format-provider"
                   "--dest" (path->string destination)
                   "--provider-cache-dir" (path->string (build-path cache "provider"))
                   "--runtime-provider-cache-dir" (path->string (build-path cache "runtime")))
@@ -93,7 +93,6 @@
     (test-case (format "original procedure repro allocations=~a procedures=~a" allocations? procedures?)
       (parameterize ([current-debug-procedures? procedures?]
                      [current-debug-allocations? allocations?]
-                     [current-enable-cc-analysis? #t]
                      [current-pass-dump-dir #f] [current-frontend-cache-enabled? #f])
         (define module (comp (datum->syntax #f repro)))
         (check-equal? (tree-any? procedure-probe? module) procedures?)

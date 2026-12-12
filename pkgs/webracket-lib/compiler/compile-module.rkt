@@ -147,7 +147,7 @@
          (webracket-compile-config-debug-procedures? cfg)
          (for/list ([entry (in-list (compile-config->datum cfg))]
                      #:when (memq (car entry)
-                                  '(enable-cc-analysis? enable-simplify? letrec-strategy
+                                  '(enable-simplify? letrec-strategy
                                     tree-shake? strip-wasm-names? print-top-level-results?
                                     internal-bind-treelist-debug-shape?
                                     internal-bind-immutable-hash-debug-shape?)))

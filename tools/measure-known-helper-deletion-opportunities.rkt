@@ -102,8 +102,7 @@
                       (assignment-conversion lr)))
         (define ca  (categorize-applications ac))
         (define an  (anormalize ca))
-        (parameterize ([current-enable-cc-analysis? #t])
-          (,summarize-sym an)))
+        (,summarize-sym an))
      compiler-ns)))
 
 

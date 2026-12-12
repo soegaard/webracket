@@ -10,7 +10,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 100 \
   --compile-letrec-waddell \
-  --enable-cc-analysis \
   --enable-simplify \
   --no-label-map-forms
 ```
@@ -71,7 +70,7 @@ assumes only plain lambda.
 
 ### Waddell
 
-Command uses `--compile-letrec-waddell --enable-cc-analysis --enable-simplify
+Command uses `--compile-letrec-waddell --enable-simplify
 --no-label-map-forms`.
 
 Observed:
@@ -85,7 +84,7 @@ nanopass-case: empty else clause hit ... compiler.rkt:12557:2
 
 ### Basic
 
-Command uses `--compile-letrec-basic --enable-cc-analysis --enable-simplify
+Command uses `--compile-letrec-basic --enable-simplify
 --no-label-map-forms`.
 
 Observed:
@@ -152,7 +151,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 5000 \
   --compile-letrec-basic \
-  --enable-cc-analysis \
   --enable-simplify \
   --no-label-map-forms
 ```
@@ -190,7 +188,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 5000 \
   --compile-letrec-basic \
-  --enable-cc-analysis \
   --enable-simplify \
   --no-label-map-forms \
   --write-wat /private/tmp/webracket-expander-probe.wat \
@@ -319,7 +316,6 @@ racket webify/probe-expander-full-compile.rkt \
   --compile-memory-mb 2048 \
   --compile-progress-interval 5000 \
   --compile-letrec-basic \
-  --enable-cc-analysis \
   --enable-simplify \
   --no-label-map-forms \
   --write-wat /private/tmp/webracket-expander-probe.wat \
@@ -384,7 +380,7 @@ bug is fixed.
 
 ### SCC
 
-Command uses `--compile-letrec-scc --enable-cc-analysis --enable-simplify
+Command uses `--compile-letrec-scc --enable-simplify
 --no-label-map-forms`.
 
 Observed:

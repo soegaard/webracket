@@ -40,7 +40,6 @@
 (define compile-memory-mb       (make-parameter #f))
 (define compile-progress-interval (make-parameter #f))
 (define compile-letrec-strategy (make-parameter #f))
-(define compile-enable-cc-analysis? (make-parameter #f))
 (define compile-enable-simplify?    (make-parameter #f))
 (define compile-debug-allocations? (make-parameter #f))
 (define compile-debug-procedures? (make-parameter #f))
@@ -2585,9 +2584,6 @@
  [("--compile-letrec-scc")
   "Compile with the SCC letrec lowering strategy"
   (compile-letrec-strategy 'scc)]
- [("--enable-cc-analysis")
-  "Enable the closure-conversion analysis during WebRacket compilation"
-  (compile-enable-cc-analysis? #t)]
  [("--enable-simplify")
   "Enable the early simplify-LFE pass during WebRacket compilation"
   (compile-enable-simplify? #t)]
@@ -2741,8 +2737,6 @@
                                    [current-letrec-strategy
                                     (or (compile-letrec-strategy)
                                         (current-letrec-strategy))]
-                                   [current-enable-cc-analysis?
-                                    (compile-enable-cc-analysis?)]
                                    [current-enable-simplify?
                                     (compile-enable-simplify?)]
                                    [current-debug-allocations?

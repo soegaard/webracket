@@ -1002,7 +1002,6 @@ Experimental compiler options:
 @itemlist[
   @item{@(flag "--alpha-rename-profile"): Print alpha-rename/pass1 counters and helper timings.}
   @item{@(flag "--simplify-profile"): Print simplify-LFE rule and shape diagnostics.}
-  @item{@(flag "--enable-cc-analysis"): Enable the new closure-conversion analysis.}
   @item{@(flag "--enable-simplify"): Run the early simplify-LFE pass.}
   @item{@(flag "--debug-allocations"): Emit allocation instrumentation, disabled by default.
         In an instrumented build, @tt{(webracket-debug-allocation-budget! n)}

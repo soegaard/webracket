@@ -54,7 +54,6 @@
    pretty-wat?                            ; pretty-print emitted WAT
    strip-wasm-names?                      ; strip Wasm custom name sections after assembly
    exec-path-from-shell?                   ; fall back to login-shell PATH/MANPATH when a compiler tool is absent
-   enable-cc-analysis?                    ; enable the new closure-conversion analysis
    enable-simplify?                       ; enable the early simplify pass
    debug-allocations?                     ; emit allocation budget probes (default: disabled)
    debug-procedures?                     ; emit procedure debug probes (default: disabled)
@@ -115,7 +114,6 @@
     (pretty-wat? . ,(webracket-compile-config-pretty-wat? cfg))
     (strip-wasm-names? . ,(webracket-compile-config-strip-wasm-names? cfg))
     (exec-path-from-shell? . ,(webracket-compile-config-exec-path-from-shell? cfg))
-    (enable-cc-analysis? . ,(webracket-compile-config-enable-cc-analysis? cfg))
     (enable-simplify? . ,(webracket-compile-config-enable-simplify? cfg))
     (debug-allocations? . ,(webracket-compile-config-debug-allocations? cfg))
     (debug-procedures? . ,(webracket-compile-config-debug-procedures? cfg))
@@ -183,7 +181,6 @@
    (ref 'pretty-wat?)
    (ref/default 'strip-wasm-names? #f)
    (ref/default 'exec-path-from-shell? #t)
-   (ref 'enable-cc-analysis?)
    (ref 'enable-simplify?)
    (ref/default 'debug-allocations? #f)
    (ref/default 'debug-procedures? #f)
@@ -404,7 +401,6 @@
   (define exec-path-from-shell? #t)
   (define list-primitives? #f)
   (define list-provider-slices? #f)
-  (define enable-cc-analysis? #f)
   (define enable-simplify? #f)
   (define debug-allocations? #f)
   (define debug-procedures? #f)
@@ -772,8 +768,6 @@
      ""
      " Compile-pipeline options"
      #:once-each
-     [("--enable-cc-analysis") "Enable the new closure-conversion analysis"
-                               (set! enable-cc-analysis? #t)]
      [("--enable-simplify") "Run the early simplify-LFE pass"
                             (set! enable-simplify? #t)]
      [("--debug-allocations") "Emit allocation budget probes (disabled by default)"
@@ -968,7 +962,6 @@
        pretty-wat?
        strip-wasm-names?
        exec-path-from-shell?
-       enable-cc-analysis?
        enable-simplify?
        debug-allocations?
        debug-procedures?
@@ -1044,7 +1037,6 @@
                        #:browser? (webracket-compile-config-browser cfg)
                        #:node? (webracket-compile-config-nodejs cfg)
                        #:letrec-strategy (webracket-compile-config-letrec-strategy cfg)
-                       #:enable-cc-analysis? (webracket-compile-config-enable-cc-analysis? cfg)
                        #:enable-simplify? (webracket-compile-config-enable-simplify? cfg)
                        #:debug-allocations? (webracket-compile-config-debug-allocations? cfg)
                        #:debug-procedures? (webracket-compile-config-debug-procedures? cfg)
@@ -1220,6 +1212,16 @@
       [(webracket-cli-command 'compile cfg) cfg]
       [other
        (fail-check (format "expected compile command, got: ~v" other))]))
+
+  (test-case "closure analysis is unconditional even for legacy compile requests"
+    (define cfg (parse-compile-config '("source.rkt")))
+    (define datum (compile-config->datum cfg))
+    (check-false (assq 'enable-cc-analysis? datum))
+    (for ([old-value '(#f #t)])
+      (check-equal? (datum->compile-config (cons (cons 'enable-cc-analysis? old-value) datum))
+                    cfg))
+    (check-exn #rx"unknown switch"
+               (lambda () (parse-compile-config '("--enable-cc-analysis" "source.rkt")))))
 
   ;; short-help-output : string? -> string?
   ;;   Render concise help for a chosen command form.

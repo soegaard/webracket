@@ -109,9 +109,8 @@
   (check-equal? (invoke! "native" (find-system-path 'exec-file) (list "-y" native)) expected))
 
 (for* ([runtime '("--split-runtime" "--no-split-runtime")]
-       [simplify? '(#f #t)]
-       [cc-analysis? '(#f #t)])
-  (define label (format "~a-simplify-~a-cc-~a" (substring runtime 2) simplify? cc-analysis?))
+       [simplify? '(#f #t)])
+  (define label (format "~a-simplify-~a" (substring runtime 2) simplify?))
   (test-case label
     (define dest (build-path work label))
     (dynamic-wind
@@ -122,7 +121,6 @@
                                "--dest" dest "--dump-passes" (build-path work (string-append label "-passes"))
                                "--dump-passes-limit" "4")
                          (if simplify? '("--enable-simplify") '())
-                         (if cc-analysis? '("--enable-cc-analysis") '())
                          (list source)))
         (define actual (invoke! label (find-executable-path "node") (list (build-path dest "repro.js"))))
         (printf "~a actual output: ~s\n" label actual)

@@ -3,24 +3,10 @@
 ;;; Measure Closure-Conversion Analysis Test Basics
 ;;;
 
-;; This benchmark compares WebRacket output with and without the
-;; closure-conversion analysis mode. It fits into compiler optimization work
-;; when we need timing, output-size, and smoke correctness data for
-;; `--enable-cc-analysis`.
-;;
-;; Tip:
-;;   Prebuild the command-line driver before running this benchmark:
-;;     raco make webracket.rkt
-;;   This keeps the reported compile times focused on the benchmarked runs.
-;;
-;; Invoke it from the repository root:
-;;
-;;   racket tools/measure-cc-analysis-test-basics.rkt
-;;
-;; The tool compiles each configured input in baseline and analysis modes,
-;; optionally runs Node output, prints per-mode timings and WAT sizes, and exits
-;; non-zero when a compile/run fails or output contains `#f`.
-
+;; Closure analysis runs in every compilation. Measure each suite once and
+;; report compile time, WAT size and execution status for the current compiler.
+;; Run from the repository root with racket tools/measure-cc-analysis-test-basics.rkt.
+;; Prebuilding webracket.rkt with raco make keeps driver compilation out of the timings.
 
 ;;; Imports
 
@@ -29,7 +15,6 @@
 
 (require racket/file
          racket/format
-         racket/list
          racket/path
          racket/port
          racket/runtime-path
@@ -39,12 +24,12 @@
 
 ;;; Result Records
 
-;; These structs carry the per-mode compile/run transcript and the static suite
+;; These structs carry the per-suite compile/run transcript and the static suite
 ;; configuration used to produce it.
 
-;; mode-result : symbol? boolean? real? exact-nonnegative-integer? boolean? boolean? string? string? path-string? -> mode-result?
-;;   Summary of compile/run results for one closure-conversion analysis mode.
-(struct mode-result (name compile-ok? compile-ms wat-size run-ok? saw-#f? stdout stderr dest-dir)
+;; suite-result : boolean? real? exact-nonnegative-integer? boolean? boolean? string? string? path-string? -> suite-result?
+;;   Summary of compile/run results for one benchmark.
+(struct suite-result (compile-ok? compile-ms wat-size run-ok? saw-#f? stdout stderr dest-dir)
   #:transparent)
 
 ;; suite-config : string? path? path? (listof string?) boolean? -> suite-config?
@@ -106,34 +91,11 @@
           (- t1 t0)))
 
 
-;;; Mode Configuration
-
-;; Mode configuration maps the benchmark's logical modes to WebRacket command
-;; flags and destination directories.
-
-;; mode-flag : symbol? -> (listof string?)
-;;   Command-line flags for one closure-conversion analysis mode.
-(define (mode-flag mode)
-  (case mode
-    [(baseline) '()]
-    [(cc-analysis) '("--enable-cc-analysis")]
-    [else
-     (error 'mode-flag
-            "unknown closure-conversion analysis mode: ~a"
-            mode)]))
-
-
 ;;; Compilation
 
-;; This section compiles one input under a selected mode and, when requested,
-;; runs the generated JavaScript output under Node.
-
-;; compile-mode : suite-config? symbol? path? path? path? -> mode-result?
-;;   Compile and optionally run one benchmark under one analysis mode in `dest-dir`.
-(define (compile-mode suite mode racket-exe node-exe dest-dir)
-  (when (directory-exists? dest-dir)
-    (delete-directory/files dest-dir))
-  (make-directory* dest-dir)
+;; compile-suite : suite-config? path? path? path? -> suite-result?
+;;   Compile a benchmark in dest-dir and run it under Node if requested.
+(define (compile-suite suite racket-exe node-exe dest-dir)
   (define source-file
     (suite-config-source-file suite))
   (define source-base
@@ -141,7 +103,6 @@
   (define compile-args
     (append (list (path->string (build-path repo-root "webracket.rkt")))
             (suite-config-compile-args suite)
-            (mode-flag mode)
             (list "--dest"
                   (path->string dest-dir)
                   (path->string source-file))))
@@ -165,53 +126,34 @@
                                 node-exe
                                 (path->string js-path))
            (values #t "" "" 0.0)))
-     (mode-result mode
-                  #t
-                  compile-ms
-                  wat-size
-                  run-ok?
-                  (regexp-match? #rx"#f" run-stdout)
-                  run-stdout
-                  (string-append compile-stderr run-stderr)
-                  dest-dir)]
+     (suite-result #t
+                   compile-ms
+                   wat-size
+                   run-ok?
+                   (regexp-match? #rx"#f" run-stdout)
+                   run-stdout
+                   (string-append compile-stderr run-stderr)
+                   dest-dir)]
     [else
-     (mode-result mode
-                  #f
-                  compile-ms
-                  wat-size
-                  #f
-                  #t
-                  compile-stdout
-                  compile-stderr
-                  dest-dir)]))
-
-
-;;; Parallel Measurement
-
-;; Each mode is measured in its own thread so baseline and analysis runs can
-;; proceed concurrently.
-
-;; run-mode-in-thread : suite-config? symbol? path? path? path? box? -> thread?
-;;   Start one analysis mode measurement in a thread and store the result in `result-box`.
-(define (run-mode-in-thread suite mode racket-exe node-exe dest-dir result-box)
-  (thread
-   (lambda ()
-     (set-box! result-box
-               (compile-mode suite mode racket-exe node-exe dest-dir)))))
+     (suite-result #f
+                   compile-ms
+                   wat-size
+                   #f
+                   #t
+                   compile-stdout
+                   compile-stderr
+                   dest-dir)]))
 
 
 ;;; Reporting
 
-;; Reporting helpers produce compact human-readable status, duration, size, and
-;; delta summaries for each measured input.
-
-;; result-status : mode-result? -> string?
-;;   Short textual status for a mode result.
+;; result-status : suite-result? -> string?
+;;   Short textual status for a suite result.
 (define (result-status r)
   (cond
-    [(not (mode-result-compile-ok? r)) "compile failed"]
-    [(not (mode-result-run-ok? r))     "run failed"]
-    [(mode-result-saw-#f? r)           "output contains #f"]
+    [(not (suite-result-compile-ok? r)) "compile failed"]
+    [(not (suite-result-run-ok? r))     "run failed"]
+    [(suite-result-saw-#f? r)           "output contains #f"]
     [else                              "ok"]))
 
 ;; format-duration-ms : real? -> string?
@@ -237,125 +179,31 @@
   (format "~a MB"
           (~r (/ n 1000000.0) #:precision '(= 3))))
 
-;; report-result : mode-result? -> void?
-;;   Print a compact summary for one analysis mode.
+;; report-result : suite-result? -> void?
+;;   Print a compact summary for one benchmark.
 (define (report-result r)
-  (printf "~a\n" (string-titlecase (symbol->string (mode-result-name r))))
   (printf "  status:       ~a\n" (result-status r))
-  (printf "  compile time: ~a\n" (format-duration-ms (mode-result-compile-ms r)))
-  (printf "  wat size:     ~a\n" (format-bytes->mb (mode-result-wat-size r)))
-  (printf "  dest:         ~a\n" (path->string (mode-result-dest-dir r)))
-  (unless (string=? (string-trim (mode-result-stderr r)) "")
+  (printf "  compile time: ~a\n" (format-duration-ms (suite-result-compile-ms r)))
+  (printf "  wat size:     ~a\n" (format-bytes->mb (suite-result-wat-size r)))
+  (printf "  dest:         ~a\n" (path->string (suite-result-dest-dir r)))
+  (unless (string=? (string-trim (suite-result-stderr r)) "")
     (printf "  stderr:\n")
-    (for ([line (in-list (string-split (string-trim (mode-result-stderr r)) "\n"))])
+    (for ([line (in-list (string-split (string-trim (suite-result-stderr r)) "\n"))])
       (printf "    ~a\n" line))))
 
-;; report-delta : mode-result? mode-result? -> void?
-;;   Print compile-time and size deltas between two mode results.
-(define (report-delta base-r other-r)
-  (printf "  compile time: ~a\n"
-          (format-duration-ms
-           (- (mode-result-compile-ms other-r)
-              (mode-result-compile-ms base-r))))
-  (printf "  wat size:     ~a MB\n"
-          (~r (/ (- (mode-result-wat-size other-r)
-                    (mode-result-wat-size base-r))
-                 1000000.0)
-              #:precision '(= 6))))
-
-;; format-percent-delta : real? real? -> string?
-;;   Format the percentage change from `base` to `other`.
-(define (format-percent-delta other base)
-  (cond
-    [(zero? base) "n/a"]
-    [else
-     (format "~a%"
-             (~r (* 100.0 (/ (- other base) base))
-                 #:precision '(= 1)))]))
-
-;; report-delta-percentages : mode-result? mode-result? -> void?
-;;   Print percentage deltas between two mode results.
-(define (report-delta-percentages base-r other-r)
-  (printf "  compile time: ~a\n"
-          (format-percent-delta (mode-result-compile-ms other-r)
-                                (mode-result-compile-ms base-r)))
-  (printf "  wat size:     ~a\n"
-          (format-percent-delta (mode-result-wat-size other-r)
-                                (mode-result-wat-size base-r))))
-
-;; mode-order : (listof symbol?)
-;;   Closure-conversion analysis modes to measure for each suite.
-(define mode-order '(baseline cc-analysis))
-
-;; mode-dest-dir : string? symbol? -> path?
-;;   Destination directory for one suite/mode measurement.
-(define (mode-dest-dir suite-stem mode)
-  (build-path repo-root "tmp" (format "measure-~a-~a" suite-stem mode)))
-
-
-;;; Suite Measurement
-
-;; A suite measurement runs all modes, reports their results, compares analysis
-;; mode against baseline, and returns whether every mode succeeded.
-
 ;; measure-suite : suite-config? -> boolean?
-;;   Measure one suite under all configured analysis modes; return #t when all succeed.
+;;   Report the current compiler's result and stop on failed checks.
 (define (measure-suite suite)
-  (define racket-exe (ensure-executable "racket"))
-  (define node-exe   (ensure-executable "node"))
-  (define source-file
-    (suite-config-source-file suite))
-  (define suite-name
-    (suite-config-name suite))
-  (define suite-stem
-    (path->string (path-replace-extension (file-name-from-path source-file) "")))
-  (define result-boxes
-    (for/list ([mode (in-list mode-order)])
-      (cons mode (box #f))))
-  (define threads
-    (for/list ([mode (in-list mode-order)]
-               [entry (in-list result-boxes)])
-      (run-mode-in-thread suite
-                          mode
-                          racket-exe
-                          node-exe
-                          (mode-dest-dir suite-stem mode)
-                          (cdr entry))))
-  (for ([th (in-list threads)])
-    (thread-wait th))
-  (define results
-    (for/list ([entry (in-list result-boxes)])
-      (unbox (cdr entry))))
-  (printf "Measured ~a\n\n" (path->string source-file))
-  (for ([r (in-list results)]
-        [i (in-naturals)])
-    (when (positive? i)
-      (newline))
-    (report-result r))
-  (newline)
-  (define baseline
-    (for/first ([r (in-list results)]
-                #:when (eq? 'baseline (mode-result-name r)))
-      r))
-  (define cc-analysis
-    (for/first ([r (in-list results)]
-                #:when (eq? 'cc-analysis (mode-result-name r)))
-      r))
-  (when (and baseline cc-analysis)
-    (printf "Delta vs Baseline (CC Analysis)\n")
-    (report-delta baseline cc-analysis)
-    (printf "  percentages:\n")
-    (report-delta-percentages baseline cc-analysis)
-    (newline))
-  (define ok?
-    (for/and ([r (in-list results)])
-      (and (mode-result-compile-ok? r)
-           (mode-result-run-ok? r)
-           (not (mode-result-saw-#f? r)))))
-  (unless ok?
-    (printf "Stopped after ~a failed.\n" suite-name))
-  ok?)
-
+  (define output (build-path repo-root "local"))
+  (make-directory* output)
+  (define dest (make-temporary-file "measure-cc-~a" 'directory output))
+  (define result
+    (compile-suite suite (find-system-path 'exec-file) (ensure-executable "node") dest))
+  (printf "Measured ~a\n" (suite-config-name suite))
+  (report-result result)
+  (and (suite-result-compile-ok? result)
+       (suite-result-run-ok? result)
+       (not (suite-result-saw-#f? result))))
 
 ;;; Command-Line Entry Point
 
@@ -383,14 +231,8 @@
                   (build-path repo-root "examples" "pict")
                   '("--browser" "--ffi" "dom" "--ffi" "standard")
                   #f))
-  (define cc-analysis-ok?
-    (measure-suite test-letrec-suite))
-  (unless cc-analysis-ok?
-    (exit 1))
-  (define basics-ok?
-    (measure-suite test-basics-suite))
-  (unless basics-ok?
-    (exit 1))
-  (measure-suite pict-suite))
+  (for ([suite (in-list (list test-letrec-suite test-basics-suite pict-suite))])
+    (unless (measure-suite suite)
+      (exit 1))))
 
-(main)
+(module+ main (main))
