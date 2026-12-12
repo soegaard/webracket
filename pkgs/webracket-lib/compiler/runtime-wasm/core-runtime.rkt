@@ -509,7 +509,6 @@
      ,@struct-equal+hash-recur-global-forms
      ,@equality-primitive-global-forms
      ,@impersonator-primitive-global-forms
-     ,@closure-empty-free-global-forms
      ,@closure-core-global-forms
      ,@procedure-global-forms
      ,@list-higher-order-primitive-global-forms

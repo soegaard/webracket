@@ -124,9 +124,9 @@
      (and (bridge-binding? bridge-value-name target roles 'value)
           (checked-cell-read-result '$module-variable-ref entry-result-scratch locals body roles))]))
 
-;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) [#:requires-free? boolean?] -> (or/c list? #f)
+;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) -> (or/c list? #f)
 ;;   Recognize the exported nullary entry point and retain its debug instructions.
-(define (bridge-thunk-instructions thunk lower-result #:requires-free? [requires-free? #f])
+(define (bridge-thunk-instructions thunk lower-result)
   (match thunk
     [`(func ,name (export ,(? string? exported-name)) (type $ClosureCode)
             (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
@@ -147,15 +147,9 @@
               (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
                     (unreachable)))
           ,body ...)
-        ;; Accept the original declaration and load as a pair. Only closed
-        ;; wrappers may omit both, even when procedure probes are present.
-        (define result
-          (match* (locals body)
-            [(`((local $free (ref $Free)) ,rest ...)
-              `((local.set $free (struct.get $Closure $free (local.get $clos))) ,payload ...))
-             (lower-result rest payload)]
-            [(_ _) #:when (not requires-free?) (lower-result locals body)]
-            [(_ _) #f]))
+        ;; A dummy closure has no array. Never skip an environment cast
+        ;; or load when bypassing a closed wrapper.
+        (define result (lower-result locals body))
         (and result (append probes (list result)))]
        [_ #f])]
     [_ #f]))
@@ -232,8 +226,7 @@
        (define instructions
          (bridge-thunk-instructions (hash-ref functions callee #f)
                                     (λ (locals body) (bridge-thunk-result target locals body roles))))
-       ;; The fixed array proves arity zero. The dummy closure's environment
-       ;; load cannot trap. The copied payload consumes neither operand.
+       ;; The fixed array proves arity zero. The copied payload consumes neither operand.
        (cond
          [instructions
           (define result-store
@@ -281,7 +274,8 @@
     ;;   Recognize a wrapper whose sole operation is reading capture zero.
     (define (capture-thunk-result locals body)
       (match body
-        [`((return ,(and result '(array.get $Free (local.get $free) (i32.const 0)))))
+        [`((return ,(and result '(struct.get $Closure1 $free0
+                                            (ref.cast (ref $Closure1) (local.get $clos))))))
          #:when (null? locals)
          result]
         [_ #f]))
@@ -294,17 +288,15 @@
             ,(and store
                   `(global.set $closedapp-clos
                      ,(app allocation-without-probe
-                       `(struct.new $Closure
+                       `(struct.new $Closure1
                          (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
                          (global.get $the-racket-realm) (ref.func $invoke-closure)
                          (global.get ,debug-id) (ref.func ,code)
-                         ,(app allocation-without-probe
-                           `(array.new_fixed $Free 1 (local.get ,(? symbol?))))))))
+                         (local.get ,(? symbol?))))))
             (call ,callee (global.get $closedapp-clos) ,(? empty-startup-args? args)))
          #:when (eq? code callee)
-         (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result
-                                           #:requires-free? #t)
-           [(list probes ... `(array.get $Free (local.get $free) ,slot))
+         (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result)
+           [(list probes ... _)
             #:when (if (null? probes)
                        (eq? debug-id '$false)
                        (equal? (car probes)
@@ -313,13 +305,12 @@
             ;; operand on the stack across the probes, as in the original call.
             `(block (result (ref eq))
                ,store
-               (array.get $Free
-                 (struct.get $Closure $free
+               (struct.get $Closure1 $free0
+                 (ref.cast (ref $Closure1)
                    (block (result (ref $Closure))
                      (global.get $closedapp-clos)
                      ,@(startup-args-probes args)
-                     ,@probes))
-                 ,slot))]
+                     ,@probes))))]
            [_ form])]
         [`(call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args))
          (define instructions
@@ -400,14 +391,13 @@
   (define (thunk label locals result)
     `(func ,($ label) (export ,(symbol->string label)) (type $ClosureCode)
        (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
-       (local $free (ref $Free)) ,@locals
+       ,@locals
        (global.set $debug-current-procedure-name (global.get ,($ (string->symbol (format "symbol:~a" label)))))
        (global.set $debug-current-procedure (global.get $false))
        (call $debug-invoke-tick)
        (if (i32.eqz (i32.eq (array.len (local.get $args)) (i32.const 0)))
            (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
                  (unreachable)))
-       (local.set $free (struct.get $Closure $free (local.get $clos)))
        ,result))
 
   (for ([debug? (in-list '(#f #t))])
@@ -438,43 +428,38 @@
          (block (local.set ,entry-result-scratch ,constructor-body)
                 (struct.set $Boxed $v ,box (local.get ,entry-result-scratch))))))
 
-    (define capture (thunk 'label.2 '() '(return (array.get $Free (local.get $free) (i32.const 0)))))
-    ;; A capture read requires both the declaration and its initialization.
-    (define declaration '(local $free (ref $Free)))
-    (define load '(local.set $free (struct.get $Closure $free (local.get $clos))))
+    (define capture
+      (thunk 'label.2 '()
+             '(return (struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos))))))
     (define store
       `(global.set $closedapp-clos
-         ,(allocation '$Closure 4
-            `(struct.new $Closure
+         ,(allocation '$Closure1 4
+            `(struct.new $Closure1
                (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
                (global.get $the-racket-realm) (ref.func $invoke-closure)
                (global.get $symbol:label.2) (ref.func $label.2)
-               ,(allocation '$Free 9 '(array.new_fixed $Free 1 (local.get $captured)))))))
+               (local.get $captured)))))
     (define root
       `(func $label.0
          (call $label.1 (global.get $dummy-closure) ,args)
          (block (result (ref eq)) ,store (call $label.2 (global.get $closedapp-clos) ,args))))
     (define functions (list root constructor capture))
-    (define closed (remove load (remove declaration constructor)))
-    (check-equal?
-     (first (bypass-linklet-startup-thunks (list root closed capture) (seteq 'label.0)))
-     (first (bypass-linklet-startup-thunks functions (seteq 'label.0))))
-    (for ([incomplete (list (remove declaration capture) (remove load capture)
-                            (remove load (remove declaration capture)))])
-      (define original (list root incomplete))
+    ;; The allocation and read must agree on the concrete layout.
+    (for ([read '((struct.get $Closure2 $free0 (ref.cast (ref $Closure2) (local.get $clos)))
+                  (array.get $Free (local.get $free) (i32.const 0)))])
+      (define original (list root (thunk 'label.2 '() `(return ,read))))
       (check-equal? (bypass-linklet-startup-thunks original (seteq 'label.0)) original))
     (check-equal?
      (bypass-linklet-startup-thunks functions (seteq 'label.0))
      `((func $label.0
          ,constructor-body
          (block (result (ref eq)) ,store
-           (array.get $Free
-             (struct.get $Closure $free
+           (struct.get $Closure1 $free0
+             (ref.cast (ref $Closure1)
                (block (result (ref $Closure)) (global.get $closedapp-clos) ,@probes
                  (global.set $debug-current-procedure-name (global.get $symbol:label.2))
                  (global.set $debug-current-procedure (global.get $false))
-                 (call $debug-invoke-tick)))
-             (i32.const 0))))
+                 (call $debug-invoke-tick))))))
        ,constructor ,capture))
     (check-equal? (bypass-linklet-startup-thunks functions (seteq)) functions)
     ;; A nonempty argument vector must retain the call and its arity check.
@@ -511,13 +496,13 @@
        (thunk 'label.1 '() '(return_call $module-variable-make (global.get $symbol:quoted-symbol1)))))
     (define capture
       (without-procedure-probes
-       (thunk 'label.2 '() '(return (array.get $Free (local.get $free) (i32.const 0))))))
+       (thunk 'label.2 '() '(return (struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos)))))))
     (define store
       '(global.set $closedapp-clos
-         (struct.new $Closure (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
+         (struct.new $Closure1 (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
            (global.get $the-racket-realm) (ref.func $invoke-closure)
            (global.get $false) (ref.func $label.2)
-           (array.new_fixed $Free 1 (local.get $captured)))))
+           (local.get $captured))))
     (define root
       `(func $label.0
          (call $label.1 (global.get $dummy-closure) ,args)
@@ -530,10 +515,9 @@
         (block (result (ref eq)) ,@(startup-args-probes args)
           (call $module-variable-make (global.get $symbol:quoted-symbol1)))
         (block (result (ref eq)) ,store
-          (array.get $Free
-            (struct.get $Closure $free
-              (block (result (ref $Closure)) (global.get $closedapp-clos) ,@(startup-args-probes args)))
-            (i32.const 0)))))))
+          (struct.get $Closure1 $free0
+            (ref.cast (ref $Closure1)
+              (block (result (ref $Closure)) (global.get $closedapp-clos) ,@(startup-args-probes args)))))))))
 
 (module+ test
   (for* ([allocation? '(#f #t)] [procedure? '(#f #t)])

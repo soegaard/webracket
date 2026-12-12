@@ -277,7 +277,7 @@
                                                              (local.get $imports-node))))
                             (br $imports-loop)))
                (local.set $proc
-                          (struct.new $Closure
+                          (struct.new $ArrayClosure
                                       (i32.const 0)
                                       (global.get $false)
                                       (ref.i31
@@ -929,6 +929,7 @@
                (param $args (ref $Args))    ;; self instance, then imports
                (result     (ref eq))
 
+               (local $free  (ref $Free))
                (local $src   (ref eq))
                (local $self  (ref eq))
                (local $importss (ref eq))
@@ -936,14 +937,10 @@
 
                (if (i32.eqz (array.len (local.get $args)))
                    (then (return (global.get $void))))
-               (local.set $src
-                          (array.get $Free
-                                     (struct.get $Closure $free (local.get $clos))
-                                     (i32.const 0)))
-               (local.set $importss
-                          (array.get $Free
-                                     (struct.get $Closure $free (local.get $clos))
-                                     (i32.const 1)))
+               (local.set $free (struct.get $ArrayClosure $free
+                                           (ref.cast (ref $ArrayClosure) (local.get $clos))))
+               (local.set $src (array.get $Free (local.get $free) (i32.const 0)))
+               (local.set $importss (array.get $Free (local.get $free) (i32.const 1)))
                (local.set $self (array.get $Args (local.get $args) (i32.const 0)))
                (local.set $forms (call $linklet-datum-body-list (local.get $src)))
                (call $linklet-eval-sequence

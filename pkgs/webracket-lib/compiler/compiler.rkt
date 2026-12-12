@@ -18610,24 +18610,25 @@
        '(ref $Values)
        `(array.new_fixed $Values ,n ,@values)))
 
-    ;; generated-free-array : (listof any/c) -> any/c
-    ;;   Share the empty environment and charge the allocation budget only for fresh arrays.
-    (define (generated-free-array captures)
-      (if (null? captures)
-          '(global.get $empty-free)
-          (with-debug-allocation-tick
-           9
-           '(ref $Free)
-           `(array.new_fixed $Free ,(length captures) ,@captures))))
-
-    ;; closure-struct-type : (or/c 1 2 3 #f) -> symbol?
-    ;;   Select the same Wasm type for ordinary allocation, recursive shells and patching.
-    (define (closure-struct-type inline-arity)
+    ;; closure-struct-type : (or/c 1 2 3 #f) list? -> symbol?
+    ;;   Select the concrete layout for ordinary allocations and recursive shells.
+    (define (closure-struct-type inline-arity captures)
       (case inline-arity
         [(1) '$Closure1]
         [(2) '$Closure2]
         [(3) '$Closure3]
-        [else '$Closure]))
+        [else (if (null? captures) '$Closure '$ArrayClosure)]))
+
+    ;; closure-payload-fields : symbol? (listof any/c) -> (listof any/c)
+    ;;   Only array-backed closures allocate a separate environment and incur its tick.
+    (define (closure-payload-fields type captures)
+      (case type
+        [($ArrayClosure)
+         (list (with-debug-allocation-tick
+                9
+                '(ref $Free)
+                `(array.new_fixed $Free ,(length captures) ,@captures)))]
+        [else captures]))
 
     ;; generated-closure : symbol? (listof any/c) -> any/c
     ;;   Allocate a generated closure-like structure, optionally with a budget probe.
@@ -18820,16 +18821,6 @@
      ; If one of the ae1 ... are equal to dd,
      ; then the closure has a recursive reference.
 
-     ;; (type $Args      (array (mut (ref eq))))
-     ;; (type $Free      (array (mut (ref eq))))
-     ;; (rec
-     ;;  (type $Closure       (struct
-     ;;                         (field $code (ref $ClosureCode))
-     ;;                         (field $free (ref $Free))))
-     ;;  (type $ClosureCode  (func (param $clos (ref $Closure))
-     ;;                         (param $args (ref $Args))
-     ;;                         (result (ref eq)))))
-
      ;; Inferred name for the closure
      (define get-name
        (cond
@@ -18841,7 +18832,7 @@
      (define debug-id-expr
        (label-debug-id-expr l))
      (define inline-small-arity (inline-small-closure-arity-label l))
-     (define closure-type (closure-struct-type inline-small-arity))
+     (define closure-type (closure-struct-type inline-small-arity ae1))
 
      ; If there is no self-reference then allocation is simple.
      ; If there is a  self-reference we first need to allocate the closure,
@@ -18862,78 +18853,45 @@
          [(or '<effect> '<value> #f)                      e]
          [dest                               (Store! dest e)]))
      
-     ; (displayln (list dd))
      (define self-reference-indices
-       (for/list ([ae ae1]
-                  [i (in-naturals)]
-                  ; #:do   [(displayln (list 'ae ae)) (displayln (list 'dd dd))]
+       (for/list ([ae (in-list ae1)] [i (in-naturals)]
                   #:when (and (variable? ae) (syntax? dd)
                               (eq? (Var ae) (syntax-e dd))))
          i))
-
-     #;(displayln 'self-reference-indices)
-     #;(displayln self-reference-indices)
-     
+     (define captures
+       (for/list ([ae (in-list ae1)] [i (in-naturals)])
+         (if (memv i self-reference-indices) (Undefined) (AExpr3 ae <value>))))
+     (define allocation
+       (generated-closure
+        closure-type
+        `((i32.const 0)                  ; hash
+          ,get-name                      ; name
+          ,(Imm ar)                      ; arity
+          ,(if (null? self-reference-indices)
+               '(global.get $the-racket-realm)
+               '(global.get $false))
+          (ref.func $invoke-closure)
+          ,debug-id-expr
+          (ref.func ,(Label l))
+          ,@(closure-payload-fields closure-type captures))))
      (maybe-store-in-dest
-      (match self-reference-indices
-        ; no self-references
-        ['() (generated-closure
-              closure-type
-              `((i32.const 0)                  ; hash
-                ,get-name                      ; name:  #f or $Symbol
-                ,(Imm ar)                      ; arity: fixnum
-                (global.get $the-racket-realm) ; realm: #f or $Symbol
-                (ref.func $invoke-closure)     ; invoke (used by apply, map, etc.)
-                ,debug-id-expr                 ; debug-id
-                (ref.func ,(Label l))
-                ,@(if inline-small-arity
-                      (append (list '(global.get $empty-free))
-                              (for/list ([ae (in-list ae1)])
-                                (AExpr3 ae <value>)))
-                      (list (generated-free-array
-                             (for/list ([ae ae1])
-                               (AExpr3 ae <value>)))))))]
-        [(list is)
+      (cond
+        [(null? self-reference-indices) allocation]
+        [else
+         ;; The array reference is immutable. Patch just the recursive slots
+         ;; after allocating the closure, as for a letrec group.
          (define this (new-var #'$this))
-         (emit-local this '(ref $Closure))
+         (emit-local this `(ref ,closure-type))
          `(block (result (ref eq))
-                 ; 1. Allocate closure with dummy array of free variables.
-                 (local.set ,this
-                            ,(generated-closure
-                              closure-type
-                              `((i32.const 0)               ; hash
-                                ,get-name                   ; name:  #f or $Symbol
-                                ,(Imm ar)                   ; arity: todo
-                                (global.get $false)         ; realm: #f or $Symbol
-                                (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
-                                ,debug-id-expr              ; debug-id
-                                (ref.func ,(Label l))
-                                (global.get $empty-free)
-                                ,@(if inline-small-arity
-                                      (make-list inline-small-arity (Undefined))
-                                      '()))))
-                 ; 2. Fill in the correct array of free variables.
-                 ,@(if inline-small-arity
-                       (for/list ([ae (in-list ae1)]
-                                  [i (in-naturals)])
-                         `(struct.set ,closure-type
-                                      ,(string->symbol (~a "$free" i))
-                                      (ref.cast (ref ,closure-type) (local.get ,this))
-                                      ,(if (member i is)
-                                           `(local.get ,this)
-                                           (AExpr3 ae <value>))))
-                       (list
-                        `(struct.set $Closure $free
-                                     (ref.cast (ref $Closure) (local.get ,this))
-                                     ,(generated-free-array
-                                       (for/list ([ae ae1] [i (in-naturals)])
-                                         (if (member i is)
-                                             `(local.get ,this)
-                                             (AExpr3 ae <value>)))))))
-                 ; 3. Return the closure.
-                 (local.get ,this))]
-
-        [_ (error 'internal-error "")]))])
+                 (local.set ,this ,allocation)
+                 ,@(for/list ([i (in-list self-reference-indices)])
+                     (if inline-small-arity
+                         `(struct.set ,closure-type ,(string->symbol (~a "$free" i))
+                                      (local.get ,this) (local.get ,this))
+                         `(array.set $Free
+                                     (struct.get $ArrayClosure $free (local.get ,this))
+                                     (i32.const ,i) (local.get ,this))))
+                 (local.get ,this))]))])
   (CaseClosureAllocation : CaseClosureAllocation (cca dd) -> * ()
     ; dest = #f, means the cca is in value position
     [(case-closure ,s ,in ,l [,ar ,ca] ...)
@@ -18972,7 +18930,6 @@
                    (ref.func $invoke-case-closure)               ;; $invoke
                    ,debug-id-expr                                ;; $debug-id
                    (ref.func $code:case-lambda-dispatch)         ;; $code (dispatcher)
-                   (global.get $empty-free)                      ;; $free (unused here)
                    ,(Reference $ars)                             ;; $arities (typed field)
                    ,(Reference $as)))))                          ;; $arms (typed field)
      ]                                                                 
@@ -20360,6 +20317,7 @@
        (nanopass-case (LANF+closure AExpr) ca
          [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
           (define inline-small-arity (inline-small-letrec-closure-arity-label l))
+          (define type (closure-struct-type inline-small-arity ae1))
           (define payload
             (for/list ([entry (in-list (letrec-closure-payload-plan ca dest))])
               (match entry
@@ -20367,7 +20325,7 @@
                 [(list _i 'recursive _v) (Undefined)])))
           (Store! dest
                   (generated-closure
-                   (closure-struct-type inline-small-arity)
+                   type
                    `((i32.const 0)
                      ,(closure-name-expr in)
                      ,(Imm ar)
@@ -20375,9 +20333,7 @@
                      (ref.func $invoke-closure)
                      ,(closure-debug-id-expr l)
                      (ref.func ,(Label l))
-                     ,@(if inline-small-arity
-                           (cons '(global.get $empty-free) payload)
-                           (list (generated-free-array payload))))))]
+                     ,@(closure-payload-fields type payload))))]
          [(case-closure ,s ,in ,l [,ar ,ca*] ...)
           (define n (length ca*))
           (define ar* (canonicalize-arity-markers ar))
@@ -20391,7 +20347,6 @@
                      (ref.func $invoke-case-closure)
                      ,(closure-debug-id-expr l)
                      (ref.func $code:case-lambda-dispatch)
-                     (global.get $empty-free)
                      (array.new $I32Array (i32.const 0) (i32.const ,n))
                      (array.new $Array (global.get $null) (i32.const ,n)))))]
          [else (error 'AllocateClosure "internal error, got: ~a" ca)]))
@@ -20428,7 +20383,7 @@
             [(null? recursive-entries)
              '()]
             [inline-small-arity
-             (define type (closure-struct-type inline-small-arity))
+             (define type (closure-struct-type inline-small-arity ae1))
              (for/list ([entry (in-list recursive-entries)])
                (match-define (list i _kind v) entry)
                `(struct.set ,type ,(string->symbol (~a "$free" i))
@@ -20438,7 +20393,7 @@
              (define free-arr (emit-fresh-local 'free '(ref $Free) #f))
              (cons
               (Store! free-arr
-                      `(struct.get $Closure $free (ref.cast (ref $Closure) ,(Reference dd))))
+                      `(struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) ,(Reference dd))))
               (for/list ([entry (in-list recursive-entries)])
                 (match entry
                   [(list i _kind v)
@@ -20600,7 +20555,7 @@
                                                          (unreachable)))])
                                            )
                                           (if load-free?
-                                              '((local.set $free (struct.get $Closure $free (local.get $clos))))
+                                              '((local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos)))))
                                               '())
                                           (if synthetic-prefills
                                               (remove-redundant-initializer-prefills
@@ -20753,7 +20708,7 @@
                          (ref.cast (ref $Closure3) (local.get $clos)))]
            [_
             `(array.get $Free
-                        (struct.get $Closure $free (local.get $clos))
+                        (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos)))
                         (i32.const ,env-index))]))
        `(func ,(Label l)
               (export ,(~a (syntax-e (variable-id l))))
@@ -23376,7 +23331,7 @@
     (define (local-closure-shell-allocation? x)
       (match x
         [(list 'local.set _
-               (list 'struct.new '$Closure _ ... (list 'array.new_fixed '$Free _ slots ...)))
+               (list 'struct.new '$ArrayClosure _ ... (list 'array.new_fixed '$Free _ slots ...)))
          (ormap undefined-slot? slots)]
         [(list 'local.set _
                (list 'struct.new '$Closure1 _ ... slot))
@@ -23413,7 +23368,7 @@
     (define (local-closure-allocation? x)
       (match x
         [(list 'local.set _
-               (list 'struct.new '$Closure _ ...))
+               (list 'struct.new (or '$Closure '$ArrayClosure) _ ...))
          #t]
         [(list 'local.set _
                (list 'struct.new '$Closure1 _ ...))
@@ -23435,7 +23390,7 @@
         [(pair? x)
          (+ (match x
               [(list 'local.set _
-                     (list 'struct.new '$Closure _ ...
+                     (list 'struct.new '$ArrayClosure _ ...
                            (list 'array.new_fixed '$Free _ slots ...)))
                (if (ormap undefined-slot? slots) 1 0)]
               [(list 'local.set _

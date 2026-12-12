@@ -26,7 +26,7 @@
 ;;   Find closure, environment, or argument storage allocations in a folded Wasm function.
 (define (closure-storage? form)
   (match form
-    [(list* 'struct.new type _) #:when (regexp-match? #rx"^\\$Closure" (~a type)) #t]
+    [(list* 'struct.new (or '$Closure '$ArrayClosure '$Closure1 '$Closure2 '$Closure3 '$CaseClosure) _) #t]
     [(list* (or 'array.new_fixed 'array.new 'array.new_default) (or '$Free '$Args) _) #t]
     [(list parts ...) (ormap closure-storage? parts)]
     [_ #f]))

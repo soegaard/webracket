@@ -145,7 +145,7 @@ An isolated Wasm experiment cached just the 67 repeated handler sites on first u
 
 Racket permits a source lambda to reuse a procedure from an earlier evaluation of that same lambda. In a factory probe, native Racket and WebRacket both produced two distinct keys in a `hasheq` table. Sharing the returned closure changed that count to one. Sharing only the empty environment preserved both keys. [Racket object identity](https://docs.racket-lang.org/reference/Equality.html#%28part._model-eq%29) · [Identity probe](../local/closure-payoff/identity.json)
 
-The compiler now uses the existing `$empty-free` global for zero-length environments. Ordinary and recursive allocations count an array only when they construct one. A factory can still return distinct procedures with separate identity hashes. [Shared array](../pkgs/webracket-lib/compiler/runtime-wasm/core/closures.rkt#L17) · [Allocation and identity regressions](../test/debug-allocation-regression.rkt)
+The first optimization shared `$empty-free` for zero-length environments. The later `$ArrayClosure` change removed that global. Ordinary and recursive allocations count an array only when they construct one. A factory can still return distinct procedures with separate identity hashes. [Allocation and identity regressions](../test/debug-allocation-regression.rkt)
 
 The compiler also caches a closed unary handler when ANF introduces a private temporary for a singleton handler list immediately consumed by `catch*`. Each lifted label has its own nullable global per Wasm instance. The first evaluation creates the procedure. Skipped paths allocate nothing, and the handler list and protected thunk remain fresh. Capturing handlers still receive a new procedure on every evaluation.
 
@@ -159,7 +159,7 @@ Both modes saved 401 procedure allocations across 67 repeatedly evaluated handle
 
 ## Single-capture closures
 
-Both pipelines now use `$Closure1` for one captured value. The compiler chooses the layout from the converted capture list. A closure keeps its value in `$free0` and uses `$empty-free` for its inherited array field. If the variable is mutable, the field holds the shared box. Recursive closures patch the field after allocation. The allocation counter now includes recursive closure shells, case closures and their arms. [Layout selection](../pkgs/webracket-lib/compiler/compiler.rkt#L17025) · [Mutation and recursion regressions](../test/debug-allocation-regression.rkt#L193)
+Both pipelines now use `$Closure1` for one captured value. The compiler chooses the layout from the converted capture list. A closure keeps its value in `$free0`. The initial layout also inherited an array field that held `$empty-free`. If the variable is mutable, the field holds the shared box. Recursive closures patch the field after allocation. The allocation counter now includes recursive closure shells, case closures and their arms. [Layout selection](../pkgs/webracket-lib/compiler/compiler.rkt#L17025) · [Mutation and recursion regressions](../test/debug-allocation-regression.rkt#L193)
 
 | Dynamic allocations across six `test-basics` chunks | Analysis off | Analysis on |
 |---|---:|---:|
@@ -185,7 +185,7 @@ Across all three inline layouts, the default build now avoids 1,527 of the origi
 
 ## Unused environment loads
 
-The compiler emits the `$free` local and its initial load together only when the generated body or a local initializer needs the array. Ordinary argument setup and arity checks are unchanged. The startup matcher accepts closed wrappers with or without the old declaration and load. A wrapper that reads a capture still requires both. [Emitter](../pkgs/webracket-lib/compiler/compiler.rkt#L20551) · [Startup matcher](../pkgs/webracket-lib/compiler/runtime-wasm/bridge-startup-thunks.rkt#L127)
+The compiler emits the `$free` local and its initial load together only when the generated body or a local initializer needs the array. Ordinary argument setup and arity checks are unchanged. The startup matcher now recognizes closed wrappers without an environment load and single-capture wrappers that read `$Closure1.$free0` directly. [Emitter](../pkgs/webracket-lib/compiler/compiler.rkt#L20551) · [Startup matcher](../pkgs/webracket-lib/compiler/runtime-wasm/bridge-startup-thunks.rkt#L127)
 
 | Six `test-basics` chunks | Before | After | Saved | Reduction |
 |---|---:|---:|---:|---:|
@@ -195,6 +195,20 @@ The compiler emits the `$free` local and its initial load together only when the
 | Program bytes, analysis on | 2,169,623 | 2,088,618 | 81,005 | 3.73% |
 
 These are static instruction counts and warm program binary sizes with matching imports, excluding the shared runtime. Each removed load also removed one local declaration. All 12 outputs matched the preceding build, including the two known false leaves. Dynamic procedure counts were unchanged at 2,761 off and 2,629 on (0% change). [Production measurements](../local/closure-pruned-production/summary.json) · [Chromium startup results](../local/verify-separate/runs/20261212T125827-browser-et4nh1v6/browser-results.json)
+
+## Removing the inherited array reference
+
+Only `$ArrayClosure` and its subtypes now carry `$free`. The compiler keeps the inline limit at three captures. Closed procedures, inline procedures and `case-lambda` dispatchers each lose one field. The latter still own the arity table and array of arms. [Layouts](DESIGN-closure-conversion.md#71-runtime-type-definitions) · [Recursive capture and reflection tests](../test/debug-allocation-regression.rkt)
+
+| Analysis | Generated closures | Array-backed | One field smaller | Struct fields before → after | Reduction |
+|---|---:|---:|---:|---:|---:|
+| Off | 2,761 | 20 (0.72%) | 2,741 (99.28%) | 24,070 → 21,329 | 11.39% |
+| On | 2,629 | 15 (0.57%) | 2,614 (99.43%) | 22,876 → 20,262 | 11.43% |
+| Both runs | 5,390 | 35 (0.65%) | 5,355 (99.35%) | 46,946 → 41,591 | 11.41% |
+
+The counts weight each emitted layout by the number of times its constructor ran in the six `test-basics` chunks. They include inherited fields and exclude array elements, runtime-internal procedures, object headers and padding. Actual heap bytes depend on the Wasm engine. All 12 outputs matched the preceding build at `6afde66e5`, including the existing false leaves for `inexact-real?` and `printer boolean parameters`. The number of generated closures and nonempty capture arrays stayed the same in both modes. [Measurements](../local/closure-array-production/summary.json)
+
+With warm builds, the only import removed was `$empty-free`. Combined program Wasm across the six chunks fell from 2,181,426 to 2,178,267 bytes with analysis off (3,159 bytes, 0.14%) and from 2,088,618 to 2,085,689 with analysis on (2,929 bytes, 0.14%). The separate runtime grew from 1,096,224 to 1,096,275 bytes (51 bytes, 0.005%).
 
 ## Closure analysis readiness
 

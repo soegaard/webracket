@@ -384,6 +384,20 @@
                        (field $invoke (ref $ProcedureInvoker))
                        ; from $Closure
                        (field $debug-id (ref eq)) ;; $false or a $Symbol used for debug lookup
+                       (field $code   (ref $ClosureCode)))))
+
+          ;; Only closures backed by a capture array need the extra reference.
+          (type $ArrayClosure
+                (sub $Closure
+                     (struct
+                       ;; inherited $Procedure fields
+                       (field $hash   (mut i32))
+                       (field $name   (ref eq))
+                       (field $arity  (ref eq))
+                       (field $realm  (ref eq))
+                       (field $invoke (ref $ProcedureInvoker))
+                       ;; inherited $Closure fields
+                       (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
                        (field $free   (ref $Free)))))
 
@@ -399,7 +413,6 @@
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
-                       (field $free   (ref $Free))
                        ;; inline payload for the single captured value
                        (field $free0  (mut (ref eq))))))
 
@@ -415,7 +428,6 @@
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
-                       (field $free   (ref $Free))
                        ;; inline payload for the two captured values
                        (field $free0  (mut (ref eq)))
                        (field $free1  (mut (ref eq))))))
@@ -432,7 +444,6 @@
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
-                       (field $free   (ref $Free))
                        ;; inline payload for the three captured values
                        (field $free0  (mut (ref eq)))
                        (field $free1  (mut (ref eq)))
@@ -450,7 +461,6 @@
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))  ;; dispatcher
-                       (field $free   (ref $Free))         ;; can be an empty array
                        ;; new, typed payload
                        (field $arities (ref $I32Array))    ;; markers: m>=0 exact m; m<0 at least (-m-1)
                        (field $arms    (ref $Array)))))    ;; (ref eq) array of arm closures
@@ -520,8 +530,7 @@
                        (field $constructor-name (ref eq)))))          ;; For error reporting / printing ($Symbol or #f)
 
           (type $StructConstructorProcedure
-                ; current representation is a plain closure
-                (sub $Closure
+                (sub $ArrayClosure
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
@@ -534,8 +543,7 @@
 
 
           (type $StructPredicateProcedure
-                ; current representation is a plain closure
-                (sub $Closure
+                (sub $ArrayClosure
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
@@ -547,8 +555,7 @@
                        (field $free   (ref $Free)))))
 
           (type $StructAccessorProcedure
-                ; current representation is a plain closure
-                (sub $Closure
+                (sub $ArrayClosure
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
@@ -560,8 +567,7 @@
                        (field $free   (ref $Free)))))
 
           (type $StructMutatorProcedure
-                ; current representation is a plain closure
-                (sub $Closure
+                (sub $ArrayClosure
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
@@ -1129,3 +1135,26 @@
 
           ) ; rec
     ))
+
+(module+ test
+  (require rackunit)
+
+  (define declarations (cdr (assq 'rec (generate-shared-types))))
+  (define header '($hash $name $arity $realm $invoke $debug-id $code))
+  ;; check-layout : symbol? symbol? (listof symbol?) -> void?
+  ;;   Check the entire field sequence, including the inherited prefix.
+  (define (check-layout name parent payload)
+    (match-define `(type ,_ (sub ,base (struct ,fields ...)))
+      (findf (lambda (form) (eq? (second form) name)) declarations))
+    (check-eq? base parent)
+    (check-equal? (map second fields) (append header payload)))
+
+  (check-layout '$Closure '$Procedure '())
+  (check-layout '$ArrayClosure '$Closure '($free))
+  (check-layout '$Closure1 '$Closure '($free0))
+  (check-layout '$Closure2 '$Closure '($free0 $free1))
+  (check-layout '$Closure3 '$Closure '($free0 $free1 $free2))
+  (check-layout '$CaseClosure '$Closure '($arities $arms))
+  (for ([name '($StructConstructorProcedure $StructPredicateProcedure
+                $StructAccessorProcedure $StructMutatorProcedure)])
+    (check-layout name '$ArrayClosure '($free))))

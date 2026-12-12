@@ -2124,15 +2124,15 @@
                (param $args (ref $Args))
                (result      (ref eq))
 
-               (local $wrapper  (ref $Closure))
+               (local $wrapper  (ref $ArrayClosure))
                (local $original (ref $Procedure))
                (local $arg-count i32)
 
-               (local.set $wrapper (ref.cast (ref $Closure) (local.get $proc)))
+               (local.set $wrapper (ref.cast (ref $ArrayClosure) (local.get $proc)))
                (local.set $original
                           (ref.cast (ref $Procedure)
                                     (array.get $Free
-                                               (struct.get $Closure $free (local.get $wrapper))
+                                               (struct.get $ArrayClosure $free (local.get $wrapper))
                                                (i32.const 0))))
                (local.set $arg-count (array.len (local.get $args)))
                (if (i32.eqz
@@ -2154,7 +2154,7 @@
                (param $args (ref $Args))
                (result      (ref eq))
 
-               (local $wrapper (ref $Closure))
+               (local $wrapper (ref $ArrayClosure))
                (local $free    (ref $Free))
                (local $procs   (ref $Array))
                (local $single? (ref eq))
@@ -2172,8 +2172,8 @@
                (local.set $result (global.get $false))
                (local.set $vals   (array.new $Values (global.get $null) (i32.const 0)))
                (local.set $next   (array.new $Args (global.get $null) (i32.const 0)))
-               (local.set $wrapper (ref.cast (ref $Closure) (local.get $proc)))
-               (local.set $free    (struct.get $Closure $free (local.get $wrapper)))
+               (local.set $wrapper (ref.cast (ref $ArrayClosure) (local.get $proc)))
+               (local.set $free    (struct.get $ArrayClosure $free (local.get $wrapper)))
                (local.set $procs   (ref.cast (ref $Array)
                                               (array.get $Free (local.get $free) (i32.const 0))))
                (local.set $single? (array.get $Free (local.get $free) (i32.const 1)))
@@ -3093,7 +3093,7 @@
            (param $realm (ref eq))         ;; symbol? or #f
            (result       (ref eq))
 
-           (struct.new $Closure
+           (struct.new $ArrayClosure
                        (i32.const 0)
                        (local.get $name)
                        (local.get $arity)
@@ -3915,7 +3915,7 @@
                                             (ref.cast (ref eq) (local.get $procs))
                                             (local.get $single?)))
                 (return
-                 (struct.new $Closure
+                 (struct.new $ArrayClosure
                              (i32.const 0)
                              (global.get $symbol:compose)
                              (ref.i31 (i32.const -2))
@@ -3933,7 +3933,7 @@
                                        2
                                        (ref.cast (ref eq) (local.get $procs))
                                        (local.get $single?)))
-           (struct.new $Closure
+           (struct.new $ArrayClosure
                        (i32.const 0)
                        (global.get $symbol:compose)
                        (struct.get $Procedure $arity (local.get $p))

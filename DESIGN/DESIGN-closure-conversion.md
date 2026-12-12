@@ -357,7 +357,7 @@ representations the compiler currently uses.
 
 ### 7.1 Runtime type definitions
 
-The runtime representation lives in `runtime-wasm.rkt`.
+The compiler and runtime share [these Wasm types](../pkgs/webracket-lib/compiler/runtime-wasm/shared-types.rkt).
 
 The most important closure-related definitions are:
 
@@ -397,14 +397,22 @@ The most important closure-related definitions are:
              (field $realm    (ref eq))
              (field $invoke   (ref $ProcedureInvoker))
              (field $debug-id (ref eq))
-             (field $code     (ref $ClosureCode))
-             (field $free     (ref $Free)))))
+             (field $code     (ref $ClosureCode)))))
 ```
 
-For small closure payloads, the runtime also has specialized inline
-variants:
+Each subtype repeats the seven fields of `$Closure`, shown as `...` below.
 
 ```wat
+(type $ArrayClosure
+      (sub $Closure
+           (struct ... (field $free (ref $Free)))))
+
+(type $CaseClosure
+      (sub $Closure
+           (struct ... (field $arities (ref $I32Array))
+                       (field $arms (ref $Array)))))
+
+
 (type $Closure1
       (sub $Closure
            (struct ... (field $free0 (mut (ref eq))))))
@@ -429,12 +437,18 @@ These definitions already show the main representation split:
 - captured env payload may live in `$Free` or in the inline
   `$Closure1`/`$Closure2`/`$Closure3` fields
 
-Both compiler pipelines store one to three captures directly in the
-closure. The inherited `$free` field refers to `$empty-free` in these
-layouts and for closures with no captures. Four or more captures use
-a separate `$Free` array. The compiler chooses the layout from the
-converted capture list independently of `--enable-cc-analysis`.
+Both compiler pipelines use the converted capture list to select the
+layout. With no captures the seven fields of `$Closure` suffice. One to
+three captures go directly in mutable fields. Four or more go in the
+`$Free` array of an `$ArrayClosure`. Recursive bindings patch individual
+fields or array elements after allocation. The array reference is immutable.
+A `$CaseClosure` holds the arity table and the arms, each of which has
+its own layout.
 
+Runtime procedures with array-based payloads, including structure operations,
+also use `$ArrayClosure` or a subtype. Property reflection tests for
+`$ArrayClosure` before reading the array. All layouts retain the same
+`$ClosureCode` calling convention.
 
 ### 7.2 Ordinary closure-backed helpers
 

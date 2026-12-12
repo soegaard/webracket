@@ -73,7 +73,7 @@
           form))
       (check-not-equal? lifted '())
       (check-equal? (matching (lambda (x) (equal? x '(local $free (ref $Free)))) lifted) '())
-      (check-equal? (matching (lambda (x) (equal? x '(local.set $free (struct.get $Closure $free (local.get $clos)))))
+      (check-equal? (matching (lambda (x) (match x [`(local.set $free ,_) #t] [_ #f]))
                               lifted)
                     '()))
     ;; The initializer role authorizes prefill removal. Cell roles separately

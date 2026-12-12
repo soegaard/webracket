@@ -159,7 +159,7 @@
           form))
       (check-true (>= (length functions) 4))
       (define declaration '(local $free (ref $Free)))
-      (define load '(local.set $free (struct.get $Closure $free (local.get $clos))))
+      (define load '(local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos)))))
       (define readers
         (for/sum ([fn (in-list functions)])
           (define reads? (pair? (find-forms (lambda (x) (equal? x '(local.get $free))) fn)))
@@ -197,7 +197,7 @@
 
   (for ([lane (in-list '(monolithic split))])
     (for ([cc? '(#f #t)])
-      (test-case (format "empty environments share storage and preserve procedure identity ~a cc=~a" lane cc?)
+      (test-case (format "closed procedures omit capture storage and preserve procedure identity ~a cc=~a" lane cc?)
         (define source (build-path work "empty-environments.rkt"))
         (write-program source
           '(begin
@@ -215,7 +215,7 @@
         (define counters (fifth results))
         (check-equal? (second (assq 'closures counters)) 2)
         (check-equal? (second (assq 'free-arrays counters)) 0)
-        (check-true (string-contains? wat "(global.get $empty-free)"))
+        (check-false (string-contains? wat "$empty-free"))
         (check-false (string-contains? wat "(array.new_fixed $Free 0)")))
 
       (test-case (format "inline captures preserve shared mutation and recursion ~a cc=~a" lane cc?)
@@ -278,6 +278,39 @@
         (check-equal? (second (assq 'closures total)) 5)
         (check-equal? (second (assq 'free-arrays total)) 1)
         (check-true (regexp-match? #rx"[(]struct.set [$]Closure[23] [$]free" wat)))
+
+      (test-case (format "recursive array captures and property reflection ~a cc=~a" lane cc?)
+        (define source (build-path work "recursive-array.rkt"))
+        (write-program source
+          '(begin
+             (define (make-loop a b c d)
+               (letrec ([loop (lambda (n)
+                                (if (zero? n)
+                                    (list loop a b c d)
+                                    (loop (sub1 n))))])
+                 loop))
+             (define (make-inline a) (lambda () a))
+             (define (property-procedure? f)
+               (or (struct-type-property-accessor-procedure? f)
+                   (struct-type-property-predicate-procedure? f)))
+             (webracket-debug-allocation-budget! 1000)
+             (let* ([loop (make-loop 1 2 3 4)]
+                    [result (loop 10)])
+               (list (eq? loop (car result)) (cdr result)
+                     (property-procedure? (lambda () 0))
+                     (property-procedure? (make-inline 42))
+                     (property-procedure? (case-lambda [() 0] [(x) x]))
+                     (property-procedure? loop)
+                     (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "recursive-array-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (define results (read (open-input-string stdout)))
+        (check-equal? (take results 6) '(#t (1 2 3 4) #f #f #f #f))
+        (check-equal? (second (assq 'free-arrays (last results))) 1)
+        (check-true (string-contains? wat "(struct.new $ArrayClosure "))
+        (check-true (string-contains? wat "(array.set $Free ")))
 
       (test-case (format "recursive case closure and arms are counted ~a cc=~a" lane cc?)
         (define source (build-path work "recursive-case.rkt"))

@@ -1,27 +1,10 @@
 #lang racket
 
-(provide closure-empty-free-global-forms
-         closure-core-global-forms
+(provide closure-core-global-forms
          closure-core-global-names
          closure-global-forms
          closure-runtime-only-global-forms
          closure-runtime-global-forms)
-
-;; closure-empty-free-global-forms : (listof datum?)
-;;   Declare the shared empty closure free-variable array.
-(define closure-empty-free-global-forms
-  '(
-         ;; Closures
-
-         ; Closures with no free variables can share an empty array
-         (global $empty-free (ref $Free)
-                 (array.new $Free (global.get $null) (i32.const 0)))
-
-         ;; Closure invocation - invoke
-         #;(type $ProcedureInvoker
-                 (func (param $proc (ref $Procedure))
-                       (param $args (ref $Args))      ; an array of (ref eq)
-                       (result (ref eq))))))
 
 ;; closure-core-global-forms : (listof datum?)
 ;;   Declare stable closure support values shared by split modules.
@@ -35,8 +18,7 @@
                              (global.get $false)         ; realm: #f or $Symbol
                              (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
-                             (ref.func $placeholder-linklet-code)
-                             (global.get $empty-free)))
+                             (ref.func $placeholder-linklet-code)))
          (global $placeholder-linklet-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)               ; hash
@@ -45,8 +27,7 @@
                              (global.get $false)         ; realm: #f or $Symbol
                              (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
-                             (ref.func $dummy-code)
-                             (global.get $empty-free)))
+                             (ref.func $dummy-code)))
          (global $escape-continuation-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)
@@ -55,8 +36,7 @@
                              (global.get $false)
                              (ref.func $invoke-escape-continuation)
                              (global.get $false)
-                             (ref.func $dummy-code)
-                             (global.get $empty-free)))
+                             (ref.func $dummy-code)))
          (global $closedapp-clos (mut (ref $Closure)) (global.get $dummy-closure))))
 
 ;; closure-core-global-names : (listof symbol?)
@@ -69,7 +49,7 @@
 (define closure-runtime-only-global-forms
   '(
          (global $interpreted-linklet-retainer (ref $Closure)
-                 (struct.new $Closure
+                 (struct.new $ArrayClosure
                              (i32.const 0)
                              (global.get $false)
                              (ref.i31 (i32.const -1))
@@ -90,9 +70,7 @@
 
 ;; closure-global-forms : (listof datum?)
 ;;   Declare all closure-related globals used by the runtime.
-(define closure-global-forms
-  (append closure-empty-free-global-forms
-          closure-runtime-global-forms))
+(define closure-global-forms closure-runtime-global-forms)
 
 (module+ test
   (require rackunit)

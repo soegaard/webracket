@@ -432,8 +432,7 @@
                                              (global.get $false)
                                              (ref.func $invoke-closure)
                                              (global.get $false)
-                                             (ref.func $equal+hash-recur/equal)
-                                             (global.get $empty-free)))
+                                             (ref.func $equal+hash-recur/equal)))
                      (global.set $equal+hash-recur/equal-always
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -442,8 +441,7 @@
                                              (global.get $false)
                                              (ref.func $invoke-closure)
                                              (global.get $false)
-                                             (ref.func $equal+hash-recur/equal-always)
-                                             (global.get $empty-free)))
+                                             (ref.func $equal+hash-recur/equal-always)))
                      (global.set $equal+hash-recur/hash
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -452,8 +450,7 @@
                                              (global.get $false)
                                              (ref.func $invoke-closure)
                                              (global.get $false)
-                                             (ref.func $equal+hash-recur/hash)
-                                             (global.get $empty-free)))
+                                             (ref.func $equal+hash-recur/hash)))
                      (global.set $equal+hash-recur/hash-always
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -462,8 +459,7 @@
                                              (global.get $false)
                                              (ref.func $invoke-closure)
                                              (global.get $false)
-                                             (ref.func $equal+hash-recur/hash-always)
-                                             (global.get $empty-free)))))
+                                             (ref.func $equal+hash-recur/hash-always)))))
 
 ;; struct-property-identity-initializer-forms : (listof datum?)
 ;;   Initialize runtime struct-type property identities, excluding recur closures.
@@ -4998,7 +4994,7 @@
            (local $accessible-count i32)
 
            ;; Unpack free vars
-           (local.set $free            (struct.get $Closure $free (local.get $clos)))
+           (local.set $free            (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $who             (struct.get $Closure $name (local.get $clos)))
            (local.set $std             (ref.cast (ref $StructType)
                                                  (array.get $Free (local.get $free) (i32.const 0))))
@@ -5072,7 +5068,7 @@
            (local $field-count  i32)
            (local $arr          (ref $Array))
 
-           (local.set $free         (struct.get $Closure $free (local.get $clos)))
+           (local.set $free         (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $std          (ref.cast (ref $StructType) (array.get $Free (local.get $free) (i32.const 0))))
            (local.set $init-indices (array.get $Free (local.get $free) (i32.const 1)))
            (local.set $auto-indices (array.get $Free (local.get $free) (i32.const 2)))
@@ -5306,7 +5302,7 @@
            (local $accessible-count i32)
 
            ;; --- Unpack closure free vars ---
-           (local.set $free           (struct.get $Closure $free (local.get $clos)))
+           (local.set $free           (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $who            (struct.get $Closure $name (local.get $clos)))
            (local.set $std            (ref.cast (ref $StructType)
                                                 (array.get $Free (local.get $free) (i32.const 0))))
@@ -5428,7 +5424,7 @@
            (local $accessible-count i32)
 
            ;; --- Unpack free vars ---
-           (local.set $free           (struct.get $Closure $free (local.get $clos)))
+           (local.set $free           (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $who            (struct.get $Closure $name (local.get $clos)))
            (local.set $std            (ref.cast (ref $StructType)
                                                 (array.get $Free (local.get $free) (i32.const 0))))
@@ -5560,7 +5556,7 @@
            (param $realm             (ref eq)) ;; symbol
            (result                   (ref eq)) ;; returns a specialized mutator
 
-           (local $clos             (ref $Closure))
+           (local $clos             (ref $ArrayClosure))
            (local $code             (ref $ClosureCode))
            (local $free             (ref $Free))
            (local $std              (ref $StructType))
@@ -5591,7 +5587,7 @@
                       (i32.const 3)))
                (then (call $raise-make-struct-field-mutator:mutator-proc
                            (local.get $mutator-proc))))
-           (local.set $clos (ref.cast (ref $Closure) (local.get $mutator-proc)))
+           (local.set $clos (ref.cast (ref $ArrayClosure) (local.get $mutator-proc)))
 
            (local.set $field-pos
                       (call $exact-nonnegative-integer->i32/saturating
@@ -5601,7 +5597,7 @@
                            (local.get $field-pos-raw))))
 
            ;; --- Extract fields ---
-           (local.set $free           (struct.get $Closure $free (local.get $clos)))
+           (local.set $free           (struct.get $ArrayClosure $free (local.get $clos)))
            (local.set $std            (ref.cast (ref $StructType)
                                                 (array.get $Free
                                                            (local.get $free) (i32.const 0))))
@@ -5789,7 +5785,7 @@
            (local $v    (ref eq))
            (local $ok   i32)
 
-           (local.set $free (struct.get $Closure $free (local.get $clos)))
+           (local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $std  (ref.cast (ref $StructType)
                                       (array.get $Free (local.get $free) (i32.const 0))))
            (local.set $v    (array.get $Args (local.get $args) (i32.const 0)))
@@ -5886,7 +5882,7 @@
            (result (ref eq)) ;; closure: (λ (struct) field-value)
 
            ;; Locals
-           (local $accessor             (ref $Closure))
+           (local $accessor             (ref $ArrayClosure))
            (local $free                 (ref $Free))
            (local $std                  (ref $StructType))
            (local $super-count-fx       (ref eq))
@@ -5912,7 +5908,7 @@
                       (i32.const 2)))
                (then (call $raise-make-struct-field-accessor:accessor-proc
                            (local.get $accessor-proc))))
-           (local.set $accessor (ref.cast (ref $Closure) (local.get $accessor-proc)))
+           (local.set $accessor (ref.cast (ref $ArrayClosure) (local.get $accessor-proc)))
            ;; Check field-index is an exact nonnegative integer.
            (local.set $field-index
                       (call $exact-nonnegative-integer->i32/saturating
@@ -5954,7 +5950,7 @@
                (then (call $raise-make-struct-field-accessor:realm
                            (local.get $realm-checked))))
            ;; Build the name of the struct accessor
-           (local.set $free (struct.get $Closure $free (local.get $accessor)))
+           (local.set $free (struct.get $ArrayClosure $free (local.get $accessor)))
            (local.set $std  (ref.cast (ref $StructType)
                                       (array.get $Free (local.get $free) (i32.const 0))))
            (local.set $super-count-fx (array.get $Free (local.get $free) (i32.const 1)))
@@ -6040,7 +6036,7 @@
            (local $fields            (ref $Array))
            (local $who               (ref eq))
 
-           (local.set $free              (struct.get $Closure $free (local.get $clos)))
+           (local.set $free              (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $who               (struct.get $Closure $name (local.get $clos)))
            (local.set $std               (ref.cast (ref $StructType)
                                                    (array.get $Free (local.get $free) (i32.const 0))))
@@ -6143,7 +6139,7 @@
            (local $result       (ref eq))
            (local $vals         (ref $Values))
 
-           (local.set $free         (struct.get $Closure $free (local.get $clos)))
+           (local.set $free         (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $std          (ref.cast (ref $StructType) (array.get $Free (local.get $free) (i32.const 0))))
            (local.set $init-indices (array.get $Free (local.get $free) (i32.const 1)))
            (local.set $auto-indices (array.get $Free (local.get $free) (i32.const 2)))
@@ -6368,7 +6364,7 @@
            (local $sentinel       (ref eq))
            (local $val            (ref eq))
 
-           (local.set $free (struct.get $Closure $free (local.get $clos)))
+           (local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $prop
                       (ref.cast (ref $StructTypeProperty)
                                 (array.get $Free (local.get $free) (i32.const 0))))
@@ -6422,7 +6418,7 @@
            (local $rest-tail (ref eq))
            (local $given-count i32)
 
-           (local.set $free (struct.get $Closure $free (local.get $clos)))
+           (local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
            (local.set $prop
                       (ref.cast (ref $StructTypeProperty)
                                 (array.get $Free (local.get $free) (i32.const 0))))
@@ -6516,7 +6512,7 @@
            (unreachable))
 
      (func $struct-type-property-predicate->descriptor
-           (param $proc (ref $Closure))   ;; predicate closure
+           (param $proc (ref $ArrayClosure))   ;; predicate closure
            (result (ref eq))              ;; descriptor or #f
 
            (local $free (ref $Free))
@@ -6524,7 +6520,7 @@
            (local $prop (ref eq))
            (local $tag  (ref eq))
 
-           (local.set $free (struct.get $Closure $free (local.get $proc)))
+           (local.set $free (struct.get $ArrayClosure $free (local.get $proc)))
            (local.set $len  (array.len (local.get $free)))
            (if (i32.lt_u (local.get $len) (i32.const 2))
                (then (return (global.get $false))))
@@ -6540,7 +6536,7 @@
            (local.get $prop))
 
      (func $struct-type-property-accessor->descriptor
-           (param $proc (ref $Closure))   ;; accessor closure
+           (param $proc (ref $ArrayClosure))   ;; accessor closure
            (result (ref eq))              ;; descriptor or #f
 
            (local $free          (ref $Free))
@@ -6556,7 +6552,7 @@
            (local $clos-realm    (ref eq))
            (local $expected-name (ref eq))
 
-           (local.set $free (struct.get $Closure $free (local.get $proc)))
+           (local.set $free (struct.get $ArrayClosure $free (local.get $proc)))
            (local.set $len  (array.len (local.get $free)))
            (if (i32.lt_u (local.get $len) (i32.const 6))
                (then (return (global.get $false))))
@@ -6645,13 +6641,13 @@
              (param $v (ref eq))             ;; procedure?
              (result (ref eq))
 
-             (local $clos (ref $Closure))
+             (local $clos (ref $ArrayClosure))
              (local $prop (ref eq))
 
-             (if (i32.eqz (ref.test (ref $Closure) (local.get $v)))
+             (if (i32.eqz (ref.test (ref $ArrayClosure) (local.get $v)))
                  (then (return (global.get $false))))
 
-             (local.set $clos (ref.cast (ref $Closure) (local.get $v)))
+             (local.set $clos (ref.cast (ref $ArrayClosure) (local.get $v)))
              (local.set $prop (call $struct-type-property-accessor->descriptor
                                     (local.get $clos)))
 
@@ -6669,7 +6665,7 @@
              (param $prop-info  (ref eq))  ;; optional struct-type-property? (#f default)
              (result            (ref eq))
 
-             (local $clos     (ref $Closure))
+             (local $clos     (ref $ArrayClosure))
              (local $prop     (ref eq))
              (local $expected (ref eq))
 
@@ -6685,10 +6681,10 @@
                             (unreachable)))
                   (local.set $expected (local.get $prop-info))))
 
-             (if (i32.eqz (ref.test (ref $Closure) (local.get $v)))
+             (if (i32.eqz (ref.test (ref $ArrayClosure) (local.get $v)))
                  (then (return (global.get $false))))
 
-             (local.set $clos (ref.cast (ref $Closure) (local.get $v)))
+             (local.set $clos (ref.cast (ref $ArrayClosure) (local.get $v)))
              (local.set $prop (call $struct-type-property-predicate->descriptor
                                     (local.get $clos)))
 
@@ -7666,7 +7662,7 @@
                                        (ref.cast (ref eq) (local.get $prop))
                                        (ref.cast (ref eq) (local.get $prop))))
            (local.set $pred
-                      (struct.new $Closure
+                      (struct.new $ArrayClosure
                                   (i32.const 0)
                                   (global.get $false)
                                   (ref.i31 (i32.const 2))     ; arity = 1
@@ -7685,7 +7681,7 @@
                                        (local.get $realm)
                                        (local.get $accessor-name)))
            (local.set $acc
-                      (struct.new $Closure
+                      (struct.new $ArrayClosure
                                   (i32.const 0)
                                   (local.get $closure-name)
                                   (ref.i31 (i32.const -4))    ; arity-at-least 1 (optional fallback)

@@ -118,7 +118,6 @@
          (only-in "runtime-wasm/core/checkers.rkt"
                   checker-runtime-helper-forms)
          (only-in "runtime-wasm/core/closures.rkt"
-                  closure-empty-free-global-forms
                   closure-runtime-global-forms)
          (only-in "runtime-wasm/core/control-flow.rkt"
                   continuation-mark-runtime-helper-forms
@@ -962,7 +961,6 @@
                '()
                (runtime-ffi-state-primitive-global-forms ffi-state))
 
-         ,@closure-empty-free-global-forms
 
          ;; Procedure and primitive invocation helpers
          ;;   Implemented in runtime-wasm/core/procedures.rkt.
