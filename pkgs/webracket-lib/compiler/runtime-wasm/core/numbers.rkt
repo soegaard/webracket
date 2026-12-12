@@ -2444,11 +2444,13 @@
                (local $v/fl (ref $Flonum))
                (local $f64v f64)
 
-               ;; Case 1: Fixnum
+               ;; Case 1: Adding a tagged one preserves the fixnum tag.
                (if (call $fx?/i32 (local.get $v))
-                   (then (return (call $integer-add/2
-                                       (local.get $v)
-                                       (global.get $one)))))
+                   (then
+                    (if (ref.eq (local.get $v) ,(Imm most-positive-fixnum))
+                        (then (return (call $integer-add/2 (local.get $v) (global.get $one)))))
+                    (return (ref.i31 (i32.add (i31.get_s (ref.cast (ref i31) (local.get $v)))
+                                              (i32.const ,(immediate-rep 1)))))))
                ;; Case 2: Bignum
                (if (ref.test (ref $Bignum) (local.get $v))
                    (then (return (call $integer-add/2
@@ -2483,11 +2485,13 @@
 
                (local $v/fl (ref $Flonum))
                (local $f64v f64)
-               ;; Case 1: Fixnum
+               ;; Case 1: Subtracting a tagged one preserves the fixnum tag.
                (if (call $fx?/i32 (local.get $v))
-                   (then (return (call $integer-sub/2
-                                       (local.get $v)
-                                       (global.get $one)))))
+                   (then
+                    (if (ref.eq (local.get $v) ,(Imm most-negative-fixnum))
+                        (then (return (call $integer-sub/2 (local.get $v) (global.get $one)))))
+                    (return (ref.i31 (i32.sub (i31.get_s (ref.cast (ref i31) (local.get $v)))
+                                              (i32.const ,(immediate-rep 1)))))))
                ;; Case 2: Bignum
                (if (ref.test (ref $Bignum) (local.get $v))
                    (then (return (call $integer-sub/2
@@ -5595,6 +5599,7 @@
                  [else '()]))
              (define (binop $op $who $flop $intop $ratop $complexop
                             $exact-flop $fl-exactop [zero-mode #f])
+               (define fx-op (case zero-mode [(add) 'i32.add] [(sub) 'i32.sub] [else #f]))
                `(func ,$op (type $Prim2)
                       (param $x (ref eq))
                       (param $y (ref eq))
@@ -5605,6 +5610,22 @@
                       (local $x/is-complex i32)
                       (local $y/is-complex i32)
 
+                      ;; Two signed i31 operands always add or subtract within i32.
+                      ;; A signed i31 round trip detects overflow of the tagged
+                      ;; result. Let the integer helper promote it to a bignum.
+                      ,@(if fx-op
+                            `((local $result/tag i32)
+                              (if (i32.and (call $fx?/i32 (local.get $x))
+                                           (call $fx?/i32 (local.get $y)))
+                                  (then
+                                   (local.set $result/tag
+                                              (,fx-op (i31.get_s (ref.cast (ref i31) (local.get $x)))
+                                                      (i31.get_s (ref.cast (ref i31) (local.get $y)))))
+                                   (if (i32.eq (local.get $result/tag)
+                                               (i31.get_s (ref.i31 (local.get $result/tag))))
+                                       (then (return (ref.i31 (local.get $result/tag)))))
+                                   (return (call ,$intop (local.get $x) (local.get $y))))))
+                            '())
                       (local.set $x/is-complex (ref.test (ref $Complex) (local.get $x)))
                       (local.set $y/is-complex (ref.test (ref $Complex) (local.get $y)))
                       (if (i32.eqz
@@ -6173,25 +6194,20 @@
                  [(real)   (raise-expected-real who value)]
                  [else (error 'gencmp "unknown expected numeric contract: ~a" expected)]))
 
-             (define (cmp-result-test who)
-               (case who
-                 [(=)  `(i32.eqz (local.get $cmp/i32))]
-                 [(<)  `(i32.lt_s (local.get $cmp/i32) (i32.const 0))]
-                 [(>)  `(i32.gt_s (local.get $cmp/i32) (i32.const 0))]
-                 [(<=) `(i32.le_s (local.get $cmp/i32) (i32.const 0))]
-                 [(>=) `(i32.ge_s (local.get $cmp/i32) (i32.const 0))]
-                 [else (error 'gencmp "unknown comparator: ~a" who)]))
-
-             (define (cmp-result->boolean who)
+             ;; cmp-result->boolean : symbol? -> list?
+             ;;   Reject unordered results before comparing a three-way result to zero.
+             (define (cmp-result->boolean op)
                `((if (i32.eq (local.get $cmp/i32) (i32.const 2))
                      (then (return (global.get $false))))
                  (return
                   (if (result (ref eq))
-                      ,(cmp-result-test who)
+                      (,op (local.get $cmp/i32) (i32.const 0))
                       (then (global.get $true))
                       (else (global.get $false))))))
 
-             (define (gencmp cmp who expected fxcmp flcmp)
+             ;; gencmp : symbol? symbol? symbol? symbol? symbol? -> list?
+             ;;   Compare tagged fixnums directly and dispatch other number types.
+             (define (gencmp cmp who expected op flcmp)
                `(func ,cmp
                       (param $x (ref eq))
                       (param $y (ref eq))
@@ -6210,6 +6226,15 @@
                       (local $cmp/i32 i32)
                       (local $x-fl    (ref null $Flonum))
                       (local $y-fl    (ref null $Flonum))
+                      ;; Equal tag bits and a positive scale preserve signed order.
+                      (local.set $x/is-fx (call $fx?/i32 (local.get $x)))
+                      (local.set $y/is-fx (call $fx?/i32 (local.get $y)))
+                      (if (i32.and (local.get $x/is-fx) (local.get $y/is-fx))
+                          (then
+                           (return
+                            (select (result (ref eq)) (global.get $true) (global.get $false)
+                                    (,op (i31.get_s (ref.cast (ref i31) (local.get $x)))
+                                         (i31.get_s (ref.cast (ref i31) (local.get $y))))))))
                       ,@(if (eq? expected 'number)
                             `((local.set $x/is-complex
                                          (ref.test (ref $Complex) (local.get $x)))
@@ -6230,14 +6255,10 @@
                                                  (local.get $x)
                                                  (local.get $y))))))
                             '())
-                      ;; --- Check if x is a fixnum ---
-                      (local.set $x/is-fx (call $fx?/i32 (local.get $x)))
                       ;; --- Check if x is a bignum ---
                       (local.set $x/is-big (ref.test (ref $Bignum) (local.get $x)))
                       ;; --- Check if x is an exact rational ---
                       (local.set $x/is-rat (ref.test (ref $Rational) (local.get $x)))
-                      ;; --- Check if y is a fixnum ---
-                      (local.set $y/is-fx (call $fx?/i32 (local.get $y)))
                       ;; --- Check if y is a bignum ---
                       (local.set $y/is-big (ref.test (ref $Bignum) (local.get $y)))
                       ;; --- Check if y is an exact rational ---
@@ -6251,7 +6272,7 @@
                                       (call $integer-compare/i32
                                             (local.get $x)
                                             (local.get $y)))
-                           ,@(cmp-result->boolean who)))
+                           ,@(cmp-result->boolean op)))
                       ;; --- Exact rational pairs compare by cross multiplication. ---
                       (if (i32.and
                            (i32.or (i32.or (local.get $x/is-fx) (local.get $x/is-big))
@@ -6263,7 +6284,7 @@
                                       (call $exact-rational-compare/i32
                                             (local.get $x)
                                             (local.get $y)))
-                           ,@(cmp-result->boolean who)))
+                           ,@(cmp-result->boolean op)))
                       ;; --- Check if x is a flonum ---
                       (local.set $x/is-fl (ref.test (ref $Flonum) (local.get $x)))
                       ;; --- Raise if x is not a number ---
@@ -6293,7 +6314,7 @@
                                       (call $integer-flonum-compare/i32
                                             (local.get $x)
                                             (ref.cast (ref $Flonum) (local.get $y))))
-                           ,@(cmp-result->boolean who)))
+                           ,@(cmp-result->boolean op)))
                       (if (i32.and
                            (local.get $x/is-fl)
                            (i32.or (local.get $y/is-fx) (local.get $y/is-big)))
@@ -6307,7 +6328,7 @@
                                 (local.set $cmp/i32
                                            (i32.sub (i32.const 0)
                                                    (local.get $cmp/i32)))))
-                           ,@(cmp-result->boolean who)))
+                           ,@(cmp-result->boolean op)))
                       ;; --- Rational/flonum mixed cases compare against the exact binary flonum value. ---
                       (if (i32.and (local.get $x/is-rat) (local.get $y/is-fl))
                           (then
@@ -6315,7 +6336,7 @@
                                       (call $exact-rational-flonum-compare/i32
                                             (local.get $x)
                                             (ref.cast (ref $Flonum) (local.get $y))))
-                           ,@(cmp-result->boolean who)))
+                           ,@(cmp-result->boolean op)))
                       (if (i32.and (local.get $x/is-fl) (local.get $y/is-rat))
                           (then
                            (local.set $cmp/i32
@@ -6327,10 +6348,7 @@
                                 (local.set $cmp/i32
                                            (i32.sub (i32.const 0)
                                                     (local.get $cmp/i32)))))
-                           ,@(cmp-result->boolean who)))
-                      ;; --- If both are fixnums, use fx< ---
-                      (if (i32.and (local.get $x/is-fx) (local.get $y/is-fx))
-                          (then (return (call ,fxcmp (local.get $x) (local.get $y)))))
+                           ,@(cmp-result->boolean op)))
                       ;; --- If both are flonums, use fl< ---
                       (if (i32.and (local.get $x/is-fl) (local.get $y/is-fl))
                           (then (return (call ,flcmp (local.get $x) (local.get $y)))))
@@ -6346,11 +6364,11 @@
                             (ref.as_non_null (local.get $x-fl))
                             (ref.as_non_null (local.get $y-fl)))))
 
-             (list (gencmp '$=/2  '=  'number '$fx=/2  '$fl=/2)   ; maybe specialize this one?
-                   (gencmp '$</2  '<  'real   '$fx</2  '$fl</2)
-                   (gencmp '$>/2  '>  'real   '$fx>/2  '$fl>/2)
-                   (gencmp '$<=/2 '<= 'real   '$fx<=/2 '$fl<=/2)
-                   (gencmp '$>=/2 '>= 'real   '$fx>=/2 '$fl>=/2)))
+             (list (gencmp '$=/2  '=  'number 'i32.eq   '$fl=/2)
+                   (gencmp '$</2  '<  'real   'i32.lt_s '$fl</2)
+                   (gencmp '$>/2  '>  'real   'i32.gt_s '$fl>/2)
+                   (gencmp '$<=/2 '<= 'real   'i32.le_s '$fl<=/2)
+                   (gencmp '$>=/2 '>= 'real   'i32.ge_s '$fl>=/2)))
 
          ;; Variadic Number Comparators
          ,@(let ()

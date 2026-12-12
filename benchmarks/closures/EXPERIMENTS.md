@@ -426,3 +426,47 @@ test-basics chunk, nine fresh processes timed the Wasm entry call,
 including result construction. Totals sum per-program medians. Separate
 instrumented copies counted operations in one batch or chunk and checked
 the same answers.
+
+## Guarded fixnum arithmetic and comparisons
+
+Baseline `884d91aa1` already passes two arguments to subtraction directly.
+The arithmetic version also passes two arguments to addition directly and
+specializes fixnums in the shared helpers for `+`, `-`, `add1` and `sub1`.
+The final version adds early fixnum comparisons in `=`, `<`, `>`, `<=` and
+`>=`. Percentages compare both changes with the baseline.
+
+| Workload | Pairs removed | Baseline ms | Arithmetic ms | Both ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 0 | 6.043 | 4.637 | 2.978 | -50.72% |
+| cpstak | 0 | 7.875 | 6.107 | 5.120 | -34.98% |
+| scheme-c2 | 107,000 | 7.257 | 6.500 | 6.600 | -9.06% |
+| scheme-i2 | 100,000 | 47.164 | 46.448 | 46.788 | -0.80% |
+| lattice2 | 551,822 | 2,694.350 | 2,700.299 | 2,694.059 | -0.01% |
+| mazefun | 222,700 | 50.229 | 35.508 | 23.991 | -52.24% |
+| nfa | 0 | 35.288 | 34.734 | 34.362 | -2.62% |
+| Closure total | 981,522 | 2,848.206 | 2,834.234 | 2,813.898 | -1.20% |
+| test-basics | 51,976 | 155.208 | 155.143 | 154.818 | -0.25% |
+
+| Metric | Baseline | Arithmetic | Both | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Closure suite · Tracked allocations | 10,880,876 | 9,899,354 | 9,899,354 | -9.02% |
+| Closure suite · Program bytes | 178,838 | 178,722 | 178,722 | -0.06% |
+| Closure suite · Bytes including shared runtime | 1,269,723 | 1,269,799 | 1,269,891 | +0.01% |
+| Closure suite · WebRacket build (ms) | 1,121.561 | 1,118.291 | 1,055.738 | -5.87% |
+| Closure suite · V8 compilation (ms) | 4.134 | 4.101 | 4.131 | -0.07% |
+| test-basics · Tracked allocations | 438,685 | 386,709 | 386,709 | -11.85% |
+| test-basics · Program bytes | 2,024,325 | 2,022,893 | 2,022,888 | -0.07% |
+| test-basics · Bytes including shared runtime | 3,115,210 | 3,113,970 | 3,114,057 | -0.04% |
+| test-basics · WebRacket build (ms) | 5,300.110 | 5,095.544 | 5,230.053 | -1.32% |
+| test-basics · V8 compilation (ms) | 6.925 | 7.010 | 7.060 | +1.95% |
+
+The shared runtime grew from 1,090,885 to 1,091,169 bytes (+284 bytes).
+Each binary addition avoided two rest pairs. Closure and array counts
+stayed the same. All six test-basics chunks matched the baseline output,
+including the existing two failures. This comparison used the same
+measurement protocol as the preceding experiment. Small timing differences
+are sensitive to process order and background load.
+
+`lattice2` accounted for 94.6% of baseline execution time and ran in
+nearly the same time with both changes. The other six workloads together
+fell from 153.856 ms to 119.839 ms (−22.11%).

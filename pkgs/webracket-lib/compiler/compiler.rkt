@@ -19418,9 +19418,9 @@
             [else  (generated-values-array n aes)])]
          [(memq sym '(range range-proc))
           (inline-range sym ae1)]
-         [(and (memq sym '(- = < > <= >=)) (= (length ae1) 2))
-          ;; These variadic primitives call the same binary helper after
-          ;; unpacking the rest list. Pass the two operands directly.
+         [(and (memq sym '(+ - = < > <= >=)) (= (length ae1) 2))
+          ;; The binary helpers check both operands in order. For + the
+          ;; variadic fold starts with exact zero, an identity in $+/2.
           (inline-prim/fixed (string->symbol (~a sym "/2")) ae1 2)]
          [spec
           (inline-prim/spec spec sym ae1)]

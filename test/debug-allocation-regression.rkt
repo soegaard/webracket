@@ -172,20 +172,20 @@
                  functions)
      '()))
 
-  (test-case "binary subtraction needs neither a rest pair nor its allocation probe"
+  (test-case "binary addition and subtraction need no rest pairs or allocation probes"
     (define functions
       (parameterize ([current-debug-allocations? #t]
                      [current-enable-simplify? #f]
                      [current-frontend-cache-enabled? #f])
-        (lifted-functions (comp #'(lambda (x y) (- x y))))))
+        (lifted-functions (comp #'(lambda (x y) (+ (+ 1 x) (- (+ y 1) x)))))))
     (define operations
       (find-forms (lambda (form)
                     (match form
-                      [`(,(or 'call 'return_call) ,(or '$- '$-/2 '$debug-allocation-tick) ,_ ...) #t]
+                      [`(,(or 'call 'return_call) ,(or '$+ '$+/2 '$- '$-/2 '$debug-allocation-tick) ,_ ...) #t]
                       [`(struct.new $Pair ,_ ...) #t]
                       [_ #f]))
                   functions))
-    (check-equal? (map second operations) '($-/2)))
+    (check-equal? (map second operations) '($+/2 $+/2 $-/2 $+/2)))
 
   (test-case "only proven single-result primitives skip binding checks"
     ;; checks : syntax? -> list?
@@ -578,6 +578,32 @@
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
+
+    (test-case (format "guarded arithmetic preserves promotion and numeric fallbacks ~a" lane)
+      (define source (build-path work "guarded-arithmetic.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           (define (mark n) (set! seen (cons n seen)) n)
+           (define (probe x y)
+             (list (+ x y) (- x y) (add1 x) (sub1 x) (+ x 1) (+ 1 x) (- x 1)
+                   (= x y) (< x y) (<= x y) (> x y) (>= x y)))
+           (list (probe 536870911 1) (probe -536870912 1)
+                 (probe 536870911 -536870912) (probe -536870912 536870911)
+                 (probe -536870912 -536870912) (probe 536870911 536870911)
+                 (probe -536870911 -1) (probe 536870910 1)
+                 (probe 536870912 1) (probe -536870913 -1)
+                 (probe -2 1/2) (probe 1.5 -3) (probe 0 0)
+                 (eqv? (+ (mark -0.0) 0) -0.0)
+                 (+ (mark 10) (mark 20)) (+) (+ 5) (+ 1 2 3) (apply + '(4 5))
+                 (let ([+ (lambda (x y) (list y x))]) (+ 1 2))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "arithmetic-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
 
     (test-case (format "values and numeric argument handling ~a" lane)
       (define source (build-path work "values-comparisons.rkt"))
