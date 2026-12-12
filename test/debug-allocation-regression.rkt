@@ -208,6 +208,20 @@
     (check-equal? (map second operations)
                   '($+/2 $+/2 $-/2 $+/2 $*/2 $/2 $min/2 $max/2 $gcd/2 $lcm/2)))
 
+  (test-case "binary and even-length bitwise folds omit the final identity operation"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x y)
+                   (begin (bitwise-and x y) (bitwise-ior x y) (bitwise-xor x y)
+                          (bitwise-xor x y y x)))))))
+    (check-equal?
+     (find-forms (lambda (x) (memq x '($bitwise-and/2 $bitwise-ior/2 $bitwise-xor/2)))
+                 functions)
+     '($bitwise-and/2 $bitwise-ior/2 $bitwise-xor/2
+       $bitwise-xor/2 $bitwise-xor/2 $bitwise-xor/2)))
+
   (test-case "only proven single results skip binding checks"
     ;; checks : syntax? -> list?
     ;;   Inspect the emitted operations before any simplifier can remove the binding.
@@ -668,7 +682,14 @@
            (define (mark n) (set! seen (cons n seen)) n)
            (define (probe x y)
              (list (* x y) (/ x y) (min x y) (max x y) (gcd x y) (lcm x y)))
+           (define (bits x y)
+             (list (bitwise-and x y) (bitwise-ior x y) (bitwise-xor x y)
+                   (bitwise-ior x y -8) (bitwise-and x y -3 -5)))
            (list (probe -6 4) (probe -2/3 4/9) (probe 0 -7) (probe -6.0 4)
+                 (bits -17 5) (bits 1099511627777 -9)
+                 (bitwise-and) (bitwise-ior) (bitwise-xor) (bitwise-and (mark 6))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'bad-bit)])
+                   (bitwise-xor (mark 'bad) (mark 8)))
                  (* (mark 536870911) (mark 3)) (* (mark 2+3i) 4)
                  (eqv? (* (mark -0.0) 3) -0.0) (* (mark 0) +inf.0)
                  (/ (mark 9) (mark 2)) (*) (* 2 3 4) (/ 4) (/ 12 2 3)

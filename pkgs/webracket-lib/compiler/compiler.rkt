@@ -19507,6 +19507,7 @@
                 [(bitwise-and) (Imm -1)]
                 [else           '(global.get $zero)])]
              [(list _) `(call ,$prim ,(build-rest-args aes))]
+             [(list ae0 ae1) `(call ,$op ,ae0 ,ae1)]
              [(list* ae0 ae1 aes*)
               `(call ,$op (call ,$op ,ae0 ,ae1) ,(loop aes*))]))]
 
