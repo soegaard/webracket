@@ -1182,7 +1182,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -1235,7 +1235,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -1314,7 +1314,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -1365,7 +1365,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -3121,7 +3121,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -3174,7 +3174,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -3257,7 +3257,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -3310,7 +3310,7 @@
                                   (global.get $true))
                       (then
                        (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                       (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                       (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                        (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                        (return_call_ref $ProcedureInvoker
                                         (local.get $proc)
@@ -4298,7 +4298,7 @@
                                       (local.get $ht)
                                       (local.get $key)
                                       (local.get $fail))))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
                (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
                (array.set $Args (local.get $args) (i32.const 0) (local.get $old-value))
                (local.set $new-value

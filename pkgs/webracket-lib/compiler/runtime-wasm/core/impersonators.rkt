@@ -201,7 +201,7 @@
            (if (ref.eq (call $procedure? (local.get $fallback)) (global.get $true))
                (then
                 (local.set $proc (ref.cast (ref $Procedure) (local.get $fallback)))
-                (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                 (return_call_ref $ProcedureInvoker
                                  (local.get $proc)
                                  (array.new_fixed $Args 0)

@@ -440,11 +440,11 @@
                (local.set $handler-proc
                           (ref.cast (ref $Procedure) (local.get $handler)))
                (local.set $handler-inv
-                          (struct.get $Procedure $invoke (local.get $handler-proc)))
+                          (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
                (local.set $thunk-proc
                           (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv
-                          (struct.get $Procedure $invoke (local.get $thunk-proc)))
+                          (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
 
                (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
                (local.set $thunk-args   (array.new $Args (global.get $null) (i32.const 0)))
@@ -528,15 +528,15 @@
                (local.set $pred-proc
                           (ref.cast (ref $Procedure) (local.get $pred)))
                (local.set $pred-inv
-                       (struct.get $Procedure $invoke (local.get $pred-proc)))
+                       (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $pred-proc))))
                (local.set $handler-proc
                           (ref.cast (ref $Procedure) (local.get $handler)))
                (local.set $handler-inv
-                       (struct.get $Procedure $invoke (local.get $handler-proc)))
+                       (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
                (local.set $thunk-proc
                           (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv
-                        (struct.get $Procedure $invoke (local.get $thunk-proc)))
+                        (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
 
                ;; Preallocate argument arrays.
                (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
@@ -676,7 +676,7 @@
 
                ;; Prepare invokers and argument arrays.
                (local.set $thunk-proc   (ref.cast (ref $Procedure) (local.get $thunk)))
-               (local.set $thunk-inv    (struct.get $Procedure $invoke (local.get $thunk-proc)))
+               (local.set $thunk-inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
                (local.set $thunk-args   (array.new $Args (global.get $null) (i32.const 0)))
                (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
                (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
@@ -735,7 +735,7 @@
                                       (unreachable)))
 
                             (local.set $pred-proc (ref.cast (ref $Procedure) (local.get $pred-val)))
-                            (local.set $pred-inv  (struct.get $Procedure $invoke (local.get $pred-proc)))
+                            (local.set $pred-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $pred-proc))))
                             (array.set $Args (local.get $pred-args) (i32.const 0) (local.get $exn-val))
                             (local.set $pred-result
                                        (call_ref $ProcedureInvoker
@@ -751,7 +751,7 @@
                                  (local.set $pred-node    (local.get $pred-tail))
                                  (local.set $handler-node (local.get $handler-tail))
                                  (local.set $handler-proc (ref.cast (ref $Procedure) (local.get $handler-val)))
-                                 (local.set $handler-inv  (struct.get $Procedure $invoke (local.get $handler-proc)))
+                                 (local.set $handler-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
                                  (array.set $Args (local.get $handler-args) (i32.const 0) (local.get $exn-val))
                                  (return_call_ref $ProcedureInvoker
                                                   (local.get $handler-proc)
@@ -1063,9 +1063,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)     ; <-- a name symbol !?
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1088,9 +1089,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1113,9 +1115,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1138,9 +1141,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1161,9 +1165,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1741,9 +1746,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-kernel-exn-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-kernel-exn-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1764,9 +1770,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-kernel-exn-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-kernel-exn-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1787,9 +1794,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1810,9 +1818,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1833,9 +1842,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -1858,9 +1868,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -2402,9 +2413,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -2427,9 +2439,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -2452,9 +2465,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -2786,9 +2800,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -2893,9 +2908,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3000,9 +3016,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3185,9 +3202,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3359,9 +3377,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3485,9 +3504,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3632,9 +3652,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3766,9 +3787,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3873,9 +3895,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -3980,9 +4003,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -4261,9 +4285,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -4288,9 +4313,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -4313,9 +4339,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 

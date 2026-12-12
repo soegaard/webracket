@@ -280,13 +280,14 @@
                           (struct.new $ArrayClosure
                                       (i32.const 0)
                                       (global.get $false)
-                                      (ref.i31
-                                       (i32.shl
-                                        (i32.add (local.get $import-count)
-                                                 (i32.const 1))
-                                        (i32.const 1)))
-                                      (global.get $false)
-                                      (ref.func $invoke-closure)
+                                      (struct.new $ProcedureInfo
+                                        (ref.i31
+                                         (i32.shl
+                                          (i32.add (local.get $import-count)
+                                                   (i32.const 1))
+                                          (i32.const 1)))
+                                        (global.get $false)
+                                        (ref.func $invoke-closure))
                                       (global.get $false)
                                       (ref.func $interpreted-linklet-code)
                                       (array.new_fixed $Free 2
@@ -1598,7 +1599,7 @@
                (local.set $proc
                           (ref.cast (ref $Procedure)
                                     (struct.get $CompiledLinklet $proc (local.get $compiled))))
-               (local.set $invoke (struct.get $Procedure $invoke (local.get $proc)))
+               (local.set $invoke (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                (local.set $args
                           (array.new $Args
                                      (global.get $null)
@@ -1804,7 +1805,7 @@
                (local.set $proc
                           (ref.cast (ref $Procedure)
                                     (struct.get $CompiledLinklet $proc (local.get $compiled))))
-               (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+               (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
 
                (local.set $args
                           (array.new $Args

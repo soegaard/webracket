@@ -18880,11 +18880,12 @@
         closure-type
         `((i32.const 0)                  ; hash
           ,get-name                      ; name
-          ,(Imm ar)                      ; arity
-          ,(if (null? self-reference-indices)
-               '(global.get $the-racket-realm)
-               '(global.get $false))
-          (ref.func $invoke-closure)
+          (struct.new $ProcedureInfo
+                      ,(Imm ar)
+                      ,(if (null? self-reference-indices)
+                           '(global.get $the-racket-realm)
+                           '(global.get $false))
+                      (ref.func $invoke-closure))
           ,debug-id-expr
           (ref.func ,(Label l))
           ,@(closure-payload-fields closure-type captures))))
@@ -18939,9 +18940,10 @@
                ,(generated-case-closure
                  `((i32.const 0)                                 ;; $hash
                    ,name-expr                                    ;; $name
-                   ,arity-expr                                   ;; $arity = normalized set
-                   (global.get $false)                           ;; $realm
-                   (ref.func $invoke-case-closure)               ;; $invoke
+                   (struct.new $ProcedureInfo
+                               ,arity-expr
+                               (global.get $false)
+                               (ref.func $invoke-case-closure))
                    ,debug-id-expr                                ;; $debug-id
                    (ref.func $code:case-lambda-dispatch)         ;; $code (dispatcher)
                    ,(Reference $ars)                             ;; $arities (typed field)
@@ -19693,7 +19695,7 @@
      (emit-local proc-raw '(ref eq) '(global.get $false))
 
      ;; The dynamic invoker for the procedure
-     (define inv `(struct.get $Procedure $invoke (local.get ,proc)))
+     (define inv `(struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get ,proc))))
 
      ;; Tail-call the invoker with raw args
      (define work
@@ -19769,18 +19771,18 @@
                 `(return_call_ref $ProcedureInvoker
                                   ,proc-closedapp
                                   ,args
-                                  (struct.get $Procedure $invoke ,proc-closedapp))
+                                  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info ,proc-closedapp)))
                 (cond
                   [(eq? dd <effect>)
                    `(drop (call_ref $ProcedureInvoker
                                     ,proc-closedapp
                                     ,args
-                                    (struct.get $Procedure $invoke ,proc-closedapp)))]
+                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info ,proc-closedapp))))]
                   [else
                    `(call_ref $ProcedureInvoker
                               ,proc-closedapp
                               ,args
-                              (struct.get $Procedure $invoke ,proc-closedapp))])))
+                              (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info ,proc-closedapp)))])))
 
           (define invoke-direct
             (if tc
@@ -20343,9 +20345,10 @@
                    type
                    `((i32.const 0)
                      ,(closure-name-expr in)
-                     ,(Imm ar)
-                     (global.get $false)
-                     (ref.func $invoke-closure)
+                     (struct.new $ProcedureInfo
+                                 ,(Imm ar)
+                                 (global.get $false)
+                                 (ref.func $invoke-closure))
                      ,(closure-debug-id-expr l)
                      (ref.func ,(Label l))
                      ,@(closure-payload-fields type payload))))]
@@ -20357,9 +20360,10 @@
                   (generated-case-closure
                    `((i32.const 0)
                      ,(closure-name-expr in)
-                     ,arity-expr
-                     (global.get $false)
-                     (ref.func $invoke-case-closure)
+                     (struct.new $ProcedureInfo
+                                 ,arity-expr
+                                 (global.get $false)
+                                 (ref.func $invoke-case-closure))
                      ,(closure-debug-id-expr l)
                      (ref.func $code:case-lambda-dispatch)
                      (array.new $I32Array (i32.const 0) (i32.const ,n))

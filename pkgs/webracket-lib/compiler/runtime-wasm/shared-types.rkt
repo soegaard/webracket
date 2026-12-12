@@ -282,19 +282,21 @@
                                              (field $hash (mut i32))
                                              (field $name (ref eq)))))
 
+          ;; Shared by procedures with the same arity, realm and calling convention.
+          ;; An arity is a tagged marker (n for exact n, -n-1 for at least n)
+          ;; or a private array of markers for multiple accepted arities.
+          (type $ProcedureInfo
+                (struct
+                  (field $arity  (ref eq))
+                  (field $realm  (ref eq))
+                  (field $invoke (ref $ProcedureInvoker))))
+
           (type $Procedure
                 (sub $Heap
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0)
-                       ;                              +n means precisely n
-                       ;                               0 means precisely 0
-                       ;                              -1 means at least  0
-                       ;                              -2 means at least  1
-                       ;                              -n means at least n-1
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker)))))
+                       (field $info   (ref $ProcedureInfo)))))
 
           (type $ProcedureInvoker
                 (func (param $proc (ref $Procedure))
@@ -379,9 +381,7 @@
                        ; from $Procedure
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ; from $Closure
                        (field $debug-id (ref eq)) ;; $false or a $Symbol used for debug lookup
                        (field $code   (ref $ClosureCode)))))
@@ -393,9 +393,7 @@
                        ;; inherited $Procedure fields
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
@@ -407,9 +405,7 @@
                        ;; inherited $Procedure fields
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
@@ -422,9 +418,7 @@
                        ;; inherited $Procedure fields
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
@@ -438,9 +432,7 @@
                        ;; inherited $Procedure fields
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
@@ -455,9 +447,7 @@
                        ;; inherited $Procedure fields
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))        ;; store (ref $I32Array) here for Racket-style arity
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ;; inherited $Closure fields
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))  ;; dispatcher
@@ -472,9 +462,7 @@
                        ; From $Procedure
                        (field $hash   (mut i32))
                        (field $name   (ref eq))
-                       (field $arity  (ref eq))
-                       (field $realm  (ref eq))
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ; Function pointer for primitive implementation
                        (field $code (ref null func))
                        ; other fields
@@ -486,9 +474,7 @@
                        ;; Inherits all fields from $PrimitiveProcedure:
                        (field $hash         (mut i32))
                        (field $name         (ref eq))
-                       (field $arity        (ref eq))
-                       (field $realm        (ref eq))
-                       (field $invoke       (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        (field $code         (ref null func))
                        (field $result-arity (ref eq))  ; fixnum
                        ;; Own fields
@@ -499,16 +485,14 @@
           ; Some structs are applicable.
           ; In order to make function calls fast, we make structs a subtype of $Procedure.
           ; Non-applicable structs gets an $invoke function that signals an error.
-          ; The down side is that we add 4 (four!) extra fields.
+          ; Each struct inherits the procedure name and metadata reference.
           (type $Struct
                 (sub $Procedure
                      (struct
                        ; from the procedure super-type
                        (field $hash   (mut i32))  ;; Computed lazily, starts at 0
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        ; fields for structs
                        (field $type   (ref $StructType))      ;; Pointer to struct type descriptor
                        (field $fields (ref $Array)))))        ;; Array of (ref eq), holds field values
@@ -534,9 +518,7 @@
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
                        (field $free   (ref $Free)))))
@@ -547,9 +529,7 @@
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
                        (field $free   (ref $Free)))))
@@ -559,9 +539,7 @@
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
                        (field $free   (ref $Free)))))
@@ -571,9 +549,7 @@
                      (struct
                        (field $hash   (mut i32))
                        (field $name   (ref eq))   ;; $false or a $Symbol
-                       (field $arity  (ref eq))   ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (field $realm  (ref eq))   ;; $false or $Symbol
-                       (field $invoke (ref $ProcedureInvoker))
+                       (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
                        (field $free   (ref $Free)))))
@@ -1140,7 +1116,12 @@
   (require rackunit)
 
   (define declarations (cdr (assq 'rec (generate-shared-types))))
-  (define header '($hash $name $arity $realm $invoke $debug-id $code))
+  (define header '($hash $name $info))
+  (check-not-false
+   (member '(type $ProcedureInfo
+              (struct (field $arity (ref eq)) (field $realm (ref eq))
+                      (field $invoke (ref $ProcedureInvoker))))
+           declarations))
   ;; check-layout : symbol? symbol? (listof symbol?) -> void?
   ;;   Check the entire field sequence, including the inherited prefix.
   (define (check-layout name parent payload)
@@ -1149,12 +1130,16 @@
     (check-eq? base parent)
     (check-equal? (map second fields) (append header payload)))
 
-  (check-layout '$Closure '$Procedure '())
-  (check-layout '$ArrayClosure '$Closure '($free))
-  (check-layout '$Closure1 '$Closure '($free0))
-  (check-layout '$Closure2 '$Closure '($free0 $free1))
-  (check-layout '$Closure3 '$Closure '($free0 $free1 $free2))
-  (check-layout '$CaseClosure '$Closure '($arities $arms))
+  (check-layout '$Procedure '$Heap '())
+  (check-layout '$Struct '$Procedure '($type $fields))
+  (check-layout '$PrimitiveProcedure '$Procedure '($code $result-arity))
+  (check-layout '$PrimitiveClosure '$PrimitiveProcedure '($code $result-arity))
+  (check-layout '$Closure '$Procedure '($debug-id $code))
+  (check-layout '$ArrayClosure '$Closure '($debug-id $code $free))
+  (check-layout '$Closure1 '$Closure '($debug-id $code $free0))
+  (check-layout '$Closure2 '$Closure '($debug-id $code $free0 $free1))
+  (check-layout '$Closure3 '$Closure '($debug-id $code $free0 $free1 $free2))
+  (check-layout '$CaseClosure '$Closure '($debug-id $code $arities $arms))
   (for ([name '($StructConstructorProcedure $StructPredicateProcedure
                 $StructAccessorProcedure $StructMutatorProcedure)])
-    (check-layout name '$ArrayClosure '($free))))
+    (check-layout name '$ArrayClosure '($debug-id $code $free))))

@@ -492,7 +492,7 @@
                                                   (local.set $prop-proc
                                                              (ref.cast (ref $Procedure) (local.get $prop-val)))
                                                   (local.set $prop-inv
-                                                             (struct.get $Procedure $invoke (local.get $prop-proc)))
+                                                             (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $prop-proc))))
                                                   (local.set $prop-args
                                                              (array.new $Args (global.get $null) (i32.const 1)))
                                                   (array.set $Args (local.get $prop-args)

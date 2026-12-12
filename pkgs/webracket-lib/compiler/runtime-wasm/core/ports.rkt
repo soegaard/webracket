@@ -924,7 +924,7 @@
                      (local.set $f (ref.cast (ref $Procedure)
                                              (local.get $close-proc)))
                      (local.set $finv
-                                (struct.get $Procedure $invoke (local.get $f)))
+                                (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
                      (local.set $args (array.new_fixed $Args 0))
                      (drop (call_ref $ProcedureInvoker
                                      (local.get $f)
@@ -1122,7 +1122,7 @@
                 (local.set $close-proc
                            (struct.get $CustomOutputPort $close-proc (local.get $custom)))
                 (local.set $f (ref.cast (ref $Procedure) (local.get $close-proc)))
-                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
                 (drop (call_ref $ProcedureInvoker
                                 (local.get $f)
                                 (array.new_fixed $Args 0)
@@ -1721,7 +1721,7 @@
                                 (call $open-output-string (global.get $missing))))
 
            ;; 3. Prepare the procedure invocation with the port argument
-           (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+           (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
            (local.set $args (array.new_fixed $Args 1 (local.get $port)))
 
            ;; 4. Invoke the procedure and ignore its result
@@ -2274,7 +2274,7 @@
                 (local.set $evt
                            (call $expect-one-value
                                  (call_ref $ProcedureInvoker (local.get $proc) (array.new_fixed $Args 0)
-                                           (struct.get $Procedure $invoke (local.get $proc)))))
+                                           (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
                 (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
                     (then (call $raise-result-error (global.get $symbol:port-progress-evt)
                                 (global.get $string:evt?) (local.get $evt))
@@ -2332,7 +2332,7 @@
                                             (array.new_fixed $Args 3 (local.get $amount)
                                                              (struct.get $PortProgressEvt $evt (local.get $event))
                                                              (local.get $done))
-                                            (struct.get $Procedure $invoke (local.get $proc))))
+                                            (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc)))))
                             (global.get $false))
                     (then (return (global.get $false))))
                 (return (global.get $true))))
@@ -2451,7 +2451,7 @@
                     (then (return (global.get $false))))
 
                 (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
-                (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+                (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                 (local.set $args (array.new_fixed $Args 1 (local.get $buffer)))
                 (local.set $result
                            (call_ref $ProcedureInvoker
@@ -2641,7 +2641,7 @@
                                                              (i64.extend_i32_u
                                                               (i32.sub (local.get $skip) (local.get $buffered))))
                                                        (global.get $false))
-                                      (struct.get $Procedure $invoke (local.get $proc)))))
+                                      (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
            (if (ref.eq (local.get $result) (ref.i31 (i32.const 2)))
                (then (return (ref.i31
                               (i32.shl (array.get_u $I8Array
@@ -3980,7 +3980,7 @@
                             (ref.i31 (i32.shl (local.get $capacity) (i32.const 1)))
                             (global.get $missing)))
            (local.set $proc (ref.cast (ref $Procedure) (local.get $delegate)))
-           (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+           (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
            (local.set $callback-progress (global.get $false))
            (if (ref.test (ref $PortProgressEvt) (local.get $progress))
                (then (local.set $callback-progress
@@ -5268,7 +5268,7 @@
                             (call $expect-one-value
                                   (call_ref $ProcedureInvoker
                                             (local.get $proc) (local.get $args)
-                                            (struct.get $Procedure $invoke (local.get $proc)))))
+                                            (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
                  (loop $events
                        (if (ref.eq (call $evt? (local.get $result)) (global.get $false))
                            (then (return (local.get $result))))
@@ -5489,7 +5489,7 @@
                                                             (local.get $bstr)
                                                             (ref.i31 (i32.shl (local.get $from) (i32.const 1)))
                                                             (ref.i31 (i32.shl (local.get $to) (i32.const 1))))
-                                           (struct.get $Procedure $invoke (local.get $proc)))))
+                                           (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
                 (if (ref.eq (call $evt? (local.get $evt)) (global.get $false))
                     (then (call $raise-result-error (global.get $symbol:write-bytes-avail-evt)
                                 (global.get $string:evt?) (local.get $evt))

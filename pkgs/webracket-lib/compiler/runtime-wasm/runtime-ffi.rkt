@@ -333,9 +333,10 @@
                          (struct.new $PrimitiveProcedure
                           (i32.const 0)
                           (global.get $symbol:a)
-                          ,_
-                          (global.get $the-racket/primitive-realm)
-                          (ref.func ,_)
+                          (struct.new $ProcedureInfo
+                            ,_
+                            (global.get $the-racket/primitive-realm)
+                            (ref.func ,_))
                           (ref.func $a)
                           ,_))))
     (parameterize ([current-runtime-metric-rows '()])

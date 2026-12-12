@@ -379,28 +379,30 @@ The most important closure-related definitions are:
                           (param $args (ref $Args))
                           (result (ref eq))))
 
+(type $ProcedureInfo
+      (struct
+        (field $arity  (ref eq))
+        (field $realm  (ref eq))
+        (field $invoke (ref $ProcedureInvoker))))
+
 (type $Procedure
       (sub $Heap
            (struct
-             (field $hash   (mut i32))
-             (field $name   (ref eq))
-             (field $arity  (ref eq))
-             (field $realm  (ref eq))
-             (field $invoke (ref $ProcedureInvoker)))))
+             (field $hash (mut i32))
+             (field $name (ref eq))
+             (field $info (ref $ProcedureInfo)))))
 
 (type $Closure
       (sub $Procedure
            (struct
              (field $hash     (mut i32))
              (field $name     (ref eq))
-             (field $arity    (ref eq))
-             (field $realm    (ref eq))
-             (field $invoke   (ref $ProcedureInvoker))
+             (field $info     (ref $ProcedureInfo))
              (field $debug-id (ref eq))
              (field $code     (ref $ClosureCode)))))
 ```
 
-Each subtype repeats the seven fields of `$Closure`, shown as `...` below.
+Each subtype repeats the five fields of `$Closure`, shown as `...` below.
 
 ```wat
 (type $ArrayClosure
@@ -438,7 +440,7 @@ These definitions already show the main representation split:
   `$Closure1`/`$Closure2`/`$Closure3` fields
 
 Both compiler pipelines use the converted capture list to select the
-layout. With no captures the seven fields of `$Closure` suffice. One to
+layout. With no captures the five fields of `$Closure` suffice. One to
 three captures go directly in mutable fields. Four or more go in the
 `$Free` array of an `$ArrayClosure`. Recursive bindings patch individual
 fields or array elements after allocation. The array reference is immutable.
@@ -557,22 +559,30 @@ That is why the current design distinguishes:
 This representation split is now more important than the older
 “everything is a closure” story.
 
-### 7.7 Sharing immutable procedure metadata (experiment)
+### 7.7 Sharing immutable procedure metadata
 
-The strongest candidate is a per-instance descriptor containing `$arity`,
-`$realm` and `$invoke`. Keep `$hash`, `$name`, `$debug-id`, `$code` and
-captures on their current objects. The mutable identity hash belongs to
+`$ProcedureInfo` holds `$arity`, `$realm` and `$invoke`. Each procedure
+keeps its own `$hash` and `$name`. Closures also keep their `$debug-id`,
+`$code` and captures. The mutable identity hash belongs to
 one object. Names vary too much to share efficiently. The split runtime
 has 1,445 primitive constructor sites with 1,444 distinct name/arity/realm
 combinations, 37 arity/realm combinations and 47 arity/realm/invoker
 combinations.
 
-An isolated Wasm experiment rewrote both sides of the split boundary
+After pruning and splitting, the [compiler pass](../pkgs/webracket-lib/compiler/runtime-wasm/procedure-info.rkt)
+emits a private lazy getter for each distinct constant tuple in a module.
+Each module instance owns its cache. A getter checks the current realm
+against the cached realm so an early call during startup cannot leave a
+placeholder in use once the realm symbol is ready. Only literal arities
+and private read-only arity tables qualify. Dynamic inputs and global
+initializers retain their own descriptors.
+
+An earlier Wasm experiment rewrote both sides of the split boundary
 after self-capture elimination. Each variant replaced the selected fields
 in the common `$Procedure` prefix with one descriptor reference. A lazy
 getter per constant tuple shared the descriptor within the module
 instance. Dynamic tuples such as wrappers with a caller-provided realm
-received fresh descriptors. The production layout is unchanged.
+received fresh descriptors.
 
 The counters covered 5,390 generated closures and 20,018 runtime-created
 objects across the two runs. The latter include primitive procedures and
@@ -603,13 +613,23 @@ both arity-first variants. This small difference does not establish a
 speedup. [Workload](../local/closure-self-production/workload.rkt) ·
 [Samples](../local/closure-self-production/bench/times.json)
 
-Before changing the shared ABI, measure browser dispatch and retained
-heap on a larger application. Initialize descriptors only once their
-realm symbols are ready. Share arity arrays only where their contents
-remain private and immutable. Preserve dynamic names, realms, arity
-errors and debug identities. Check runtime-created wrappers and applicable
-structures, then rebuild the core and its consumers together and verify
-source-free linking.
+The [production measurements](../local/procedure-info/measurements.json)
+compare the three-field implementation with `b0874508b` using the same
+counting rules. All twelve `test-basics` outputs matched the baseline.
+
+| Closure analysis | Procedure objects | Extra descriptors | Fields before | Fields including descriptors | Fields saved | Wasm bytes saved |
+|---|---:|---:|---:|---:|---:|---:|
+| Off | 12,770 | 482 (+3.77%) | 91,674 | 67,580 | 24,094 (26.28%) | 6,447 (0.20%) |
+| On | 12,638 | 480 (+3.80%) | 90,722 | 66,886 | 23,836 (26.27%) | 8,790 (0.28%) |
+| Total | 25,408 | 962 (+3.79%) | 182,396 | 134,466 | 47,930 (26.28%) | 15,237 (0.24%) |
+
+Repeating the indirect-call workload with the production builds gave
+a median of 44 ms for both builds across 30 timed samples each.
+[Production samples](../local/procedure-info/bench/times.json)
+
+The shared Wasm types changed, so rebuild the runtime and consumers
+together. Retained heap and browser dispatch costs on a larger application
+remain open measurements.
 
 ## 8. Another example
 

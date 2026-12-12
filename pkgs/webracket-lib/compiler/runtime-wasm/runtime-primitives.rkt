@@ -237,9 +237,10 @@
                        (struct.new $PrimitiveProcedure
                         (i32.const 0)
                         (global.get $symbol:cons)
-                        ,_
-                        (global.get $the-racket/primitive-realm)
-                        (ref.func ,_)
+                        (struct.new $ProcedureInfo
+                          ,_
+                          (global.get $the-racket/primitive-realm)
+                          (ref.func ,_))
                         (ref.func $cons)
                         ,_))))
   (check-match (runtime-ffi-primitive-initializer-forms (list (first sample-foreigns)))
@@ -247,8 +248,9 @@
                        (struct.new $PrimitiveProcedure
                         (i32.const 0)
                         (global.get $symbol:ffi-a)
-                        ,_
-                        (global.get $the-racket/primitive-realm)
-                        (ref.func ,_)
+                        (struct.new $ProcedureInfo
+                          ,_
+                          (global.get $the-racket/primitive-realm)
+                          (ref.func ,_))
                         (ref.func $ffi-a)
                         ,_)))))

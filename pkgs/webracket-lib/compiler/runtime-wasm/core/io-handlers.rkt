@@ -49,36 +49,40 @@
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-port-read-handler)
-                                            (ref.i31 (i32.const 2))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-1)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 2))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-1))
                                             (ref.func $default-port-read-handler/1)
                                             (global.get $false)))
                     (global.set $default-port-write-handler-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-port-write-handler)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-port-write-handler)
                                             (global.get $false)))
                     (global.set $default-port-display-handler-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-port-display-handler)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-port-display-handler)
                                             (global.get $false)))
                     (global.set $default-port-print-handler-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-port-print-handler)
-                                            (ref.i31 (i32.const 12))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-14)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 12))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-14))
                                             (ref.func $default-port-print-handler)
                                             (global.get $false)))))
 
@@ -234,7 +238,7 @@
                      (local.set $printer
                                 (ref.cast (ref $Procedure)
                                           (call $current-print (global.get $missing))))
-                     (local.set $inv (struct.get $Procedure $invoke (local.get $printer)))
+                     (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $printer))))
                      (local.set $i   (i32.const 0))
                      (block $done
                             (loop $loop

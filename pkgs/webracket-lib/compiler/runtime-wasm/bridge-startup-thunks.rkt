@@ -289,8 +289,9 @@
                   `(global.set $closedapp-clos
                      ,(app allocation-without-probe
                        `(struct.new $Closure1
-                         (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
-                         (global.get $the-racket-realm) (ref.func $invoke-closure)
+                         (i32.const 0) (global.get $false)
+                         (struct.new $ProcedureInfo (ref.i31 (i32.const 0))
+                                     (global.get $the-racket-realm) (ref.func $invoke-closure))
                          (global.get ,debug-id) (ref.func ,code)
                          (local.get ,(? symbol?))))))
             (call ,callee (global.get $closedapp-clos) ,(? empty-startup-args? args)))
@@ -435,8 +436,9 @@
       `(global.set $closedapp-clos
          ,(allocation '$Closure1 4
             `(struct.new $Closure1
-               (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
-               (global.get $the-racket-realm) (ref.func $invoke-closure)
+               (i32.const 0) (global.get $false)
+               (struct.new $ProcedureInfo (ref.i31 (i32.const 0))
+                           (global.get $the-racket-realm) (ref.func $invoke-closure))
                (global.get $symbol:label.2) (ref.func $label.2)
                (local.get $captured)))))
     (define root
@@ -499,8 +501,9 @@
        (thunk 'label.2 '() '(return (struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos)))))))
     (define store
       '(global.set $closedapp-clos
-         (struct.new $Closure1 (i32.const 0) (global.get $false) (ref.i31 (i32.const 0))
-           (global.get $the-racket-realm) (ref.func $invoke-closure)
+         (struct.new $Closure1 (i32.const 0) (global.get $false)
+           (struct.new $ProcedureInfo (ref.i31 (i32.const 0))
+                       (global.get $the-racket-realm) (ref.func $invoke-closure))
            (global.get $false) (ref.func $label.2)
            (local.get $captured))))
     (define root

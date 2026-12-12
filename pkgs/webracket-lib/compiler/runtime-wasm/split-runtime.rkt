@@ -43,6 +43,7 @@
                   runtime-metric-add!
                   time-runtime-step)
          "shared-types.rkt"
+         "procedure-info.rkt"
          racket/fasl
          racket/file)
 
@@ -1775,7 +1776,7 @@
                                  import-forms)
   (split-runtime-modules
    effective-core-module
-   `(module ,@program-forms)
+   (share-procedure-info `(module ,@program-forms))
    (append (map core-runtime-helper-name selected-helpers)
            imported-global-names
            imported-tag-names)
@@ -2083,13 +2084,13 @@
                      ffi-sidecar-function-names)))))
   (split-runtime-modules
    (if effective-core-cache-key
-       (delay (runtime-core-module))
-       (runtime-core-module))
-   `(module ,@final-program-forms)
+       (delay (share-procedure-info (runtime-core-module)))
+       (share-procedure-info (runtime-core-module)))
+   (share-procedure-info `(module ,@final-program-forms))
    imported-names
    import-forms
    effective-core-cache-key
-   (ffi-sidecar-module)
+   (and ffi-sidecar? (share-procedure-info (ffi-sidecar-module)))
    (and ffi-sidecar? ffi-cache-key)))
 
 ;; split-classified-runtime-module :

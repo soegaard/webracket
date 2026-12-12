@@ -368,18 +368,20 @@
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-print)
-                                            (ref.i31 (i32.const 2))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-1)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 2))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-1))
                                             (ref.func $default-current-print)
                                             (global.get $false)))
                     (global.set $current-read-interaction-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:default-read-interaction)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-current-read-interaction)
                                             (global.get $false)))))
 
@@ -405,9 +407,10 @@
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:error-value->string-handler)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-error-value->string-handler)
                                             (global.get $false)))))
 
@@ -419,27 +422,30 @@
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:error-syntax->string-handler)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-error-syntax->string-handler)
                                             (global.get $false)))
                     (global.set $error-syntax->name-handler-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:error-syntax->name-handler)
-                                            (ref.i31 (i32.const 2))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-1)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 2))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-1))
                                             (ref.func $default-error-syntax->name-handler)
                                             (global.get $false)))
                     (global.set $error-module-path->string-handler-value
                                 (struct.new $PrimitiveProcedure
                                             (i32.const 0)
                                             (global.get $symbol:error-module-path->string-handler)
-                                            (ref.i31 (i32.const 4))
-                                            (global.get $the-racket/primitive-realm)
-                                            (ref.func $primitive-invoke:shape-2)
+                                            (struct.new $ProcedureInfo
+                                              (ref.i31 (i32.const 4))
+                                              (global.get $the-racket/primitive-realm)
+                                              (ref.func $primitive-invoke:shape-2))
                                             (ref.func $default-error-module-path->string-handler)
                                             (global.get $false)))))
 
@@ -1318,7 +1324,7 @@
                            (global.get $string:procedure-arity-0)
                            (local.get $thunk-raw))
                      (unreachable)))
-           (local.set $inv   (struct.get $Procedure $invoke (local.get $thunk)))
+           (local.set $inv   (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk))))
            (local.set $args  (array.new $Args (global.get $null) (i32.const 0)))
            (if (i32.gt_u (global.get $debug-invoke-budget) (i32.const 0))
                (then
@@ -1423,7 +1429,7 @@
            (local.set $cached (array.get $Array (local.get $cache) (local.get $index)))
            (if (i32.eqz (ref.eq (local.get $cached) (global.get $missing)))
                (then (return (local.get $cached))))
-           (local.set $invoke (struct.get $Procedure $invoke (local.get $thunk)))
+           (local.set $invoke (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk))))
            (local.set $cached
                       (call_ref $ProcedureInvoker
                                 (local.get $thunk)

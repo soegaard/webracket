@@ -14,6 +14,7 @@
          generate-core-runtime)
 
 (require "core-helper.rkt"
+         "procedure-info.rkt"
          (only-in "constants.rkt"
                   make-runtime-constant-registry
                   runtime-constant-registry-declare-bytes
@@ -483,7 +484,8 @@
 ;; generate-core-runtime : -> datum?
 ;;   Build the standalone core runtime module tree used by split-runtime experiments.
 (define (generate-core-runtime)
-  `(module
+  (share-procedure-info
+   `(module
      ,@(generate-shared-types)
      ,@memory-import-forms
      ,@js-host-import-forms
@@ -658,7 +660,7 @@
             core-runtime-program-import-tag-names)
      ,@(map core-runtime-global-export-form
             core-runtime-program-import-constant-global-names)
-     ,@(core-runtime-helper-forms core-runtime-helpers #:export? #t)))
+     ,@(core-runtime-helper-forms core-runtime-helpers #:export? #t))))
 
 (module+ test
   (require rackunit

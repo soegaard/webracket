@@ -639,7 +639,7 @@
                                   (global.get $true))
                         (then
                          (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                         (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                         (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                          (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                          (return_call_ref $ProcedureInvoker
                                           (local.get $proc)
@@ -829,7 +829,7 @@
                                   (global.get $true))
                         (then
                          (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
-                         (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                         (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                          (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                          (return_call_ref $ProcedureInvoker
                                           (local.get $proc)
@@ -1435,7 +1435,7 @@
                                   (global.get $true))
                               (then
                                (local.set $proc   (ref.cast (ref $Procedure) (local.get $to-set)))
-                               (local.set $inv    (struct.get $Procedure $invoke (local.get $proc)))
+                               (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                                (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                                (call $expect-one-value
                                      (call_ref $ProcedureInvoker
@@ -1642,7 +1642,7 @@
                ;; Initialize locals used across branches
                (local.set $entries  (struct.get ,type $entries (local.get $table)))
                (local.set $capacity (i32.div_u (array.len (local.get $entries)) (i32.const 2)))
-               (local.set $finv    (struct.get $Procedure $invoke (local.get $proc)))
+               (local.set $finv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                (local.set $args    (array.new $Args (global.get $null) (i32.const 1)))
 
                ;; Hash key
@@ -1710,7 +1710,7 @@
                                   (global.get $true))
                               (then
                                (local.set $fail-proc (ref.cast (ref $Procedure) (local.get $fail)))
-                               (local.set $fail-inv  (struct.get $Procedure $invoke (local.get $fail-proc)))
+                               (local.set $fail-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fail-proc))))
                                (local.set $noargs    (array.new $Args (global.get $null) (i32.const 0)))
                                (call $expect-one-value
                                      (call_ref $ProcedureInvoker

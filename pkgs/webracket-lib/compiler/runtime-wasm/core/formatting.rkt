@@ -378,7 +378,7 @@
                (local.set $port
                           (ref.cast (ref $OutputStringPort)
                                     (call $open-output-string (global.get $missing))))
-               (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+               (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                (local.set $args (array.new $Args (global.get $null) (i32.const 3)))
                (array.set $Args (local.get $args) (i32.const 0) (local.get $s))
                (array.set $Args (local.get $args) (i32.const 1) (local.get $port))
@@ -808,8 +808,7 @@
                                                      (local.get $v)
                                                      (call $error-print-width
                                                            (global.get $missing)))
-                                    (struct.get $Procedure $invoke
-                                                (local.get $handler))))
+                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler)))))
                (if (ref.test (ref $String) (local.get $result))
                    (then
                     (return
@@ -2721,7 +2720,7 @@
                (local.set $p (ref.cast (ref $Procedure) (local.get $v)))
                ;; Step 2: extract fields
                (local.set $name      (struct.get $Procedure $name (local.get $p)))
-               #;(local.set $arity-fx  (struct.get $Procedure $arity (local.get $p)))
+               #;(local.set $arity-fx  (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $p))))
                ;; Step 3: convert arity to string
                #;(local.set $arity-str (call $number->string (local.get $arity-fx) (global.get $false)))
                ;; Step 4: get mask and convert to string

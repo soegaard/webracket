@@ -230,7 +230,7 @@
     [_ #f]))
 
 ;; arity->procedure-field-expr : any/c -> datum?
-;;   Build the runtime $Procedure arity field expression for a reflected arity.
+;;   Build the $ProcedureInfo arity field for a reflected arity.
 (define (arity->procedure-field-expr a)
   (define ms (arity->markers a))
   (cond
@@ -426,10 +426,10 @@
                   ; for $Procedure
                   (i32.const 0)                               ; hash
                   (global.get ,$name)                         ; name  (used by object-name)
-                  ,(arity->procedure-field-expr ar)           ; arity
-                  (global.get $the-racket/primitive-realm)    ; realm
-                  #;(ref.func $primitive-invoke)
-                  (ref.func ,($ (shape->invoker shape)))
+                  (struct.new $ProcedureInfo
+                    ,(arity->procedure-field-expr ar)           ; arity
+                    (global.get $the-racket/primitive-realm)    ; realm
+                    (ref.func ,($ (shape->invoker shape))))
                   (ref.func ,($ pr))
                   ,(Imm #f)))))
 
@@ -450,9 +450,10 @@
                   ; for $Procedure
                   (i32.const 0)                               ; hash
                   (global.get ,$name)                         ; name  (used by object-name)
-                  ,(arity->procedure-field-expr ar)           ; arity
-                  (global.get $the-racket/primitive-realm)    ; realm
-                  (ref.func ,($ (shape->invoker shape)))
+                  (struct.new $ProcedureInfo
+                    ,(arity->procedure-field-expr ar)           ; arity
+                    (global.get $the-racket/primitive-realm)    ; realm
+                    (ref.func ,($ (shape->invoker shape))))
                   (ref.func ,(ffi-wrapper-name pr))
                   ,(Imm #f)))))
 
@@ -1362,7 +1363,7 @@
                               (struct.get $Procedure $name (local.get $pproc))))
              (local.set $expected-str
                         (call $procedure-arity-field->expected-string
-                              (struct.get $Procedure $arity (local.get $pproc))))
+                              (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $pproc)))))
              (local.set $received-str
                         (call $i32->string (local.get $argc)))
 
@@ -1674,7 +1675,7 @@
               (local $arity/tag i32)
               (local $arity     i32)
 
-              (local.set $a (struct.get $Procedure $arity (local.get $proc)))
+              (local.set $a (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $proc))))
 
               (if (ref.test (ref i31) (local.get $a))
                   (then
@@ -2093,7 +2094,7 @@
                (local.set $code (struct.get $Closure $code (local.get $clos)))
                ;; Step 2: get arity as signed i32
                (local.set $arity-i31
-                          (ref.cast (ref i31) (struct.get $Procedure $arity (local.get $clos))))
+                          (ref.cast (ref i31) (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $clos)))))
                (local.set $arity-i32
                           (i32.shr_s (i31.get_s (local.get $arity-i31)) (i32.const 1)))
                ;; Step 3: get argument count
@@ -2144,7 +2145,7 @@
                (return_call_ref $ProcedureInvoker
                                 (local.get $original)
                                 (local.get $args)
-                                (struct.get $Procedure $invoke (local.get $original))))
+                                (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $original)))))
 
          ;; invoke-composed-procedure : procedure? args-array? -> any
          ;;   Invoke a compose/compose1 wrapper from right to left.
@@ -2184,7 +2185,7 @@
                (local.set $i (i32.sub (local.get $n) (i32.const 1)))
                (local.set $p (ref.cast (ref $Procedure)
                                         (array.get $Array (local.get $procs) (local.get $i))))
-               (local.set $inv (struct.get $Procedure $invoke (local.get $p)))
+               (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $p))))
                (local.set $result
                           (call_ref $ProcedureInvoker
                                     (local.get $p)
@@ -2216,7 +2217,7 @@
                                                     (array.get $Array
                                                                (local.get $procs)
                                                                (local.get $i))))
-                            (local.set $inv (struct.get $Procedure $invoke (local.get $p)))
+                            (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $p))))
                             (local.set $result
                                        (call_ref $ProcedureInvoker
                                                  (local.get $p)
@@ -2436,7 +2437,7 @@
               (local.set $arity/tag
                          (i31.get_s  ; signed due to negative arities
                           (ref.cast (ref i31)
-                                    (struct.get $Procedure $arity (local.get $pproc)))))
+                                    (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $pproc))))))
               (local.set $arity
                          (i32.shr_s (local.get $arity/tag) (i32.const 1)))
 
@@ -3048,7 +3049,7 @@
            (return_call_ref $ProcedureInvoker
                             (local.get $p)
                             (local.get $result-array)
-                            (struct.get $Procedure $invoke (local.get $p))))
+                            (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $p)))))
 
      ;; procedure->method : procedure? -> procedure?
      ;;   Racket uses method procedures to adjust arity errors by hiding
@@ -3096,9 +3097,10 @@
            (struct.new $ArrayClosure
                        (i32.const 0)
                        (local.get $name)
-                       (local.get $arity)
-                       (local.get $realm)
-                       (ref.func $invoke-reduced-procedure)
+                       (struct.new $ProcedureInfo
+                         (local.get $arity)
+                         (local.get $realm)
+                         (ref.func $invoke-reduced-procedure))
                        (local.get $name)
                        (ref.func $dummy-code)
                        (array.new_fixed $Free 1 (local.get $proc))))
@@ -3153,7 +3155,7 @@
                      (unreachable)))
 
            (local.set $p (ref.cast (ref $Procedure) (local.get $proc)))
-           (local.set $realm (struct.get $Procedure $realm (local.get $p)))
+           (local.set $realm (struct.get $ProcedureInfo $realm (struct.get $Procedure $info (local.get $p))))
            (if (result (ref eq))
                (ref.eq (local.get $realm) (global.get $false))
                (then (global.get $symbol:racket))
@@ -3235,9 +3237,10 @@
                      (struct.new $Struct
                                  (i32.const 0)
                                  (global.get $false)
-                                 (ref.i31 (i32.const 0))
-                                 (global.get $false)
-                                 (ref.func $invoke-struct)
+                                 (struct.new $ProcedureInfo
+                                   (ref.i31 (i32.const 0))
+                                   (global.get $false)
+                                   (ref.func $invoke-struct))
                                  (local.get $std)
                                  (local.get $fields))))
 
@@ -3587,7 +3590,7 @@
                                                    (ref.cast (ref $Procedure) (local.get $delegate)))))))
                      (return_call $procedure-effective-arity-field
                                   (ref.cast (ref $Procedure) (local.get $delegate)))))))
-           (struct.get $Procedure $arity (local.get $proc)))
+           (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $proc))))
 
      (func $procedure-arity-field-includes?/i32
            (param $a     (ref eq))
@@ -3918,9 +3921,10 @@
                  (struct.new $ArrayClosure
                              (i32.const 0)
                              (global.get $symbol:compose)
-                             (ref.i31 (i32.const -2))
-                             (global.get $the-racket-realm)
-                             (ref.func $invoke-composed-procedure)
+                             (struct.new $ProcedureInfo
+                               (ref.i31 (i32.const -2))
+                               (global.get $the-racket-realm)
+                               (ref.func $invoke-composed-procedure))
                              (global.get $symbol:compose)
                              (ref.func $dummy-code)
                              (local.get $free)))))
@@ -3936,9 +3940,10 @@
            (struct.new $ArrayClosure
                        (i32.const 0)
                        (global.get $symbol:compose)
-                       (struct.get $Procedure $arity (local.get $p))
-                       (global.get $the-racket-realm)
-                       (ref.func $invoke-composed-procedure)
+                       (struct.new $ProcedureInfo
+                         (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $p)))
+                         (global.get $the-racket-realm)
+                         (ref.func $invoke-composed-procedure))
                        (global.get $symbol:compose)
                        (ref.func $dummy-code)
                        (local.get $free)))
@@ -3997,7 +4002,7 @@
            (local.set $realm* (call $procedure-wrapper-realm (local.get $who) (local.get $realm)))
            (if (ref.eq (local.get $name) (global.get $false))
                (then (local.set $name   (struct.get $Procedure $name (local.get $proc)))
-                     (local.set $realm* (struct.get $Procedure $realm (local.get $proc)))))
+                     (local.set $realm* (struct.get $ProcedureInfo $realm (struct.get $Procedure $info (local.get $proc))))))
            (return_call $make-procedure-wrapper
                         (local.get $proc)
                         (local.get $arity)

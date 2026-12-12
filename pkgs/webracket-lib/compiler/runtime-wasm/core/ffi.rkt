@@ -1394,8 +1394,7 @@
                                                             (call_ref $ProcedureInvoker
                                                                       (local.get $proc)
                                                                       (local.get $args)
-                                                                      (struct.get $Procedure $invoke
-                                                                                  (local.get $proc))))))
+                                                                      (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc)))))))
                                     (if (result (ref $Vector))
                                         (ref.eq (call $exn? (local.get $res)) (global.get $false))
                                         (then
@@ -1530,8 +1529,7 @@
                                                        (call_ref $ProcedureInvoker
                                                                  (local.get $proc)
                                                                  (local.get $args)
-                                                                 (struct.get $Procedure $invoke
-                                                                             (local.get $proc))))
+                                                                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc)))))
                                             (local.set $success? (i32.const 1))
                                             (local.get $res))))
                (local.set $payload

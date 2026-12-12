@@ -696,7 +696,7 @@
                          (unreachable)))
 
                ;; --- Decode and prepare ---
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
                (local.set $arr  (call $i32array-make (local.get $n) (i32.const 0)))
                (local.set $args (array.new $Args (global.get $null) (i32.const 1)))

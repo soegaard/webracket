@@ -901,7 +901,7 @@
                (local $call    (ref $Args))
 
                ;; Fetch procedure invoker and table fields
-               (local.set $finv   (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv   (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
                (local.set $entries (struct.get ,type $entries (local.get $table)))
                (local.set $capacity (i32.div_u (array.len (local.get $entries)) (i32.const 2)))
                (local.set $i       (i32.const 0))
@@ -966,7 +966,7 @@
                   (then (call $raise-argument-error:procedure-expected (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new_fixed $Args 2
                                                 (global.get $null)
                                                 (global.get $null)))
@@ -1171,7 +1171,7 @@
                    (then (call $raise-argument-error:procedure-expected (local.get $proc))
                          (unreachable)))
                (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
                (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
 
                ;; Initialize locals
@@ -1244,7 +1244,7 @@
                   (then (call $raise-argument-error:procedure-expected (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new_fixed $Args 2
                                                 (global.get $null)
                                                 (global.get $null)))
@@ -1398,7 +1398,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f     (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv  (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args  (array.new_fixed $Args 2
                                                  (global.get $null)
                                                  (global.get $null)))
@@ -1518,7 +1518,7 @@
                ;; Decode and fetch invoker
                (local.set $table (ref.cast (ref ,type) (local.get $ht)))
                (local.set $f     (ref.cast (ref $Procedure) (local.get $proc)))
-               (local.set $finv  (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
                ;; Delegate
                (call ,hash-map/checked
@@ -1747,7 +1747,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args
                          (if (result (ref $Args))
                              (i32.eq (local.get $mode) (i32.const 0))
@@ -1861,7 +1861,7 @@
                ;; Decode
                (local.set $table (ref.cast (ref ,type) (local.get $ht)))
                (local.set $f     (ref.cast (ref $Procedure) (local.get $proc)))
-               (local.set $finv  (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
                ;; Delegate to checked implementation
                (call ,checked

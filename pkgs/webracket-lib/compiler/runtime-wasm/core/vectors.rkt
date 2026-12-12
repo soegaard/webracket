@@ -849,7 +849,7 @@
                                  (i32.const 1)))
                   (then (call $raise-build-vector:procedure-expected (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; Delegate
               (call $build-vector/checked (local.get $n)
@@ -2094,7 +2094,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; 2) Validate first vector
               (local.set $vec0 (global.get $dummy-vector))
@@ -2238,7 +2238,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; 2) Validate first vector
               (local.set $vec0 (global.get $dummy-vector))
@@ -2400,7 +2400,7 @@
                                       (global.get $string:vector-unary-real-procedure)
                                       (local.get $proc))
                                 (unreachable)))
-                      (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                      (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
                       ;; Validate vector
                       (if (ref.test (ref $Vector) (local.get $vec))
@@ -2517,7 +2517,7 @@
                               (global.get $string:vector-unary-any-procedure)
                               (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               ;; 2) Validate vector
               (local.set $v (global.get $dummy-vector))
               (if (ref.test (ref $Vector) (local.get $vec))
@@ -2678,7 +2678,7 @@
                             (unreachable)))
                   (local.set $f (ref.cast (ref $Procedure) (local.get $same?)))
                   (call $vector-check-callback-arity (global.get $symbol:vector-member) (local.get $f) (i32.const 2))
-                  (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                  (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
                   (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
                   (local.set $len  (array.len (struct.get $Vector $arr (local.get $vecv))))
@@ -2980,7 +2980,7 @@
                               (global.get $string:vector-binary-any-procedure)
                               (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $call (array.new $Args (global.get $null) (i32.const 2)))
 
               ;; Decode start/end and check range

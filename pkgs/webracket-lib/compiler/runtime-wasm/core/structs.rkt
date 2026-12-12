@@ -428,36 +428,40 @@
                                  (struct.new $Closure
                                              (i32.const 0)
                                              (global.get $false)
-                                             (ref.i31 (i32.const 4))
-                                             (global.get $false)
-                                             (ref.func $invoke-closure)
+                                             (struct.new $ProcedureInfo
+                                               (ref.i31 (i32.const 4))
+                                               (global.get $false)
+                                               (ref.func $invoke-closure))
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/equal)))
                      (global.set $equal+hash-recur/equal-always
                                  (struct.new $Closure
                                              (i32.const 0)
                                              (global.get $false)
-                                             (ref.i31 (i32.const 4))
-                                             (global.get $false)
-                                             (ref.func $invoke-closure)
+                                             (struct.new $ProcedureInfo
+                                               (ref.i31 (i32.const 4))
+                                               (global.get $false)
+                                               (ref.func $invoke-closure))
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/equal-always)))
                      (global.set $equal+hash-recur/hash
                                  (struct.new $Closure
                                              (i32.const 0)
                                              (global.get $false)
-                                             (ref.i31 (i32.const 2))
-                                             (global.get $false)
-                                             (ref.func $invoke-closure)
+                                             (struct.new $ProcedureInfo
+                                               (ref.i31 (i32.const 2))
+                                               (global.get $false)
+                                               (ref.func $invoke-closure))
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/hash)))
                      (global.set $equal+hash-recur/hash-always
                                  (struct.new $Closure
                                              (i32.const 0)
                                              (global.get $false)
-                                             (ref.i31 (i32.const 2))
-                                             (global.get $false)
-                                             (ref.func $invoke-closure)
+                                             (struct.new $ProcedureInfo
+                                               (ref.i31 (i32.const 2))
+                                               (global.get $false)
+                                               (ref.func $invoke-closure))
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/hash-always)))))
 
@@ -4149,9 +4153,10 @@
            (struct.new $Struct
                        (i32.const 0)
                        (struct.get $StructType $name (local.get $std))
-                       (ref.i31 (i32.const 0))
-                       (ref.i31 (i32.const 31))
-                       (ref.func $invoke-struct)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 0))
+                         (ref.i31 (i32.const 31))
+                         (ref.func $invoke-struct))
                        (local.get $std)
                        (local.get $arr)))
      )))
@@ -4863,9 +4868,10 @@
            (struct.new $StructAccessorProcedure
                        (i32.const 0)               ; hash
                        (local.get $name)           ; name:  #f or $Symbol
-                       (ref.i31 (i32.const 4))     ; arity: 2
-                       (global.get $false)         ; realm: #f or $Symbol
-                       (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 4))     ; arity: 2
+                         (global.get $false)         ; realm: #f or $Symbol
+                         (ref.func $invoke-closure)) ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (ref.func $struct-accessor)
                        (local.get $free)))
@@ -5086,9 +5092,10 @@
                        (i32.const 0)             ;; hash
                        ; $Procedure
                        (local.get $name)         ;; $false or a $Symbol
-                       (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (ref.i31 (i32.const 31))                 ;; $false or $Symbol
-                       (ref.func $invoke-struct)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
+                         (ref.i31 (i32.const 31))                 ;; $false or $Symbol
+                         (ref.func $invoke-struct))
                        ; $Struct
                        (local.get $std)
                        (local.get $arr)))
@@ -5144,9 +5151,10 @@
            (struct.new $StructConstructorProcedure
                        (i32.const 0)               ; hash
                        (local.get $closure-name)   ; name:  #f or $Symbol
-                       (ref.i31 (i32.shl (local.get $arity) (i32.const 1))) ; arity
-                       (global.get $false)         ; realm: #f or $Symbol
-                       (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.shl (local.get $arity) (i32.const 1))) ; arity
+                         (global.get $false)         ; realm: #f or $Symbol
+                         (ref.func $invoke-closure))  ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (local.get $code)
                        (local.get $free)))
@@ -5177,9 +5185,10 @@
            (struct.new $StructMutatorProcedure
                        (i32.const 0)               ; hash
                        (local.get $name)           ; name:  #f or $Symbol
-                       (ref.i31 (i32.const 6))     ; arity: 3
-                       (global.get $false)         ; realm: #f or $Symbol
-                       (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 6))     ; arity: 3
+                         (global.get $false)         ; realm: #f or $Symbol
+                         (ref.func $invoke-closure))  ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (ref.func $struct-mutator)
                        (local.get $free)))
@@ -5394,9 +5403,10 @@
            (struct.new $StructMutatorProcedure
                        (i32.const 0)               ; hash
                        (local.get $name)           ; name:  #f or $Symbol
-                       (ref.i31 (i32.const 4))     ; arity: 2
-                       (local.get $realm)          ; realm: #f or $Symbol
-                       (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 4))     ; arity: 2
+                         (local.get $realm)          ; realm: #f or $Symbol
+                         (ref.func $invoke-closure))  ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (ref.func $struct-mutator/specialized)
                        (local.get $free)))
@@ -5765,9 +5775,10 @@
            (struct.new $StructPredicateProcedure
                        (i32.const 0)               ; hash
                        (global.get $false)         ; name:  #f or $String
-                       (ref.i31 (i32.const 2))     ; arity: 1
-                       (global.get $false)         ; realm: #f or $Symbol
-                       (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 2))     ; arity: 1
+                         (global.get $false)         ; realm: #f or $Symbol
+                         (ref.func $invoke-closure))  ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (ref.func $struct-predicate)
                        (local.get $free)))
@@ -6011,9 +6022,10 @@
            (struct.new $StructAccessorProcedure
                        (i32.const 0)                     ; hash
                        (local.get $field-accessor-name)  ; name:  #f or $Symbol
-                       (ref.i31 (i32.const 2))           ; arity: 1
-                       (local.get $realm-checked)        ; realm: $Symbol
-                       (ref.func $invoke-closure)        ; invoke (used by apply, map, etc.)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 2))           ; arity: 1
+                         (local.get $realm-checked)        ; realm: $Symbol
+                         (ref.func $invoke-closure))        ; invoke (used by apply, map, etc.)
                        (global.get $false)               ; debug-id
                        (ref.func $struct-field-accessor/specialized)
                        (local.get $free)))
@@ -6148,7 +6160,7 @@
            (local.set $field-count  (struct.get $StructType $field-count (local.get $std)))
            (local.set $init-count   (call $length/i32 (local.get $init-indices)))
            (local.set $guard        (ref.cast (ref $Procedure) (struct.get $StructType $guard (local.get $std))))
-           (local.set $guard-invoke (struct.get $Procedure $invoke (local.get $guard)))
+           (local.set $guard-invoke (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $guard))))
 
            ;; Call guard with all constructor init arguments plus the struct name.
            (local.set $g-args (array.new $Args (global.get $false)
@@ -6200,9 +6212,10 @@
                        (i32.const 0)             ;; hash
                        ; $Procedure
                        (local.get $name)         ;; $false or a $Symbol
-                       (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                       (ref.i31 (i32.const 31))                 ;; $false or $Symbol
-                       (ref.func $invoke-struct)
+                       (struct.new $ProcedureInfo
+                         (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
+                         (ref.i31 (i32.const 31))                 ;; $false or $Symbol
+                         (ref.func $invoke-struct))
                        ; $Struct
                        (local.get $std)
                        (local.get $arr)))
@@ -6472,7 +6485,7 @@
                                              (global.get $true)))
                           (if (local.get $fallback-proc?)
                               (then (local.set $proc (ref.cast (ref $Procedure) (local.get $fallback)))
-                                    (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                                    (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                                     (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                                     (return_call_ref $ProcedureInvoker
                                                      (local.get $proc)
@@ -6500,7 +6513,7 @@
                                         (global.get $true)))
                      (if (local.get $fallback-proc?)
                          (then (local.set $proc (ref.cast (ref $Procedure) (local.get $fallback)))
-                               (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                               (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                                (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                                (return_call_ref $ProcedureInvoker
                                                 (local.get $proc)
@@ -6571,7 +6584,7 @@
            (local.set $realm-record  (array.get $Free (local.get $free) (i32.const 4)))
            (local.set $accessor-name (array.get $Free (local.get $free) (i32.const 5)))
            (local.set $clos-name  (struct.get $Closure $name  (local.get $proc)))
-           (local.set $clos-realm (struct.get $Closure $realm (local.get $proc)))
+           (local.set $clos-realm (struct.get $ProcedureInfo $realm (struct.get $Procedure $info (local.get $proc))))
 
            ;; Contract metadata must be #f or a string.
            (if (i32.eqz (ref.eq (local.get $contract) (global.get $false)))
@@ -6847,7 +6860,7 @@
                (then (return (local.get $value))))
 
            (local.set $proc (ref.cast (ref $Procedure) (local.get $guard)))
-           (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+           (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
            (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
            (array.set $Args (local.get $args) (i32.const 0) (local.get $value))
            (array.set $Args (local.get $args) (i32.const 1) (local.get $sti))
@@ -7199,7 +7212,7 @@
                                  (then (call $raise-argument-error/internal (local.get $converter-raw))
                                        (unreachable)))
                              (local.set $converter (ref.cast (ref $Procedure) (local.get $converter-raw)))
-                             (local.set $conv-inv (struct.get $Procedure $invoke (local.get $converter)))
+                             (local.set $conv-inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $converter))))
                              (local.set $conv-args (array.new $Args (global.get $null) (i32.const 1)))
                              (array.set $Args (local.get $conv-args) (i32.const 0) (local.get $processed))
                              (local.set $converted
@@ -7665,9 +7678,10 @@
                       (struct.new $ArrayClosure
                                   (i32.const 0)
                                   (global.get $false)
-                                  (ref.i31 (i32.const 2))     ; arity = 1
-                                  (global.get $false)
-                                  (ref.func $invoke-closure)
+                                  (struct.new $ProcedureInfo
+                                    (ref.i31 (i32.const 2))     ; arity = 1
+                                    (global.get $false)
+                                    (ref.func $invoke-closure))
                                   (global.get $false)
                                   (ref.func $struct-type-property-predicate)
                                   (local.get $pred-free)))
@@ -7684,9 +7698,10 @@
                       (struct.new $ArrayClosure
                                   (i32.const 0)
                                   (local.get $closure-name)
-                                  (ref.i31 (i32.const -4))    ; arity-at-least 1 (optional fallback)
-                                  (local.get $realm)
-                                  (ref.func $invoke-closure)
+                                  (struct.new $ProcedureInfo
+                                    (ref.i31 (i32.const -4))    ; arity-at-least 1 (optional fallback)
+                                    (local.get $realm)
+                                    (ref.func $invoke-closure))
                                   (global.get $false)
                                   (ref.func $struct-type-property-accessor)
                                   (local.get $acc-free)))
@@ -7804,7 +7819,7 @@
                                 (local.get $argc))
                           (unreachable)))
                 (local.set $delegate (ref.cast (ref $Procedure) (local.get $target)))
-                (local.set $delegate-inv (struct.get $Procedure $invoke (local.get $delegate)))
+                (local.set $delegate-inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $delegate))))
                 (return_call_ref $ProcedureInvoker
                                  (local.get $delegate)
                                  (local.get $args)
@@ -7818,7 +7833,7 @@
                            (local.get $argc))
                      (unreachable)))
            (local.set $delegate (ref.cast (ref $Procedure) (local.get $prop-val)))
-           (local.set $delegate-inv (struct.get $Procedure $invoke (local.get $delegate)))
+           (local.set $delegate-inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $delegate))))
            (local.set $packed-args
                       (array.new $Args (global.get $null)
                                  (i32.add (local.get $argc) (i32.const 1))))
@@ -8039,9 +8054,10 @@
                       (struct.new $PrimitiveProcedure
                                   (i32.const 0)
                                   (global.get $symbol:sort)
-                                  (ref.i31 (i32.const 8))
-                                  (global.get $the-racket/primitive-realm)
-                                  (ref.func $primitive-invoke:shape-4)
+                                  (struct.new $ProcedureInfo
+                                    (ref.i31 (i32.const 8))
+                                    (global.get $the-racket/primitive-realm)
+                                    (ref.func $primitive-invoke:shape-4))
                                   (ref.func $sort/keyword-apply)
                                   (global.get $false)))))
                 (if (call $string=?/i32
@@ -8053,9 +8069,10 @@
                       (struct.new $PrimitiveProcedure
                                   (i32.const 0)
                                   (global.get $symbol:vector-sort)
-                                  (ref.i31 (i32.const 8))
-                                  (global.get $the-racket/primitive-realm)
-                                  (ref.func $primitive-invoke:shape-4)
+                                  (struct.new $ProcedureInfo
+                                    (ref.i31 (i32.const 8))
+                                    (global.get $the-racket/primitive-realm)
+                                    (ref.func $primitive-invoke:shape-4))
                                   (ref.func $vector-sort/keyword-apply)
                                   (global.get $false)))))
                 (if (call $string=?/i32
@@ -8067,9 +8084,10 @@
                       (struct.new $PrimitiveProcedure
                                   (i32.const 0)
                                   (global.get $symbol:vector-sort!)
-                                  (ref.i31 (i32.const 8))
-                                  (global.get $the-racket/primitive-realm)
-                                  (ref.func $primitive-invoke:shape-4)
+                                  (struct.new $ProcedureInfo
+                                    (ref.i31 (i32.const 8))
+                                    (global.get $the-racket/primitive-realm)
+                                    (ref.func $primitive-invoke:shape-4))
                                   (ref.func $vector-sort!/keyword-apply)
                                   (global.get $false)))))))
 
@@ -8082,7 +8100,7 @@
                 (return_call_ref $ProcedureInvoker
                                  (local.get $fallback)
                                  (local.get $args3)
-                                 (struct.get $Procedure $invoke (local.get $fallback)))))
+                                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fallback))))))
 
            (local.set $struct      (ref.cast (ref $Struct) (local.get $v)))
            (local.set $struct-type (struct.get $Struct $type (local.get $struct)))
@@ -8098,7 +8116,7 @@
                 (return_call_ref $ProcedureInvoker
                                  (local.get $fallback)
                                  (local.get $args3)
-                                 (struct.get $Procedure $invoke (local.get $fallback)))))
+                                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fallback))))))
 
            (local.set $sentinel (call $cons (global.get $false) (global.get $false)))
            (local.set $prop-val
@@ -8116,7 +8134,7 @@
                 (return_call_ref $ProcedureInvoker
                                  (local.get $fallback)
                                  (local.get $args3)
-                                 (struct.get $Procedure $invoke (local.get $fallback)))))
+                                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fallback))))))
 
            (local.set $fields (struct.get $Struct $fields (local.get $struct)))
            (local.set $checker-raw
@@ -8135,7 +8153,7 @@
                             (call_ref $ProcedureInvoker
                                       (local.get $checker)
                                       (local.get $args2)
-                                      (struct.get $Procedure $invoke (local.get $checker)))))
+                                      (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $checker))))))
            (if (result (ref eq))
                (ref.eq (local.get $accepted) (global.get $false))
                (then
@@ -8146,7 +8164,7 @@
                 (return_call_ref $ProcedureInvoker
                                  (local.get $fallback)
                                  (local.get $args3)
-                                 (struct.get $Procedure $invoke (local.get $fallback))))
+                                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fallback)))))
                (else (local.get $extracted))))
      )))
 

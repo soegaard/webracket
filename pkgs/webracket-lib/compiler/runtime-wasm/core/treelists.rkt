@@ -4063,7 +4063,7 @@
                         (call $sort:merge-sort
                               (local.get $xs)
                               (local.get $proc)
-                              (struct.get $Procedure $invoke (local.get $proc))
+                              (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc)))
                               (array.new $Args (global.get $null) (i32.const 2))))
              (call $array->treelist/checked
                    (call $list->array (local.get $ys))))))
@@ -4416,8 +4416,7 @@
                                    (call_ref $ProcedureInvoker
                                              (ref.cast (ref $Procedure) (local.get $same?))
                                              (local.get $args)
-                                             (struct.get $Procedure $invoke
-                                                         (ref.cast (ref $Procedure) (local.get $same?))))))
+                                             (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?)))))))
                   (if (result i32)
                       (ref.eq (local.get $res) (global.get $false))
                       (then (i32.const 0))
@@ -4600,7 +4599,7 @@
                               (global.get $string:treelist-unary-procedure)
                               (local.get $v1)
                               (i32.const 1)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $len  (struct.get $Treelist $size (local.get $tl)))
              (if (i32.eqz (local.get $len))
                  (then (return (global.get $empty-treelist))))
@@ -4645,7 +4644,7 @@
                               (global.get $string:treelist-unary-procedure)
                               (local.get $v1)
                               (i32.const 1)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
              (call $treelist-node-for-each
                    (struct.get $Treelist $root (local.get $tl))
@@ -4678,7 +4677,7 @@
                               (global.get $string:treelist-unary-procedure)
                               (local.get $v0)
                               (i32.const 1)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $tl (global.get $empty-treelist))
              (if (ref.test (ref $Treelist) (local.get $v1))
                  (then (local.set $tl (ref.cast (ref $Treelist) (local.get $v1))))
@@ -4728,7 +4727,7 @@
                               (global.get $string:treelist-unary-procedure)
                               (local.get $v1)
                               (i32.const 1)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
              (local.set $res
                         (call $treelist-node-find/checked

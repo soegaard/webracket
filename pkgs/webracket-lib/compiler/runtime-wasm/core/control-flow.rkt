@@ -328,7 +328,7 @@
            (local.set $r    (ref.cast (ref $Procedure) (local.get $rec)))
 
            ;; Step 3: call generator with zero arguments
-           (local.set $ginv (struct.get $Procedure $invoke (local.get $g)))
+           (local.set $ginv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $g))))
            (local.set $vals
                       (call_ref $ProcedureInvoker
                                 (local.get $g)
@@ -347,7 +347,7 @@
                (else (local.set $args (array.new_fixed $Args 1 (local.get $vals)))))
 
            ;; Step 5: call receiver in tail position
-           (local.set $rinv (struct.get $Procedure $invoke (local.get $r)))
+           (local.set $rinv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $r))))
            (return_call_ref $ProcedureInvoker
                             (local.get $r)
                             (local.get $args)
@@ -411,7 +411,7 @@
                             (local.get $expected)
                             (local.get $thunk-raw)
                             (i32.const 0)))
-           (local.set $inv (struct.get $Procedure $invoke (local.get $thunk)))
+           (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk))))
            (call_ref $ProcedureInvoker
                      (local.get $thunk)
                      (array.new $Args (global.get $null) (i32.const 0))
@@ -431,7 +431,7 @@
                (then (call $raise-argument-error:procedure-expected (local.get $thunk-raw))
                      (unreachable)))
            (local.set $thunk (ref.cast (ref $Procedure) (local.get $thunk-raw)))
-           (local.set $inv   (struct.get $Procedure $invoke (local.get $thunk)))
+           (local.set $inv   (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk))))
            (call_ref $ProcedureInvoker
                      (local.get $thunk)
                      (array.new $Args (global.get $null) (i32.const 0))
@@ -556,7 +556,7 @@
                             (global.get $string:procedure-arity-1)
                             (local.get $proc-raw)
                             (i32.const 1)))
-           (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+           (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
            (block $done (result (ref eq))
              (block $handler-block (result (ref eq))
                (try_table (result (ref eq))
@@ -607,7 +607,7 @@
                             (global.get $string:procedure-arity-1)
                             (local.get $proc-raw)
                             (i32.const 1)))
-           (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+           (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
            (local.set $arg
                       (if (result (ref eq))
                           (ref.eq (local.get $default-v) (global.get $missing))

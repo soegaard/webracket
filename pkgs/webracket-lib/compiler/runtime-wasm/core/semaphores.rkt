@@ -291,7 +291,7 @@
                           (local.set $node (struct.get $Pair $d (local.get $pair)))
                           (local.set $i (i32.add (local.get $i) (i32.const 1)))
                           (br $args-loop)))
-             (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+             (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
              (local.set $res
                         (block $done (result (ref eq))
                                (block $handler-block (result (ref eq))

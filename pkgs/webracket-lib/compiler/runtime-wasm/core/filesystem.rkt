@@ -2399,8 +2399,7 @@
                                 (local.get $fail-raw)
                                 (i32.const 0)))
                (local.set $fail-inv
-                          (struct.get $Procedure $invoke
-                                      (ref.as_non_null (local.get $fail))))))
+                          (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.as_non_null (local.get $fail)))))))
           (local.set $len (call $copy-bytes-to-memory
                                 (local.get $bytes)
                                 (global.get $memory-map:vfs-path-buffer-base)))
@@ -2742,7 +2741,7 @@
                            (global.get $string:filesystem-input-port-procedure)
                            (local.get $proc)
                            (i32.const 1)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $port
                      (call $open-input-file
                            (local.get $path-raw)
@@ -2790,7 +2789,7 @@
                            (global.get $string:filesystem-output-port-procedure)
                            (local.get $proc)
                            (i32.const 1)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $port
                      (call $open-output-file
                            (local.get $path-raw)
@@ -2827,7 +2826,7 @@
                           (local.get $thunk))
                     (unreachable)))
           (local.set $f    (ref.cast (ref $Procedure) (local.get $thunk)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $args (array.new $Args (global.get $null) (i32.const 0)))
           (local.set $old
                      (call $current-input-port
@@ -2870,7 +2869,7 @@
                           (local.get $thunk))
                     (unreachable)))
           (local.set $f    (ref.cast (ref $Procedure) (local.get $thunk)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $args (array.new $Args (global.get $null) (i32.const 0)))
           (local.set $old
                      (call $current-output-port
@@ -2914,7 +2913,7 @@
                            (global.get $string:filesystem-input-port-procedure)
                            (local.get $proc)
                            (i32.const 1)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $port
                      (call $open-input-file
                            (local.get $path-raw)
@@ -2971,7 +2970,7 @@
                            (global.get $string:filesystem-output-port-procedure)
                            (local.get $proc)
                            (i32.const 1)))
-          (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+          (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
           (local.set $port
                      (call $open-output-file
                            (local.get $path-raw)

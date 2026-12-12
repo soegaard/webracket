@@ -14,27 +14,30 @@
                  (struct.new $Closure
                              (i32.const 0)               ; hash
                              (global.get $false)         ; name:  #f or $String
-                             (global.get $zero)          ; arity: todo
-                             (global.get $false)         ; realm: #f or $Symbol
-                             (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
+                             (struct.new $ProcedureInfo
+                               (global.get $zero)          ; arity: todo
+                               (global.get $false)         ; realm: #f or $Symbol
+                               (ref.func $invoke-closure)) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
                              (ref.func $placeholder-linklet-code)))
          (global $placeholder-linklet-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)               ; hash
                              (global.get $false)         ; name:  #f or $String
-                             (ref.i31 (i32.const -1))    ; arity-at-least 0
-                             (global.get $false)         ; realm: #f or $Symbol
-                             (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
+                             (struct.new $ProcedureInfo
+                               (ref.i31 (i32.const -1))    ; arity-at-least 0
+                               (global.get $false)         ; realm: #f or $Symbol
+                               (ref.func $invoke-closure)) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
                              (ref.func $dummy-code)))
          (global $escape-continuation-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)
                              (global.get $false)
-                             (ref.i31 (i32.const -1)) ; arity-at-least 0
-                             (global.get $false)
-                             (ref.func $invoke-escape-continuation)
+                             (struct.new $ProcedureInfo
+                               (ref.i31 (i32.const -1)) ; arity-at-least 0
+                               (global.get $false)
+                               (ref.func $invoke-escape-continuation))
                              (global.get $false)
                              (ref.func $dummy-code)))
          (global $closedapp-clos (mut (ref $Closure)) (global.get $dummy-closure))))
@@ -52,9 +55,10 @@
                  (struct.new $ArrayClosure
                              (i32.const 0)
                              (global.get $false)
-                             (ref.i31 (i32.const -1))
-                             (global.get $false)
-                             (ref.func $invoke-closure)
+                             (struct.new $ProcedureInfo
+                               (ref.i31 (i32.const -1))
+                               (global.get $false)
+                               (ref.func $invoke-closure))
                              (global.get $false)
                              (ref.func $interpreted-linklet-code)
                              (array.new_fixed $Free 2

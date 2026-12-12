@@ -443,6 +443,7 @@
                   will-runtime-helper-forms)
          "runtime-wasm/core-runtime.rkt"
          "runtime-wasm/shared-types.rkt"
+         "runtime-wasm/procedure-info.rkt"
          "runtime-wasm/split-runtime.rkt")
 
 (module+ test
@@ -2350,5 +2351,5 @@
                   #:ffi-sidecar-function-names
                   (split-ffi-sidecar-function-names)
                   #:ffi-cache-key split-runtime-ffi-cache-key)))
-              final-module))])
+              (share-procedure-info final-module)))])
     ))

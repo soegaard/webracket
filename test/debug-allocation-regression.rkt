@@ -197,6 +197,37 @@
 
   (for ([lane (in-list '(monolithic split))])
     (for ([cc? '(#f #t)])
+      (test-case (format "shared procedure info preserves names, realms and captures ~a cc=~a" lane cc?)
+        (define source (build-path work "procedure-info.rkt"))
+        (write-program source
+          '(begin
+             (define (make-pair a b)
+               (let ([left (lambda (x) (+ x a))]
+                     [right (lambda (x) (- x b))])
+                 (cons left right)))
+             (define pair (make-pair 10 3))
+             (define f (car pair))
+             (define g (cdr pair))
+             (define h (procedure-rename f 'other 'test-realm))
+             (define choose (case-lambda [() 0] [(x) (g x)]))
+             (list (eq? f g) (object-name f) (object-name g) (object-name h)
+                   (procedure-realm f) (procedure-realm g) (procedure-realm h)
+                   (procedure-realm +) (procedure-arity f) (procedure-arity choose)
+                   (f 7) (apply g '(7)) (h 7) (choose) (choose 7))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "info-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc? #:extra-flags '("--debug-procedures")))
+        (check-equal? status 0 stderr)
+        (check-equal? (read (open-input-string stdout))
+                      '(#f left right other racket racket test-realm racket/primitive
+                           1 (0 1) 17 4 17 0 4))
+        ;; Both named unary closures must actually use the same getter.
+        (define getters
+          (regexp-match* #rx"[(]struct.new [$]Closure1 [(]i32.const 0[)] [(]global.get [$]symbol:(left|right)[)] [(]call ([$]procedure-info[.][0-9]+)[)]"
+                         wat #:match-select caddr))
+        (check-equal? (length getters) 2)
+        (check-equal? (first getters) (second getters)))
+
       (test-case (format "closed procedures omit capture storage and preserve procedure identity ~a cc=~a" lane cc?)
         (define source (build-path work "empty-environments.rkt"))
         (write-program source

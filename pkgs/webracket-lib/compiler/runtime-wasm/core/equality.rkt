@@ -547,7 +547,7 @@
                     (local.set $proc
                                (ref.cast (ref $Procedure)
                                          (array.get $Array (local.get $info) (i32.const 1))))
-                    (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                    (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                     (local.set $args (array.new $Args (global.get $null) (i32.const 3)))
                     (array.set $Args (local.get $args) (i32.const 0) (local.get $self))
                     (array.set $Args (local.get $args) (i32.const 1) (local.get $other))
@@ -560,7 +560,7 @@
                (local.set $proc
                           (ref.cast (ref $Procedure)
                                     (array.get $Array (local.get $info) (i32.const 1))))
-               (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+               (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                (local.set $args (array.new $Args (global.get $null) (i32.const 4)))
                (array.set $Args (local.get $args) (i32.const 0) (local.get $self))
                (array.set $Args (local.get $args) (i32.const 1) (local.get $other))
@@ -630,7 +630,7 @@
                     (local.set $proc
                                (ref.cast (ref $Procedure)
                                          (array.get $Array (local.get $info) (i32.const 2))))
-                    (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                    (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                     (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
                     (array.set $Args (local.get $args) (i32.const 0)
                                (ref.cast (ref eq) (local.get $self)))
@@ -645,7 +645,7 @@
                     (local.set $proc
                                (ref.cast (ref $Procedure)
                                          (array.get $Array (local.get $info) (i32.const 2))))
-                    (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+                    (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                     (local.set $args (array.new $Args (global.get $null) (i32.const 3)))
                     (array.set $Args (local.get $args) (i32.const 0)
                                (ref.cast (ref eq) (local.get $self)))

@@ -159,9 +159,10 @@
           (struct.new $Struct
                       (i32.const 0)
                       (global.get $false)
-                      (ref.i31 (i32.const 0))
-                      (global.get $false)
-                      (ref.func $invoke-struct)
+                      (struct.new $ProcedureInfo
+                        (ref.i31 (i32.const 0))
+                        (global.get $false)
+                        (ref.func $invoke-struct))
                       (local.get $std)
                       (local.get $fields)))
 

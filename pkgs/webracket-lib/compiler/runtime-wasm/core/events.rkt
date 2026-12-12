@@ -385,7 +385,7 @@
                   (if (i32.eqz (local.get $consume?))
                       (then (return (local.get $evt))))
                   (local.set $proc (struct.get $HandleEvt $proc (local.get $handle)))
-                  (local.set $inv  (struct.get $Procedure $invoke (local.get $proc)))
+                  (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
                   (return_call_ref $ProcedureInvoker
                                    (local.get $proc)
                                    (array.new_fixed $Args 1 (ref.as_non_null (local.get $r)))

@@ -584,7 +584,7 @@
                                          (global.get $true))
 	                             (then
 	                              (local.set $proc (ref.cast (ref $Procedure) (local.get $fail)))
-	                              (local.set $inv (struct.get $Procedure $invoke (local.get $proc)))
+	                              (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
 	                              (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
 	                              (return_call_ref $ProcedureInvoker
 	                                               (local.get $proc)

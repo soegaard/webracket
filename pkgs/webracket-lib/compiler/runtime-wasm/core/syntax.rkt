@@ -299,9 +299,10 @@
                (struct.new $Struct
                            (i32.const 0)
                            (global.get $false)
-                           (ref.i31 (i32.const 0))
-                           (global.get $false)
-                           (ref.func $invoke-struct)
+                           (struct.new $ProcedureInfo
+                             (ref.i31 (i32.const 0))
+                             (global.get $false)
+                             (ref.func $invoke-struct))
                            (local.get $std)
                            (local.get $fields)))
 
@@ -901,9 +902,10 @@
           (struct.new $Struct
                       (i32.const 0)
                       (global.get $false)
-                      (ref.i31 (i32.const 0))
-                      (global.get $false)
-                      (ref.func $invoke-struct)
+                      (struct.new $ProcedureInfo
+                        (ref.i31 (i32.const 0))
+                        (global.get $false)
+                        (ref.func $invoke-struct))
                       (local.get $std)
                       (local.get $fields)))
 
@@ -1612,7 +1614,7 @@
                            (call_ref $ProcedureInvoker
                                      (local.get $proc)
                                      (local.get $args)
-                                     (struct.get $Procedure $invoke (local.get $proc)))))
+                                     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
           (local.get $result))
 
 	    ;; free-identifier=? : identifier? identifier? [phase?] [phase?] -> boolean?
@@ -1916,13 +1918,14 @@
           (struct.new $PrimitiveProcedure
                       (i32.const 0)
                       (global.get $symbol:syntax-introducer)
-                      (ref.cast
-                       (ref eq)
-                       (array.new_fixed $I32Array 2
-                                        (i32.const 1)
-                                        (i32.const 2)))
-                      (global.get $the-racket/primitive-realm)
-                      (ref.func $primitive-invoke:shape-18)
+                      (struct.new $ProcedureInfo
+                        (ref.cast
+                         (ref eq)
+                         (array.new_fixed $I32Array 2
+                                          (i32.const 1)
+                                          (i32.const 2)))
+                        (global.get $the-racket/primitive-realm)
+                        (ref.func $primitive-invoke:shape-18))
                       (ref.func $syntax-introducer)
                       (global.get $false)))
 
@@ -1967,13 +1970,14 @@
           (struct.new $PrimitiveProcedure
                       (i32.const 0)
                       (global.get $symbol:syntax-introducer)
-                      (ref.cast
-                       (ref eq)
-                       (array.new_fixed $I32Array 2
-                                        (i32.const 1)
-                                        (i32.const 2)))
-                      (global.get $the-racket/primitive-realm)
-                      (ref.func $primitive-invoke:shape-18)
+                      (struct.new $ProcedureInfo
+                        (ref.cast
+                         (ref eq)
+                         (array.new_fixed $I32Array 2
+                                          (i32.const 1)
+                                          (i32.const 2)))
+                        (global.get $the-racket/primitive-realm)
+                        (ref.func $primitive-invoke:shape-18))
                       (ref.func $syntax-delta-introducer)
                       (global.get $false)))
 
@@ -2656,7 +2660,7 @@
                            (call_ref $ProcedureInvoker
                                      (local.get $handler)
                                      (array.new_fixed $Args 2 (local.get $expr) (local.get $width))
-                                     (struct.get $Procedure $invoke (local.get $handler)))))
+                                     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler))))))
           (if (ref.test (ref $String) (local.get $rendered))
               (then (return (call $format/truncate-to-width
                                   (ref.cast (ref $String) (local.get $rendered))
@@ -2726,7 +2730,7 @@
                           (call $expect-one-value
                                 (call_ref $ProcedureInvoker (local.get $handler)
                                           (array.new_fixed $Args 1 (local.get $expr))
-                                          (struct.get $Procedure $invoke (local.get $handler)))))))
+                                          (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler))))))))
 
           ;; The more specific sub-expression supplies the exception's syntax
           ;; object. Keep an existing syntax object's identity and extra sources.
@@ -2794,7 +2798,7 @@
                                                       (call $i32growable-array->string (local.get $out))
                                                       (call $current-continuation-marks (global.get $missing))
                                                       (local.get $exprs))
-                                     (struct.get $Procedure $invoke (local.get $proc)))))
+                                     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))))
           (if (ref.eq (call $exn:fail:syntax? (local.get $exception)) (global.get $false))
               (then (call $raise-result-error (local.get $who)
                           (global.get $string:syntax-error-exception) (local.get $exception))

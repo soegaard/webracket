@@ -516,8 +516,7 @@
                                         (call_ref $ProcedureInvoker
                                                   (ref.cast (ref $Procedure) (local.get $same?))
                                                   (local.get $args)
-                                                  (struct.get $Procedure $invoke
-                                                              (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                              (if (ref.eq (local.get $res) (global.get $true))
                                  (then (return (local.get $xs))))))
                        `(if ,cmp (then (return (local.get $xs)))))
@@ -603,8 +602,7 @@
                                         (call_ref $ProcedureInvoker
                                                   (ref.cast (ref $Procedure) (local.get $same?))
                                                   (local.get $args)
-                                                  (struct.get $Procedure $invoke
-                                                              (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                              (if (ref.eq (local.get $res) (global.get $true))
                                  (then (return (local.get $entry))))))
                        `(if ,cmp (then (return (local.get $entry)))))
@@ -681,7 +679,7 @@
                             (global.get $string:non-empty-list?)
                             (local.get $lst))
                       (unreachable)))
-            (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+            (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
             ;; Prepare argument array
             (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
@@ -1914,7 +1912,7 @@
                                                (local.get $proc)))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $lst))
@@ -1981,7 +1979,7 @@
                                                (local.get $proc)))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $lst))
@@ -2066,7 +2064,7 @@
                         (unreachable)))
 
               (local.set $f      (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $inv    (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args   (array.new $Args (global.get $null) (i32.const 1)))
               (local.set $pair   (global.get $dummy-pair))
               (local.set $acc    (global.get $null))
@@ -2151,7 +2149,7 @@
                         (unreachable)))
 
               (local.set $f            (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv         (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv         (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args         (array.new $Args (global.get $null) (i32.const 1)))
               (local.set $pair         (global.get $dummy-pair))
               (local.set $suffix-start (local.get $lst))
@@ -2273,7 +2271,7 @@
                               (global.get $string:memf-procedure)
                               (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $lst))
@@ -2360,7 +2358,7 @@
                               (global.get $string:list-unary-procedure)
                               (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (loop $search
@@ -2427,7 +2425,7 @@
                               (global.get $string:list-unary-procedure)
                               (local.get $proc))
                         (unreachable)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $lst))
@@ -2530,8 +2528,7 @@
                                            (call_ref $ProcedureInvoker
                                                      (ref.cast (ref $Procedure) (local.get $same?))
                                                      (local.get $args)
-                                                     (struct.get $Procedure $invoke
-                                                                 (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                                 (if (ref.eq (local.get $res) (global.get $false))
                                     (then (br $same))
                                     (else
@@ -2580,7 +2577,7 @@
                                 (global.get $string:list-index-predicate)
                                 (local.get $proc))
                           (unreachable)))
-                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $xs))
@@ -2692,8 +2689,7 @@
                                            (call_ref $ProcedureInvoker
                                                      (ref.cast (ref $Procedure) (local.get $same?))
                                                      (local.get $args)
-                                                     (struct.get $Procedure $invoke
-                                                                 (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
 
                                 (if (ref.eq (local.get $res) (global.get $false))
                                     (then (br $same))
@@ -2746,7 +2742,7 @@
                                 (global.get $string:list-index-predicate)
                                 (local.get $proc))
                           (unreachable)))
-                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
               (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
               (local.set $cur (local.get $xs))
@@ -2806,7 +2802,7 @@
               ; safe defaults for non-defaultable locals
               (local.set $same-f   (ref.cast (ref $Procedure) (global.get $prim:equal?)))
               (local.set $same-inv (ref.cast (ref $ProcedureInvoker)
-                                             (struct.get $Procedure $invoke (local.get $same-f))))
+                                             (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $same-f)))))
 
               ;; Ensure proc is a procedure and fetch invoker
                 (if (ref.eq (call $procedure? (local.get $proc))
@@ -2825,7 +2821,7 @@
                                 (global.get $string:list-index-predicate)
                                 (local.get $proc))
                           (unreachable)))
-                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; Handle optional comparator
               (if (ref.eq (local.get $same?) (global.get $missing))
@@ -2848,7 +2844,7 @@
                                (unreachable)))
                      (local.set $use-proc (i32.const 1))
                    (local.set $same-f   (ref.cast (ref $Procedure) (local.get $same?)))
-                   (local.set $same-inv (struct.get $Procedure $invoke (local.get $same-f)))))
+                   (local.set $same-inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $same-f))))))
 
               ;; Prepare argument buffer for key function
               (local.set $call (array.new $Args (global.get $null) (i32.const 1)))
@@ -3086,7 +3082,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
@@ -3227,7 +3223,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
@@ -3353,7 +3349,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
@@ -3483,7 +3479,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
@@ -3611,7 +3607,7 @@
                                (global.get $string:list-unary-procedure)
                                (local.get $proc))
                          (unreachable)))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Prepare argument array for predicate
              (local.set $call (array.new $Args (global.get $null) (i32.const 1)))
@@ -3692,7 +3688,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; 2) Ensure $xs0 is a list head; walk $rest to count #lists and validate each head
               (if (i32.eqz
@@ -3868,7 +3864,7 @@
                                (global.get $string:list-unary-procedure)
                                (local.get $proc))
                          (unreachable)))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Prepare argument array for predicate
              (local.set $call (array.new $Args (global.get $null) (i32.const 1)))
@@ -3949,7 +3945,7 @@
                                 (global.get $string:list-unary-procedure)
                                 (local.get $proc))
                           (unreachable)))
-                (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+                (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; 2) Prepare argument array for predicate
               (local.set $call (array.new $Args (global.get $null) (i32.const 1)))
@@ -4030,7 +4026,7 @@
                                (global.get $string:list-binary-comparator)
                                (local.get $proc))
                          (unreachable)))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
              (array.set $Args (local.get $args) (i32.const 0) (local.get $v))
 
@@ -4159,7 +4155,7 @@
                                (global.get $string:list-index-predicate)
                                (local.get $proc))
                          (unreachable)))
-               (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+               (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
              ;; Iterate through list
@@ -4313,7 +4309,7 @@
 
              ;; Prepare comparator call
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 2)))
              (array.set $Args (local.get $args) (i32.const 0) (local.get $v))
 
@@ -4432,7 +4428,7 @@
                              (global.get $string:list-binary-comparator)
                              (local.get $proc))
                        (unreachable)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $call (array.new $Args (global.get $null) (i32.const 2)))
 
              (return_call $sort:merge-sort
@@ -4494,7 +4490,7 @@
                              (global.get $string:list-binary-comparator)
                              (local.get $proc))
                        (unreachable)))
-             (local.set $finv     (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv     (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $key-f    (ref.cast (ref $Procedure) (local.get $key-proc)))
              (if (i32.eqz (call $procedure-arity-includes?/checked/i32
                                 (local.get $key-f)
@@ -4504,7 +4500,7 @@
                              (global.get $string:list-unary-procedure)
                              (local.get $key-proc))
                        (unreachable)))
-             (local.set $key-finv (struct.get $Procedure $invoke (local.get $key-f)))
+             (local.set $key-finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $key-f))))
              (local.set $less-call (array.new $Args (global.get $null) (i32.const 2)))
              (local.set $key-call  (array.new $Args (global.get $null) (i32.const 1)))
 
@@ -5268,7 +5264,7 @@
                              (global.get $string:build-list-procedure)
                              (local.get $proc))
                        (unreachable)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; Delegate
              (call $build-list/checked (local.get $n) (local.get $f) (local.get $finv)))))
@@ -5911,7 +5907,7 @@
                             (local.get $proc))
                       (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
              (if (result (ref eq))
@@ -6149,7 +6145,7 @@
                               (local.get $proc))
                         (unreachable)))
               (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
               ;; 2) Build list-of-lists from first list and rest
               (local.set $xss (struct.new $Pair
@@ -6323,7 +6319,7 @@
                        (unreachable))
                  (else))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
@@ -6528,7 +6524,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; Prepare argument array for procedure
              (local.set $call (array.new_fixed $Args 2 (global.get $null) (global.get $null)))
@@ -6585,7 +6581,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; Prepare argument array for procedure
              (local.set $call (array.new_fixed $Args 3 (global.get $null) (global.get $null) (global.get $null)))
@@ -6656,7 +6652,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ;; Walk outer list xss to count #lists; ensure xss is proper and each element is a list head
              (local.set $nlists (call $validate-list-args
@@ -6850,7 +6846,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (call $foldr/1-loop (local.get $f) (local.get $finv)
                    (local.get $init) (local.get $xs)))))
 
@@ -6926,7 +6922,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (call $foldr/2-loop (local.get $f) (local.get $finv)
                    (local.get $init)
                    (local.get $xs) (local.get $ys)))))
@@ -7027,7 +7023,7 @@
                              (local.get $proc))
                        (unreachable)))
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $finv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              (if (ref.eq (local.get $xss) (global.get $null))
                  (then (call $primitive-invoke:raise-arity-error
@@ -7327,7 +7323,7 @@
                        (unreachable)))
 
              (local.set $f   (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $inv (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $inv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
              (local.set $cur  (local.get $xs))
@@ -7385,7 +7381,7 @@
                        (unreachable)))
 
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-             (local.set $inv  (struct.get $Procedure $invoke (local.get $f)))
+             (local.set $inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
              (local.set $args (array.new $Args (global.get $null) (i32.const 1)))
 
              (local.set $cur    (local.get $xs))
@@ -7503,8 +7499,7 @@
                                                            (array.set $Args (local.get $args) (i32.const 0) (local.get $lelem))
                                                            (array.set $Args (local.get $args) (i32.const 1) (local.get $relem))
                                                            (local.get $args))
-                                                    (struct.get $Procedure $invoke
-                                                               (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (return (global.get $false)))
                                    (else (br $same))))))
@@ -7610,8 +7605,7 @@
                                                            (array.set $Args (local.get $args) (i32.const 0) (local.get $lelem))
                                                            (array.set $Args (local.get $args) (i32.const 1) (local.get $relem))
                                                            (local.get $args))
-                                                    (struct.get $Procedure $invoke
-                                                               (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (return (call $reverse (local.get $acc))))
                                    (else (br $same))))))
@@ -7716,8 +7710,7 @@
                                                            (array.set $Args (local.get $args) (i32.const 0) (local.get $lelem))
                                                            (array.set $Args (local.get $args) (i32.const 1) (local.get $relem))
                                                            (local.get $args))
-                                                    (struct.get $Procedure $invoke
-                                                               (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (return (array.new_fixed $Values 2 (local.get $lcur) (local.get $rcur))))
                                    (else (br $same))))))
@@ -7826,8 +7819,7 @@
                                                            (array.set $Args (local.get $args) (i32.const 0) (local.get $lelem))
                                                            (array.set $Args (local.get $args) (i32.const 1) (local.get $relem))
                                                            (local.get $args))
-                                                    (struct.get $Procedure $invoke
-                                                               (ref.cast (ref $Procedure) (local.get $same?)))))
+                                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                                (if (ref.eq (local.get $res) (global.get $false))
                                    (then (return (array.new_fixed $Values 3 (call $reverse (local.get $acc))
                                                               (local.get $lcur) (local.get $rcur))))
