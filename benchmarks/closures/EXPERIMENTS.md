@@ -712,3 +712,82 @@ with the same three earlier versions. Each cell is the median of
 | tak | 3.006 | 3.011 | 3.021 | 3.000 | -0.19% |
 | scheme-c2 | 5.542 | 5.526 | 5.497 | 5.506 | -0.64% |
 | scheme-i2 | 12.647 | 12.647 | 12.764 | 12.142 | -3.99% |
+
+## Negated conditions in A-normalization
+
+The default compiler now recognizes a unary call to the core `not`
+primitive in an `if` test and swaps the arms before introducing a
+temporary. This exposes `null?` to the direct empty-list branch even
+when early simplification is disabled. The original operand still
+runs once and must deliver one value. A shadowing procedure, a foreign
+binding or a use of the boolean as data keeps its original call.
+
+The baseline is `90d43571a` and the optimized compiler is `ba279a128`.
+Counts show direct calls removed in one batch. The closure suite makes no remaining
+direct calls to either helper. The six test-basics chunks retain
+two `null?` and 9,332 `not` calls.
+
+| Workload | null? removed | not removed | Baseline ms | Final ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 0 | 508,872 | 2.983 | 2.549 | -14.56% |
+| cpstak | 0 | 508,872 | 5.029 | 4.680 | -6.94% |
+| scheme-c2 | 0 | 0 | 5.681 | 5.769 | +1.54% |
+| scheme-i2 | 0 | 0 | 12.539 | 12.595 | +0.44% |
+| lattice2 | 0 | 0 | 541.093 | 538.148 | -0.54% |
+| mazefun | 0 | 50 | 21.244 | 22.243 | +4.70% |
+| nfa | 4,060,000 | 4,060,000 | 29.926 | 22.230 | -25.72% |
+| Closure total | 4,060,000 | 5,077,794 | 618.496 | 608.212 | -1.66% |
+| test-basics | 0 | 125 | 153.005 | 153.468 | +0.30% |
+| Total | 4,060,000 | 5,077,919 | 771.501 | 761.681 | -1.27% |
+
+| Metric | Baseline | Final | Change |
+| --- | ---: | ---: | ---: |
+| Closure suite · Tracked allocations | 9,893,354 | 9,893,354 | 0.00% |
+| Closure suite · Program bytes | 179,663 | 178,792 | -0.48% |
+| Closure suite · Bytes including shared runtime | 1,270,832 | 1,269,961 | -0.07% |
+| Closure suite · WebRacket build (ms) | 1,352.502 | 1,103.396 | -18.42% |
+| Closure suite · V8 compilation (ms) | 4.182 | 4.153 | -0.71% |
+| test-basics · Tracked allocations | 361,720 | 361,720 | 0.00% |
+| test-basics · Program bytes | 2,015,934 | 2,014,272 | -0.08% |
+| test-basics · Bytes including shared runtime | 3,107,103 | 3,105,441 | -0.05% |
+| test-basics · WebRacket build (ms) | 5,703.477 | 5,351.676 | -6.17% |
+| test-basics · V8 compilation (ms) | 7.062 | 7.143 | +1.15% |
+| Total · Tracked allocations | 10,255,074 | 10,255,074 | 0.00% |
+| Total · Program bytes | 2,195,597 | 2,193,064 | -0.12% |
+| Total · Bytes including shared runtime | 3,286,766 | 3,284,233 | -0.08% |
+| Total · WebRacket build (ms) | 7,055.979 | 6,455.072 | -8.52% |
+| Total · V8 compilation (ms) | 8.588 | 8.674 | +1.00% |
+
+The twelve negated tests in the generated `nfa` module no longer need
+either helper. Program size fell from 20,343 to 19,623 bytes (−3.54%).
+The 4,060,001 single-value checks in that workload stayed in place.
+Every program retained its original allocation counts for closures,
+pairs, argument arrays and capture arrays.
+
+Times are sums of per-program medians using the same measurement
+protocol as the preceding experiment. The shared runtime contributes
+1,091,169 bytes once per total. WebRacket build times cover three warm
+rounds per revision run sequentially and are sensitive to machine load.
+The execution comparison rotated revision order and used nine measured
+samples per program. All closure answers matched Racket. The test-basics
+outputs matched the baseline byte for byte, including the two existing
+failures for `inexact-real?` and `printer boolean parameters`.
+
+### Repeat measurements
+
+For the four affected closure workloads, twelve additional fresh Node
+processes per revision ran in alternating order. Each process checked
+five answers and timed the final three. Each time below is the median
+of 36 samples. The last column counts paired rounds in which the new
+compiler produced the faster program.
+
+| Workload | Baseline ms | Final ms | Change | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| nfa | 29.220 | 22.169 | -24.13% | 12/12 |
+| tak | 3.010 | 2.473 | -17.85% | 12/12 |
+| cpstak | 5.012 | 4.731 | -5.62% | 10/12 |
+| mazefun | 20.507 | 20.904 | +1.94% | 6/12 |
+
+The improvement in `nfa` held in all twelve rounds. The median for
+`mazefun` increased in both runs, but each version won six rounds in
+the repeat. Only 50 calls changed in that workload.
