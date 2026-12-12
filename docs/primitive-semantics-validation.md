@@ -2540,6 +2540,64 @@ calls, assignment capture, the `prop:procedure` value, bootstrap and provider
 formatting, and a source-free consumer of a published module.
 [Primitive inventory regression](../test/primitive-inventory-regression.rkt)
 
+## Optional-argument calling conventions
+
+The inventory at `0b55854d6` examined 1,447 core registrations using Racket
+9.3.0.2. The public signatures, direct inliner (including its exceptions),
+generic call path, and named Wasm entry points identified 300 candidates.
+259 share the positional prefix and trailing missing-value convention. Three
+were in the pilot, 228 more had explicit inliner entries, and 28 used generic
+direct calls. The latter preserve runtime arity errors. The migration removes
+228 manual inliner registrations and 147 duplicate lowering arities. The 259
+procedures have 652 legal name-and-arity combinations across 17 Wasm entry types.
+[Independent entry-point and error-policy catalog](../test/support/primitive-padded-call-catalog.rkt)
+
+| Other convention | Count | Bindings and reason |
+|---|---:|---|
+| Packed arguments | 14 | `bytes-convert`, `call-with-output-file`, `call-with-output-file*`, `with-output-to-file`, `do-raise-syntax-error`, `fx-/wraparound`, `unsafe-fx-/wraparound`, `instance-set-variable-value!`, `instance-variable-value`, `log-message`, `make-input-port`, `make-output-port`, `peek-bytes-avail!`, and `peek-bytes-avail!*` pass a rest list. |
+| Concrete default | 17 | `hash->list`, `hash-for-each`, `hash-keys`, `hash-map`, `hash-map/copy`, `hash-values`, `instantiate-linklet`, `make-treelist`, `number->string`, `procedure-arity-includes?`, `raise`, and `struct-type-property-predicate-procedure?` supply false. `string-join` supplies a space, `string-replace` supplies true, `struct->list` supplies the symbol `error`, and `treelist-index-of` and `treelist-member?` supply `equal?`. |
+| Overloaded formals | 3 | The roles or types of earlier arguments change with arity in `atan`, `check-list`, and `random`. |
+| Direct-only entry | 2 | `inclusive-range` and `s-exp->fasl` have no first-class procedure object. The first-class `inclusive-range-proc` declares padding. |
+| Additional direct arity | 2 | `peek-bytes` and `peek-string` accept a one-argument direct call outside their public arity. |
+| Reordered argument | 2 | Unary `range` and `range-proc` place the supplied end in the *second* Wasm slot. |
+| Specialized entry | 1 | The two-argument direct `vector-member` calls `$vector-member/2`. |
+
+The emitted-code regression compares ordinary and tail calls for every legal
+count. It checks the monolithic and split definitions, the split-program
+import, the first-class invoker's typed call, and both sides of each arity
+range. Of 414 calls just outside the accepted ranges, 363 raise compilation
+errors and 51 evaluate the operands and raise a guest arity exception. The
+runtime matrix observes operand evaluation order and exercises defaults with
+ports, buffers, parameters, and structures. In module programs it checks
+the kernel procedure at every arity and compares each direct call to the
+same imported binding used as a first-class procedure.
+[Emitted Wasm regression](../test/primitive-optional-call-test.rkt) ·
+[Runtime matrix](../test/primitive-padded-call-regression.rkt)
+
+Three facade imports reached their host modules during ordinary module
+lowering. The extractor now recognizes `find-executable-path` from
+`racket/private/executable-path` and `datum->correlated` and
+`correlated-property` from `racket/linklet` as core runtime bindings.
+The source-free regression recovers a library using all three, including
+after deleting its published Wasm.
+[Separate-compilation regression](../test/separate-primitive-dispatch-regression.rkt)
+
+The following ordinary module illustrates a separate provider issue observed
+on the baseline and after the migration.
+
+```racket
+#lang webracket/base
+(require (only-in webracket/primitives normalize-path find-relative-path read))
+(displayln (list (procedure? normalize-path)
+                 (procedure-arity find-relative-path) (procedure-arity read)))
+```
+
+Racket 9.3.0.2 prints `(#t (2 3 4 5) (0 1))`. The ordinary WebRacket CLI
+with `--node --no-stdlib --no-io-format-provider --no-split-runtime`
+prints `(#t 5 1)`. Adding `(find-relative-path "/a" "/a/b")` reaches
+the five-argument worker and raises an arity exception. The underlying core
+procedure objects still report `(2 3 4 5)` and `(0 1)`, respectively.
+
 ## Before further adoption
 
 All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,

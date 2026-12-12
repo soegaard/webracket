@@ -60,6 +60,7 @@
          (only-in "core/linklets.rkt"
                   linklet-bootstrap-runtime-only-helpers
                   linklet-interpreter-runtime-only-helpers
+                  linklet-primitive-table-runtime-only-helper-forms primitive-table-module-symbols
                   linklet-primitive-table-initializer-runtime-only-helpers)
          (only-in "core/lists.rkt"
                   list-runtime-only-helpers)
@@ -204,10 +205,16 @@
 
 ;; Validate the registered Wasm forms once when building the helper index.
 (let ([types (generate-shared-types)])
+  ;; The primitive-table bridge is emitted with the active program's globals.
+  ;; Its calling convention is independent of the contents of that table.
+  (define bridge-entries
+    (for/hasheq ([form (in-list (linklet-primitive-table-runtime-only-helper-forms '() primitive-table-module-symbols))])
+      (values (cadr form) form)))
   (for ([(name arities) (in-hash primitive-padded-call-arities)])
     (define invoker (shape->invoker (primitive-arity->shape name arities)))
     (check-padded-wasm-entry! name arities types
-                              (core-runtime-helper-form runtime-helper-index ($ name))
+                              (hash-ref bridge-entries ($ name)
+                                        (lambda () (core-runtime-helper-form runtime-helper-index ($ name))))
                               (core-runtime-helper-form runtime-helper-index ($ invoker)))))
 
 (module+ test

@@ -3,6 +3,7 @@
 ;; A review aid, not an optimizer or a proof of effect absence. Full transitive
 ;; helper inventories include invalid-input/error paths and indirect-call gaps.
 (require json rackunit racket/runtime-path
+         "support/primitive-padded-call-catalog.rkt"
          (only-in "support/primitive-positional-predicate-cases.rkt" positional-predicate-names)
          (only-in "support/primitive-fold-cases.rkt"
                   literal-type-fold-names numeric-fold-names unary-fold-names unary-fold-evaluator-name)
@@ -459,6 +460,7 @@
 
 (test-case "catalog behavior declarations provide evidence independently of optimizer permissions"
   (define reviewed-names (list->seteq reviewed-primitive-behavior-names))
+  (define padded-names (list->seteq (append-map (lambda (group) (drop group 4)) padded-call-groups)))
   (check-true (set=? reviewed-names arity-only-names))
   (check-equal? (length positional-predicate-names) 21)
   (check-equal? primitive-positional-predicate-pilot-names positional-predicate-names)
@@ -467,7 +469,8 @@
     (define entry (primitive-semantics-ref primitive-semantics-table (list 'core name)))
     (check-eq? (primitive-semantics-predicate entry) 'unknown label)
     (check-eq? (primitive-semantics-lowering entry)
-               (if (or (memq name positional-predicate-names)
+               (if (or (set-member? padded-names name)
+                       (memq name positional-predicate-names)
                        (assq name remaining-fold-stencil-policies)
                        (memq name quoted-false-fold-names))
                    name

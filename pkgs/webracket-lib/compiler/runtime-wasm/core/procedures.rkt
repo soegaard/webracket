@@ -246,9 +246,9 @@
 
 ;; See $primitive-invoke for an explanation of shapes.
 
-;; arity->shape : any/c -> (or/c exact-nonnegative-integer? #f)
-;;   Select the primitive invoker shape for a reflected procedure arity.
-(define (arity->shape a)
+;; arity->shape : any/c [#:padded? boolean?] -> (or/c exact-nonnegative-integer? #f)
+;;   Select an invoker for a reflected arity. Wide optional ranges require a declared convention.
+(define (arity->shape a #:padded? [padded? #f])
   (match a
     [(arity-at-least n) (if (>= n 4) 30 (+ 6 n))]
     [(? number? n)      (if (= n 6) 26 (min n 5))]
@@ -267,6 +267,8 @@
     [(? (lambda (a) (arity-range? a 3 4)))  15]
     [(? (lambda (a) (arity-range? a 3 5)))  24]
     [(? (lambda (a) (arity-range? a 6 7)))  25]
+    [(? (lambda (a) (arity-range? a 4 11))) #:when padded? 36]
+    [(? (lambda (a) (arity-range? a 1 7)))  #:when padded? 37]
     [_ #f]))
 
 ; These functions are variadic functions that can handle the
@@ -332,18 +334,13 @@
            (begin
              (unless (equal? arity padded)
                (error 'primitive-arity->shape "~a: procedure arity ~s disagrees with padded call ~s" pr arity padded))
-             (or (arity->shape padded)
+             (or (arity->shape padded #:padded? #t)
                  (error 'primitive-arity->shape "~a: no padded invoker for ~s" pr padded))))
       (primitive-rest-list-shape pr arity)
       ;; The date entry points receive one Args array and check its exact width.
       (and (or (and (memq pr '(date make-date)) (equal? arity 10))
                (and (memq pr '(date* make-date*)) (equal? arity 12)))
            10)
-      ;; Some primitives with these ranges use rest arguments instead of padding.
-      (and (eq? pr 'make-struct-type) (arity-range? arity 4 11) 36)
-      (and (memq pr '(make-struct-type-property unsafe-make-struct-type-property/guard-calls-no-arguments))
-           (arity-range? arity 1 7)
-           37)
       (let ([base (arity->shape arity)])
         (and base
              (cond

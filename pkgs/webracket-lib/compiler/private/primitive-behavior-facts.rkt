@@ -169,6 +169,7 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [([make-inspector single-result-or-nonreturn])
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [() -> (values false)]
                  [([parent false]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]
@@ -220,6 +221,7 @@
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(weak-box-value)
+     [wasm-call pad-missing]
      [signatures [([b weak-box]) -> (values any)]
                  [([b weak-box] [failure any]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
@@ -229,6 +231,7 @@
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [([ephemeron-value single-result])
+     [wasm-call pad-missing]
      [signatures [([e ephemeron]) -> (values any)]
                  [([e ephemeron] [failure any]) -> (values any)]
                  [([e ephemeron] [failure any] [retain any]) -> (values any)]]
@@ -247,11 +250,13 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [([make-continuation-mark-key single-result])
+     [wasm-call pad-missing]
      [signatures [() -> (values continuation-mark-key)]
                  [([name any]) -> (values continuation-mark-key)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(current-continuation-marks)
+     [wasm-call pad-missing]
      [signatures [() -> (values continuation-mark-set)]
                  [([tag continuation-prompt-tag]) -> (values continuation-mark-set)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
@@ -329,6 +334,7 @@
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
     [([make-flvector single-result])
+     [wasm-call pad-missing]
      [signatures [([n exact-nonnegative-integer]) -> (values flvector)
                   [requires (target-vector-length-valid n)]]
                  [([n exact-nonnegative-integer] [fill flonum]) -> (values flvector)
@@ -441,6 +447,7 @@
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(module-path-index-join)
+     [wasm-call pad-missing]
      [signatures [([path (or module-path false)] [base (or module-path-index resolved-module-path false)])
                   -> (values module-path-index)]
                  [([path (or module-path false)] [base (or module-path-index resolved-module-path false)]
@@ -449,6 +456,7 @@
      [notes "The path and base checks also constrain when a submodule path can be supplied."]]
 
     [(module-path-index-resolve)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([mpi module-path-index]) -> (values resolved-module-path)]
                  [([mpi module-path-index] [load? any]) -> (values resolved-module-path)]
                  [([mpi module-path-index] [load? any] [src any]) -> (values resolved-module-path)]]
@@ -539,6 +547,7 @@
      [notes "Validation traverses the nested import lists and checks for duplicate exports."]]
 
     [(recompile-linklet)
+     [wasm-call pad-missing]
      [signatures [([l any]) -> (values any) [allocation none]]
                  [([l any] [info any]) -> (values any) [allocation none]]
                  [([l any] [info any] [keys any]) -> (values any #:rest any) [allocation may]]
@@ -562,6 +571,7 @@
      [effects (read runtime-state) (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(correlated-property)
+     [wasm-call pad-missing]
      [signatures [([c correlated] [key any]) -> (values any)]
                  [([c correlated] [key any] [v any]) -> (values correlated)]]
      [effects (read runtime-state) (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
@@ -572,6 +582,7 @@
      [notes "The conversion recurses through pair fields and nested correlations."]]
 
     [(datum->correlated)
+     [wasm-call pad-missing]
      [signatures [([v any]) -> (values correlated)]
                  [([v any] [location (or false srcloc correlated vector list)]) -> (values correlated)]
                  [([v any] [location (or false srcloc correlated vector list)] [properties (or false correlated)])
@@ -864,7 +875,15 @@
      [effects none] [allocation may] [raises may] [termination may-diverge]
      [notes "The flonum loop can fail to advance at floating-point precision."]]
 
-    [(inclusive-range inclusive-range-proc)
+    [(inclusive-range)
+     [signatures [([start (or fixnum flonum)] [end (or fixnum flonum)]) -> (values list)]
+                 [([start (or fixnum flonum)] [end (or fixnum flonum)] [step (or fixnum flonum)])
+                  -> (values list)]]
+     [effects none] [allocation may] [raises may] [termination may-diverge]
+     [notes "The flonum loop can fail to advance at floating-point precision."]]
+
+    [(inclusive-range-proc)
+     [wasm-call pad-missing]
      [signatures [([start (or fixnum flonum)] [end (or fixnum flonum)]) -> (values list)]
                  [([start (or fixnum flonum)] [end (or fixnum flonum)] [step (or fixnum flonum)])
                   -> (values list)]]
@@ -943,41 +962,49 @@
      [effects (read heap) (invoke match?)] [allocation may] [raises may] [termination may-diverge]]
 
     [(index-of)
+     [wasm-call pad-missing]
      [signatures [([xs any] [v any]) -> (values (or fixnum false)) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs any] [v any] [same? procedure]) -> (values (or fixnum false)) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(indexes-of)
+     [wasm-call pad-missing]
      [signatures [([xs list] [v any]) -> (values list) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs list] [v any] [same? procedure]) -> (values list) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(list-prefix?)
+     [wasm-call pad-missing]
      [signatures [([xs list] [ys list]) -> (values boolean) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs list] [ys list] [same? procedure]) -> (values boolean) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(take-common-prefix)
+     [wasm-call pad-missing]
      [signatures [([xs list] [ys list]) -> (values list) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs list] [ys list] [same? procedure]) -> (values list) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(drop-common-prefix)
+     [wasm-call pad-missing]
      [signatures [([xs list] [ys list]) -> (values list list) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs list] [ys list] [same? procedure]) -> (values list list) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(split-common-prefix)
+     [wasm-call pad-missing]
      [signatures [([xs list] [ys list]) -> (values list list list) [effects (read heap) (invoke-stored-procedure)]]
                  [([xs list] [ys list] [same? procedure]) -> (values list list list) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(group-by)
+     [wasm-call pad-missing]
      [signatures [([key procedure] [xs list]) -> (values list) [effects (read heap) (invoke key) (invoke-stored-procedure)]]
                  [([key procedure] [xs list] [same? procedure]) -> (values list) [effects (read heap) (invoke key) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(remove*)
+     [wasm-call pad-missing]
      [signatures [([needles list] [xs any]) -> (values any) [effects (read heap) (invoke-stored-procedure)]]
                  [([needles list] [xs any] [same? procedure]) -> (values any) [effects (read heap) (invoke same?)]]]
      [allocation may] [raises may] [termination may-diverge]]
@@ -1005,6 +1032,7 @@
      [effects (read heap) (invoke less?) (invoke key)] [allocation may] [raises may] [termination may-diverge]]
 
     [(vector-sort)
+     [wasm-call pad-missing]
      [signatures [([v vector] [less? procedure]) -> (values mutable-vector)]
                  [([v vector] [less? procedure] [start exact-nonnegative-integer]) -> (values mutable-vector)]
                  [([v vector] [less? procedure] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
@@ -1012,6 +1040,7 @@
      [effects (read heap) (invoke less?)] [allocation may] [raises may] [termination may-diverge]]
 
     [(vector-sort!)
+     [wasm-call pad-missing]
      [signatures [([v mutable-vector] [less? procedure]) -> (values mutable-vector)]
                  [([v mutable-vector] [less? procedure] [start exact-nonnegative-integer]) -> (values mutable-vector)]
                  [([v mutable-vector] [less? procedure] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
@@ -1073,6 +1102,7 @@
      [notes "The predicate and accessor are shared compatibility procedures."]]
 
     [(webracket-impersonator-property-accessor)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([value any]) -> never [allocation may] [raises may]]
                  [([value any] [fallback any]) -> unknown [effects (read heap) (invoke fallback)]
                   [allocation may] [raises may] [termination may-diverge]]]
@@ -1098,12 +1128,14 @@
     [([make-weak-hasheq single-result]
       [make-weak-hasheqv single-result]
       [make-ephemeron-hasheq single-result])
+     [wasm-call pad-missing]
      [signatures [() -> (values mutable-hash) [effects none]]
                  [([entries association-list]) -> (values mutable-hash) [effects (read heap)]]]
      [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]
      [notes "The target creates a strong mutable table with the corresponding key comparison."]]
 
     [([make-weak-hash single-result] [make-weak-hashalw single-result])
+     [wasm-call pad-missing]
      [signatures [() -> (values mutable-hash) [effects none]
                   [raises checks-only] [termination guaranteed]]
                  [([entries association-list]) -> (values mutable-hash)
@@ -1152,6 +1184,7 @@
      [notes "The on-opaque mode selects a fallback for non-structure arguments."]]
 
     [(struct->vector)
+     [wasm-call pad-missing]
      [signatures [([v struct]) -> (values mutable-vector)]
                  [([v struct] [opaque-value any]) -> (values mutable-vector)]]
      [effects (read heap) (read runtime-state) (write runtime-state)]
@@ -1164,6 +1197,7 @@
      [notes "The target recognizes symbols, strings, paths, and pairs headed by submod."]]
 
     [(variable-reference->instance)
+     [wasm-call pad-missing]
      [signatures [([ref variable-reference]) -> (values false)]
                  [([ref variable-reference] [ref-site? any]) -> (values false)]]
      [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
@@ -1207,6 +1241,7 @@
      [notes "An absent or uninitialized variable raises. This entry expects a core namespace."]]
 
     [(namespace-set-variable-value!)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([name symbol] [value any]) -> (values void)]
                  [([name symbol] [value any] [mapped? any]) -> (values void)]
                  [([name symbol] [value any] [mapped? any] [ns runtime-namespace]) -> (values void)]
@@ -1215,6 +1250,7 @@
      [notes "The namespace defaults to the current parameter. Constants reject reassignment. WebRacket has no separate identifier map."]]
 
     [(namespace-undefine-variable!)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([name symbol]) -> (values void)]
                  [([name symbol] [ns runtime-namespace]) -> (values void)]]
      [effects (read heap) (write heap) (read runtime-state)] [allocation may] [raises checks-only]
@@ -1255,22 +1291,32 @@
      [signatures [([stx syntax]) -> (values false)]]
      [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(syntax-local-infer-name syntax-source-module)
+    [(syntax-source-module)
+     [wasm-call pad-missing]
+     [signatures [([stx syntax]) -> (values false)]
+                 [([stx syntax] [option any]) -> (values false)]]
+     [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
+
+    [(syntax-local-infer-name)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([stx syntax]) -> (values false)]
                  [([stx syntax] [option any]) -> (values false)]]
      [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(make-syntax-introducer)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [() -> (values procedure)] [([as-use-site? any]) -> (values procedure)]]
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(make-syntax-delta-introducer)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([extension syntax] [base (or syntax false)]) -> (values procedure)]
                  [([extension syntax] [base (or syntax false)] [phase (or exact-integer false)])
                   -> (values procedure)]]
      [effects (read runtime-state) (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(identifier-binding)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([id identifier]) -> (values false)]
                  [([id identifier] [phase (or exact-integer false)]) -> (values false)]
                  [([id identifier] [phase (or exact-integer false)] [top-level-symbol? any]) -> (values false)]
@@ -1279,6 +1325,7 @@
      [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(free-identifier=?)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([a identifier] [b identifier]) -> (values boolean)]
                  [([a identifier] [b identifier] [a-phase (or exact-integer false)]) -> (values boolean)]
                  [([a identifier] [b identifier] [a-phase (or exact-integer false)] [b-phase (or exact-integer false)])
@@ -1286,6 +1333,7 @@
      [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(bound-identifier=?)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([a identifier] [b identifier]) -> (values boolean)]
                  [([a identifier] [b identifier] [phase (or exact-integer false)]) -> (values boolean)]]
      [effects (read runtime-state) (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
@@ -1307,6 +1355,7 @@
      [notes "The runtime always raises an argument error for the unsupported transformer type."]]
 
     [(syntax-local-value)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([id identifier]) -> never [allocation may] [raises may]]
                  [([id identifier] [failure (or false procedure)]) -> (values any)
                   [effects (read runtime-state) (read heap) (invoke failure)]
@@ -1317,6 +1366,7 @@
      [notes "The target uses the failure thunk if supplied and checks its single result."]]
 
     [(syntax-property)
+     [wasm-call pad-missing]
      [signatures [([stx syntax] [key any]) -> (values any)]
                  [([stx syntax] [key any] [v any]) -> (values syntax)]
                  [([stx syntax] [key any] [v any] [preserve? any]) -> (values syntax)]]
@@ -1337,6 +1387,7 @@
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(bytes-convert-end)
+     [wasm-call pad-missing]
      [signatures [([converter bytes-converter]) -> (values mutable-bytes (literal complete))]
                  [([converter bytes-converter] [dest (or false bytes)])
                   -> (values (or mutable-bytes (literal 0)) (literal complete))]
@@ -1387,6 +1438,7 @@
      [effects none] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(system-type)
+     [wasm-call pad-missing]
      [signatures [() -> (values (literal unix)) [allocation none]]
                  [([mode (or (literal os) (literal os*) (literal arch) (literal word) (literal vm)
                              (literal gc) (literal link) (literal machine) (literal target-machine)
@@ -1395,6 +1447,7 @@
      [effects none] [raises checks-only] [termination guaranteed]]
 
     [([continuation-prompt-available? single-result-or-nonreturn])
+     [wasm-call pad-missing]
      [signatures [([tag continuation-prompt-tag]) -> (values (literal #t))
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
                  [([tag continuation-prompt-tag] [continuation any]) -> never
@@ -1413,6 +1466,7 @@
      [notes "The target selects from its virtual paths and configured application directory."]]
 
     [(get-installation-name)
+     [wasm-call pad-missing]
      [signatures [() -> (values string)
                   [effects none] [allocation none] [raises checks-only] [termination guaranteed]]
                  [([config hash]) -> (values any) [effects (read heap) (invoke-stored-procedure)]
@@ -1425,6 +1479,7 @@
      [notes "The target validates the path and returns false."]]
 
     [(find-executable-path)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([name (or path string)]) -> (values false)]
                  [([name (or path string)] [relative (or false path string)]) -> (values false)]
                  [([name (or path string)] [relative (or false path string)] [deepest? any]) -> (values false)]]
@@ -1441,18 +1496,21 @@
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(simplify-path)
+     [wasm-call pad-missing]
      [signatures [([p (or path-for-some-system string)]) -> (values path-for-some-system)]
                  [([p (or path-for-some-system string)] [use-filesystem? any]) -> (values path-for-some-system)]]
      [effects (read heap)] [allocation may] [raises may]
      [notes "The target simplifies path components syntactically."]]
 
     [(path->complete-path)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values path) [effects (read heap) (read parameters)]]
                  [([p (or path string)] [base (or path string)]) -> (values path) [effects (read heap)]]]
      [allocation may] [raises may]
      [notes "The default base is the current directory."]]
 
     [(normalize-path)
+     [wasm-call pad-missing]
      [signatures [([p path-string]) -> (values path)]
                  [([p path-string] [base path-string]) -> (values path)]]
      [effects (read heap) (read parameters)] [allocation may] [raises may]
@@ -1467,6 +1525,7 @@
      [effects (read heap) (read parameters)] [allocation may] [raises may]]
 
     [(find-relative-path)
+     [wasm-call pad-missing]
      [signatures [([base (or path-for-some-system string)] [p (or path-for-some-system string)])
                   -> (values (or path-for-some-system string))]
                  [([base (or path-for-some-system string)] [p (or path-for-some-system string)] [more-than-root? any])
@@ -1512,6 +1571,7 @@
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file-or-directory-type)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values (or false (literal file) (literal directory)))]
                  [([p (or path string)] [must-exist? any]) -> (values (or false (literal file) (literal directory)))]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
@@ -1521,22 +1581,26 @@
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file-or-directory-identity)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values fixnum)]
                  [([p (or path string)] [as-link? any]) -> (values fixnum)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file-or-directory-stat)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values mutable-hash)]
                  [([p (or path string)] [as-link? any]) -> (values mutable-hash)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file-or-directory-permissions)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values list)]
                  [([p (or path string)] [mode (or false (literal bits) exact-nonnegative-integer)])
                   -> (values (or list fixnum void))]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file-or-directory-modify-seconds)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values fixnum)]
                  [([p (or path string)] [seconds (or false exact-nonnegative-integer)]) -> (values (or fixnum void))]
                  [([p (or path string)] [seconds (or false exact-nonnegative-integer)] [failure procedure])
@@ -1549,21 +1613,25 @@
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(delete-directory/files)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values void)]
                  [([p (or path string)] [must-exist? any]) -> (values void)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(make-directory)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values void)]
                  [([p (or path string)] [permissions any]) -> (values void)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(rename-file-or-directory)
+     [wasm-call pad-missing]
      [signatures [([from (or path string)] [to (or path string)]) -> (values void)]
                  [([from (or path string)] [to (or path string)] [exists-ok? any]) -> (values void)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(copy-directory/files)
+     [wasm-call pad-missing]
      [signatures [([from (or path string)] [to (or path string)]) -> (values void)]
                  [([from (or path string)] [to (or path string)] [keep-modify-seconds? any]) -> (values void)]
                  [([from (or path string)] [to (or path string)] [keep-modify-seconds? any] [preserve-links? any])
@@ -1571,6 +1639,7 @@
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(copy-file)
+     [wasm-call pad-missing]
      [signatures [([from (or path string)] [to (or path string)]) -> (values void)]
                  [([from (or path string)] [to (or path string)] [exists-ok? any]) -> (values void)]
                  [([from (or path string)] [to (or path string)] [exists-ok? any]
@@ -1584,6 +1653,7 @@
      [effects (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(directory-list)
+     [wasm-call pad-missing]
      [signatures [() -> (values list) [effects (read parameters) (read heap) (io external) (invoke-host)]]
                  [([p path-string]) -> (values list)]
                  [([p path-string] [build? any]) -> (values list)]]
@@ -1600,16 +1670,19 @@
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file->bytes)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values immutable-bytes)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))]) -> (values immutable-bytes)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file->string)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values immutable-string)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))]) -> (values immutable-string)]]
      [effects (read heap) (io external) (invoke-host)] [allocation may] [raises may] [termination may-diverge]]
 
     [(file->bytes-lines file->lines)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values list)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))]) -> (values list)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))] [line-mode symbol])
@@ -1618,6 +1691,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(open-input-file)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values input-port)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))]) -> (values input-port)]
                  [([p (or path string)] [mode (or (literal binary) (literal text))] [for-module? any])
@@ -1626,6 +1700,7 @@
      [allocation (fresh mutable)] [raises may] [termination may-diverge]]
 
     [(open-output-file)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)]) -> (values output-port)]
                  [([p (or path string)] [mode symbol]) -> (values output-port)]
                  [([p (or path string)] [mode symbol] [exists symbol]) -> (values output-port)]
@@ -1642,6 +1717,7 @@
      [notes "The helper checks the closed flag and reads the input or output cursor."]]
 
     [(call-with-input-file call-with-input-file*)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)] [consume procedure]) -> unknown]
                  [([p (or path string)] [consume procedure] [mode symbol]) -> unknown]]
      [effects (read heap) (write ports) (io external) (invoke-host) (invoke consume)]
@@ -1649,6 +1725,7 @@
      [notes "The callback receives the new port and supplies the full result."]]
 
     [(with-input-from-file)
+     [wasm-call pad-missing]
      [signatures [([p (or path string)] [thunk procedure]) -> unknown]
                  [([p (or path string)] [thunk procedure] [mode symbol]) -> unknown]]
      [effects (read heap) (write ports) (read parameters) (write parameters) (io external)
@@ -1677,6 +1754,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(display-to-file)
+     [wasm-call pad-missing]
      [signatures [([value any] [p (or path string)]) -> (values void)]
                  [([value any] [p (or path string)] [mode symbol]) -> (values void)]
                  [([value any] [p (or path string)] [mode symbol] [exists symbol]) -> (values void)]]
@@ -1684,6 +1762,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(display-lines-to-file)
+     [wasm-call pad-missing]
      [signatures [([values-list list] [p (or path string)]) -> (values void)]
                  [([values-list list] [p (or path string)] [separator any]) -> (values void)]
                  [([values-list list] [p (or path string)] [separator any] [mode symbol]) -> (values void)]
@@ -1692,18 +1771,21 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(make-temporary-directory)
+     [wasm-call pad-missing]
      [signatures [() -> (values path)] [([template string]) -> (values path)]
                  [([template string] [base (or path string false)]) -> (values path)]]
      [effects (read heap) (read runtime-state) (write runtime-state) (io external) (invoke-host)]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(make-temporary-directory*)
+     [wasm-call pad-missing]
      [signatures [([prefix bytes] [suffix bytes]) -> (values path)]
                  [([prefix bytes] [suffix bytes] [base (or path string false)]) -> (values path)]]
      [effects (read heap) (read runtime-state) (write runtime-state) (io external) (invoke-host)]
      [allocation may] [raises may] [termination may-diverge]]
 
     [(make-temporary-file)
+     [wasm-call pad-missing]
      [signatures [() -> (values path)] [([template string]) -> (values path)]
                  [([template string] [copy-from (or path string false (literal directory))]) -> (values path)]
                  [([template string] [copy-from (or path string false (literal directory))] [base (or path string false)])
@@ -1712,6 +1794,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(make-temporary-file*)
+     [wasm-call pad-missing]
      [signatures [([prefix bytes] [suffix bytes]) -> (values path)]
                  [([prefix bytes] [suffix bytes] [copy-from (or path string false)]) -> (values path)]
                  [([prefix bytes] [suffix bytes] [copy-from (or path string false)] [base (or path string false)])
@@ -1764,6 +1847,7 @@
      [effects (read heap)] [allocation (fresh mutable)] [raises may] [termination guaranteed]]
 
     [(string-split)
+     [wasm-call pad-missing]
      [signatures [([text string]) -> (values list)]
                  [([text string] [separator string]) -> (values list)]
                  [([text string] [separator string] [trim? any]) -> (values list)]
@@ -1775,6 +1859,7 @@
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
     [(string-trim)
+     [wasm-call pad-missing]
      [signatures [([text string]) -> (values string)]
                  [([text string] [separator string]) -> (values string)]
                  [([text string] [separator string] [left? any]) -> (values string)]
@@ -1790,6 +1875,7 @@
      [notes "Formatting flonums can use the JavaScript bridge."]]
 
     [(string->number)
+     [wasm-call pad-missing]
      [signatures [([text string]) -> (values (or number false))]
                  [([text string] [radix exact-integer]) -> (values (or number false))]
                  [([text string] [radix exact-integer] [convert-mode symbol]) -> (values (or number false))]
@@ -1831,6 +1917,7 @@
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [(regexp-replace)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([pattern (or regexp-value string bytes)] [input (or string bytes)] [replacement (or string bytes procedure)])
                   -> (values (or string bytes))]
                  [([pattern (or regexp-value string bytes)] [input (or string bytes)] [replacement (or string bytes procedure)]
@@ -1875,12 +1962,14 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(call-with-immediate-continuation-mark)
+     [wasm-call pad-missing]
      [signatures [([key any] [receive procedure]) -> unknown]
                  [([key any] [receive procedure] [fallback any]) -> unknown]]
      [effects (read heap) (invoke receive)] [allocation may] [raises may] [termination may-diverge]
      [notes "The target passes the fallback value to the procedure."]]
 
     [(continuation-mark-set-first)
+     [wasm-call pad-missing]
      [signatures [([marks (or false continuation-mark-set)] [key any]) -> (values any)]
                  [([marks (or false continuation-mark-set)] [key any] [fallback any]) -> (values any)]
                  [([marks (or false continuation-mark-set)] [key any] [fallback any] [tag continuation-prompt-tag])
@@ -1911,6 +2000,7 @@
      [notes "These checks validate the three operands as real numbers."]]
 
     [(compile-linklet)
+     [wasm-call pad-missing]
      [signatures [([body any]) -> (values (or linklet false))]
                  [([body any] [info any]) -> (values (or linklet false))]
                  [([body any] [info any] [keys any]) -> (values (or linklet false) #:rest any)]
@@ -1936,6 +2026,7 @@
      [notes "The target raises an unsupported-operation exception."]]
 
     [(dynamic-require)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([module-path any] [export any]) -> never
                   [effects (read runtime-state) (write runtime-state) (control continuations)]
                   [allocation may] [raises may] [termination guaranteed]]
@@ -1951,6 +2042,7 @@
      [notes "The recursive pass normalizes a path, symbol or submodule chain and can fall back to top-level."]]
 
     [(primitive-table)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([name symbol]) -> (values any)]
                  [([name symbol] [table any]) -> (values void)]]
      [effects (read heap) (read runtime-state) (write runtime-state)]
@@ -1961,7 +2053,15 @@
      [effects (read heap) (invoke-stored-procedure) (invoke fallback)]
      [allocation may] [raises may] [termination may-diverge]]
 
-    [(custom-write-accessor custom-print-quotable-accessor)
+    [(custom-print-quotable-accessor)
+     [wasm-call pad-missing]
+     [signatures [([value any]) -> (values any)]
+                 [([value any] [fallback any]) -> (values any)]]
+     [effects (read heap)] [allocation may] [raises may]
+     [notes "The helper looks up the property and can return the supplied fallback value."]]
+
+    [(custom-write-accessor)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([value any]) -> (values any)]
                  [([value any] [fallback any]) -> (values any)]]
      [effects (read heap)] [allocation may] [raises may]
@@ -1986,6 +2086,7 @@
 
     ;; Ports, printing and serialization.
     [(display displayln)
+     [wasm-call pad-missing]
      [signatures [([v any]) -> (values void)]
                  [([v any] [out output-port]) -> (values void)]]
      [effects (read heap) (read parameters) (read ports) (write ports) (io ports)
@@ -2015,6 +2116,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [([port-display-handler single-result] [port-write-handler single-result])
+     [wasm-call pad-missing]
      [signatures [([out output-port]) -> (values procedure)
                   [effects (read heap) (read runtime-state)]]
                  [([out output-port] [handler procedure]) -> (values void)
@@ -2023,6 +2125,7 @@
      [notes "The compatibility getter returns the default. The setter validates its arguments and returns void."]]
 
     [([port-print-handler single-result])
+     [wasm-call pad-missing]
      [signatures [([out output-port]) -> (values procedure)
                   [effects (read heap) (read runtime-state)]]
                  [([out output-port] [handler procedure]) -> (values void)
@@ -2071,18 +2174,21 @@
      [notes "The constructor validates and stores the port procedures."]]
 
     [(read)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [() -> never] [([in input-port]) -> never]]
      [effects (read heap) (read runtime-state) (write runtime-state) (control continuations)]
      [allocation may] [raises may] [termination guaranteed]
      [notes "The core entry raises an unsupported-operation exception."]]
 
     [(read-syntax)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [() -> never] [([source any]) -> never] [([source any] [in input-port]) -> never]]
      [effects (read heap) (read runtime-state) (write runtime-state) (control continuations)]
      [allocation may] [raises may] [termination guaranteed]
      [notes "The core entry raises an unsupported-operation exception."]]
 
     [(read-byte-or-special)
+     [wasm-call pad-missing]
      [signatures [() -> (values (or byte eof false))]
                  [([in input-port]) -> (values (or byte eof false))]
                  [([in input-port] [wrap any]) -> (values (or byte eof false))]
@@ -2091,6 +2197,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(read-char-or-special)
+     [wasm-call pad-missing]
      [signatures [() -> (values (or char eof false))]
                  [([in input-port]) -> (values (or char eof false))]
                  [([in input-port] [wrap any]) -> (values (or char eof false))]
@@ -2099,6 +2206,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(peek-byte-or-special)
+     [wasm-call pad-missing]
      [signatures [() -> (values (or byte eof false))]
                  [([in input-port]) -> (values (or byte eof false))]
                  [([in input-port] [skip exact-nonnegative-integer]) -> (values (or byte eof false))]
@@ -2111,6 +2219,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(peek-char-or-special)
+     [wasm-call pad-missing]
      [signatures [() -> (values (or char eof false))]
                  [([in input-port]) -> (values (or char eof false))]
                  [([in input-port] [skip exact-nonnegative-integer]) -> (values (or char eof false))]
@@ -2175,6 +2284,7 @@
      [allocation may] [raises may] [termination may-diverge]]
 
     [(raise-read-eof-error raise-read-error)
+     [wasm-call pad-missing]
      [signatures [([message string] [source any] [line (or false exact-nonnegative-integer)]
                    [column (or false exact-nonnegative-integer)] [position (or false exact-nonnegative-integer)]
                    [span (or false exact-nonnegative-integer)]) -> never]
@@ -2216,18 +2326,21 @@
      [notes "The cursor type depends on the table representation."]]
 
     [(mutable-hash-iterate-key mutable-hash-iterate-value)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([table hash] [cursor (or exact-nonnegative-integer pair)]) -> (values any)]
                  [([table hash] [cursor (or exact-nonnegative-integer pair)] [fallback any]) -> (values any)]]
      [effects (read heap)] [allocation may] [raises may]
      [notes "An immutable-table cursor must describe an entry usable by the internal iterator."]]
 
     [(mutable-hash-iterate-pair)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([table hash] [cursor (or exact-nonnegative-integer pair)]) -> (values pair)]
                  [([table hash] [cursor (or exact-nonnegative-integer pair)] [fallback any]) -> (values pair)]]
      [effects (read heap)] [allocation may] [raises may]
      [notes "The mutable-table path builds a pair even when using the fallback. The internal immutable path expects an entry."]]
 
     [(mutable-hash-iterate-key+value)
+     [wasm-call pad-missing #:arity-error runtime]
      [signatures [([table hash] [cursor (or exact-nonnegative-integer pair)]) -> (values any any)]
                  [([table hash] [cursor (or exact-nonnegative-integer pair)] [fallback any]) -> (values any any)]]
      [effects (read heap)] [allocation may] [raises may]
@@ -2271,6 +2384,7 @@
      [effects (read heap) (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
     [([unsafe-vector-copy single-result])
+     [wasm-call pad-missing]
      [signatures [([v vector]) -> (values mutable-vector) [raises checks-only] [termination guaranteed]]
                  [([v vector] [start exact-nonnegative-integer]) -> (values mutable-vector) [raises may]]
                  [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
@@ -2279,6 +2393,7 @@
      [notes "The unsafe binding shares the checked vector copy helper."]]
 
     [(unsafe-make-struct-type-property/guard-calls-no-arguments)
+     [wasm-call pad-missing]
      [signatures [([name symbol]) -> (values struct-type-property procedure procedure)]
                  [([name symbol] [guard (or false symbol procedure)]) -> (values struct-type-property procedure procedure)]
                  [([name symbol] [guard (or false symbol procedure)] [supers list])
@@ -2298,6 +2413,7 @@
      [notes "The helper delegates to the checked property factory, which constructs the descriptor, predicate, and accessor."]]
 
     [([floating-point-bytes->real single-result])
+     [wasm-call pad-missing]
      [signatures [([data bytes]) -> (values flonum)]
                  [([data bytes] [big-endian? any]) -> (values flonum)]
                  [([data bytes] [big-endian? any] [start exact-nonnegative-integer]) -> (values flonum)]
@@ -2307,6 +2423,7 @@
      [notes "The helper checks the bounds and accepts a four- or eight-byte span."]]
 
     [([real->floating-point-bytes single-result])
+     [wasm-call pad-missing]
      [signatures [([n real] [size (or (literal 4) (literal 8))]) -> (values mutable-bytes)
                   [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
                  [([n real] [size (or (literal 4) (literal 8))] [big-endian? any]) -> (values mutable-bytes)
@@ -2319,6 +2436,7 @@
      [notes "With a supplied buffer, the conversion writes into that buffer and returns it."]]
 
     [(unsafe-flrandom)
+     [wasm-call pad-missing]
      [signatures [() -> (values flonum)] [([generator any]) -> (values flonum)]]
      [effects (read parameters) (read runtime-state) (read heap) (write heap)]
      [allocation may] [raises checks-only] [termination guaranteed]

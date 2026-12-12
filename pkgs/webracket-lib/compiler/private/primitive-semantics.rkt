@@ -113,18 +113,18 @@
      regroup-exact-integers regroup-bitwise-constants regroup-subtraction regroup-division
      same-typed-operands literal-accessor literal-predicate)
    (for/hasheq ([entry (in-list `((not . 1) (fixnum? . 1) (vector-ref . 2)
-                                 (make-vector . (1 2)) (box . 1) (box-immutable . 1)
+                                 (box . 1) (box-immutable . 1)
                                  (vector . ,(arity-at-least 0))
                                  (vector-immutable . ,(arity-at-least 0)) (vector->immutable-vector . 1)
-                                 (string . ,(arity-at-least 0)) (make-string . (1 2)) (string-copy . 1)
+                                 (string . ,(arity-at-least 0)) (string-copy . 1)
                                  (string->immutable-string . 1) (string-append-immutable . ,(arity-at-least 0))
                                  (symbol->immutable-string . 1) (keyword->immutable-string . 1)
-                                 (bytes . ,(arity-at-least 0)) (make-bytes . (1 2)) (bytes->immutable-bytes . 1)
+                                 (bytes . ,(arity-at-least 0)) (bytes->immutable-bytes . 1)
                                  (char-upcase . 1) (char-downcase . 1) (char-foldcase . 1) (char-titlecase . 1)
                                  (integer->char . 1) (char->integer . 1) (string-ref . 2)
                                  (string-append . ,(arity-at-least 0)) (string->symbol . 1)
                                  (values . ,(arity-at-least 0))
-                                 (call-with-values . 2) (current-output-port . (0 1))
+                                 (call-with-values . 2)
                                  (boolean? . 1) (char? . 1) (null? . 1) (void? . 1) (eof-object? . 1)
                                  (pair? . 1) (string? . 1) (bytes? . 1) (symbol? . 1) (keyword? . 1)
                                  (vector? . 1) (box? . 1)
@@ -142,9 +142,9 @@
                                  (cadadr . 1) (caddar . 1) (cdaaar . 1) (cdaadr . 1) (cdadar . 1)
                                  (cdaddr . 1) (cddaar . 1) (cddadr . 1) (cdddar . 1) (cddddr . 1)
                                  (append . ,(arity-at-least 0))
-                                 (member . (2 3)) (memq . 2) (memv . 2)
-                                 (assoc . (2 3)) (assq . 2) (assv . 2)
-                                 (remove . (2 3)) (remq . 2) (remv . 2)
+                                 (memq . 2) (memv . 2)
+                                 (assq . 2) (assv . 2)
+                                 (remq . 2) (remv . 2)
                                  (boolean=? . 2) (symbol=? . 2) (zero? . 1)
                                  (char=? . ,(arity-at-least 1)) (string=? . ,(arity-at-least 1))
                                  (bytes=? . ,(arity-at-least 1)) (string-ci=? . ,(arity-at-least 1))
@@ -160,11 +160,9 @@
                                  (> . ,(arity-at-least 1)) (>= . ,(arity-at-least 1))
                                  (unbox . 1) (set-box! . 2)
                                  (vector-length . 1) (vector-empty? . 1) (vector-set! . 3) (vector-fill! . 2)
-                                 (vector-copy . (1 2 3)) (vector-copy! . (3 4 5))
                                  (string-length . 1) (string-set! . 3) (string-fill! . 2)
-                                 (substring . (2 3)) (string-copy! . (3 4 5))
                                  (bytes-length . 1) (bytes-ref . 2) (bytes-set! . 3) (bytes-fill! . 2)
-                                 (bytes-copy . 1) (bytes-copy! . (3 4 5)) (subbytes . (2 3))
+                                 (bytes-copy . 1)
                                  (immutable? . 1) (mutable-box? . 1) (immutable-box? . 1)
                                  (mutable-vector? . 1) (immutable-vector? . 1)
                                  (mutable-string? . 1) (immutable-string? . 1)
@@ -173,21 +171,15 @@
                                  (hash-eq? . 1) (hash-eqv? . 1) (hash-equal? . 1) (hash-equal-always? . 1)
                                  (hash . ,(arity-at-least 0)) (hasheq . ,(arity-at-least 0))
                                  (hasheqv . ,(arity-at-least 0)) (hashalw . ,(arity-at-least 0))
-                                 (make-hash . (0 1)) (make-hasheq . (0 1))
-                                 (make-hasheqv . (0 1)) (make-hashalw . (0 1))
-                                 (make-immutable-hash . (0 1)) (make-immutable-hasheq . (0 1))
-                                 (make-immutable-hasheqv . (0 1)) (make-immutable-hashalw . (0 1))
                                  (hash-count . 1) (hash-copy . 1) (hash-empty? . 1) (hash-has-key? . 2)
                                  (hash-set . 3) (hash-set! . 3) (hash-remove . 2) (hash-remove! . 2)
-                                 (hash-clear . 1) (hash-clear! . 1) (hash-ref . (2 3)) (hash-ref-key . (2 3))
+                                 (hash-clear . 1) (hash-clear! . 1)
                                  (char-alphabetic? . 1) (char-lower-case? . 1) (char-upper-case? . 1)
                                  (char-title-case? . 1) (char-numeric? . 1) (char-symbolic? . 1)
                                  (char-punctuation? . 1) (char-graphic? . 1) (char-whitespace? . 1)
                                  (char-blank? . 1) (char-iso-control? . 1) (char-extended-pictographic? . 1)
                                  (char-general-category . 1) (char-grapheme-break-property . 1)
                                  (char-utf-8-length . 1) (char-grapheme-step . 2)
-                                 (string-grapheme-span . (2 3)) (string-utf-8-length . (1 2 3))
-                                 (bytes-utf-8-length . (1 2 3 4))
                                  (complex? . 1) (flonum? . 1) (double-flonum? . 1) (single-flonum? . 1)
                                  (single-flonum-available? . 0) (fixnum-for-every-system? . 1)
                                  (fxzero? . 1) (byte? . 1)
@@ -208,7 +200,7 @@
                                  (real->double-flonum . 1) (rationalize . 2)
                                  (make-rectangular . 2) (make-polar . 2) (real-part . 1) (imag-part . 1)
                                  (magnitude . 1) (angle . 1) (conjugate . 1)
-                                 (sqrt . 1) (expt . 2) (exp . 1) (log . (1 2))
+                                 (sqrt . 1) (expt . 2) (exp . 1)
                                  (sin . 1) (cos . 1) (tan . 1) (asin . 1) (acos . 1) (atan . (1 2))
                                  (fx+ . ,(arity-at-least 0)) (fx- . ,(arity-at-least 1))
                                  (fx* . ,(arity-at-least 0))
@@ -235,47 +227,28 @@
                                  (bytes->list . 1) (list->bytes . 1)
                                  (bytes-append . ,(arity-at-least 0))
                                  (bytes-append* . ,(arity-at-least 1)) (string-append* . ,(arity-at-least 1))
-                                 (string->bytes/utf-8 . (1 2 3 4)) (string->bytes/locale . (1 2 3 4))
-                                 (bytes->string/utf-8 . (1 2 3 4)) (bytes->string/latin-1 . (1 2 3 4))
                                  (symbol->string . 1) (string->uninterned-symbol . 1)
                                  (symbol-interned? . 1) (symbol-unreadable? . 1) (symbol<? . ,(arity-at-least 1))
-                                 (gensym . (0 1)) (keyword->string . 1) (string->keyword . 1)
+                                 (keyword->string . 1) (string->keyword . 1)
                                  (keyword<? . ,(arity-at-least 1))
                                  (port? . 1) (input-port? . 1) (output-port? . 1) (string-port? . 1)
                                  (port-closed? . 1) (port-counts-lines? . 1)
-                                 (byte-ready? . (0 1)) (char-ready? . (0 1))
-                                 (open-input-string . (1 2)) (open-input-bytes . (1 2))
-                                 (open-output-string . (0 1)) (open-output-bytes . (0 1))
-                                 (get-output-string . 1) (get-output-bytes . (1 2 3 4))
+                                 (get-output-string . 1)
                                  (close-input-port . 1) (close-output-port . 1)
-                                 (current-input-port . (0 1)) (current-error-port . (0 1))
                                  (port-count-lines! . 1) (port-next-location . 1)
-                                 (read-byte . (0 1)) (read-char . (0 1))
-                                 (peek-byte . (0 1 2)) (peek-char . (0 1 2))
-                                 (write-byte . (1 2)) (write-char . (1 2))
-                                 (read-bytes . (1 2)) (read-string . (1 2))
-                                 (read-bytes! . (1 2 3 4)) (read-string! . (1 2 3 4))
-                                 (read-bytes-avail! . (1 2 3 4)) (read-bytes-avail!* . (1 2 3 4))
                                  (peek-bytes . (2 3)) (peek-string . (2 3))
-                                 (peek-bytes! . (2 3 4 5)) (peek-string! . (2 3 4 5))
                                  (peek-bytes-avail! . (2 3 4 5 6)) (peek-bytes-avail!* . (2 3 4 5 6))
-                                 (read-line . (0 1 2)) (read-bytes-line . (0 1 2))
-                                 (write-string . (1 2 3 4))
-                                 (newline . (0 1)) (flush-output . (0 1))
-                                 (progress-evt? . (1 2)) (port-provides-progress-evts? . 1)
-                                 (write-bytes-avail-evt . (1 2 3 4))
-                                 (write-bytes-avail/enable-break . (1 2 3 4))
+                                 (port-provides-progress-evts? . 1)
                                  (port-writes-atomic? . 1) (port-writes-special? . 1)
                                  (file-stream-port? . 1) (terminal-port? . 1)
                                  (path? . 1) (path-for-some-system? . 1) (path-string? . 1) (path-element? . 1)
                                  (absolute-path? . 1) (relative-path? . 1) (complete-path? . 1)
                                  (path-has-extension? . 2)
-                                 (string->path . 1) (bytes->path . (1 2)) (path->string . 1) (path->bytes . 1)
-                                 (string->path-element . (1 2)) (bytes->path-element . (1 2 3))
+                                 (string->path . 1) (path->string . 1) (path->bytes . 1)
                                  (path-element->string . 1) (path-element->bytes . 1) (path-convention-type . 1)
                                  (build-path . ,(arity-at-least 1)) (build-path/convention-type . ,(arity-at-least 2))
                                  (split-path . 1) (explode-path . 1) (path->directory-path . 1) (cleanse-path . 1)
-                                 (path-only . 1) (path-replace-extension . 2) (path-add-extension . (2 3))
+                                 (path-only . 1) (path-replace-extension . 2)
                                  (path-get-extension . 1) (path-replace-suffix . 2) (path-add-suffix . 2)
                                  (treelist? . 1) (treelist . ,(arity-at-least 0)) (make-treelist . (1 2))
                                  (treelist-empty? . 1) (treelist-length . 1)
@@ -291,8 +264,8 @@
                                  (treelist-filter . 2) (treelist-find . 2)
                                  (treelist-member? . (2 3)) (treelist-index-of . (2 3))
                                  (vector*-length . 1) (vector*-ref . 2) (vector*-set! . 3)
-                                 (vector->list . 1) (list->vector . 1) (vector->values . (1 2 3))
-                                 (vector-append . ,(arity-at-least 0)) (vector-extend . (2 3)) (vector-set/copy . 3)
+                                 (vector->list . 1) (list->vector . 1)
+                                 (vector-append . ,(arity-at-least 0)) (vector-set/copy . 3)
                                  (vector-take . 2) (vector-take-right . 2) (vector-drop . 2) (vector-drop-right . 2)
                                  (vector-split-at . 2) (vector-split-at-right . 2) (vector-memq . 2) (vector-memv . 2)
                                  (build-vector . 2) (vector-map . ,(arity-at-least 2)) (vector-map! . ,(arity-at-least 2))
@@ -302,11 +275,9 @@
                                  (eq-hash-code . 1) (eqv-hash-code . 1)
                                  (equal-hash-code . 1) (equal-always-hash-code . 1)
                                  (hash-iterate-first . 1) (hash-iterate-next . 2)
-                                 (hash-iterate-key . (2 3)) (hash-iterate-value . (2 3))
-                                 (hash-iterate-pair . (2 3)) (hash-iterate-key+value . (2 3))
                                  (hash->list . (1 2)) (hash-keys . (1 2)) (hash-values . (1 2))
                                  (hash-keys-subset? . 2)
-                                 (hash-ref! . 3) (hash-update . (3 4)) (hash-update! . (3 4))
+                                 (hash-ref! . 3)
                                  (hash-for-each . (2 3)) (hash-map . (2 3))
                                  (hash-filter . 2) (hash-filter-keys . 2) (hash-filter-values . 2)
                                  (exn . 2) (make-exn . 2) (exn? . 1)
@@ -357,19 +328,16 @@
                                  (srcloc . 5) (make-srcloc . 5) (srcloc? . 1) (srcloc-source . 1)
                                  (srcloc-line . 1) (srcloc-column . 1) (srcloc-position . 1) (srcloc-span . 1)
                                  (srcloc->string . 1)
-                                 (syntax? . 1) (identifier? . 1) (datum->syntax . (2 3 4 5)) (syntax-e . 1)
+                                 (syntax? . 1) (identifier? . 1) (syntax-e . 1)
                                  (syntax->datum . 1) (syntax->list . 1)
                                  (syntax-source . 1) (syntax-line . 1) (syntax-column . 1)
                                  (syntax-position . 1) (syntax-span . 1) (syntax-srcloc . 1)
                                  (syntax-srclocs . 1) (exn:srclocs? . 1) (exn:srclocs-accessor . 1)
                                  (make-prefab-struct . ,(arity-at-least 1)) (prefab-key? . 1)
                                  (prefab-struct-key . 1) (prefab-struct-type-key+field-count . 1)
-                                 (make-struct-type . (4 5 6 7 8 9 10 11))
-                                 (make-struct-field-accessor . (2 3 4 5)) (make-struct-field-mutator . (2 3 4 5))
                                  (struct-type? . 1) (struct-type-authentic? . 1) (procedure-struct-type? . 1)
                                  (struct-constructor-procedure? . 1) (struct-predicate-procedure? . 1)
                                  (struct-accessor-procedure? . 1) (struct-mutator-procedure? . 1)
-                                 (make-struct-type-property . (1 2 3 4 5 6 7))
                                  (struct-type-property? . 1) (struct-type-property-accessor-procedure? . 1)
                                  (struct-type-property-predicate-procedure? . (1 2))
                                  (arity-at-least . 1) (make-arity-at-least . 1)
@@ -378,10 +346,9 @@
                                  (primitive? . 1) (primitive-closure? . 1)
                                  (procedure-arity . 1) (procedure-arity-mask . 1)
                                  (procedure-arity-includes? . (2 3))
-                                 (procedure-reduce-arity . (2 3 4)) (procedure-reduce-arity-mask . (2 3 4))
                                  (apply . ,(arity-at-least 2))
                                  (compose . ,(arity-at-least 0)) (compose1 . ,(arity-at-least 0))
-                                 (procedure-rename . (2 3)) (procedure-realm . 1)
+                                 (procedure-realm . 1)
                                  (procedure-specialize . 1) (identity . 1)
                                  (date . 10) (make-date . 10) (date* . 12) (make-date* . 12)
                                  (date? . 1) (date*? . 1)
@@ -390,55 +357,29 @@
                                  (date-week-day . 1) (date-year-day . 1) (date-dst? . 1)
                                  (date-time-zone-offset . 1) (date*-nanosecond . 1) (date*-time-zone-name . 1)
                                  (current-seconds . 0) (current-inexact-milliseconds . 0) (current-milliseconds . 0)
-                                 (current-process-milliseconds . (0 1)) (current-gc-milliseconds . 0)
-                                 (print-syntax-width . (0 1)) (error-print-width . (0 1)) (current-print . (0 1))
-                                 (current-read-interaction . (0 1)) (current-readtable . (0 1))
-                                 (error-value->string-handler . (0 1)) (error-syntax->string-handler . (0 1))
-                                 (error-syntax->name-handler . (0 1)) (error-module-path->string-handler . (0 1))
-                                 (current-namespace . (0 1)) (current-compile-realm . (0 1))
-                                 (current-compile-target-machine . (0 1)) (current-directory . (0 1))
-                                 (current-directory-for-user . (0 1)) (current-load-relative-directory . (0 1))
-                                 (current-environment-variables . (0 1)) (current-pseudo-random-generator . (0 1))
-                                 (current-logger . (0 1)) (current-thread-group . (0 1)) (current-custodian . (0 1))
-                                 (current-security-guard . (0 1))
+                                 (current-gc-milliseconds . 0)
                                  (current-parameterization . 0) (parameter? . 1) (parameterization? . 1)
                                  (call-with-parameterization . 2)
                                  (make-pseudo-random-generator . 0) (pseudo-random-generator? . 1)
-                                 (random . (0 1 2 3)) (random-seed . 1) (flrandom . (0 1))
-                                 (make-thread-group . (0 1)) (thread-group? . 1) (make-thread-cell . (1 2))
+                                 (random . (0 1 2 3)) (random-seed . 1)
+                                 (thread-group? . 1)
                                  (thread-cell? . 1) (thread-cell-ref . 1) (thread-cell-set! . 2)
-                                 (make-custodian . (0 1)) (custodian? . 1) (custodian-shutdown-all . 1)
+                                 (custodian? . 1) (custodian-shutdown-all . 1)
                                  (custodian-shut-down? . 1) (make-custodian-box . 2) (custodian-box? . 1) (custodian-box-value . 1)
-                                 (make-security-guard . (3 4)) (security-guard? . 1)
+                                 (security-guard? . 1)
                                  (make-logger . ,(arity-at-least 0)) (logger? . 1) (logger-name . 1)
-                                 (log-level? . (2 3)) (log-max-level . (1 2)) (log-message . (3 4 5 6))
+                                 (log-message . (3 4 5 6))
                                  (make-log-receiver . ,(arity-at-least 2)) (log-receiver? . 1)
                                  (make-channel . 0) (channel? . 1) (channel-put-evt? . 1)
                                  (channel-put . 2) (channel-get . 1) (channel-try-get . 1) (channel-put-evt . 2)
-                                 (make-semaphore . (0 1)) (semaphore? . 1) (semaphore-peek-evt? . 1)
+                                 (semaphore? . 1) (semaphore-peek-evt? . 1)
                                  (semaphore-post . 1) (semaphore-try-wait? . 1)
                                  (call-with-semaphore . ,(arity-at-least 2)) (semaphore-peek-evt . 1)
                                  (evt? . 1) (handle-evt? . 1) (handle-evt . 2)
                                  (sync . ,(arity-at-least 0)) (sync/timeout . ,(arity-at-least 1))
                                  (make-will-executor . 0) (will-executor? . 1) (will-register . 3)
-                                 (will-try-execute . (1 2)) (will-execute . 1)
-                                 (seconds->date . (1 2)) (current-date . 0)
-                                 (print-pair-curly-braces . (0 1)) (print-mpair-curly-braces . (0 1))
-                                 (print-unreadable . (0 1)) (print-graph . (0 1))
-                                 (print-struct . (0 1)) (print-box . (0 1))
-                                 (print-vector-length . (0 1)) (print-hash-table . (0 1))
-                                 (print-boolean-long-form . (0 1)) (print-reader-abbreviations . (0 1))
-                                 (print-as-expression . (0 1)) (read-square-bracket-as-paren . (0 1))
-                                 (read-curly-brace-as-paren . (0 1)) (read-square-bracket-with-tag . (0 1))
-                                 (read-curly-brace-with-tag . (0 1)) (read-accept-reader . (0 1))
-                                 (read-accept-lang . (0 1)) (read-accept-compiled . (0 1))
-                                 (read-accept-box . (0 1)) (read-accept-bar-quote . (0 1))
-                                 (read-accept-graph . (0 1)) (read-syntax-accept-graph . (0 1))
-                                 (read-accept-dot . (0 1)) (read-accept-infix-dot . (0 1))
-                                 (read-accept-quasiquote . (0 1)) (read-cdot . (0 1))
-                                 (read-single-flonum . (0 1)) (read-decimal-as-inexact . (0 1))
-                                 (read-case-sensitive . (0 1)) (error-print-source-location . (0 1))
-                                 (load-on-demand-enabled . (0 1)) (use-user-specific-search-paths . (0 1))
+                                 (will-execute . 1)
+                                 (current-date . 0)
                                  ($stencil-vector? . 1) ($system-stencil-vector? . 1)
                                  (stencil-vector? . 1) (stencil-vector-mask-width . 0)
                                  (chaperone? . 1) (continuation? . 1) (fxvector? . 1) (subprocess? . 1)
@@ -813,11 +754,13 @@
   (for ([rule (in-list rewrites)])
     (checked-member name 'rewrite rule (primitive-semantics-registry-rewrites registry)))
   (define lowering (one name fields 'lowering 'unknown))
-  (define wasm-call (one name fields 'wasm-call 'unknown))
-  (case wasm-call
-    [(pad-missing) (check-padded-call name binding lowering signatures)]
-    [(unknown) (void)]
-    [else (bad name "unknown Wasm calling convention: ~s" wasm-call)])
+  (define wasm-call
+    (match (hash-ref fields 'wasm-call '(unknown))
+      ['(unknown) 'unknown]
+      [(and clause (or '(pad-missing) '(pad-missing #:arity-error runtime)))
+       (check-padded-call name binding lowering signatures)
+       (if (null? (cdr clause)) 'pad-missing 'pad-missing/runtime-arity)]
+      [clause (bad name "unknown Wasm calling convention: ~s" clause)]))
   (define notes (hash-ref fields 'notes '()))
   (unless (andmap string? notes) (bad name "notes must be strings"))
   (define entry
@@ -828,7 +771,7 @@
   (define interface
     (and (not (eq? lowering 'unknown))
          (hash-ref (primitive-semantics-registry-lowerings registry) lowering #f)))
-  (when (and (not interface) (not (eq? lowering 'unknown)) (not (eq? wasm-call 'pad-missing)))
+  (when (and (not interface) (not (eq? lowering 'unknown)) (eq? wasm-call 'unknown))
     (bad name "unknown lowering: ~s" lowering))
   (when interface
     (define arity (primitive-lowering-interface-arity interface))
@@ -931,6 +874,7 @@
   [effects none]
   [allocation may]
   [raises may]
+  [wasm-call pad-missing]
   [lowering make-vector]
   [notes "The optional fill argument defaults to 0; length limits are target-specific."])
 
@@ -990,6 +934,7 @@
   [effects none]
   [allocation may]
   [raises may]
+  [wasm-call pad-missing]
   [lowering make-string]
   [notes "The optional fill defaults to the character with code point 0; the length limit is target-specific."])
 
@@ -1048,6 +993,7 @@
   [effects none]
   [allocation may]
   [raises may]
+  [wasm-call pad-missing]
   [lowering make-bytes]
   [notes "The optional fill defaults to 0; the length limit is target-specific."])
 
@@ -1149,6 +1095,7 @@
   ;; The setter reads the active overlay and can allocate a new binding.
   ;; Leave its resource-failure behavior unknown pending a separate review.
   [termination guaranteed]
+  [wasm-call pad-missing]
   [lowering current-output-port]
   [notes "Omitting the optional port argument reads the active parameterization."])
 
@@ -1296,16 +1243,21 @@
 
 ;; Only the two-argument shape contains the reviewed empty-list rule.
 ;; The third operand, when supplied, must pass the runtime comparator checks.
-(define-syntax-rule (define-list-operation-semantics name result rule extra ...)
+(define-syntax-rule (define-list-operation-semantics name result rule)
   (define-primitive-semantics name
     [binding (core name)]
-    [signatures [([needle any] [xs list]) -> (values result)] extra ...]
+    [signatures [([needle any] [xs list]) -> (values result)]]
     [rewrites rule]
     [lowering name]))
 
 (define-syntax-rule (define-list-comparator-semantics name result rule)
-  (define-list-operation-semantics name result rule
-    [([needle any] [xs list] [same? procedure]) -> (values result)]))
+  (define-primitive-semantics name
+    [binding (core name)]
+    [signatures [([needle any] [xs list]) -> (values result)]
+                [([needle any] [xs list] [same? procedure]) -> (values result)]]
+    [rewrites rule]
+    [lowering name]
+    [wasm-call pad-missing]))
 
 (define-list-comparator-semantics member (or false pair) empty-list-search-result)
 (define-list-operation-semantics memq (or false pair) empty-list-search-result)
@@ -1470,6 +1422,7 @@
               [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values vector)]]
   [effects (read heap)]
   [allocation may]
+  [wasm-call pad-missing]
   [lowering vector-copy]
   [notes "Omitted bounds default to 0 and the vector length."])
 
@@ -1486,7 +1439,8 @@
        [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values void)]]
     [effects (read heap) (write heap)]
     [lowering name]
-    [notes "Omitted source bounds default to 0 and the source length."]))
+    [notes "Omitted source bounds default to 0 and the source length."]
+    [wasm-call pad-missing]))
 
 (define-collection-copy!-semantics vector-copy! mutable-vector vector)
 
@@ -1516,6 +1470,7 @@
               [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values string)]]
   [effects (read heap)]
   [allocation may]
+  [wasm-call pad-missing]
   [lowering substring]
   [notes "The optional end defaults to the string length in characters."])
 
@@ -1564,6 +1519,7 @@
               [([b bytes] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values bytes)]]
   [effects (read heap)]
   [allocation may]
+  [wasm-call pad-missing]
   [lowering subbytes]
   [notes "The optional end defaults to the byte-string length."])
 
@@ -1610,7 +1566,8 @@
     [signatures [() -> (values type)]
                 [([associations association-list]) -> (values type)]]
     [lowering name]
-    [notes "The optional association list defaults to the empty list."]))
+    [notes "The optional association list defaults to the empty list."]
+    [wasm-call pad-missing]))
 
 (define-alist-hash-constructor-semantics make-hash mutable-hash)
 (define-alist-hash-constructor-semantics make-hasheq mutable-hash)
@@ -1674,7 +1631,8 @@
     [signatures [([table hash] [key any]) -> (values any)]
                 [([table hash] [key any] [fallback any]) -> unknown]]
     [lowering name]
-    [notes "Omitting the fallback raises on a miss. A fallback procedure can return any number of values."]))
+    [notes "Omitting the fallback raises on a miss. A fallback procedure can return any number of values."]
+    [wasm-call pad-missing]))
 
 (define-hash-lookup-semantics hash-ref)
 (define-hash-lookup-semantics hash-ref-key)
@@ -1713,7 +1671,8 @@
 (define-syntax-rule (define-hash-iterator-accessor-semantics name results)
   (define-hash-traversal-semantics name
     [signatures [([table hash] [position exact-nonnegative-integer]) -> results]
-                [([table hash] [position exact-nonnegative-integer] [bad-position any]) -> results]]))
+                [([table hash] [position exact-nonnegative-integer] [bad-position any]) -> results]]
+    [wasm-call pad-missing #:arity-error runtime]))
 
 (define-hash-iterator-accessor-semantics hash-iterate-key (values any))
 (define-hash-iterator-accessor-semantics hash-iterate-value (values any))
@@ -1737,7 +1696,8 @@
 (define-syntax-rule (define-hash-update-semantics name table-type result-type)
   (define-hash-traversal-semantics name
     [signatures [([table table-type] [key any] [updater procedure]) -> (values result-type)]
-                [([table table-type] [key any] [updater procedure] [fallback any]) -> (values result-type)]]))
+                [([table table-type] [key any] [updater procedure] [fallback any]) -> (values result-type)]]
+    [wasm-call pad-missing]))
 
 (define-hash-update-semantics hash-update immutable-hash immutable-hash)
 (define-hash-update-semantics hash-update! mutable-hash void)
@@ -1867,6 +1827,7 @@
               [([context any] [datum any] [location any]) -> (values syntax)]
               [([context any] [datum any] [location any] [props any]) -> (values syntax)]
               [([context any] [datum any] [location any] [props any] [ignored any]) -> (values syntax)]]
+  [wasm-call pad-missing]
   [lowering datum->syntax])
 
 (define-source-query-semantics syntax-e syntax)
@@ -1914,6 +1875,7 @@
        #`(define-primitive-semantics name
            [binding (core name)]
            [signatures #,@signatures]
+           [wasm-call pad-missing]
            [lowering name]
            [notes note]))]))
 
@@ -2006,7 +1968,8 @@
      [([proc procedure] [restriction restriction-type] [name-hint (or false symbol)]) -> (values procedure)]
      [([proc procedure] [restriction restriction-type] [name-hint (or false symbol)] [realm symbol]) -> (values procedure)]]
     [lowering name]
-    [notes "The requested arity must be a subset of the input procedure's arity."]))
+    [notes "The requested arity must be a subset of the input procedure's arity."]
+    [wasm-call pad-missing]))
 
 (define-arity-reducer-semantics procedure-reduce-arity any)
 (define-arity-reducer-semantics procedure-reduce-arity-mask exact-integer)
@@ -2032,6 +1995,7 @@
   [binding (core procedure-rename)]
   [signatures [([proc procedure] [name symbol]) -> (values procedure)]
               [([proc procedure] [name symbol] [realm symbol]) -> (values procedure)]]
+  [wasm-call pad-missing]
   [lowering procedure-rename])
 
 (define-primitive-semantics procedure-realm
@@ -2104,6 +2068,7 @@
   [signatures [() -> (values exact-integer)]
               [([scope any]) -> (values exact-integer)]]
   [effects (read external)]
+  [wasm-call pad-missing]
   [lowering current-process-milliseconds])
 
 (define-primitive-semantics seconds->date
@@ -2111,6 +2076,7 @@
   [signatures [([seconds real]) -> (values date*)]
               [([seconds real] [local-time any]) -> (values date*)]]
   [effects (read external)]
+  [wasm-call pad-missing]
   [lowering seconds->date])
 
 (define-syntax-rule (define-boolean-parameter-semantics name)
@@ -2119,7 +2085,8 @@
     [signatures
      [() -> (values boolean) [effects (read parameters)]]
      [([value any]) -> (values void) [effects (read parameters) (write parameters)]]]
-    [lowering name]))
+    [lowering name]
+    [wasm-call pad-missing]))
 
 (define-boolean-parameter-semantics print-pair-curly-braces)
 (define-boolean-parameter-semantics print-mpair-curly-braces)
@@ -2154,12 +2121,13 @@
 (define-boolean-parameter-semantics load-on-demand-enabled)
 (define-boolean-parameter-semantics use-user-specific-search-paths)
 
-(define-syntax-rule (define-typed-parameter-semantics name result-type argument-type)
+(define-syntax-rule (define-typed-parameter-semantics name result-type argument-type arity-policy ...)
   (define-primitive-semantics name
     [binding (core name)]
     [signatures [() -> (values result-type) [effects (read parameters)]]
                 [([value argument-type]) -> (values void) [effects (read parameters) (write parameters)]]]
-    [lowering name]))
+    [lowering name]
+    [wasm-call pad-missing arity-policy ...]))
 
 (define-typed-parameter-semantics print-syntax-width real real)
 (define-typed-parameter-semantics error-print-width exact-nonnegative-integer exact-nonnegative-integer)
@@ -2171,7 +2139,7 @@
 (define-typed-parameter-semantics error-syntax->name-handler procedure procedure)
 (define-typed-parameter-semantics error-module-path->string-handler procedure procedure)
 
-(define-typed-parameter-semantics current-namespace any any)
+(define-typed-parameter-semantics current-namespace any any #:arity-error runtime)
 (define-typed-parameter-semantics current-compile-realm symbol symbol)
 (define-typed-parameter-semantics current-compile-target-machine (or symbol false) (or symbol false))
 (define-typed-parameter-semantics current-directory path (or path string))
@@ -2230,19 +2198,22 @@
   [signatures [() -> (values flonum)]
               [([generator any]) -> (values flonum)]]
   [effects (read parameters) (read heap) (write heap)]
-  [allocation may])
+  [allocation may]
+  [wasm-call pad-missing])
 
 (define-runtime-resource-semantics make-thread-group
   [signatures [() -> (values any) [effects (read parameters)]]
               [([parent any]) -> (values any)]]
-  [allocation may])
+  [allocation may]
+  [wasm-call pad-missing])
 
 (define-typed-unary-predicate-semantics thread-group? any [fold (portable host-thread-group?)])
 
 (define-runtime-resource-semantics make-thread-cell
   [signatures [([value any]) -> (values any)]
               [([value any] [preserved? any]) -> (values any)]]
-  [allocation may])
+  [allocation may]
+  [wasm-call pad-missing])
 
 (define-typed-unary-predicate-semantics thread-cell? any)
 
@@ -2257,7 +2228,8 @@
 (define-runtime-resource-semantics make-custodian
   [signatures [() -> (values any) [effects (read parameters)]]
               [([parent any]) -> (values any)]]
-  [allocation may])
+  [allocation may]
+  [wasm-call pad-missing])
 
 (define-typed-unary-predicate-semantics custodian? any [fold (portable host-custodian?)])
 
@@ -2286,7 +2258,8 @@
               [([parent any] [file-check procedure] [network-check procedure]
                 [link-check (or procedure false)]) -> (values any)]]
   [allocation may]
-  [notes "Validates and stores hooks with the required arities."])
+  [notes "Validates and stores hooks with the required arities."]
+  [wasm-call pad-missing])
 
 (define-typed-unary-predicate-semantics security-guard? any [fold (portable host-security-guard?)])
 
@@ -2305,12 +2278,14 @@
   [signatures [([logger any] [level symbol]) -> (values boolean)]
               [([logger any] [level symbol] [topic (or symbol false)]) -> (values boolean)]]
   [effects (read runtime-state)]
-  [notes "The inert logger reports no enabled levels."])
+  [notes "The inert logger reports no enabled levels."]
+  [wasm-call pad-missing])
 
 (define-runtime-resource-semantics log-max-level
   [signatures [([logger any]) -> (values (or symbol false))]
               [([logger any] [topic (or symbol false)]) -> (values (or symbol false))]]
-  [effects (read runtime-state)])
+  [effects (read runtime-state)]
+  [wasm-call pad-missing])
 
 (define-runtime-resource-semantics log-message
   [signatures [([logger any] [level symbol] [message string]) -> (values void)]
@@ -2358,7 +2333,8 @@
   [signatures [() -> (values any)]
               [([count exact-nonnegative-integer]) -> (values any)]]
   [allocation may]
-  [notes "The single-threaded semaphore uses a bounded counter."])
+  [notes "The single-threaded semaphore uses a bounded counter."]
+  [wasm-call pad-missing])
 
 (define-typed-unary-predicate-semantics semaphore? any)
 (define-typed-unary-predicate-semantics semaphore-peek-evt? any)
@@ -2412,7 +2388,8 @@
 (define-runtime-resource-semantics will-try-execute
   [signatures [([executor any]) -> unknown]
               [([executor any] [fallback any]) -> unknown]]
-  [notes "The current inert executor returns the fallback immediately."])
+  [notes "The current inert executor returns the fallback immediately."]
+  [wasm-call pad-missing])
 
 (define-runtime-resource-semantics will-execute
   [signatures [([executor any]) -> unknown]]
@@ -2451,6 +2428,7 @@
   [signatures [([s string] [start exact-nonnegative-integer]) -> (values exact-nonnegative-integer)]
               [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
                -> (values exact-nonnegative-integer)]]
+  [wasm-call pad-missing]
   [lowering string-grapheme-span]
   [notes "The optional end defaults to the string length in characters. The result counts code points."])
 
@@ -2460,6 +2438,7 @@
               [([s string] [start exact-nonnegative-integer]) -> (values exact-nonnegative-integer)]
               [([s string] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
                -> (values exact-nonnegative-integer)]]
+  [wasm-call pad-missing]
   [lowering string-utf-8-length]
   [notes "Start defaults to 0 and end defaults to the string length. The result counts encoded bytes."])
 
@@ -2471,6 +2450,7 @@
                -> (values (or false exact-nonnegative-integer))]
               [([b bytes] [err-char (or false char)] [start exact-nonnegative-integer] [end exact-nonnegative-integer])
                -> (values (or false exact-nonnegative-integer))]]
+  [wasm-call pad-missing]
   [lowering bytes-utf-8-length]
   [notes "Err-char defaults to #f, start to 0, and end to the byte-string length. The result is a decoded character count or #f."])
 
@@ -2557,6 +2537,7 @@
   [binding (core log)]
   [signatures [([z number]) -> (values number)]
               [([z number] [base number]) -> (values number)]]
+  [wasm-call pad-missing]
   [lowering log]
   [notes "The optional base defaults to e. Exact zeros can raise divide-by-zero."])
 
@@ -2723,7 +2704,8 @@
     [effects (read heap)]
     [allocation may]
     [lowering name]
-    [notes "The replacement defaults to #f. Start and end default to 0 and the input length." note]))
+    [notes "The replacement defaults to #f. Start and end default to 0 and the input length." note]
+    [wasm-call pad-missing]))
 
 (define-text-range-conversion-semantics string->bytes/utf-8 string byte mutable-bytes
   "Bounds count characters. UTF-8 represents every character, so a valid replacement byte is unused.")
@@ -2757,6 +2739,7 @@
   [binding (core gensym)]
   [signatures [() -> (values symbol)] [([prefix (or string symbol)]) -> (values symbol)]]
   [allocation may]
+  [wasm-call pad-missing]
   [lowering gensym]
   [notes "The default prefix is g. Generated symbols retain distinct identity across calls."])
 
@@ -2795,28 +2778,34 @@
 (define-port-semantics byte-ready?
   [signatures [() -> (values boolean)]
               [([p input-port]) -> (values boolean)]]
-  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."])
+  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."]
+  [wasm-call pad-missing])
 
 (define-port-semantics char-ready?
   [signatures [() -> (values boolean)]
               [([p input-port]) -> (values boolean)]]
-  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."])
+  [notes "The omitted port is current-input-port. EOF is ready on open in-memory ports."]
+  [wasm-call pad-missing])
 
 (define-port-semantics open-input-string
   [signatures [([s string]) -> (values input-port)]
-              [([s string] [name any]) -> (values input-port)]])
+              [([s string] [name any]) -> (values input-port)]]
+  [wasm-call pad-missing])
 
 (define-port-semantics open-input-bytes
   [signatures [([bs bytes]) -> (values input-port)]
-              [([bs bytes] [name any]) -> (values input-port)]])
+              [([bs bytes] [name any]) -> (values input-port)]]
+  [wasm-call pad-missing])
 
 (define-port-semantics open-output-string
   [signatures [() -> (values output-string-port)]
-              [([name any]) -> (values output-string-port)]])
+              [([name any]) -> (values output-string-port)]]
+  [wasm-call pad-missing])
 
 (define-port-semantics open-output-bytes
   [signatures [() -> (values output-string-port)]
-              [([name any]) -> (values output-string-port)]])
+              [([name any]) -> (values output-string-port)]]
+  [wasm-call pad-missing])
 
 (define-port-semantics get-output-string
   [signatures [([p output-string-port]) -> (values string)]])
@@ -2828,18 +2817,21 @@
     [([p output-string-port] [reset? any] [start exact-nonnegative-integer]) -> (values mutable-bytes)]
     [([p output-string-port] [reset? any] [start exact-nonnegative-integer]
       [end (or exact-nonnegative-integer false)]) -> (values mutable-bytes)]]
-  [notes "The result is a snapshot. Reset clears the port, and an omitted or false end uses its current length."])
+  [notes "The result is a snapshot. Reset clears the port, and an omitted or false end uses its current length."]
+  [wasm-call pad-missing])
 
 (define-port-semantics close-input-port  [signatures [([p input-port]) -> (values void)]])
 (define-port-semantics close-output-port [signatures [([p output-port]) -> (values void)]])
 
 (define-port-semantics current-input-port
   [signatures [() -> (values input-port)] [([p input-port]) -> (values void)]]
-  [notes "The getter reads the active parameterization. The setter updates it."])
+  [notes "The getter reads the active parameterization. The setter updates it."]
+  [wasm-call pad-missing])
 
 (define-port-semantics current-error-port
   [signatures [() -> (values output-port)] [([p output-port]) -> (values void)]]
-  [notes "The getter reads the active parameterization. The setter updates it."])
+  [notes "The getter reads the active parameterization. The setter updates it."]
+  [wasm-call pad-missing])
 
 (define-port-semantics port-count-lines!
   [signatures [([p port]) -> (values void)]]
@@ -2853,39 +2845,47 @@
 
 (define-port-semantics read-byte
   [signatures [() -> (values (or byte eof false))]
-              [([p input-port]) -> (values (or byte eof false))]])
+              [([p input-port]) -> (values (or byte eof false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics read-char
   [signatures [() -> (values (or char eof false))]
-              [([p input-port]) -> (values (or char eof false))]])
+              [([p input-port]) -> (values (or char eof false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics peek-byte
   [signatures [() -> (values (or byte eof false))]
               [([p input-port]) -> (values (or byte eof false))]
-              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or byte eof false))]])
+              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or byte eof false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics peek-char
   [signatures [() -> (values (or char eof false))]
               [([p input-port]) -> (values (or char eof false))]
-              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or char eof false))]])
+              [([p input-port] [skip exact-nonnegative-integer]) -> (values (or char eof false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics write-byte
   [signatures [([b byte]) -> (values (or void false))]
-              [([b byte] [p output-port]) -> (values (or void false))]])
+              [([b byte] [p output-port]) -> (values (or void false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics write-char
   [signatures [([ch char]) -> (values (or void false))]
-              [([ch char] [p output-port]) -> (values (or void false))]])
+              [([ch char] [p output-port]) -> (values (or void false))]]
+  [wasm-call pad-missing])
 
 (define-port-semantics read-bytes
   [signatures [([count exact-nonnegative-integer]) -> (values (or bytes eof false))]
               [([count exact-nonnegative-integer] [p any]) -> (values (or bytes eof false))]]
-  [notes "Positive reads require an input port. A zero count returns the shared empty byte string."])
+  [notes "Positive reads require an input port. A zero count returns the shared empty byte string."]
+  [wasm-call pad-missing])
 
 (define-port-semantics read-string
   [signatures [([count exact-nonnegative-integer]) -> (values (or string eof false))]
               [([count exact-nonnegative-integer] [p any]) -> (values (or string eof false))]]
-  [notes "Positive reads require an input port. A zero count returns the shared empty string."])
+  [notes "Positive reads require an input port. A zero count returns the shared empty string."]
+  [wasm-call pad-missing])
 
 ;; The mutating readers and peeks share their optional destination range.
 (define-syntax-rule (define-port-buffer-semantics name buffer-type (required ...) result)
@@ -2896,7 +2896,8 @@
       [([buffer buffer-type] required ... [p input-port] [start exact-nonnegative-integer])
        -> (values result)]
       [([buffer buffer-type] required ... [p input-port]
-        [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values result)]]))
+        [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values result)]]
+    [wasm-call pad-missing]))
 
 (define-port-buffer-semantics read-bytes!        bytes  () (or exact-nonnegative-integer eof false))
 (define-port-buffer-semantics read-string!       string () (or exact-nonnegative-integer eof false))
@@ -2946,7 +2947,8 @@
       [([p input-port]) -> (values (or type eof false))]
       [([p input-port] [mode (or (literal linefeed) (literal return) (literal return-linefeed)
                                  (literal any) (literal any-one))]) -> (values (or type eof false))]]
-    [notes note]))
+    [notes note]
+    [wasm-call pad-missing]))
 
 (define-line-read-semantics read-line string "The omitted mode is linefeed.")
 (define-line-read-semantics read-bytes-line mutable-bytes
@@ -2967,16 +2969,20 @@
   "The in-memory path returns a byte count. Custom writers deliver one checked value."
   [wasm-call pad-missing])
 (define-port-range-write-semantics write-string string (or exact-nonnegative-integer false)
-  "Range and result counts refer to characters.")
+  "Range and result counts refer to characters."
+  [wasm-call pad-missing])
 
 (define-port-semantics newline
   [signatures [() -> (values (or void false))]
-              [([p output-port]) -> (values (or void false))]])
+              [([p output-port]) -> (values (or void false))]]
+  [wasm-call pad-missing])
 (define-port-semantics flush-output
-  [signatures [() -> (values void)] [([p output-port]) -> (values void)]])
+  [signatures [() -> (values void)] [([p output-port]) -> (values void)]]
+  [wasm-call pad-missing])
 
 (define-port-semantics progress-evt?
-  [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]])
+  [signatures [([v any]) -> (values boolean)] [([v any] [p any]) -> (values boolean)]]
+  [wasm-call pad-missing])
 (define-port-semantics port-progress-evt
   [signatures [() -> (values any)] [([p input-port]) -> (values any)]]
   [wasm-call pad-missing])
@@ -2986,9 +2992,11 @@
     [([count exact-nonnegative-integer] [progress any] [event any] [p input-port]) -> (values boolean)]]
   [wasm-call pad-missing])
 (define-port-range-write-semantics write-bytes-avail-evt bytes any
-  "Creates a synchronization event that writes or flushes a byte range when selected.")
+  "Creates a synchronization event that writes or flushes a byte range when selected."
+  [wasm-call pad-missing])
 (define-port-range-write-semantics write-bytes-avail/enable-break bytes exact-nonnegative-integer
-  "Returns the accepted byte count from one write request.")
+  "Returns the accepted byte count from one write request."
+  [wasm-call pad-missing])
 (define-port-semantics port-provides-progress-evts?
   [signatures [([p input-port]) -> (values boolean)]])
 (define-port-semantics port-writes-atomic?
@@ -3022,19 +3030,22 @@
 (define-path-semantics string->path [signatures [([s string]) -> (values path)]])
 (define-path-semantics bytes->path
   [signatures [([b bytes]) -> (values path)]
-              [([b bytes] [convention (or (literal unix) (literal windows))]) -> (values path-for-some-system)]])
+              [([b bytes] [convention (or (literal unix) (literal windows))]) -> (values path-for-some-system)]]
+  [wasm-call pad-missing])
 (define-path-semantics path->string [signatures [([p path]) -> (values mutable-string)]])
 (define-path-semantics path->bytes
   [signatures [([p path-for-some-system]) -> (values mutable-bytes)]]
   [notes "The returned byte string is a mutable snapshot."])
 (define-path-semantics string->path-element
   [signatures [([s string]) -> (values path-element)]
-              [([s string] [false-on-non-element any]) -> (values (or path-element false))]])
+              [([s string] [false-on-non-element any]) -> (values (or path-element false))]]
+  [wasm-call pad-missing])
 (define-path-semantics bytes->path-element
   [signatures [([b bytes]) -> (values path-element)]
               [([b bytes] [convention (or (literal unix) (literal windows))]) -> (values path-element)]
               [([b bytes] [convention (or (literal unix) (literal windows))] [false-on-non-element any])
-               -> (values (or path-element false))]])
+               -> (values (or path-element false))]]
+  [wasm-call pad-missing])
 (define-path-semantics path-element->string [signatures [([p path-element]) -> (values mutable-string)]])
 (define-path-semantics path-element->bytes  [signatures [([p path-element]) -> (values mutable-bytes)]])
 (define-path-semantics path-convention-type
@@ -3067,7 +3078,8 @@
 (define-path-semantics path-add-extension
   [signatures [([p (or string path-for-some-system)] [extension (or string bytes)]) -> (values path-for-some-system)]
               [([p (or string path-for-some-system)] [extension (or string bytes)] [separator (or string bytes)])
-               -> (values path-for-some-system)]])
+               -> (values path-for-some-system)]]
+  [wasm-call pad-missing])
 (define-path-semantics path-get-extension
   [signatures [([p (or string path-for-some-system)]) -> (values (or bytes false))]])
 (define-path-semantics path-replace-suffix
@@ -3143,11 +3155,12 @@
               [([tl treelist] [element any] [equal? procedure]) -> (values (or exact-nonnegative-integer false))]])
 
 ;; Vector signatures describe normal returns with conservative behavior defaults.
-(define-syntax-rule (define-vector-operation-semantics name signatures)
+(define-syntax-rule (define-vector-operation-semantics name signatures clause ...)
   (define-primitive-semantics name
     [binding (core name)]
     signatures
-    [lowering name]))
+    [lowering name]
+    clause ...))
 
 (define-vector-operation-semantics vector*-length [signatures [([v vector]) -> (values exact-nonnegative-integer)]])
 (define-vector-operation-semantics vector*-ref
@@ -3159,11 +3172,13 @@
 (define-vector-operation-semantics vector->values
   [signatures [([v vector]) -> (values #:rest any)]
               [([v vector] [start exact-nonnegative-integer]) -> (values #:rest any)]
-              [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values #:rest any)]])
+              [([v vector] [start exact-nonnegative-integer] [end exact-nonnegative-integer]) -> (values #:rest any)]]
+  [wasm-call pad-missing])
 (define-vector-operation-semantics vector-append [signatures [(#:rest [parts vector]) -> (values mutable-vector)]])
 (define-vector-operation-semantics vector-extend
   [signatures [([v vector] [size exact-nonnegative-integer]) -> (values mutable-vector)]
-              [([v vector] [size exact-nonnegative-integer] [fill any]) -> (values mutable-vector)]])
+              [([v vector] [size exact-nonnegative-integer] [fill any]) -> (values mutable-vector)]]
+  [wasm-call pad-missing])
 (define-vector-operation-semantics vector-set/copy
   [signatures [([v vector] [index exact-nonnegative-integer] [value any]) -> (values mutable-vector)]])
 (define-vector-operation-semantics vector-take
@@ -3209,7 +3224,8 @@
     (match-define (cons name approvals) (if (symbol? declaration) (list declaration) declaration))
     (define clauses (cdr group))
     (define lowering
-      (if (and (memq name primitive-positional-predicate-pilot-names)
+      (if (and (or (memq name primitive-positional-predicate-pilot-names)
+                   (assq 'wasm-call clauses))
                (not (assq 'lowering clauses)))
           `([lowering ,name])
           '()))

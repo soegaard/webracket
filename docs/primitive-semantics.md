@@ -133,7 +133,7 @@ return `#f` from this query; neither is treated as zero or one result.
 | `rewrites` | No rules by default |
 | `approvals` | No optimizer permissions by default |
 | `lowering` | `unknown` by default |
-| `wasm-call` | `unknown` by default. `pad-missing` passes a missing-value marker in each omitted trailing slot. |
+| `wasm-call` | `unknown` by default. `pad-missing` passes a missing-value marker in each omitted trailing slot. Add `#:arity-error runtime` when a wrong direct arity evaluates its operands and raises in the running program. |
 
 Effects include `(read region)`, `(write region)`, `(io region)`,
 `(invoke argument)`, `(invoke-host)`, `(invoke-stored-procedure)`, and
@@ -348,8 +348,8 @@ Core objects carry `#f` in the guest-visible result-arity field. The inlining
 table derives argument ranges from the declarations. Explicit direct-call ranges
 remain for `bytes-convert`, `peek-bytes`, and `peek-string`.
 
-`port-progress-evt`, `port-commit-peeked`, and `write-bytes` opt into padded
-Wasm calls. For example, the port commit declaration has the following form.
+259 core procedures declare padded Wasm calls. For example, the port commit
+declaration has the following form.
 
 ```racket
 (define-port-semantics port-commit-peeked
@@ -368,11 +368,19 @@ reads the current input port when it sees the marker. The
 three-argument `instance-set-variable-value!` takes an empty rest list in its
 fourth slot and uses its bounded rest-list invoker.
 
+A plain `[wasm-call pad-missing]` reports a wrong direct arity at compile
+time. The 28 procedures that historically used generic direct calls declare
+`[wasm-call pad-missing #:arity-error runtime]`. For example, a direct call
+to `hash-iterate-value` with too many arguments evaluates those arguments
+before raising a catchable arity exception. Both forms use the same padding
+for legal calls. First-class calls check arity in the selected runtime invoker.
+
 The runtime checks the entry's named function type, its parameter and result
 types, and the typed call in the selected invoker. The regression also checks
 the program's split import and executes direct and first-class calls at each
 supported arity. The byte and port observations exercise the meaning of the
 slots even where two Wasm types have identical parameters.
+[Primitive inventory and exceptions](primitive-semantics-validation.md#optional-argument-calling-conventions)
 
 Racket 9.3.0.2 reports an unknown result count for `port-commit-peeked`,
 `write-bytes-avail-evt`, and `write-bytes-avail/enable-break`. Each Wasm
@@ -413,10 +421,11 @@ the independent `primitive-arity/legacy` path, avoiding a circular comparison.
 
 The cache regression edits an isolated copy of the metadata and all adopted adapters, then
 checks ordinary output-cache misses/hits and separate-module rebuild/no-op work.
-For the optional-call pilot and the related result comparison, set
-`WEBRACKET_TEST_CACHE_EDITS=metadata,optional-call-adapter,result-adapter`
-when running `test/primitive-arity-cache-regression.rkt`. This selects those
-three source edits and runs the same cold, warm and source-free assertions.
+For optional-call changes, set
+`WEBRACKET_TEST_CACHE_EDITS=metadata,behavior-catalog,optional-call-adapter`
+when running `test/primitive-arity-cache-regression.rkt`. This exercises
+signature, catalog, and adapter invalidation along with warm and source-free
+builds. Include `result-adapter` when reviewing result-count changes.
 The compiler-source fingerprints include the inventory, metadata, and adapters.
 Editing only the independent reflection reference yields an ordinary cache hit
 and a separate-compilation no-op.

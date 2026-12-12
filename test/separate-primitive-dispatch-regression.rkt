@@ -15,6 +15,7 @@
   (format #<<RKT
 #lang webracket/base
 (require (only-in webracket/primitives module-path-index-split fx-/wraparound unsafe-fxand unsafe-fx<
+                  datum->correlated correlated-property find-executable-path
                   [write-bytes emit] [port-progress-evt progress] [port-commit-peeked commit]))
 (provide answer)
 (define (answer n)
@@ -25,7 +26,11 @@
       (define evt (apply progress '()))
       (peek-byte)
       (list (progress-evt? evt in) (commit 1 evt always-evt) (read-byte)
-            (emit #"C") (apply emit (list #"XYZ" out 1 2)) (bytes->list (get-output-bytes out)))))
+            (emit #"C") (apply emit (list #"XYZ" out 1 2)) (bytes->list (get-output-bytes out))
+            (write-string "λ") (bytes->list (apply get-output-bytes (list out #t 2 #f)))
+            (bytes-length (get-output-bytes out))
+            (correlated-property (correlated-property (datum->correlated 'x) 'tag 17) 'tag)
+            (find-executable-path "absent-pad-test-program"))))
   (list (call-with-values
          (lambda () (apply module-path-index-split (list (module-path-index-join 'sample #f)))) list)
         (apply fx-/wraparound (list n ~a))
@@ -72,7 +77,12 @@ RKT
 (define (check-output! result subtraction)
   (define out (invoke! (find-executable-path "node") (list (hash-ref result 'host))))
   (printf "actual output ~s\n" out)
-  (check-equal? out (format "((sample #f) ~a -1 #t (#t #t 66 1 1 (67 89)))\n#<void>\n" subtraction)))
+  (check-equal? out (string-append (expected-output subtraction) "\n")))
+
+;; expected-output : exact-integer? -> string?
+;;   Share the concrete Node and browser expectations for the built library.
+(define (expected-output subtraction)
+  (format "((sample #f) ~a -1 #t (#t #t 66 1 1 (67 89) 1 (206 187) 0 17 #f))\n#<void>" subtraction))
 
 (module+ test
   (test-case "primitive dispatch across published, rebuilt, and recovered modules"
@@ -132,5 +142,5 @@ RKT
     (define receipt (build-path work "results.json"))
     (call-with-output-file receipt
       (lambda (out)
-        (write-json (hasheq 'browser browser 'expectedBrowser (list "((sample #f) 6 -1 #t (#t #t 66 1 1 (67 89)))\n#<void>")) out)))
+        (write-json (hasheq 'browser browser 'expectedBrowser (list (expected-output 6))) out)))
     (printf "RESULTS ~a\n" receipt)))

@@ -1,6 +1,7 @@
 #lang racket
 
 (require rackunit racket/runtime-path)
+(provide check-program!)
 
 (define-runtime-path repo "..")
 (define-runtime-path local-root "../local")

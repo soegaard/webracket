@@ -5,14 +5,24 @@
 (require racket/list racket/match racket/string
          (only-in "primitive-semantics.rkt" primitive-semantics-entries primitive-semantics-name
                   primitive-semantics-arity primitive-semantics-wasm-call))
-(provide primitive-padded-call-arities check-padded-wasm-entry!)
+(provide primitive-padded-call-arities primitive-runtime-arity-error? check-padded-wasm-entry!)
 
 ;; primitive-padded-call-arities : (hasheq/c symbol? (listof exact-nonnegative-integer?))
 ;;   Project the checked positional counts for core Wasm calls that pad with $missing.
 (define primitive-padded-call-arities
   (for/hasheq ([entry (in-list primitive-semantics-entries)]
-               #:when (eq? (primitive-semantics-wasm-call entry) 'pad-missing))
+               #:when (memq (primitive-semantics-wasm-call entry) '(pad-missing pad-missing/runtime-arity)))
     (values (primitive-semantics-name entry) (primitive-semantics-arity entry))))
+
+(define runtime-arity-error-names
+  (for/hasheq ([entry (in-list primitive-semantics-entries)]
+               #:when (eq? (primitive-semantics-wasm-call entry) 'pad-missing/runtime-arity))
+    (values (primitive-semantics-name entry) #t)))
+
+;; primitive-runtime-arity-error? : symbol? -> boolean?
+;;   Identify direct calls that evaluate their operands and raise a guest arity exception.
+(define (primitive-runtime-arity-error? name)
+  (hash-has-key? runtime-arity-error-names name))
 
 ;; function-type : symbol? list? -> (or/c list? #f)
 ;;   Resolve a function's named type, including declarations inside rec groups.

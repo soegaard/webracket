@@ -56,7 +56,7 @@
          "assembler.rkt"
          (only-in racket/set [set-add symbol-set-add])
          (only-in "private/primitive-inventory.rkt" core-primitive-procedure-object?)
-         (only-in "private/primitive-optional-call.rkt" primitive-padded-call-arities)
+         (only-in "private/primitive-optional-call.rkt" primitive-padded-call-arities primitive-runtime-arity-error?)
          (only-in "private/primitive-arity.rkt"
                   core-primitive-arity primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
          (only-in "private/primitive-single-result.rkt"
@@ -1864,8 +1864,7 @@
 ;;   For `optional-rest` primitives, bundle trailing arguments into one
 ;;   rest-list argument instead of padding with `$missing`.
 (define (primitive-direct-call-args sym aes)
-  (define arity (primitive-arity sym))
-  (define spec  (primitive-inline-spec-ref sym))
+  (define spec (primitive-inline-spec-ref sym))
   (define (build-rest-list aes)
     (let loop ([aes aes])
       (if (null? aes)
@@ -1887,20 +1886,12 @@
          (append (take aes rest-start)
                  (list (build-rest-list (drop aes rest-start))))
          aes)]
-    [(and (list? arity)
-          (pair? arity)
-          (andmap exact-nonnegative-integer? arity))
-     (define sorted (sort arity <))
-     (define min-arity (car sorted))
-     (define max-arity (last sorted))
-     (define consecutive?
-       (= (length sorted) (+ 1 (- max-arity min-arity))))
-     (if (and consecutive?
-              (<= min-arity (length aes) max-arity))
-         (append aes
-                 (make-list (- max-arity (length aes))
-                            '(global.get $missing)))
-         aes)]
+    [(hash-ref primitive-padded-call-arities sym #f)
+     => (lambda (counts)
+          (define supplied (length aes))
+          (if (<= (first counts) supplied (last counts))
+              (append aes (make-list (- (last counts) supplied) '(global.get $missing)))
+              aes))]
     [else
      aes]))
 
@@ -2118,86 +2109,23 @@
       unsafe-fxmodulo instance-unset-variable! bytes-join)
     'fixed)
    (make-inline-specs
-    '(vector-copy! string-copy! bytes-copy! substring string-grapheme-span subbytes
-      string-utf-8-length bytes->string/utf-8 bytes->string/latin-1 bytes-utf-8-length
-      vector-copy unsafe-vector-copy vector->values vector-extend procedure-rename
-      string->number floating-point-bytes->real current-process-milliseconds seconds->date
-      log atan assoc group-by member remove remove* index-of indexes-of list-prefix?
-      take-common-prefix drop-common-prefix split-common-prefix hash-ref hash-ref-key
-      hash-update hash-update! random flrandom unsafe-flrandom datum->syntax syntax-property
-      read-bytes! read-bytes-avail! read-bytes-avail!* read-string! peek-bytes! peek-string!
-      peek-bytes peek-string bytes-convert-end port-write-handler port-display-handler
-      port-print-handler current-logger current-thread-group make-thread-group
-      current-security-guard make-security-guard current-custodian make-custodian log-level?
-      log-max-level progress-evt? make-semaphore will-try-execute
-      current-pseudo-random-generator write-byte write-char get-output-bytes
-      write-bytes-avail-evt write-bytes-avail/enable-break
-      write-string make-thread-cell make-vector make-flvector make-string make-bytes
-      get-installation-name module-path-index-join syntax-source-module
-      custom-print-quotable-accessor vector-sort! vector-sort struct->vector
-      real->floating-point-bytes string-trim string-split compile-linklet recompile-linklet
-      variable-reference->instance s-exp->fasl open-input-string open-input-bytes read-bytes
-      read-string normalize-path simplify-path make-directory weak-box-value ephemeron-value
-      file->bytes file->string file->lines file->bytes-lines open-input-file
-      call-with-input-file call-with-input-file* with-input-from-file open-output-file
-      make-temporary-file make-temporary-directory make-temporary-file*
-      make-temporary-directory* display-to-file display-lines-to-file)
+    '(atan random peek-bytes peek-string s-exp->fasl)
     'optional)
    (make-inline-specs
     '(call-with-output-file call-with-output-file* with-output-to-file)
     'optional-rest #:rest-start 'minimum)
    (make-inline-specs '(do-raise-syntax-error) 'optional-rest #:rest-start 2)
-   (make-inline-specs
-    '(continuation-mark-set-first call-with-immediate-continuation-mark
-      continuation-prompt-available? open-output-bytes open-output-string
-      current-continuation-marks make-continuation-mark-key gensym make-hasheq make-hasheqv
-      make-immutable-hash make-immutable-hashalw make-immutable-hasheq
-      make-immutable-hasheqv make-hash make-hashalw make-weak-hasheq make-weak-hasheqv
-      make-weak-hash make-weak-hashalw make-ephemeron-hasheq byte-ready? char-ready?
-      read-byte read-char newline flush-output current-input-port current-output-port
-      current-error-port current-read-interaction load-on-demand-enabled
-      use-user-specific-search-paths read-square-bracket-as-paren read-curly-brace-as-paren
-      read-square-bracket-with-tag read-curly-brace-with-tag read-accept-reader
-      read-accept-lang read-accept-compiled read-accept-box read-accept-bar-quote
-      read-accept-graph read-syntax-accept-graph read-accept-dot read-accept-infix-dot
-      read-accept-quasiquote read-cdot read-single-flonum read-decimal-as-inexact
-      read-case-sensitive current-readtable print-pair-curly-braces print-mpair-curly-braces
-      print-unreadable print-graph print-struct print-box print-vector-length
-      print-hash-table print-boolean-long-form print-reader-abbreviations
-      print-as-expression print-syntax-width error-print-width error-print-source-location
-      error-value->string-handler error-syntax->string-handler error-syntax->name-handler
-      error-module-path->string-handler current-print current-environment-variables
-      current-compile-target-machine current-compile-realm system-type current-directory
-      current-directory-for-user current-load-relative-directory display displayln
-      raise-read-error raise-read-eof-error read-line read-bytes-line peek-byte peek-char
-      peek-char-or-special peek-byte-or-special read-byte-or-special read-char-or-special
-      directory-list file-or-directory-modify-seconds file-or-directory-permissions
-      file-or-directory-stat file-or-directory-identity file-or-directory-type
-      delete-directory/files path-add-extension find-relative-path rename-file-or-directory
-      copy-file copy-directory/files)
-    'optional)
    (make-inline-specs '(build-path) 'variadic #:rest-start 'minimum)
    (make-inline-specs '(raise) 'optional/default #:default 'false)
    (make-inline-specs '(check-list) 'optional/default #:default 'missing)
    (make-inline-specs '(procedure-arity-includes?) 'optional/default #:default 'false)
    (make-inline-specs
-    '(procedure-reduce-arity procedure-reduce-arity-mask)
-    'optional/default #:default 'missing)
-   (make-inline-specs
     '(number->string struct-type-property-predicate-procedure? hash->list hash-keys
       hash-values hash-for-each hash-map hash-map/copy instantiate-linklet)
     'optional/default #:default 'false)
    (make-inline-specs '(string-join) 'optional/default #:default 'string:space)
-   (make-inline-specs
-    '(string->bytes/utf-8 string->bytes/locale path->complete-path bytes->path
-      string->path-element bytes->path-element datum->correlated correlated-property
-      inclusive-range inclusive-range-proc)
-    'optional/default #:default 'missing)
+   (make-inline-specs '(inclusive-range) 'optional/default #:default 'missing)
    (make-inline-specs '(struct->list) 'optional/default #:default 'symbol:error)
-   (make-inline-specs
-    '(make-struct-type make-struct-field-accessor make-struct-field-mutator
-      make-struct-type-property unsafe-make-struct-type-property/guard-calls-no-arguments)
-    'optional/default #:default 'missing)
    (make-inline-specs '(make-treelist) 'optional/default #:default 'false)
    (make-inline-specs
     '(treelist-member? treelist-index-of)
@@ -19120,13 +19048,13 @@
      ;; That is, arguments beyound `min` are optional.
      ;; Passes `(global.get $missing)` to indicate a missing argument.
      (define (inline-prim/optional sym ae1 min max)
-       (define filler `(global.get $missing))
        (define aes (AExpr* ae1))
        (define n   (length aes))
-       (when (> n max) (raise-syntax-error 'primapp "too many arguments" s))
-       (when (< n min) (error 'primapp "too few arguments: ~a"  sym))
-       (define optionals (make-list (- max n) filler))
-       `(call ,($ sym) ,@aes ,@optionals))
+       (cond
+         [(<= min n max) `(call ,($ sym) ,@aes ,@(make-list (- max n) '(global.get $missing)))]
+         [(primitive-runtime-arity-error? sym) (primapp-arity-error sym aes)]
+         [(> n max) (raise-syntax-error 'primapp "too many arguments" s)]
+         [else (error 'primapp "too few arguments: ~a" sym)]))
 
      ;; Inlines a call to a primitive with
      ;;   at least `min` arguments,
@@ -19135,7 +19063,6 @@
      ;; Passes `default` for missing arguments.
      ;; Note: The same default values is used for all arguments.
      (define (inline-prim/optional/default sym ae1 min max default)
-       (define filler `(global.get $missing))
        (define aes (AExpr* ae1))
        (define n   (length aes))
        (when (> n max) (raise-syntax-error 'primapp "too many arguments" s))

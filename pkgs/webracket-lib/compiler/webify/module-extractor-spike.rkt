@@ -2323,12 +2323,14 @@
            (list local provider external))))
       '()))
 
-;; core-path-import? : (or/c symbol? #f) symbol? -> boolean?
-;;   Recognize exact host path bindings that WebRacket supplies in its runtime.
-(define (core-path-import? provider external)
-  (and (eq? provider 'racket/private/path)
-       (memq external '(path-string? path-replace-extension path-add-extension))
-       #t))
+;; core-runtime-import? : (or/c symbol? #f) symbol? -> boolean?
+;;   Recognize exact host value bindings supplied directly by the core runtime.
+(define (core-runtime-import? provider external)
+  (case provider
+    [(racket/private/path) (and (memq external '(path-string? path-replace-extension path-add-extension)) #t)]
+    [(racket/private/executable-path) (eq? external 'find-executable-path)]
+    [(racket/linklet) (and (memq external '(datum->correlated correlated-property)) #t)]
+    [else #f]))
 
 ;; webify-module-extractor-spike-required-provider-names : report -> (listof symbol?)
 ;;   Return phase-0 provider module names decoded from the report's require metadata.
@@ -2362,7 +2364,7 @@
                    [group (in-list (webify-module-import-map-unresolved-import-groups import-map))]
                    #:when (and name (not (eq? name self-name)))
                    #:unless (and (pair? group)
-                                 (andmap (lambda (binding) (core-path-import? name (cadr binding))) group)))
+                                 (andmap (lambda (binding) (core-runtime-import? name (cadr binding))) group)))
           name)
         (for/list ([candidate (in-list (webify-module-import-map-required-module-candidates
                                         import-map))]
@@ -3707,7 +3709,7 @@
        (define core-import-hints
          (for/list ([row (in-list linked-imports)]
                     #:do [(match-define (list local provider external) row)]
-                    #:when (and (or (core-path-import? provider external)
+                    #:when (and (or (core-runtime-import? provider external)
                                     ;; The facade and racket/flonum export different
                                     ;; procedures. Keep the facade's core binding
                                     ;; ahead of the provider's same-name export.
@@ -5526,7 +5528,26 @@
        #:module-protocol-dependency 'module-protocol))
     (check-not-false (findf (lambda (row) (equal? (cdr row) '(racket/private/path normal-case-path)))
                            (webify-module-linklet-input-imports mixed-input)))
-    (check-false (core-path-import? 'some-user-module 'path-string?)))
+    (check-false (core-runtime-import? 'some-user-module 'path-string?)))
+
+  (test-case "module calls to the executable-path and correlated-data primitives use the core bindings"
+    (for ([row '((racket/private/executable-path find-executable-path ("absent-pad-test-program"))
+                 (racket/linklet datum->correlated (42))
+                 (racket/linklet correlated-property (#f 'pad)))])
+      (match-define (list owner name args) row)
+      (define report
+        (webify-compile-module-extractor-spike
+         `(module core-import-consumer racket/base
+            (require (only-in webracket/primitives [,name imported]))
+            (provide answer)
+            (define (answer) (imported ,@args)))))
+      (check-not-false (member (list name owner name) (webify-module-extractor-spike-linked-imports report)))
+      (check-false (memq owner (webify-module-extractor-spike-required-provider-names report)))
+      (define input (webify-module-extractor-spike->resolved-linklet-input
+                     report #:module-protocol-dependency 'module-protocol))
+      (check-not-false (member (list name '#%kernel name) (webify-module-linklet-input-imports input)))
+      (check-false (core-runtime-import? 'user/provider name)))
+    (check-false (core-runtime-import? 'racket/linklet 'correlated?)))
 
   (test-case "cached extractor names preserve their own normalization rules"
     (call-with-module-analysis-cache
