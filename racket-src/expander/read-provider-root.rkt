@@ -9,7 +9,13 @@
 
 (require (prefix-in raw: "read/main.rkt"))
 
-(define webify-expander-read raw:read)
+;; webify-expander-read : [input-port?] -> any/c
+;;   Read a datum from the supplied port, defaulting to the current input port.
+(define (webify-expander-read [in (current-input-port)])
+  (unless (input-port? in)
+    (raise-argument-error 'read "input-port?" in))
+  (raw:read in))
+
 (define webify-expander-read-language raw:read-language)
 (define webify-expander-current-readtable raw:current-readtable)
 (define webify-expander-make-readtable raw:make-readtable)

@@ -2582,8 +2582,10 @@ The source-free regression recovers a library using all three, including
 after deleting its published Wasm.
 [Separate-compilation regression](../test/separate-primitive-dispatch-regression.rkt)
 
-The following ordinary module illustrates a separate provider issue observed
-on the baseline and after the migration.
+Importing `normalize-path` brings `racket/path` into an ordinary module's
+provider graph. The compiler uses the recorded `webracket/primitives` owner
+of `find-relative-path` to select the core positional procedure. An import
+of the same name from a local module resolves to that module's own export.
 
 ```racket
 #lang webracket/base
@@ -2592,11 +2594,12 @@ on the baseline and after the migration.
                  (procedure-arity find-relative-path) (procedure-arity read)))
 ```
 
-Racket 9.3.0.2 prints `(#t (2 3 4 5) (0 1))`. The ordinary WebRacket CLI
-with `--node --no-stdlib --no-io-format-provider --no-split-runtime`
-prints `(#t 5 1)`. Adding `(find-relative-path "/a" "/a/b")` reaches
-the five-argument worker and raises an arity exception. The underlying core
-procedure objects still report `(2 3 4 5)` and `(0 1)`, respectively.
+Racket 9.3.0.2 and ordinary WebRacket modules print `(#t (2 3 4 5) (0 1))`.
+The public reader reads from `(current-input-port)` when the caller omits
+the port and from the supplied port in the one-argument form.
+[Path repro](../test/repro-find-relative-path-provider.rkt) ·
+[Reader repro](../test/repro-read-default-port.rkt) ·
+[Runtime regressions](../test/module-provider-call-regression.rkt)
 
 ## Before further adoption
 

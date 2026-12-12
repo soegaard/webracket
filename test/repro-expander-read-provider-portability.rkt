@@ -7,6 +7,11 @@
          (list "list" (equal? (read input) '(1 2)))
          (list "number" (= (read input) 42))
          (list "eof" (eof-object? (read input)))
+         (list "current input port"
+               (parameterize ([current-input-port (open-input-string "17")])
+                 (and (equal? (procedure-arity read) '(0 1))
+                      (= (read) 17)
+                      (eof-object? (read)))))
          (list "number conversion" (= (string->number "#x2a") 42))
          (list "unicode string" (equal? (read (open-input-string "\"λ\"")) "λ"))
          (list "vector" (equal? (read (open-input-string "#(a b)")) '#(a b)))

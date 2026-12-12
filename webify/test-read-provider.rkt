@@ -112,7 +112,7 @@
       (check-equal? status 0 (get-output-string stderr))
       (define in (open-input-string (get-output-string stdout)))
       (check-equal? (read in)
-                    '(("list" #t) ("number" #t) ("eof" #t)
+                    '(("list" #t) ("number" #t) ("eof" #t) ("current input port" #t)
                       ("number conversion" #t) ("unicode string" #t)
                       ("vector" #t) ("hash" #t) ("regexp" #t)
                       ("parameter initialization" #t) ("parameter mutation" #t)))

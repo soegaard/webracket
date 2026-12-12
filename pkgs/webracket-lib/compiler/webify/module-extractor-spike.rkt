@@ -1925,9 +1925,11 @@
          (for/or ([other (in-list (dependency-export-cache-candidates cache external))])
            (and (not (eq? provider other))
                 (not (eq? self-name other))
+                ;; A library's generated worker can also match a local
+                ;; module's exact export when candidates are compared by name.
                 (or (set-member? local-names provider)
-                    (set-member? local-names other))
-                (exact-export? other external)))))
+                    (and (set-member? local-names other)
+                         (exact-export? other external)))))))
   (cond
     [(= (length groups) (length providers))
      (for*/list ([(group provider) (in-parallel (in-list groups) (in-list providers))]
@@ -3710,11 +3712,10 @@
          (for/list ([row (in-list linked-imports)]
                     #:do [(match-define (list local provider external) row)]
                     #:when (and (or (core-runtime-import? provider external)
-                                    ;; The facade and racket/flonum export different
-                                    ;; procedures. Keep the facade's core binding
-                                    ;; ahead of the provider's same-name export.
+                                    ;; The facade supplies positional procedures with
+                                    ;; different arities from their library namesakes.
                                     (and (eq? provider 'webracket/primitives)
-                                         (eq? external 'flrandom)))
+                                         (memq external '(flrandom find-relative-path))))
                                 (assq local module-bindings))
                     #:unless (or (memq local explicit-locals)
                                  (memq local reflection-hint-locals)))
@@ -5529,6 +5530,26 @@
     (check-not-false (findf (lambda (row) (equal? (cdr row) '(racket/private/path normal-case-path)))
                            (webify-module-linklet-input-imports mixed-input)))
     (check-false (core-runtime-import? 'some-user-module 'path-string?)))
+
+  (test-case "renamed path imports keep their distinct facade and racket/path bindings"
+    (define report
+      (webify-compile-module-extractor-spike
+       '(module path-consumer racket/base
+          (require (only-in webracket/primitives [normalize-path normalize] [find-relative-path relative])
+                   (only-in racket/path [find-relative-path native-relative]))
+          (provide paths)
+          (define (paths) (list normalize relative native-relative)))))
+    (define linked (webify-module-extractor-spike-linked-imports report))
+    (define input
+      (webify-module-extractor-spike->resolved-linklet-input/providers
+       report (list (webify-module-path->extractor-spike 'racket/path))
+       #:module-protocol-dependency 'module-protocol))
+    (define resolved (webify-module-linklet-input-imports input))
+    (check-not-false (member '(find-relative-path webracket/primitives find-relative-path) linked))
+    (check-equal? (assq 'find-relative-path resolved) '(find-relative-path #%kernel find-relative-path))
+    (check-not-false (member '(normalize-path racket/path normalize-path) resolved))
+    (for ([row (in-list linked)] #:when (eq? (cadr row) 'racket/path))
+      (check-not-false (member row resolved))))
 
   (test-case "module calls to the executable-path and correlated-data primitives use the core bindings"
     (for ([row '((racket/private/executable-path find-executable-path ("absent-pad-test-program"))
