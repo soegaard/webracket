@@ -19178,6 +19178,13 @@
     ;; Inline Primitives. Inlining.
     [(primapp ,s ,pr ,ae1 ...)
      (define sym (syntax->datum (variable-id pr)))
+     ;; quoted-symbol? : AExpr -> boolean?
+     ;;   Recognize a literal symbol without assuming anything about the other operand.
+     (define (quoted-symbol? ae)
+       (nanopass-case (LANF+closure AExpr) ae
+         [(quote ,s ,d) (symbol? (datum-value d))]
+         [else #f]))
+
      (define (primapp-loc s)
        (and (syntax? s)
             (let* ([src (syntax-source s)]
@@ -19418,6 +19425,11 @@
             [else  (generated-values-array n aes)])]
          [(memq sym '(range range-proc))
           (inline-range sym ae1)]
+         [(and (eq? sym 'equal?) (= (length ae1) 2) (ormap quoted-symbol? ae1))
+          ;; A symbol is equal only to itself. This includes the comparisons
+          ;; introduced by case, even when its scrutinee is not a symbol.
+          `(select (result (ref eq)) (global.get $true) (global.get $false)
+                   (ref.eq ,@(AExpr* ae1)))]
          [(and (memq sym '(+ - = < > <= >=)) (= (length ae1) 2))
           ;; The binary helpers check both operands in order. For + the
           ;; variadic fold starts with exact zero, an identity in $+/2.

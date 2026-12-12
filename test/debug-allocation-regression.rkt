@@ -172,6 +172,21 @@
                  functions)
      '()))
 
+  (test-case "only literal symbol comparisons bypass structural equality"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x y) (list (equal? x 'left) (equal? 'right y) (equal? x y)))))))
+    (check-equal?
+     (length (find-forms (lambda (form)
+                           (match form
+                             [`(select (result (ref eq)) ,_ ,_ (ref.eq ,_ ,_)) #t]
+                             [_ #f]))
+                         functions))
+     2)
+    (check-equal? (length (find-forms (lambda (x) (eq? x '$equal?)) functions)) 1))
+
   (test-case "binary addition and subtraction need no rest pairs or allocation probes"
     (define functions
       (parameterize ([current-debug-allocations? #t]
@@ -578,6 +593,29 @@
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
+
+    (test-case (format "literal symbol comparisons and mixed case dispatch ~a" lane)
+      (define source (build-path work "symbol-equality.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (probe x)
+             (list (equal? 'low x) (equal? x 'low)
+                   (case x [(low high) 'symbol] [("low") 'string] [else 'other])))
+           (list (probe 'low) (probe 'high) (probe (string->symbol "low"))
+                 (probe (string->uninterned-symbol "low")) (probe (string-copy "low"))
+                 (probe 0) (probe #f)
+                 (equal? (mark 'low) 'low) (equal? 'low (mark 'high))
+                 (equal? (list 1 2) (list 1 2))
+                 (let ([equal? (lambda (a b) (list b a))]) (equal? 'low 'high))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "symbol-equality-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
 
     (test-case (format "guarded arithmetic preserves promotion and numeric fallbacks ~a" lane)
       (define source (build-path work "guarded-arithmetic.rkt"))
