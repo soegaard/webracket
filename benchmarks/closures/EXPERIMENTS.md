@@ -584,3 +584,131 @@ The direct `null?` branch is the best first step for size and speed.
 Guarded accesses saved more time, at a cost of 19 bytes per site here.
 Measure the size effect on larger programs before expanding them
 everywhere. The V8 compilation differences are below 0.02 ms.
+
+## Direct list tests, conditional results and guarded pair access
+
+Each column adds one production change to the preceding compiler.
+The baseline is `407bbb707`. The branch version (`068c4f25d`) compares
+against the empty list when a generated temporary feeds a branch
+directly. The results version (`99acc0d89`) checks whether both arms
+of a conditional return one ordinary value. The final compiler
+(`b7c3c789d`) guards non-tail `car` and `cdr` calls on locals and reads
+pair fields directly. Tail positions keep the existing `return_call`.
+Percentages compare the final compiler with the baseline.
+
+| Workload | Baseline ms | Branch ms | Results ms | Final ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 2.946 | 2.948 | 3.005 | 3.018 | +2.42% |
+| cpstak | 5.074 | 5.160 | 5.090 | 5.053 | -0.42% |
+| scheme-c2 | 5.739 | 5.639 | 5.703 | 5.584 | -2.71% |
+| scheme-i2 | 12.939 | 12.940 | 13.190 | 12.384 | -4.29% |
+| lattice2 | 947.579 | 844.597 | 771.623 | 547.671 | -42.20% |
+| mazefun | 24.704 | 24.497 | 23.882 | 20.952 | -15.19% |
+| nfa | 34.721 | 34.932 | 35.029 | 29.352 | -15.46% |
+| Closure total | 1,033.703 | 930.712 | 857.521 | 624.013 | -39.63% |
+| test-basics | 152.506 | 153.256 | 152.037 | 152.366 | -0.09% |
+| Total | 1,186.209 | 1,083.968 | 1,009.559 | 776.379 | -34.55% |
+
+| Metric | Baseline | Branch | Results | Final | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Closure suite · Tracked allocations | 9,893,354 | 9,893,354 | 9,893,354 | 9,893,354 | 0.00% |
+| Closure suite · Single-value checks | 137,212,379 | 137,212,379 | 78,997,244 | 78,997,244 | -42.43% |
+| Closure suite · Program bytes | 178,838 | 178,232 | 178,043 | 179,663 | +0.46% |
+| Closure suite · Bytes including shared runtime | 1,270,007 | 1,269,401 | 1,269,212 | 1,270,832 | +0.06% |
+| Closure suite · WebRacket build (ms) | 1,203.115 | 1,202.107 | 1,154.859 | 1,229.615 | +2.20% |
+| Closure suite · V8 compilation (ms) | 4.155 | 4.157 | 4.135 | 4.129 | -0.63% |
+| test-basics · Tracked allocations | 361,720 | 361,720 | 361,720 | 361,720 | 0.00% |
+| test-basics · Single-value checks | 55,650 | 55,650 | 44,059 | 44,059 | -20.83% |
+| test-basics · Program bytes | 2,023,785 | 2,023,330 | 2,014,812 | 2,015,922 | -0.39% |
+| test-basics · Bytes including shared runtime | 3,114,954 | 3,114,499 | 3,105,981 | 3,107,091 | -0.25% |
+| test-basics · WebRacket build (ms) | 5,672.693 | 5,582.767 | 5,312.128 | 5,585.799 | -1.53% |
+| test-basics · V8 compilation (ms) | 7.110 | 7.075 | 7.162 | 7.124 | +0.19% |
+| Total · Tracked allocations | 10,255,074 | 10,255,074 | 10,255,074 | 10,255,074 | 0.00% |
+| Total · Single-value checks | 137,268,029 | 137,268,029 | 79,041,303 | 79,041,303 | -42.42% |
+| Total · Program bytes | 2,202,623 | 2,201,562 | 2,192,855 | 2,195,585 | -0.32% |
+| Total · Bytes including shared runtime | 3,293,792 | 3,292,731 | 3,284,024 | 3,286,754 | -0.21% |
+| Total · WebRacket build (ms) | 6,875.808 | 6,784.874 | 6,466.987 | 6,815.414 | -0.88% |
+| Total · V8 compilation (ms) | 8.623 | 8.594 | 8.659 | 8.628 | +0.06% |
+
+### Dynamic counts for one lattice2 batch
+
+| Operation | Baseline | Branch | Results | Final | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| null? calls | 88,344,852 | 0 | 0 | 0 | -100.00% |
+| car calls | 118,429,749 | 118,429,749 | 118,429,749 | 0 | -100.00% |
+| cdr calls | 115,602,109 | 115,602,109 | 115,602,109 | 0 | -100.00% |
+| Single-value checks | 129,440,609 | 129,440,609 | 71,383,324 | 71,383,324 | -44.85% |
+| Tracked allocations | 6,918,738 | 6,918,738 | 6,918,738 | 6,918,738 | 0.00% |
+| Program bytes | 30,912 | 30,538 | 30,490 | 31,060 | +0.48% |
+
+The twelve direct `null?` branches avoid 88,344,852 calls. Guarding
+sixteen `car` and fourteen `cdr` sites avoids another 234,031,858 calls.
+The original helpers remain on the failure paths. The combined program
+grows by 148 bytes. The closure suite's remaining 4,060,000 `null?`
+calls are in `nfa`, where `not` consumes the result before the branch.
+
+The compiler skips 58,057,285 single-value checks per lattice2 batch.
+Of these, 39,355,762 came from the predicted conditional in `lex-first`
+and 18,701,523 from three other functions. The compiler follows result
+positions only. A nested binding checks its own initializer, and a
+conditional checks its test as before. Unknown callback results still
+require validation.
+
+Across all thirteen programs the number of direct calls to these
+three helpers fell from 339,910,423 to 4,853,663 (−98.57%). This count
+covers calls from compiled programs and excludes runtime-internal calls.
+
+### Measurement notes
+
+Three warm WebRacket build rounds ran per revision. Execution used nine
+samples per program with rotating revision order. Each closure workload
+ran in three fresh Node processes with two warmups and three timed
+batches each. All batches matched Racket. All six test-basics chunks
+matched the baseline output byte for byte, including the existing
+`inexact-real?` and `printer boolean parameters` failures.
+
+Totals sum program medians and count the 1,091,169-byte shared runtime
+once. The compilation measurements include run-to-run variation. Separate
+instrumented modules counted pair, closure, argument-array and capture-array
+constructions. Each category stayed unchanged in every program.
+
+### Why keep direct tail calls?
+
+The initial guard also covered tail calls (`f3413fe17`).
+On `scheme-i2`, execution time rose from 13.108 to 13.829 ms (+5.50%).
+A repeat with twelve fresh processes per version measured 13.057 and
+13.678 ms (+4.76%). The guarded compiler lost all twelve paired rounds
+against the version immediately before guarded access.
+
+In a separate experiment, eight variants of the same generated program
+ran in rotating order with eight fresh Node processes each. Each process
+checked five answers and timed the last three. The reassembled control
+matched the original bytes. Restoring just the tail `cdr` produced the
+lowest median and saved 20 bytes. The table shows the individual changes
+to the guarded program.
+
+| Variant | Median ms | Change |
+| --- | ---: | ---: |
+| All guards | 13.719 | 0.00% |
+| All original calls | 13.026 | -5.05% |
+| Reverse guard branches | 13.649 | -0.51% |
+| Tail call on guard failure | 13.377 | -2.49% |
+| Restore first car | 13.888 | +1.24% |
+| Restore second car | 13.516 | -1.48% |
+| Restore third car | 13.213 | -3.68% |
+| Restore tail cdr | 12.590 | -8.22% |
+
+The production compiler preserves both tail accessors. The original
+helper still validates its input, and the caller can use a direct tail
+call. All 30 accessor sites in `lattice2` remain guarded. The main table
+uses a fresh timing run after this adjustment.
+
+The additional twelve-process run below compares the final compiler
+with the same three earlier versions. Each cell is the median of
+36 timed batches. These observations are separate from the main table.
+
+| Workload | Baseline ms | Branch ms | Results ms | Final ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tak | 3.006 | 3.011 | 3.021 | 3.000 | -0.19% |
+| scheme-c2 | 5.542 | 5.526 | 5.497 | 5.506 | -0.64% |
+| scheme-i2 | 12.647 | 12.647 | 12.764 | 12.142 | -3.99% |
