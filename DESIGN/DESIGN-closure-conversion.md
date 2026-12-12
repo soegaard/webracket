@@ -746,15 +746,82 @@ Specializing all of those would leave 9,242 arrays per mode (87.74%
 removed overall). This is an upper bound for these paths. The experiment
 kept the indirect ABI intact.
 
-For a separate experiment, use a typed scalar code reference for eligible
-generated closures. A small dispatch helper per arity can accept the
-procedure and already evaluated arguments, test for a matching scalar
-entry, and tail-call it. Only the fallback allocates `$Args`. A signature
-change to `$code` also requires the generic invoker and case dispatcher
-to handle scalar entries reached via `apply` or runtime callbacks. Arity
-alone cannot identify suitable targets. Structures, case closures and
-other special invokers must retain their dispatch semantics. Measure
-checks, binary size and call latency before changing shared Wasm types.
+#### Indirect call experiment at `d58ae26e3`
+
+Of the 12,629 remaining arrays, the runtime allocated 5,464 (43.27%).
+Generated programs allocated 6,631 (52.51%) for indirect calls, 264
+(2.09%) for direct calls with three or more arguments and 270 (2.14%)
+for repacking and other uses. The [profile](../local/cc-default/allocations.json)
+distinguishes code generated for a lambda from runtime code stored in
+an ordinary closure.
+
+Of the 6,618 indirect calls at arities 0–2, 3,387 (51.18%) reached
+fixed-arity generated closures with exactly matching counts. The rest
+were 2,664 runtime closures, 554 primitives, four variadic generated
+calls, four case closures and five other procedure values. All 3,387
+candidates used ordinary closures. Only one call was in tail position.
+
+| Arguments | Indirect calls | Exact generated calls | Hit rate | Distinct target labels |
+|---|---:|---:|---:|---:|
+| 0 | 482 | 476 | 98.76% | 476 |
+| 1 | 5,475 | 2,906 | 53.08% | 30 |
+| 2 | 661 | 5 | 0.76% | 5 |
+| Total | 6,618 | 3,387 | 51.18% | 511 |
+
+Two [immutable HAMT stress tests](../test/test-basics.rkt#L7937)
+account for 2,848 calls (84.09% of candidates). The larger test called
+four key generators 472 times each and `updated-value` 408 times. The
+other test called four key generators 138 times each. Among unary
+fallbacks, specialized structure field accessors accounted for 1,720
+calls and structure predicates for 593. Together they account for
+2,313 of 2,569 unary misses (90.04%).
+
+**Where to store the entry.** The 511 labels share just 11
+`$ProcedureInfo` cache keys across the six programs. Storing a
+label-specific function there would require splitting descriptors by
+code identity. Instead the [WAT experiment](../local/cc-default/indirect.py)
+preserved that sharing and the number of fields per closure. It widened
+the existing `$Closure.$code` field to `(ref func)` in both modules.
+Only eligible generated functions received a scalar code reference.
+The checked array entry remained available for its existing callers.
+
+Each dispatch helper receives the validated procedure and evaluated
+operands. It tests for a closure and the correct scalar function type
+before tail-calling the entry. On a miss it packs the operands and
+calls the existing invoker. Generic invocation and case dispatch can
+also unpack an existing array and call a scalar entry after their
+normal checks. This preserves calls from the runtime and via `apply`.
+
+The [measurements](../local/cc-default/indirect.json) count executed
+array constructors. Sizes sum six programs and one shared runtime
+without counters. All six outputs matched the baseline byte-for-byte
+with and without counters for each variant.
+
+| Specialized arities | Arrays left | Arrays saved | Wasm bytes | Bytes added |
+|---|---:|---:|---:|---:|
+| None | 12,629 | 0 | 3,182,695 | 0 |
+| 1 | 9,723 | 2,906 (23.01%) | 3,205,815 | 23,120 (0.73%) |
+| 0–1 | 9,247 | 3,382 (26.78%) | 3,234,819 | 52,124 (1.64%) |
+| 0–2 | 9,242 | 3,387 (26.82%) | 3,239,868 | 57,173 (1.80%) |
+
+The [dispatch microbenchmark](../local/cc-default/time-four.py) used
+two million unary calls per sample in Node 26.3.1. Each variant ran in
+six fresh processes, with two warmups and five measured samples per
+target per process. [Median times](../local/cc-default/indirect-four.json)
+in milliseconds describe these loops only.
+
+| Target | Current | Unary only | Arity 0–2 |
+|---|---:|---:|---:|
+| Generated identity | 8.69 | 3.17 | 3.54 |
+| Structure predicate | 11.38 | 11.26 | 11.58 |
+| Structure field accessor | 14.33 | 14.18 | 14.72 |
+| Primitive `add1` | 7.39 | 8.11 | 8.14 |
+
+Start with unary calls. They deliver 85.80% of the possible savings.
+Check the primitive fallback cost and a workload outside these hash
+tests before enabling the optimization. Adding zero arguments costs
+29,004 bytes for 476 calls, each to a different target. Adding two
+arguments costs another 5,049 bytes for five calls.
 
 For production, retain left-to-right single evaluation, tail calls,
 debug allocation accounting and arity errors. Test both direct and
