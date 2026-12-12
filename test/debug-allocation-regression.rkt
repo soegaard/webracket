@@ -63,8 +63,9 @@
      (define h (hash-set (hash) 'key (mark 9)))
      (define mh (make-hasheq))
      (hash-set! mh 'key (mark 10))
-     (define (make-adder n) (lambda (x) (+ n x)))
-     (define add (make-adder 40))
+     ;; Four captures require a real array even with inline small closures enabled.
+     (define (make-adder a b c d) (lambda (x) (+ a b c d x)))
+     (define add (make-adder 10 10 10 10))
      (define choose (case-lambda [() 0] [(x) (add x)]))
      (define (take-rest first . rest) (cons first rest))
      (define result
@@ -139,6 +140,34 @@
 (module+ test
   (check-false (current-debug-allocations?))
 
+  (for ([cc? '(#f #t)])
+    (test-case (format "only functions reading the capture array load it, cc=~a" cc?)
+      (define mod
+        (parameterize ([current-enable-cc-analysis? cc?]
+                       [current-enable-simplify? #f]
+                       [current-frontend-cache-enabled? #f])
+          (comp #'(let ([a 1] [b 2] [c 3] [d 4])
+                    (list (lambda () 42)
+                          (lambda args args)
+                          (lambda (x) (+ x a))
+                          (lambda (x . rest) (list d b c a x rest)))))))
+      (define functions
+        (for/list ([form (in-list (cdr mod))]
+                   #:when (match form
+                            [`(func ,(? symbol? name) ,_ ...) (regexp-match? #rx"^\\$label[.]" (symbol->string name))]
+                            [_ #f]))
+          form))
+      (check-true (>= (length functions) 4))
+      (define declaration '(local $free (ref $Free)))
+      (define load '(local.set $free (struct.get $Closure $free (local.get $clos))))
+      (define readers
+        (for/sum ([fn (in-list functions)])
+          (define reads? (pair? (find-forms (lambda (x) (equal? x '(local.get $free))) fn)))
+          (check-equal? (count (lambda (x) (equal? x declaration)) fn) (if reads? 1 0))
+          (check-equal? (count (lambda (x) (equal? x load)) fn) (if reads? 1 0))
+          (if reads? 1 0)))
+      (check-equal? readers 1 "only the four-capture rest procedure reads the array")))
+
   ;; The original compiler-test matcher is deliberately strict: the default
   ;; argument must be the allocation itself, without a probe-only block.
   (for ([debug? (in-list '(#f #t #f))])
@@ -167,6 +196,137 @@
   (printf "Allocation regression artifacts: ~a\n" work)
 
   (for ([lane (in-list '(monolithic split))])
+    (for ([cc? '(#f #t)])
+      (test-case (format "empty environments share storage and preserve procedure identity ~a cc=~a" lane cc?)
+        (define source (build-path work "empty-environments.rkt"))
+        (write-program source
+          '(begin
+             (define (make-closed) (lambda (x) (add1 x)))
+             (webracket-debug-allocation-budget! 1000)
+             (let ([a (make-closed)] [b (make-closed)])
+               (list (eq? a a) (eq? a b) (a 7) (b 8)
+                     (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "empty-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (define results (read (open-input-string stdout)))
+        (check-equal? (take results 4) '(#t #f 8 9))
+        (define counters (fifth results))
+        (check-equal? (second (assq 'closures counters)) 2)
+        (check-equal? (second (assq 'free-arrays counters)) 0)
+        (check-true (string-contains? wat "(global.get $empty-free)"))
+        (check-false (string-contains? wat "(array.new_fixed $Free 0)")))
+
+      (test-case (format "inline captures preserve shared mutation and recursion ~a cc=~a" lane cc?)
+        (define source (build-path work "single-capture.rkt"))
+        (write-program source
+          '(begin
+             (define (make-counter n)
+               (cons (lambda () (set! n (add1 n)))
+                     (lambda () n)))
+             (define (make-loop)
+               (letrec ([loop (lambda (n) (if (zero? n) loop (loop (sub1 n))))])
+                 loop))
+             ;; The recursive calls also count their argument arrays against the budget.
+             (webracket-debug-allocation-budget! 100000)
+             (let ([counter (make-counter 40)] [loop (make-loop)])
+               ((car counter))
+               ((car counter))
+               (list ((cdr counter)) (eq? loop (loop 10000))
+                     (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "single-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (match-define (list value same-loop? counters) (read (open-input-string stdout)))
+        (check-equal? value 42)
+        (check-true same-loop?)
+        (check-equal? (second (assq 'closures counters)) 3)
+        (check-equal? (second (assq 'free-arrays counters)) 0)
+        (check-true (string-contains? wat "(struct.new $Closure1 "))
+        (check-true (string-contains? wat "(struct.set $Closure1 $free0 ")))
+
+      (test-case (format "two and three inline captures share mutation and patch recursive links ~a cc=~a" lane cc?)
+        (define source (build-path work "multiple-captures.rkt"))
+        (write-program source
+          '(begin
+             (define (make-counter n step scale tag)
+               (cons (lambda () (set! n (+ n step)))
+                     (lambda () (list tag (* n scale)))))
+             (define (make-loops a b)
+               (letrec ([left  (lambda (n) (if (zero? n) a (right (sub1 n))))]
+                        [right (lambda (n) (if (zero? n) (- a b) (left (sub1 n))))])
+                 (cons left right)))
+             (define (make-wide a b c d)
+               (lambda () (list a b c d)))
+             (webracket-debug-allocation-budget! 1000)
+             (let ([counter (make-counter 5 2 6 'scaled)] [loops (make-loops 23 7)])
+               ((car counter))
+               (list ((cdr counter)) ((car loops) 11) ((cdr loops) 11)
+                     (webracket-debug-allocation-counters)
+                     ((make-wide 1 2 3 4))
+                     (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "multiple-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (match-define (list value left right small wide total) (read (open-input-string stdout)))
+        (check-equal? (list value left right wide) '((scaled 42) 16 23 (1 2 3 4)))
+        (check-equal? (second (assq 'closures small)) 4)
+        (check-equal? (second (assq 'free-arrays small)) 0)
+        (check-equal? (second (assq 'closures total)) 5)
+        (check-equal? (second (assq 'free-arrays total)) 1)
+        (check-true (regexp-match? #rx"[(]struct.set [$]Closure[23] [$]free" wat)))
+
+      (test-case (format "recursive case closure and arms are counted ~a cc=~a" lane cc?)
+        (define source (build-path work "recursive-case.rkt"))
+        (write-program source
+          '(begin
+             (define (make-loop)
+               (letrec ([loop (case-lambda
+                                [() loop]
+                                [(n) (if (zero? n) (loop) (loop (sub1 n)))])])
+                 loop))
+             (webracket-debug-allocation-budget! 1000)
+             (let ([loop (make-loop)])
+               (list (eq? loop (loop 10)) (webracket-debug-allocation-counters)))))
+        (define-values (status stdout stderr _wat)
+          (compile-and-run source (build-path work (format "case-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (match-define (list same-loop? counters) (read (open-input-string stdout)))
+        (check-true same-loop?)
+        (check-equal? (second (assq 'closures counters)) 3)
+        (check-equal? (second (assq 'free-arrays counters)) 0))
+
+      (test-case (format "only private closed handlers are reused ~a cc=~a" lane cc?)
+        (define source (build-path work "handlers.rkt"))
+        (write-program source
+          '(begin
+             (define (run take?)
+               (if take?
+                   (with-handlers ([exn:fail? (lambda (e) 42)]) (error 'run "caught"))
+                   'skipped))
+             (define (capturing tag)
+               (with-handlers ([exn:fail? (lambda (e) tag)]) (error 'capturing "caught")))
+             (webracket-debug-allocation-budget! 1000)
+             (list (run #f) (webracket-debug-allocation-counters)
+                   (run #t) (webracket-debug-allocation-counters)
+                   (run #t) (webracket-debug-allocation-counters)
+                   (capturing 'first) (capturing 'second))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "handlers-~a-~a" lane cc?))
+                           cache lane #t #:cc? cc?))
+        (check-equal? status 0 stderr)
+        (match-define (list skipped before first-result first-counts second-result second-counts a b)
+          (read (open-input-string stdout)))
+        (check-equal? (list skipped first-result second-result a b) '(skipped 42 42 first second))
+        ;; The protected body thunk is fresh each time. The handler is created on first use.
+        (check-equal? (for/list ([counts (in-list (list before first-counts second-counts))])
+                        (second (assq 'closures counts)))
+                      '(0 2 3))))
+
     ;; Repeat the default after an instrumented compile, sharing runtime caches.
     (for ([debug? (in-list '(#f #t #f))] [iteration (in-naturals)])
       (test-case (format "original repro ~a debug=~a iteration=~a" lane debug? iteration)

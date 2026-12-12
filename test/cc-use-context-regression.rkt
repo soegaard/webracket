@@ -128,6 +128,17 @@
       (let ([f (lambda () 42)])
         ((case-lambda [() (f)] [(x) (f)])))
       42)
+     (fixed-arity-mismatch
+      (with-handlers ([exn:fail:contract:arity? (lambda (e) (exn-message e))])
+        (let ([f (lambda (x) x)]) (f)))
+      "f: arity mismatch;\n the expected number of arguments does not match the given number\n  expected: 1\n  given: 0")
+     (rest-arity-mismatch
+      (with-handlers ([exn:fail:contract:arity? (lambda (e) (exn-message e))])
+        (let ([f (lambda (x y . rest) rest)]) (f 1)))
+      "f: arity mismatch;\n the expected number of arguments does not match the given number\n  expected: at least 2\n  given: 1")
+     (rest-arity-match
+      (let ([f (lambda (x y . rest) rest)]) (list (f 1 2) (f 1 2 3)))
+      (() (3)))
      (operator-argument-boundary
       (let ([f (lambda () 42)])
         ((case-lambda [(p) (p)] [(p q) (p)]) f))
@@ -245,6 +256,9 @@
                          (nested-case-lambda trivial-closed #t 0)
                          (mixed-call-and-return trivial-closed #t 1)
                          (direct-calls-only direct #f 2)
+                         (fixed-arity-mismatch trivial-closed #t 1)
+                         (rest-arity-mismatch trivial-closed #t 1)
+                         (rest-arity-match direct #f 2)
                          (operator-argument-boundary trivial-closed #t 0)
                          (shadowed-formals direct #f 1)
                          (nested-direct-calls direct #f 3)))])
@@ -274,6 +288,11 @@
           (compile-and-run source cc? simplify? destination))
         (check-equal? status 0 (string-append stdout stderr))
         (define input (open-input-string stdout))
-        (check-equal? (read input) (third entry))
+        ;; Top-level strings are displayed without quotes, including newlines.
+        (define expected (third entry))
+        (check-equal? (if (string? expected)
+                          (string-trim (port->string input))
+                          (read input))
+                      expected)
         (check-equal? (string-trim (port->string input))
                       (if (eq? (first entry) 'original-repro) "#<void>" ""))))))

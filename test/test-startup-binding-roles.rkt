@@ -62,13 +62,29 @@
     (define (prefill? x)
       (match x [`(local.set ,_ (ref.i31 (i32.const 79))) #t] [_ #f]))
     (check-true (< (length (matching prefill? after)) (length (matching prefill? before))))
-    (define (free-load? x)
-      (equal? x '(local.set $free (struct.get $Closure $free (local.get $clos)))))
-    (check-equal? (- (length (matching free-load? before)) (length (matching free-load? after))) 1)
-    ;; Removing a role is conservative even when the name looks generated.
-    (define cells-only
+    ;; Closed functions need no environment even when binding roles are absent.
+    ;; Restrict this check to lifted labels, excluding the runtime's own closures.
+    (for ([mod (in-list (list before after))])
+      (define lifted
+        (for/list ([form (in-list (cdr mod))]
+                   #:when (match form
+                            [`(func ,name ,_ ...) (regexp-match? #rx"^\\$label[.]" (~a name))]
+                            [_ #f]))
+          form))
+      (check-not-equal? lifted '())
+      (check-equal? (matching (lambda (x) (equal? x '(local $free (ref $Free)))) lifted) '())
+      (check-equal? (matching (lambda (x) (equal? x '(local.set $free (struct.get $Closure $free (local.get $clos)))))
+                              lifted)
+                    '()))
+    ;; The initializer role authorizes prefill removal. Cell roles separately
+    ;; authorize bypassing the corresponding constructor calls in the entry helper.
+    (define without-initializer
       (for/hasheq ([(name role) (in-hash recovered)] #:unless (eq? role 'initializer)) (values name role)))
-    (check-true (pair? (matching wrapper-call? (generate cells-only))))))
+    (define partial (generate without-initializer))
+    (check-equal? (length (matching prefill? partial)) (length (matching prefill? before)))
+    (check-equal? (matching wrapper-call? partial) '())
+    (define cell (for/first ([(name role) (in-hash recovered)] #:when (eq? role 'cell)) name))
+    (check-true (pair? (matching wrapper-call? (generate (hash-remove recovered cell)))))))
 
 (test-case "opaque dependency cells have roles, user spellings do not"
   (define roles (make-hasheq))

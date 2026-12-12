@@ -433,7 +433,7 @@
                                              (ref.func $invoke-closure)
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/equal)
-                                             (array.new_fixed $Free 0)))
+                                             (global.get $empty-free)))
                      (global.set $equal+hash-recur/equal-always
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -443,7 +443,7 @@
                                              (ref.func $invoke-closure)
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/equal-always)
-                                             (array.new_fixed $Free 0)))
+                                             (global.get $empty-free)))
                      (global.set $equal+hash-recur/hash
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -453,7 +453,7 @@
                                              (ref.func $invoke-closure)
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/hash)
-                                             (array.new_fixed $Free 0)))
+                                             (global.get $empty-free)))
                      (global.set $equal+hash-recur/hash-always
                                  (struct.new $Closure
                                              (i32.const 0)
@@ -463,7 +463,7 @@
                                              (ref.func $invoke-closure)
                                              (global.get $false)
                                              (ref.func $equal+hash-recur/hash-always)
-                                             (array.new_fixed $Free 0)))))
+                                             (global.get $empty-free)))))
 
 ;; struct-property-identity-initializer-forms : (listof datum?)
 ;;   Initialize runtime struct-type property identities, excluding recur closures.

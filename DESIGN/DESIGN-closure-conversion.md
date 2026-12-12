@@ -429,6 +429,12 @@ These definitions already show the main representation split:
 - captured env payload may live in `$Free` or in the inline
   `$Closure1`/`$Closure2`/`$Closure3` fields
 
+Both compiler pipelines store one to three captures directly in the
+closure. The inherited `$free` field refers to `$empty-free` in these
+layouts and for closures with no captures. Four or more captures use
+a separate `$Free` array. The compiler chooses the layout from the
+converted capture list independently of `--enable-cc-analysis`.
+
 
 ### 7.2 Ordinary closure-backed helpers
 

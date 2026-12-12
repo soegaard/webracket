@@ -36,7 +36,7 @@
                              (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
                              (ref.func $placeholder-linklet-code)
-                             (array.new_fixed $Free 0)))
+                             (global.get $empty-free)))
          (global $placeholder-linklet-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)               ; hash
@@ -46,7 +46,7 @@
                              (ref.func $invoke-closure) ; invoke (used by apply, map, etc.)
                              (global.get $false)         ; debug-id
                              (ref.func $dummy-code)
-                             (array.new_fixed $Free 0)))
+                             (global.get $empty-free)))
          (global $escape-continuation-closure (ref $Closure)
                  (struct.new $Closure
                              (i32.const 0)
@@ -56,7 +56,7 @@
                              (ref.func $invoke-escape-continuation)
                              (global.get $false)
                              (ref.func $dummy-code)
-                             (array.new_fixed $Free 0)))
+                             (global.get $empty-free)))
          (global $closedapp-clos (mut (ref $Closure)) (global.get $dummy-closure))))
 
 ;; closure-core-global-names : (listof symbol?)

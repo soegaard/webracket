@@ -303,6 +303,7 @@
     $procedure-arity
     $procedure-arity/checked
     $procedure-arity-mask
+    $procedure-arity-value->mask
     $raise-argument-error:primitive-procedure-expected/who
     $raise-argument-error:primitive-procedure-expected
     $raise-string-copy:string-expected
@@ -395,11 +396,9 @@
   (define selected-names
     (map core-runtime-helper-name formatter-error-closure-core-runtime-helpers))
 
-  (check-equal? (length formatter-error-closure-core-runtime-helper-names) 289)
-  (check-equal? (length (remove-duplicates
-                         formatter-error-closure-core-runtime-helper-names
-                         eq?))
-                289)
+  (check-equal? (length formatter-error-closure-core-runtime-helper-names) 288)
+  (check-false (check-duplicates formatter-error-closure-core-runtime-helper-names eq?))
+  (check-not-false (member '$procedure-arity-value->mask selected-names))
   (check-equal? (sort selected-names symbol<?)
                 (sort formatter-error-closure-core-runtime-helper-names symbol<?))
   (check-not-false (member '$raise-argument-error1 selected-names))

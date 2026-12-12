@@ -124,13 +124,13 @@
      (and (bridge-binding? bridge-value-name target roles 'value)
           (checked-cell-read-result '$module-variable-ref entry-result-scratch locals body roles))]))
 
-;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) -> (or/c list? #f)
+;; bridge-thunk-instructions : datum? (list? list? -> (or/c datum? #f)) [#:requires-free? boolean?] -> (or/c list? #f)
 ;;   Recognize the exported nullary entry point and retain its debug instructions.
-(define (bridge-thunk-instructions thunk lower-result)
+(define (bridge-thunk-instructions thunk lower-result #:requires-free? [requires-free? #f])
   (match thunk
     [`(func ,name (export ,(? string? exported-name)) (type $ClosureCode)
             (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
-            (local $free (ref $Free)) ,parts ...)
+            ,parts ...)
      #:when (eq? name (string->symbol (string-append "$" exported-name)))
      (define-values (locals instructions)
        (splitf-at parts (lambda (part) (match part [`(local ,_ ,_) #t] [_ #f]))))
@@ -146,9 +146,16 @@
        [`((if (i32.eqz (i32.eq (array.len (local.get $args)) (i32.const 0)))
               (then (call $raise-arity-mismatch/proc (local.get $clos) (array.len (local.get $args)))
                     (unreachable)))
-          (local.set $free (struct.get $Closure $free (local.get $clos)))
           ,body ...)
-        (define result (lower-result locals body))
+        ;; Accept the original declaration and load as a pair. Only closed
+        ;; wrappers may omit both, even when procedure probes are present.
+        (define result
+          (match* (locals body)
+            [(`((local $free (ref $Free)) ,rest ...)
+              `((local.set $free (struct.get $Closure $free (local.get $clos))) ,payload ...))
+             (lower-result rest payload)]
+            [(_ _) #:when (not requires-free?) (lower-result locals body)]
+            [(_ _) #f]))
         (and result (append probes (list result)))]
        [_ #f])]
     [_ #f]))
@@ -295,7 +302,8 @@
                            `(array.new_fixed $Free 1 (local.get ,(? symbol?))))))))
             (call ,callee (global.get $closedapp-clos) ,(? empty-startup-args? args)))
          #:when (eq? code callee)
-         (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result)
+         (match (bridge-thunk-instructions (hash-ref functions callee #f) capture-thunk-result
+                                           #:requires-free? #t)
            [(list probes ... `(array.get $Free (local.get $free) ,slot))
             #:when (if (null? probes)
                        (eq? debug-id '$false)
@@ -431,6 +439,9 @@
                 (struct.set $Boxed $v ,box (local.get ,entry-result-scratch))))))
 
     (define capture (thunk 'label.2 '() '(return (array.get $Free (local.get $free) (i32.const 0)))))
+    ;; A capture read requires both the declaration and its initialization.
+    (define declaration '(local $free (ref $Free)))
+    (define load '(local.set $free (struct.get $Closure $free (local.get $clos))))
     (define store
       `(global.set $closedapp-clos
          ,(allocation '$Closure 4
@@ -444,6 +455,14 @@
          (call $label.1 (global.get $dummy-closure) ,args)
          (block (result (ref eq)) ,store (call $label.2 (global.get $closedapp-clos) ,args))))
     (define functions (list root constructor capture))
+    (define closed (remove load (remove declaration constructor)))
+    (check-equal?
+     (first (bypass-linklet-startup-thunks (list root closed capture) (seteq 'label.0)))
+     (first (bypass-linklet-startup-thunks functions (seteq 'label.0))))
+    (for ([incomplete (list (remove declaration capture) (remove load capture)
+                            (remove load (remove declaration capture)))])
+      (define original (list root incomplete))
+      (check-equal? (bypass-linklet-startup-thunks original (seteq 'label.0)) original))
     (check-equal?
      (bypass-linklet-startup-thunks functions (seteq 'label.0))
      `((func $label.0

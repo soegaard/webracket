@@ -93,6 +93,8 @@
          (only-in "private/primitive-initializer.rkt"
                   primitive-profile-pure-call? primitive-initializer-call-kind)
          "runtime-wasm.rkt"   ;
+         (only-in "runtime-wasm/entry-support.rkt"
+                  [entry-local-initializer-forms local-initializer-forms])
          (only-in "runtime-wasm/initializer-batches.rkt"
                   top-level-initializer
                   batch-top-level-initializers
@@ -10593,6 +10595,8 @@
        (app       s ae ae1 ...)             => (app       ae ae1 ...)
        (primapp   s pr ae1 ...)             => (primapp   pr ae1 ...)
        (closedapp s ab ae1 ...)             => (closedapp ab ae1 ...)
+       ;; Evaluate a full binding RHS with its local initializers scoped to this point.
+       (scoped-rhs s e)                     => (scoped-rhs e)
        (begin  s e0 e1 ...)                 => (begin  e0 e1 ...)
        (begin0 s e0 e1 ...)                 => (begin0 e0 e1 ...)))
   (Expr (e)
@@ -10623,6 +10627,9 @@
      (let-values    s ([(x ...) ce] ...) e) => (let-values    ([(x ...) ce] ...) e)
      (letrec-values s ([(x ...) ce] ...) e) => (letrec-values ([(x ...) ce] ...) e))))
 
+;; Only Expr/name creates these single-use bindings for normalized operands.
+(define operand-temp-key (gensym 'anf-operand-temp))
+
 ; anormalize : LFE3 -> LANF
 (define (anormalize T)
   ; (Formals             : Formals             (F) -> Formals             ())
@@ -10631,10 +10638,14 @@
   (define (id x) x)
   (define (with-source src stx)
     (syntax-property stx 'source-stx src))
-  (define (make-h s)
+  (define operand-temp-header (syntax-property #'an operand-temp-key #t))
+
+  ;; make-h : (or/c syntax? #f) [syntax?] -> syntax?
+  ;;   Preserve the source location on an ANF-generated form's header.
+  (define (make-h s [header #'an])
     (if (syntax? s)
-        (with-source s #'an)
-        #'an))
+        (with-source s header)
+        header))
   
   (define (TopLevelForm*    ts)   (map TopLevelForm    ts))
   (define (ModuleLevelForm* mfs)  (map ModuleLevelForm mfs))
@@ -10658,8 +10669,8 @@
     (with-output-language (LANF GeneralTopLevelForm)
       (nanopass-case (LFE3 GeneralTopLevelForm) G
         [,e                                (Expr e id)]
-        [(define-values   ,s (,x ...) ,e)  `(define-values   ,s (,x ...) ,(RHS s e id))]
-        [(define-syntaxes ,s (,x ...) ,e)  `(define-syntaxes ,s (,x ...) ,(RHS s e id))]
+        [(define-values   ,s (,x ...) ,e)  `(define-values   ,s (,x ...) ,(RHS s e))]
+        [(define-syntaxes ,s (,x ...) ,e)  `(define-syntaxes ,s (,x ...) ,(RHS s e))]
         [(#%require       ,s ,rrs ...)     `(#%require ,s ,(map RawRequireSpec rrs) ...)]
         [else (error 'anormalize-GeneralTopLevelForm
                      "expected general top-level form, got ~a"
@@ -10719,27 +10730,134 @@
         [(formals (,x0 ,x1 ... . ,xd)) `(formals (,x0 ,x1 ... . ,xd))]
         [(formals ,x)                  `(formals ,x)])))
   
-  (define (LFE3-Formals f)
-    (with-output-language (LFE3 Formals) 
-      (match f
-        [(list x ...)         `(formals (,x ...))]
-        [(list* x0 x1 ... xd) `(formals (,x0 ,x1 ... . ,xd))]
-        [x                    `(formals ,x)])))
-  
-  (define (RHS s E k)
+  ;; direct-let-atom? : LANF-AExpr -> boolean?
+  ;;   Recognize plain reads and quoted values that need no prologue allocations.
+  (define (direct-let-atom? ae)
+    (nanopass-case (LANF AExpr) ae
+      [,x            (not (top-symbol-needs-defined-check? x))]
+      [(quote ,s ,d) #t]
+      [else          #f]))
+
+  ;; direct-let-rhs : LANF-Expr exact-positive-integer? -> (or/c LANF-CExpr #f)
+  ;;   Return a computation that can initialize its ordinary let-values clause directly.
+  (define (direct-let-rhs e clause-count)
+    (define candidate
+      (nanopass-case (LANF Expr) e
+        ;; No clauses run here. A clause with zero binders must still check its RHS.
+        [(let-values ,s () ,e0) (if (= clause-count 1) e0 e)]
+        [else e]))
+    (nanopass-case (LANF Expr) candidate
+      [,ae (and (direct-let-atom? ae) ae)]
+      [(primapp ,s ,pr ,ae ...)
+       ;; build-seq allocates its backing array on function entry. Keep that
+       ;; allocation inside the clause, even when its enclosing branch is skipped.
+       (and (not (memq (primitive-symbol pr) '(string vector vector-immutable)))
+            (andmap direct-let-atom? ae)
+            candidate)]
+      [else #f]))
+
+  ;; scoped-let-operand? : LANF-AExpr -> boolean?
+  ;;   Accept a plain operand or an ordinary lambda whose closure is created in the RHS.
+  (define (scoped-let-operand? ae)
+    (nanopass-case (LANF AExpr) ae
+      [,ab  #t]
+      [else (direct-let-atom? ae)]))
+
+  ;; scoped-let-rhs? : LFE3-Expr LANF-Expr boolean? -> boolean?
+  ;;   Recognize normalized initializers that can run in a scoped block at the binding site.
+  (define (scoped-let-rhs? source body single-clause?)
+    (nanopass-case (LANF Expr) body
+      ;; In a multi-clause group, scope a primitive call only when it takes a callback.
+      [(primapp ,s ,pr ,ae ...)
+       (and (andmap scoped-let-operand? ae)
+            (or single-clause?
+                (ormap (λ (a) (nanopass-case (LANF AExpr) a [,ab #t] [else #f])) ae)))]
+      [(app ,s ,ae0 ,ae1 ...)   #t]
+      [(begin ,s ,e0 ,e1 ...)   single-clause?]
+      ;; Keep the recursive closure and its initialization together inside the block.
+      [(letrec-values ,s ([(,x) (λ ,s1 ,f ,e1)]) ,e0) single-clause?]
+      [(let-values ,s () (let-values ,s1 ([(,x ...) ,ce] ...) ,e0))
+       (and single-clause?
+            (nanopass-case (LFE3 Expr) source
+              [(let-values ,s2 () ,e1) #t]
+              [else #f]))]
+      [(let-values ,s ([(,x ...) ,ce] ...) ,e0)
+       ;; Expr/name marks only one-clause, one-target operand temporaries.
+       ;; A singleton outer group can also scope a binding exposed inside an operand.
+       (or (and single-clause? (pair? ce))
+           (and (syntax? s) (syntax-property s operand-temp-key)))]
+      [else #f]))
+
+  ;; RHS : (or/c syntax? #f) LFE3-Expr [#:let-clause-count exact-positive-integer?] -> LANF-CExpr
+  ;;   Normalize one initializer with its temporaries confined to that clause.
+  (define (RHS s E #:let-clause-count [clause-count #f])
+    (define body (Expr E id))
     (nanopass-case (LFE3 Expr) E
-      [,ab  (Abstraction ab k)]
-      [,cab (CaseAbstraction cab k)]
-      [else (Expr (with-output-language (LFE3 Expr)
-                    (let ([h (make-h s)])
-                      `(closedapp ,h (λ ,h ,(LFE3-Formals '()) ,E)))) k)]))
-  
-  (define (RHS* s es k)
-    (cond
-      [(null? es)  (k '())]
-      [else        (RHS s (first es)
-                     (λ (e0) (RHS* s (cdr es)
-                               (λ (es) (k (cons e0 es))))))]))
+      [,ab  body]
+      [,cab body]
+      [else
+       (cond
+         [(and clause-count (direct-let-rhs body clause-count)) => values]
+         ;; Full alpha-renaming gives the RHS and the enclosing function distinct Wasm locals.
+         [(and clause-count
+               (eq? (α-rename-mode) 'full)
+               (scoped-let-rhs? E body (= clause-count 1)))
+          (with-output-language (LANF CExpr) `(scoped-rhs ,(make-h s) ,body))]
+         [else
+          (define h (make-h s))
+          (with-output-language (LANF CExpr)
+            `(closedapp ,h (λ ,h (formals ()) ,body)))])]))
+
+  ;; forwarding-initializer? : LANF-CExpr -> boolean?
+  ;;   Recognize inner initializers that can move with their binding into the caller.
+  (define (forwarding-initializer? ce)
+    (nanopass-case (LANF CExpr) ce
+      [,x (direct-let-atom? x)]
+      [(primapp ,s ,pr ,ae ...)
+       (and (memq (primitive-symbol pr) '(treelist-add treelist-insert treelist-delete treelist-cons))
+            (andmap direct-let-atom? ae))]
+      [(scoped-rhs ,s ,e) #t]
+      ;; The call and its callee's function-entry allocations stay together.
+      [(closedapp ,s (λ ,s0 (formals ()) ,e)) #t]
+      [else #f]))
+
+  ;; bind-forwarded-rhs : syntax? (listof variable?) LFE3-Expr LANF-CExpr LANF-Expr -> (or/c LANF-Expr #f)
+  ;;   Move a single forwarding clause out of its administrative thunk, preserving both binding checks.
+  (define (bind-forwarded-rhs s targets rhs computation body)
+    ;; RHS may already have put the nested binding in a block. Prefer forwarding
+    ;; when possible, and keep the original thunk path for other alpha-renaming modes.
+    (define rhs-body
+      (nanopass-case (LANF CExpr) computation
+        [(scoped-rhs ,s ,e)                           e]
+        [(closedapp ,s (λ ,s1 (formals ()) ,e))       e]
+        [else #f]))
+    (and
+     rhs-body
+     ;; An explicit binding in the input identifies the block or thunk introduced by RHS.
+     (nanopass-case (LFE3 Expr) rhs
+       [(let-values ,s0 ([(,x) ,e0]) ,e1) #t]
+       [else #f])
+     (nanopass-case (LANF Expr) rhs-body
+       [(let-values ,s2 ([(,x) ,ce]) ,e)
+        ;; bind : variable? (variable? -> LANF-CExpr) -> (or/c LANF-Expr #f)
+        ;;   Freshen the binder and its sole use so extending its scope cannot capture the outer body.
+        (define (bind use make-result)
+          (and (id=? x use)
+               (let ([tmp (new-var x)])
+                 (with-output-language (LANF Expr)
+                   `(let-values ,s2 ([(,tmp) ,ce])
+                      (let-values ,s ([(,targets ...) ,(make-result tmp)]) ,body))))))
+        (and (forwarding-initializer? ce)
+             (nanopass-case (LANF Expr) e
+               [,x0 (bind x0 id)]
+               [(primapp ,s3 ,pr ,ae)
+                (and (eq? (primitive-symbol pr) 'values)
+                     (nanopass-case (LANF AExpr) ae
+                       [,x0 (bind x0 (λ (tmp) (with-output-language (LANF CExpr)
+                                                `(primapp ,s3 ,pr ,tmp))))]
+                       [else #f]))]
+               [else #f]))]
+       [else #f])))
   
   (define (Expr E k)
     ;(displayln (list 'anormalize-Expr E)) (newline)
@@ -10750,12 +10868,17 @@
         [(set! ,s ,x ,e)
          (Expr/name s e (λ (ae) (k `(set! ,s ,x ,ae))))]
         [(let-values ,s ([(,x ...) ,e] ...) ,e0)
-         ; ad 1) don't name e ... 
-         (RHS* s e (λ (ce) (with-output-language (LANF Expr)
-                           `(let-values    ,s ([(,x ...) ,ce] ...) ,(Expr e0 k)))))]
+         (define clause-count (length e))
+         (define ce (for/list ([rhs (in-list e)]) (RHS s rhs #:let-clause-count clause-count)))
+         (define body (Expr e0 k))
+         (with-output-language (LANF Expr)
+           (or (and (= clause-count 1)
+                    (bind-forwarded-rhs s (car x) (car e) (car ce) body))
+               `(let-values ,s ([(,x ...) ,ce] ...) ,body)))]
         [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
-         (RHS* s e (λ (ce) (with-output-language (LANF Expr)
-                           `(letrec-values ,s ([(,x ...) ,ce] ...) ,(Expr e0 k)))))]
+         (define ce (for/list ([rhs (in-list e)]) (RHS s rhs)))
+         (with-output-language (LANF Expr)
+           `(letrec-values ,s ([(,x ...) ,ce] ...) ,(Expr e0 k)))]
         [(primapp   ,s ,pr ,e1 ...)
          (Expr*/names e1 (λ (ae1) (k `(primapp   ,s ,pr ,ae1 ...))))]
         [(closedapp ,s ,ab ,e1 ...)
@@ -10803,7 +10926,7 @@
     (define (bind-before-continuation e)
       (define t (new-var))
       (with-output-language (LANF Expr)
-        `(let-values ,(make-h s) ([(,t) ,e]) ,(k t))))
+        `(let-values ,(make-h s operand-temp-header) ([(,t) ,e]) ,(k t))))
     (Expr e (λ (e)
               (nanopass-case (LANF Expr) e
                 [(top ,s0 ,x) (bind-before-continuation e)]
@@ -11390,6 +11513,7 @@
                                                   (values CE (set-union* (cons xs xs1))))]
     [(primapp   ,s ,pr      ,[ae1 xs1] ...)   (values CE (set-union* xs1))]
     [(closedapp ,s ,[ab xs] ,[ae1 xs1] ...)   (values CE (set-union* (cons xs xs1)))]
+    [(scoped-rhs ,s ,[e xs])                  (values CE xs)]
     [(begin     ,s ,[e0 xs0] ,[e1 xs] ...)    (values CE (set-union* (cons xs0 xs)))]
     [(begin0    ,s ,[e0 xs0] ,[e1 xs] ...)    (values CE (set-union* (cons xs0 xs)))])
   (Expr : Expr (E xs) -> Expr (xs)
@@ -11433,6 +11557,21 @@
 ;;; CLASSIFY LAMBDAS
 ;;;
 
+;; source-formals->arity : LANF-Formals -> integer?
+;;   Encode a fixed argument count or the negative of one plus the minimum rest arity.
+(define (source-formals->arity f)
+  (nanopass-case (LANF Formals) f
+                 [(formals (,x ...))            (length x)]
+                 [(formals (,x0 ,x1 ... . ,xd)) (- (+ 2 (length x1)))]
+                 [(formals ,x)                  -1]))
+
+;; arity-accepts-count? : integer? natural? -> boolean?
+;;   Check whether encoded arity ar accepts argc arguments.
+(define (arity-accepts-count? ar argc)
+  (if (>= ar 0)
+      (= ar argc)
+      (>= argc (- (- ar) 1))))
+
 ;; classify-lambdas! : LANF (hasheq/c any/c id-set?) (listof any/c)
 ;;                  -> (values (hasheq/c any/c symbol?)
 ;;                             (hasheq/c any/c (listof syntax?))
@@ -11446,7 +11585,7 @@
 ;; - kind-ht            : abstraction -> 'closed | 'trivial-closed | 'direct
 ;; - direct-sites-ht    : abstraction -> recorded direct call sites
 ;; - direct-candidate-ht: abstraction -> locally bound in a direct-eligible shape
-;; - disqualified-ht    : abstraction -> seen in a non-operator/value use
+;; - disqualified-ht    : abstraction -> used as a value or called with incompatible arity
 ;; - binder-ht          : abstraction -> local binder when known
 ;;
 ;; The classification policy is intentionally conservative:
@@ -11454,7 +11593,7 @@
 ;;   ordinary free-variable set is empty
 ;; - an abstraction is upgraded to 'direct only when it is bound by a
 ;;   recognized local binding and every observed use stays in operator
-;;   position
+;;   position with a compatible argument count
 ;;
 ;; Later analyses use the binder and direct-site metadata to compute
 ;; direct-helper env layouts, extended env needs, and known-helper
@@ -11565,10 +11704,6 @@
 
   (define current-lambda-env
     (make-parameter (env-empty)))
-  (define current-use-context
-    (make-parameter 'value))
-  (define current-call-site
-    (make-parameter #f))
 
   ;; formals->variables : LANF Formals -> (listof variable?)
   ;;   Collect the variables bound by formals f.
@@ -11632,19 +11767,25 @@
           (cons pair pairs)
           pairs)))
 
-  ;; use-as-value! : variable? free-id-table? -> void?
+  ;; use-as-value! : variable? -> void?
   ;;   A reference to x in value position rules out the 'direct classification.
   (define (use-as-value! x)
     (match (env-ref (current-lambda-env) x)
       [#f (void)]
       [ab (disqualify-direct! ab)]))
 
-  ;; use-as-operator! : syntax? variable? free-id-table? -> void?
-  ;;   A reference to x in operator position counts as a direct call site.
-  (define (use-as-operator! s x)
-    (match (env-ref (current-lambda-env) x)
-      [#f (void)]
-      [ab (note-direct-call! ab s)]))
+  ;; use-as-operator! : syntax? variable? natural? -> void?
+  ;;   Keep the real procedure for arity errors before choosing a direct calling convention.
+  (define (use-as-operator! s x argc)
+    (define ab (env-ref (current-lambda-env) x))
+    (when ab
+      (note-direct-call! ab s)
+      (nanopass-case (LANF AExpr) ab
+        [(λ ,s0 ,f ,e)
+         (unless (arity-accepts-count? (source-formals->arity f) argc)
+           (disqualify-direct! ab))]
+        ;; Case-lambda dispatch already falls back when there is no unique matching arm.
+        [else (void)])))
 
   (for ([ab (in-list abs)])
     (initialize-kind! ab))
@@ -11678,20 +11819,14 @@
     (Abstraction : Abstraction (AB) -> * ()
       [(λ ,s ,f ,e)
        (define ρ* (env-shadow* (current-lambda-env) (formals->variables f)))
-       ;; A body starts in value context, even when its abstraction is a callee.
-       (parameterize ([current-lambda-env ρ*]
-                      [current-use-context 'value]
-                      [current-call-site #f])
+       (parameterize ([current-lambda-env ρ*])
          (Expr e))])
     (CaseAbstraction : CaseAbstraction (CAB) -> * ()
       [(case-lambda ,s ,ab* ...)
        (for ([ab (in-list ab*)])
          (Abstraction ab))])
     (AExpr : AExpr (AE) -> * ()
-      [,x
-       (case (current-use-context)
-         [(operator) (use-as-operator! (current-call-site) x)]
-         [else       (use-as-value! x)])]
+      [,x (use-as-value! x)]
       [,ab
        (Abstraction ab)]
       [,cab
@@ -11718,9 +11853,11 @@
        (AExpr ae1)
        (Expr e)]
       [(app ,s ,ae ,ae1 ...)
-       (parameterize ([current-use-context 'operator]
-                      [current-call-site s])
-         (AExpr ae))
+       ;; Only a variable in the operator slot is a direct use. A lambda
+       ;; in that slot still has a body whose references are ordinary values.
+       (if (variable? ae)
+           (use-as-operator! s ae (length ae1))
+           (AExpr ae))
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
       [(primapp ,s ,pr ,ae1 ...)
@@ -11730,6 +11867,7 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
        (for ([e (in-list e1)])
@@ -12014,6 +12152,7 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
        (for ([e (in-list e1)])
@@ -12719,6 +12858,7 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
        (for ([e (in-list e1)])
@@ -13849,6 +13989,7 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -14186,6 +14327,7 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -14319,6 +14461,7 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -16879,16 +17022,14 @@
            (direct-self-binder-removable/local? ab)
            (null? (body-layout-of ab))))
 
-    ;; inline-small-closure-arity/local : any/c -> (or/c 1 2 3 #f)
-    ;;   Return the small inline closure arity for ab when it can use the
-    ;;   narrow flat representation, otherwise `#f`.
-    (define (inline-small-closure-arity/local ab)
-      (and (current-enable-cc-analysis?)
-           (not (eq? (kind-of ab) 'trivial-closed))
-           (match (length (closure-env-of ab))
-             [1 1]
-             [2 2]
-             [3 3]
+    ;; inline-small-closure-arity/local : symbol? (listof any/c) -> (or/c 1 2 3 #f)
+    ;;   Select the inline layout from the actual captures in either pipeline.
+    (define (inline-small-closure-arity/local kind captures)
+      (and (not (eq? kind 'trivial-closed))
+           (match captures
+             [(list _)     1]
+             [(list _ _)   2]
+             [(list _ _ _) 3]
              [_ #f])))
 
     (define (index-of x free)
@@ -16904,12 +17045,6 @@
       ; -2 means at least 1
       ; -n means at least n-1
       (nanopass-case (LANF+closure Formals) f
-                     [(formals (,x ...))            (length x)]
-                     [(formals (,x0 ,x1 ... . ,xd)) (- (+ 2 (length x1)))]
-                     [(formals ,x)                  -1]))
-    (define (source-formals->arity f)
-      ; Same arity encoding as above, but over source-language formals.
-      (nanopass-case (LANF Formals) f
                      [(formals (,x ...))            (length x)]
                      [(formals (,x0 ,x1 ... . ,xd)) (- (+ 2 (length x1)))]
                      [(formals ,x)                  -1]))
@@ -17004,13 +17139,6 @@
       (nanopass-case (LANF CaseAbstraction) cab
         [(case-lambda ,s ,ab* ...)
          ab*]))
-
-    ;; arity-accepts-count? : integer? natural? -> boolean?
-    ;;   Check whether encoded arity ar accepts argc arguments.
-    (define (arity-accepts-count? ar argc)
-      (if (>= ar 0)
-          (= ar argc)
-          (>= argc (- (- ar) 1))))
 
     ;; unique-case-arm-match : LANF CaseAbstraction natural?
     ;;                      -> (or/c (list any/c natural? integer?) #f)
@@ -17222,6 +17350,7 @@
     [(closedapp ,s ,ab ,ae1 ...)
      (define ae* (map AExpr ae1))
      `(closedapp ,s ,(Abstraction ab) ,ae* ...)]
+    [(scoped-rhs ,s ,e) `(scoped-rhs ,s ,(Expr e))]
     [(begin ,s ,e0 ,e1 ...)
      (match (map Expr (cons e0 e1))
        [(list e0* e1* ...)
@@ -17372,24 +17501,23 @@
        (hash-set! (current-known1-only-labels)
                   (syntax-e (variable-id l))
                   #t))
-     (define inline-small-arity
-       (inline-small-closure-arity/local AB))
+     (define xs (closure-env-aexprs-of AB))
+     (define inline-small-arity (inline-small-closure-arity/local k xs))
      (when inline-small-arity
        (hash-set! (current-inline-small-closure-arities)
                   (syntax-e (variable-id l))
                   inline-small-arity))
-     (let ([xs (closure-env-aexprs-of AB)]
-            [e  (parameterize ([current-free (body-layout-of AB)]
-                              [current-abstraction AB]
-                              [current-direct-abstraction
-                               (and (eq? k 'direct) AB)]
-                              [current-direct-env
-                               (env-shadow* (current-direct-env)
-                                            (formals->variables (abstraction-formals AB)))])
-                 (Expr e))])
-       (lift! s l f e)
-       (define name (inferred-name s))
-       `(closure ,h ,k ,name ,l ,(formals->arity f) ,xs ...))])
+     (define body
+       (parameterize ([current-free (body-layout-of AB)]
+                      [current-abstraction AB]
+                      [current-direct-abstraction (and (eq? k 'direct) AB)]
+                      [current-direct-env
+                       (env-shadow* (current-direct-env)
+                                    (formals->variables (abstraction-formals AB)))])
+         (Expr e)))
+     (lift! s l f body)
+     (define name (inferred-name s))
+     `(closure ,h ,k ,name ,l ,(formals->arity f) ,xs ...)])
   (CaseAbstraction : CaseAbstraction (CAB) -> CaseClosureAllocation ()
     [(case-lambda ,s ,ab ...)
      (define (formals->arity f)
@@ -17638,6 +17766,7 @@
     [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...) (AExpr* (cons ae0 ae1))]
     [(primapp   ,s ,pr ,ae1 ...)   (AExpr* ae1)]
     [(closedapp ,s ,ca ,ae1 ...)   (ClosureAllocation ca) (AExpr* ae1)]
+    [(scoped-rhs ,s ,e)            (Expr e)]
     [(begin     ,s ,e0 ,e1 ...)    (Expr* (cons e0 e1))]
     [(begin0    ,s ,e0 ,e1 ...)    (Expr* (cons e0 e1))])
 
@@ -18135,6 +18264,7 @@
        (for-each visit! ce) (visit! e)]
       [(if ,s ,ae ,e1 ,e2) (visit! e1) (visit! e2)]
       [(wcm ,s ,ae0 ,ae1 ,e) (visit! e)]
+      [(scoped-rhs ,s ,e) (visit! e)]
       [(begin ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
       [(begin0 ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
       [else (void)]))
@@ -18190,6 +18320,23 @@
            (hash-ref (current-module-unit-interface) 'binding-roles (hasheq))))
     (define checked-global-scratch-names (mutable-seteq))
     (define entry-result-locals (mutable-seteq))
+
+    ;; A generated handler list is private to catch*. Cache its closed unary
+    ;; handler per lifted label and Wasm instance, leaving the list itself fresh.
+    (define handler-caches (make-hasheq))
+
+    ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
+    ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
+    (define (register-handler-cache! tmp rhs body)
+      (nanopass-case (LANF+closure Expr) body
+        [(primapp ,s ,pr ,ae0 ,x ,ae1)
+         (when (and (eq? (primitive-symbol pr) 'catch*) (id=? tmp x))
+           (nanopass-case (LANF+closure CExpr) rhs
+             [(primapp ,s0 ,pr0 (closure ,s1 ,k ,in ,l ,ar))
+              (when (and (eq? (primitive-symbol pr0) 'list) (= ar 1))
+                (hash-set! handler-caches (Label l) (string->symbol (~a (Label l) ".handler"))))]
+             [else (void)]))]
+        [else (void)]))
 
     ;; module-initializer-label : TopLevelForm -> (or/c symbol? #f)
     ;;   Find the lifted label of a module bridge's generated initializer binding.
@@ -18463,13 +18610,24 @@
        '(ref $Values)
        `(array.new_fixed $Values ,n ,@values)))
 
-    ;; generated-free-array : natural? (listof any/c) -> any/c
-    ;;   Allocate a generated $Free array, optionally with a budget probe.
-    (define (generated-free-array n values)
-      (with-debug-allocation-tick
-       9
-       '(ref $Free)
-       `(array.new_fixed $Free ,n ,@values)))
+    ;; generated-free-array : (listof any/c) -> any/c
+    ;;   Share the empty environment and charge the allocation budget only for fresh arrays.
+    (define (generated-free-array captures)
+      (if (null? captures)
+          '(global.get $empty-free)
+          (with-debug-allocation-tick
+           9
+           '(ref $Free)
+           `(array.new_fixed $Free ,(length captures) ,@captures))))
+
+    ;; closure-struct-type : (or/c 1 2 3 #f) -> symbol?
+    ;;   Select the same Wasm type for ordinary allocation, recursive shells and patching.
+    (define (closure-struct-type inline-arity)
+      (case inline-arity
+        [(1) '$Closure1]
+        [(2) '$Closure2]
+        [(3) '$Closure3]
+        [else '$Closure]))
 
     ;; generated-closure : symbol? (listof any/c) -> any/c
     ;;   Allocate a generated closure-like structure, optionally with a budget probe.
@@ -18532,11 +18690,15 @@
     ;; Top-level initializers use the same mechanism, with a fresh accumulator
     ;; for each form. Their locals belong to the generated initializer helpers.
     (define *locals* (make-parameter '()))
+    ;; A scoped RHS shares the function's declarations but owns its initializers.
+    (define current-rhs-locals (make-parameter #f))
     (define (emit-local x [type '(ref eq)] [init #f])
-      (*locals* (cons (if init
-                          (list x type init)
-                          (list x type))
-                      (*locals*))))
+      (define local (if init (list x type init) (list x type)))
+      (cond
+        [(current-rhs-locals)
+         (current-rhs-locals (cons local (current-rhs-locals)))
+         (*locals* (cons (list x type #f) (*locals*)))]
+        [else (*locals* (cons local (*locals*)))]))
     (define (emit-fresh-local t [type '(ref eq)] [init #f])
       (define v (new-var t))
       (emit-local v type init)
@@ -18679,17 +18841,22 @@
      (define debug-id-expr
        (label-debug-id-expr l))
      (define inline-small-arity (inline-small-closure-arity-label l))
-     (define closure-type
-       (match inline-small-arity
-         [1 '$Closure1]
-         [2 '$Closure2]
-         [3 '$Closure3]
-         [_ '$Closure]))
-     
+     (define closure-type (closure-struct-type inline-small-arity))
+
      ; If there is no self-reference then allocation is simple.
      ; If there is a  self-reference we first need to allocate the closure,
      ; and then mutate fields with self-references.
-     (define (maybe-store-in-dest e)
+     (define (maybe-store-in-dest allocation)
+       (define cache (hash-ref handler-caches (Label l) #f))
+       ;; Initialize on first use so skipped paths allocate nothing and the
+       ;; debug allocation tick runs only when a closure is actually created.
+       (define e
+         (if cache
+             `(block (result (ref $Closure))
+                     (if (ref.is_null (global.get ,cache))
+                         (then (global.set ,cache ,allocation)))
+                     (ref.as_non_null (global.get ,cache)))
+             allocation))
        ; (displayln (list '-------------- dd))
        (match dd
          [(or '<effect> '<value> #f)                      e]
@@ -18724,7 +18891,6 @@
                               (for/list ([ae (in-list ae1)])
                                 (AExpr3 ae <value>)))
                       (list (generated-free-array
-                             (length ae1)
                              (for/list ([ae ae1])
                                (AExpr3 ae <value>)))))))]
         [(list is)
@@ -18760,7 +18926,6 @@
                         `(struct.set $Closure $free
                                      (ref.cast (ref $Closure) (local.get ,this))
                                      ,(generated-free-array
-                                       (length ae1)
                                        (for/list ([ae ae1] [i (in-naturals)])
                                          (if (member i is)
                                              `(local.get ,this)
@@ -18992,6 +19157,18 @@
                                             #;(CExpr `(begin (top:= ,(Var x) ,(AExpr ae))
                                                              (top:= ,y ,(Var x)))
                                                      dd cd)])]
+    [(scoped-rhs ,s ,e)
+     (define block
+       (parameterize ([current-rhs-locals '()])
+         ;; Deliver every value to the enclosing clause, which checks its own arity.
+         (define value (Expr e <value> <expr>))
+         `(block $anf-rhs-region (result (ref eq))
+                 ,@(local-initializer-forms (current-rhs-locals))
+                 ,value)))
+     (match dd
+       ['<effect> `(drop ,block)]
+       ['<value>  (if (eq? cd <return>) `(return ,block) block)]
+       [x         (Store! x block)])]
     [(begin  ,s ,e0 ,e1 ... ) (match (cons e0 e1)
                                 [(list e0 ... En)
                                  (let ([e0 (Expr* e0 <effect> <stat>)])
@@ -19919,6 +20096,8 @@
 
     [(let-values ,s (((,x** ...) ,ce*) ...) ,e)
      (let ()
+       (when (and (syntax? s) (syntax-property s operand-temp-key))
+         (register-handler-cache! (caar x**) (car ce*) e))
        (define initialize
          (for/list ([x* x**] [ce ce*])
            ; Declare x* as local variables in the enclosing `func`.
@@ -20186,47 +20365,35 @@
               (match entry
                 [(list _i 'immediate v) v]
                 [(list _i 'recursive _v) (Undefined)])))
-          (let ([us payload])
-            (Store! dest
-	                    (if inline-small-arity
-	                        `(struct.new ,(match inline-small-arity
-	                                        [1 '$Closure1]
-	                                        [2 '$Closure2]
-	                                        [3 '$Closure3])
-	                                     (i32.const 0)
-                                     ,(closure-name-expr in)
-                                     ,(Imm ar)
-                                     (global.get $false)
-                                     (ref.func $invoke-closure)
-                                     ,(closure-debug-id-expr l)
-                                     (ref.func ,(Label l))
-                                     (global.get $empty-free)
-                                     ,@us)
-                        `(struct.new $Closure
-                                     (i32.const 0)               ; hash
-                                     ,(closure-name-expr in)     ; name:  #f or $Symbol
-                                     ,(Imm ar)                   ; arity:
-                                     (global.get $false)         ; realm: #f or $Symbol
-                                     (ref.func $invoke-closure)  ; invoke (used by apply, map, etc.)
-                                     ,(closure-debug-id-expr l)  ; debug-id
-                                     (ref.func ,(Label l))
-                                     (array.new_fixed $Free ,(length ae1) ,@us)))))]
+          (Store! dest
+                  (generated-closure
+                   (closure-struct-type inline-small-arity)
+                   `((i32.const 0)
+                     ,(closure-name-expr in)
+                     ,(Imm ar)
+                     (global.get $false)
+                     (ref.func $invoke-closure)
+                     ,(closure-debug-id-expr l)
+                     (ref.func ,(Label l))
+                     ,@(if inline-small-arity
+                           (cons '(global.get $empty-free) payload)
+                           (list (generated-free-array payload))))))]
          [(case-closure ,s ,in ,l [,ar ,ca*] ...)
           (define n (length ca*))
           (define ar* (canonicalize-arity-markers ar))
           (define arity-expr (arity-markers->eq-expr ar*))
           (Store! dest
-                  `(struct.new $CaseClosure
-                               (i32.const 0)
-                               ,(closure-name-expr in)
-                               ,arity-expr
-                               (global.get $false)
-                               (ref.func $invoke-case-closure)
-                               ,(closure-debug-id-expr l)
-                               (ref.func $code:case-lambda-dispatch)
-                               (global.get $empty-free)
-                               (array.new $I32Array (i32.const 0) (i32.const ,n))
-                               (array.new $Array (global.get $null) (i32.const ,n))))]
+                  (generated-case-closure
+                   `((i32.const 0)
+                     ,(closure-name-expr in)
+                     ,arity-expr
+                     (global.get $false)
+                     (ref.func $invoke-case-closure)
+                     ,(closure-debug-id-expr l)
+                     (ref.func $code:case-lambda-dispatch)
+                     (global.get $empty-free)
+                     (array.new $I32Array (i32.const 0) (i32.const ,n))
+                     (array.new $Array (global.get $null) (i32.const ,n)))))]
          [else (error 'AllocateClosure "internal error, got: ~a" ca)]))
 
      ;; direct-letrec-representation-candidate/closure? : LANF+closure AExpr variable? -> boolean?
@@ -20249,7 +20416,7 @@
        (direct-letrec-representation-candidate/closure? ca x))
 
      (define (FillClosure ca dd)
-       ; Fill only the recursive link slots in the $free array.
+       ; Fill only the recursive link slots in the inline fields or $free array.
        (nanopass-case (LANF+closure AExpr) ca
          [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
           (define inline-small-arity (inline-small-letrec-closure-arity-label l))
@@ -20261,20 +20428,12 @@
             [(null? recursive-entries)
              '()]
             [inline-small-arity
+             (define type (closure-struct-type inline-small-arity))
              (for/list ([entry (in-list recursive-entries)])
-               (match entry
-	                 [(list i _kind v)
-	                  `(struct.set ,(match inline-small-arity
-	                                  [1 '$Closure1]
-	                                  [2 '$Closure2]
-	                                  [3 '$Closure3])
-	                               ,(string->symbol (~a "$free" i))
-	                               (ref.cast (ref ,(match inline-small-arity
-	                                                 [1 '$Closure1]
-	                                                 [2 '$Closure2]
-	                                                 [3 '$Closure3]))
-	                                         ,(Reference dd))
-	                               ,v)]))]
+               (match-define (list i _kind v) entry)
+               `(struct.set ,type ,(string->symbol (~a "$free" i))
+                            (ref.cast (ref ,type) ,(Reference dd))
+                            ,v))]
             [else
              (define free-arr (emit-fresh-local 'free '(ref $Free) #f))
              (cons
@@ -20380,18 +20539,7 @@
                                [x               `(local ,x (ref eq))]))                    ; argument
          (define (Local* xs) (map Local xs))
          (define synthetic-prefills (and module-initializer? (mutable-seteq)))
-         (define (Init  x)  
-           (match x
-             [(list v '(ref eq))
-              (define name (if (symbol? v) v (Var v)))
-              (when synthetic-prefills (set-add! synthetic-prefills name))
-              `(local.set ,name ,(Undefined))]
-             [(list v t)      '(nop)]
-             [(list v t #f)   `(local.set ,(if (symbol? v) v (Var v)))] ; #f = no init
-             [(list v t init) #;(when (eq? init #f) (error 'here "here!"))
-                              `(local.set ,(if (symbol? v) v (Var v)) ,init)]))
-         (define (Init* xs) (map Init xs))
-         (define local-initializers (Init* (*locals*)))
+         (define local-initializers (local-initializer-forms (*locals*) synthetic-prefills))
          ;; A fixed-arity check makes every formal's array index valid. Keep
          ;; the original indices and call-site evaluation for all arguments.
          (define used-locals
@@ -20403,7 +20551,10 @@
          (define load-free?
            (and (not known-direct-env-arity)
                 (not (current-inline-small-closure-arity))
-                (needed? '$free)))
+                ;; Ordinary and rest-argument functions can also be closed.
+                ;; Only the environment load is optional here, not argument setup.
+                (set-member? (or used-locals (used-prologue-locals σ local-initializers))
+                             '$free)))
          (define (InitArgs* xs)
            (for/list ([x (in-list xs)] [i (in-naturals)] #:when (needed? x))
              `(local.set ,x (array.get $Args (local.get $args) (i32.const ,i)))))
@@ -20994,7 +21145,10 @@
              ; program specific
              (id-set->list top-vars)          ; top level variables (list of variables)
              console-bridge-bindings          ; top-level bindings exposed through globalThis.WR
-             (append top-level-variable-declarations diagnostic-data)
+             (append top-level-variable-declarations
+                     (for/list ([name (in-list (sort (hash-values handler-caches) symbol<?))])
+                       `(global ,name (mut (ref null $Closure)) (ref.null $Closure)))
+                     diagnostic-data)
              entry-locals                     ; variables that are local to $entry
              ; general
              primitives                       ; primitives (list of symbols)
@@ -22019,6 +22173,7 @@
       [(primapp ,s ,pr ,ae1 ...)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
        (for ([e (in-list e1)])
@@ -22592,6 +22747,7 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -22710,6 +22866,7 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -22831,6 +22988,7 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
          (for ([e (in-list e1)])
@@ -23460,6 +23618,21 @@
         [(list 'selfapp _ ...) #t]
         [_ #f]))
     (sexp-any? selfapp-form? cc-sexp))
+
+  (for ([cc? '(#f #t)])
+    (define mod
+      (parameterize ([current-enable-cc-analysis? cc?])
+        (comp #'(let ([x 1] [y 2] [z 3])
+                  (list (lambda () x) (lambda () (+ x y)) (lambda () (+ x y z)))))))
+    (for ([type '($Closure1 $Closure2 $Closure3)]
+          [fields '(($free0) ($free0 $free1) ($free0 $free1 $free2))])
+      (check-true (sexp-any? (match-lambda
+                               [(list 'struct.new (== type) _ ...) #t]
+                               [_ #f]) mod))
+      (for ([field (in-list fields)])
+        (check-true (sexp-any? (match-lambda
+                                 [(list 'struct.get (== type) (== field) _) #t]
+                                 [_ #f]) mod)))))
 
   (check-true
    (module-has-direct-dummy-closure-call?
