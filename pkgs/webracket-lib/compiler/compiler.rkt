@@ -10773,6 +10773,9 @@
             (or single-clause?
                 (ormap (λ (a) (nanopass-case (LANF AExpr) a [,ab #t] [else #f])) ae)))]
       [(app ,s ,ae0 ,ae1 ...)   #t]
+      ;; Keep the conditional visible to result-count analysis. Its branch
+      ;; locals and their initializers must stay inside the RHS region.
+      [(if ,s ,ae0 ,e1 ,e2)     single-clause?]
       [(begin ,s ,e0 ,e1 ...)   single-clause?]
       ;; Keep the recursive closure and its initialization together inside the block.
       [(letrec-values ,s ([(,x) (λ ,s1 ,f ,e1)]) ,e0) single-clause?]
@@ -18345,6 +18348,12 @@
     ;;   Recognize ordinary results that need no $Values check or unpacking.
     (define (known-single-result? e)
       (nanopass-case (LANF+closure Expr) e
+        ;; Follow only result positions. Each binding checks its own RHS
+        ;; separately, so nested initializers are never traversed twice.
+        [(if ,s ,ae ,e1 ,e2) (and (known-single-result? e1) (known-single-result? e2))]
+        [(scoped-rhs ,s ,e0) (known-single-result? e0)]
+        [(let-values ,s ([(,x ...) ,ce] ...) ,e0) (known-single-result? e0)]
+        [(quote ,s ,d) #t]
         ;; Lexical references read an argument, a checked/unpacked binding
         ;; or a letrec closure. Raw Wasm temporaries can still hold $Values.
         [,x (local-variable? x)]
