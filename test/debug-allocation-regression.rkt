@@ -172,6 +172,25 @@
                  functions)
      '()))
 
+  (test-case "only a single-use null? condition branches on the empty list directly"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x)
+                   (list (if (null? x) 1 2)
+                         (let ([b (null? x)]) (if b b x))
+                         (null? x)))))))
+    (check-equal?
+     (length (find-forms (lambda (form)
+                           (match form
+                             [`(if ,_ ... (ref.eq (local.get ,_) (global.get $null))
+                                   (then ,_) (else ,_)) #t]
+                             [_ #f]))
+                         functions))
+     1)
+    (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 2))
+
   (test-case "only literal symbol comparisons bypass structural equality"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -618,6 +637,29 @@
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
+
+    (test-case (format "null? branches preserve evaluation, shadowing and tail calls ~a" lane)
+      (define source (build-path work "list-branches.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (probe x)
+             (if (null? (mark x)) (mark 'empty) (mark 'other)))
+           (define (loop xs n)
+             (if (null? xs) n (loop (cdr xs) (add1 n))))
+           (list (probe '()) (probe '(a)) (probe #f) (probe 0)
+                 (loop '(1 2 3) 0)
+                 (let ([null? (lambda (x) x)]) (if (null? 1) 'yes 'no))
+                 (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
+                   (if (null? (values 1 2)) 'empty 'other))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "list-branches-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
 
     (test-case (format "literal symbol comparisons and mixed case dispatch ~a" lane)
       (define source (build-path work "symbol-equality.rkt"))

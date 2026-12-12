@@ -18541,12 +18541,28 @@
         [else (displayln v)
               (error 'Store! "got: ~a" v)]))
     
-    (define (Expr e dd cd)           (Expr2 e dd cd))
+    ;; immediate-test? : variable? Expr -> boolean?
+    ;;   Match a branch or a branch whose result is itself bound by ANF.
+    (define (immediate-test? tmp body)
+      (nanopass-case (LANF+closure Expr) body
+        [(if ,s ,x ,e1 ,e2) (id=? tmp x)]
+        [(let-values ,s ([(,x) (if ,s0 ,x0 ,e1 ,e2)]) ,e) (id=? tmp x0)]
+        [else #f]))
+
+    ;; emit-if : datum? Expr Expr destination context -> datum?
+    ;;   Deliver both branches to the same destination, preserving tail position.
+    (define (emit-if test consequent alternative dd cd)
+      `(if ,@(if (eq? dd <value>) '((result (ref eq))) '())
+           ,test
+           (then ,(Expr consequent dd cd))
+           (else ,(Expr alternative dd cd))))
+
+    (define (Expr e dd cd)           (Expr2 e dd cd #f))
     (define (AExpr2 ae [dd #f])      (AExpr3 ae dd))                    ; destination dd
     (define (AExpr ae)               (AExpr2 ae #f))                    ; for effect
     (define (AExpr* aes)             (map (λ (ae) (AExpr2 ae #f)) aes)) ; for effect 
     (define (Expr* es dd cd)         (map (λ (e)  (Expr e dd cd)) es))
-    (define (CExpr ce dd cd)         (CExpr2 ce dd cd))      
+    (define (CExpr ce dd cd)         (CExpr2 ce dd cd #f))
     (define f-tmp                    (Var (new-var 'f))) ; used by app
     (define used-primitives-ht       (make-hasheq))
 
@@ -19108,7 +19124,7 @@
     [(quote-syntax ,s ,d)
      (raise-syntax-error 'generate-code "quote-syntax gone at this point")])
 
-  (CExpr2 : CExpr (ce dd cd) -> * ()
+  (CExpr2 : CExpr (ce dd cd null-operand) -> * ()
     ;; All Complex Expressions are translated to statements
     [,ae
      (match dd
@@ -19128,10 +19144,10 @@
           [_         (AExpr2 ae dd)])]
        [x (Store! x (AExpr2 ae <value>))])]
 
-    [(if ,s ,ae0 ,e1 ,e2)     `(if ,@(if (eq? dd <value>) '((result (ref eq))) '())
-                                   (ref.eq ,(AExpr2 ae0 <expr>) (global.get $false))
-                                   (then ,(Expr e2 dd cd))
-                                   (else ,(Expr e1 dd cd)))]
+    [(if ,s ,ae0 ,e1 ,e2)
+     (if null-operand
+         (emit-if `(ref.eq ,(AExpr null-operand) (global.get $null)) e1 e2 dd cd)
+         (emit-if `(ref.eq ,(AExpr2 ae0 <expr>) (global.get $false)) e2 e1 dd cd))]
     
     [(set! ,s ,x ,ae)         (match dd
                                 ['<effect>  (Store! x (AExpr2 ae dd))]
@@ -20096,8 +20112,16 @@
                (:= ,_tc ,#'old_tc)
                ,leave))                      ; remove frame  (in non-tail position)
          ,return-it))])                               ; return the result                
-  (Expr2 : Expr  (e  dd [cd #f]) -> * ()  ; todo the #f default is a temporary fix
-    [,ce (CExpr ce dd cd)]
+  (Expr2 : Expr (e dd cd null-operand) -> * ()
+    [,ce (CExpr2 ce dd cd null-operand)]
+
+    ;; Expr/name marks fresh, single-use operands. A user binding of the
+    ;; predicate result may also be read by either branch and must survive.
+    [(let-values ,s ([(,x) (primapp ,s0 ,pr ,ae)]) ,e)
+     (guard (and (syntax? s) (syntax-property s operand-temp-key)
+                 (eq? (primitive-symbol pr) 'null?) (not (ffi-primitive? 'null?))
+                 (immediate-test? x e)))
+     (Expr2 e dd cd ae)]
 
     [(let-values ,s (((,x** ...) ,ce*) ...) ,e)
      (let ()
@@ -20113,7 +20137,7 @@
              ; A single target accepts either one ordinary value or a $Values bundle
              ; of length 1. Anything else must raise a value-count error.
              [(list x)
-              (define raw-store (CExpr ce x <stat>))
+              (define raw-store (CExpr2 ce x <stat> null-operand))
               (cond
                 [(known-single-result? ce) `(block ,raw-store)]
                 [else
