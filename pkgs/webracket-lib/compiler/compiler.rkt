@@ -20579,7 +20579,7 @@
                                                local-initializers synthetic-prefills σ)
                                               local-initializers))
                                  ,(InitArgs* x)
-                                 ,(and (not module-initializer?) (<= 0 ar 2) (= ar (length x))
+                                 ,(and (not module-initializer?) (<= 0 ar 4) (= ar (length x))
                                        (Formal* x))
                                  ,σ)))
          #;`(func (param ,#'_free) (param ,#'_tc) (param ,@x))              
@@ -23299,7 +23299,7 @@
                (>= (length operands) prefix)
                (or (not dummy?) (equal? (car operands) '(global.get $dummy-closure)))
                (if (regexp-match? #rx"[.]scalar$" (symbol->string label))
-                   (<= (- (length operands) prefix) 2)
+                   (<= (- (length operands) prefix) 4)
                    (match (drop operands prefix)
                      [(list (list 'array.new_fixed '$Args _ ...)) #t]
                      [(list (list 'call '$repack-arguments (list 'array.new_fixed '$Args _ ...) _)) #t]

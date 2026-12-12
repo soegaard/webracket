@@ -43,7 +43,7 @@
 ;;   Recognize a direct call to the original repro's known closure code.
 (define (direct-dummy-call? form)
   (match form
-    [(list (or 'call 'return_call) (? symbol? label) '(global.get $dummy-closure) _)
+    [(list (or 'call 'return_call) (? symbol? label) '(global.get $dummy-closure) _ ...)
      (regexp-match? #rx"^\\$label\\." (symbol->string label))]
     [_ #f]))
 
@@ -193,8 +193,8 @@
         (if reads? 1 0)))
     (check-equal? readers 1 "only the four-capture rest procedure reads the array"))
 
-  ;; A unary direct call passes the value itself. Arity three still needs an
-  ;; array and, only in debug mode, its allocation probe.
+  ;; Fixed direct calls through arity four pass operands in order. At five
+  ;; the caller still needs an array and its optional allocation probe.
   (for ([debug? (in-list '(#f #t #f))])
     (parameterize ([current-debug-allocations? debug?]
                    [current-pass-dump-dir #f]
@@ -204,10 +204,19 @@
       (check-equal? (length calls) 1)
       (check-regexp-match #rx"[.]scalar$" (symbol->string (second (car calls))))
       (check-equal? (fourth (car calls)) '(ref.i31 (i32.const 2)))
-      (define wide (comp #'((lambda (x y z) x) 1 2 3)))
+      (for ([expr (in-list (list #'((lambda (x y z) x) 1 2 3)
+                                 #'((lambda (x y z w) y) 1 2 3 4)))]
+            [arity (in-list '(3 4))])
+        (match-define (list call) (find-forms direct-dummy-call? (comp expr)))
+        (check-regexp-match #rx"[.]scalar$" (symbol->string (second call)))
+        (check-equal? (drop call 3)
+                      (for/list ([i (in-range 1 (add1 arity))])
+                        `(ref.i31 (i32.const ,(* 2 i))))))
+      (define wide (comp #'((lambda (a b c d e) a) 1 2 3 4 5)))
       (define packed (fourth (first (find-forms direct-dummy-call? wide))))
       (define array
-        '(array.new_fixed $Args 3 (ref.i31 (i32.const 2)) (ref.i31 (i32.const 4)) (ref.i31 (i32.const 6))))
+        '(array.new_fixed $Args 5 (ref.i31 (i32.const 2)) (ref.i31 (i32.const 4))
+                          (ref.i31 (i32.const 6)) (ref.i31 (i32.const 8)) (ref.i31 (i32.const 10))))
       (check-equal? packed
                     (if debug?
                         `(block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) ,array)
@@ -337,6 +346,32 @@
       (check-equal? (read (open-input-string stdout))
                     '((13 18 7) (3 4 9 2) (0 11 5 6) 100000 (2) (7 8 9) arity))
       (check-regexp-match #rx"[(]call [$]label[.][0-9]+[.]scalar " wat))
+
+    (test-case (format "three and four direct operands retain order and tail calls ~a" lane)
+      (define source (build-path work "wide-direct.rkt"))
+      (write-program source
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (finish a b c) (list a b c))
+           (define (rotate n a b c)
+             (if (zero? n) (finish a b c) (rotate (sub1 n) b c a)))
+           ;; Passing rotate or finish to apply would make their calls indirect.
+           (define (pack a b c d) (list d a b c))
+           (webracket-debug-allocation-budget! 1000)
+           (let* ([answer (rotate 100000 (mark 10) (mark 20) (mark 30))]
+                  [counts (webracket-debug-allocation-counters)])
+             (list counts answer (reverse seen)
+                   (apply pack '(1 2 3 4))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (e) 'wrong)])
+                     (apply pack '(1 2 3)))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "wide-direct-~a" lane))
+                         cache lane #t #:extra-flags '("--debug-procedures")))
+      (check-equal? status 0 stderr)
+      (match-define (cons counts results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
 
     (test-case (format "values and numeric comparison argument handling ~a" lane)
       (define source (build-path work "values-comparisons.rkt"))
