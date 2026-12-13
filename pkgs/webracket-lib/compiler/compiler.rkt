@@ -18799,6 +18799,7 @@
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
     (define binary-targets (make-hasheq))
+    (define nullary-targets (make-hasheq))
     (define dispatch-types (make-hasheq))
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
@@ -20327,6 +20328,12 @@
               (and ts (andmap flow-procedure? ts)
                    (map (lambda (t) (Label (flow-procedure-label t))) ts)))))
      (when binary-labels (hash-set! binary-targets proc binary-labels))
+     ;; Singleton targets already became direct calls. For other nullary
+     ;; calls, use the flow result only to prioritize scalar entries.
+     (when (null? operands)
+       (for ([t (in-list (or (hash-ref call-targets ce #f) '()))]
+             #:when (flow-procedure? t))
+         (hash-set! nullary-targets (Label (flow-procedure-label t)) #t)))
 
      ;; Preserve tail position on both sides of the dispatch helper.
      (define sig (scalar-signature-for (length operands)))
@@ -21605,7 +21612,7 @@
         (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
                                                   application-locals binary-targets
                                                   (shared-vector-helpers used-loop-helpers)
-                                                  dispatch-types))
+                                                  dispatch-types nullary-targets))
         (append (for/list ([sig (in-list scalar-signatures)]
                            #:when (hash-has-key? dispatch-types (scalar-signature-type sig)))
                   (dispatch-function (scalar-signature-dispatch sig)

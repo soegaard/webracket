@@ -129,12 +129,57 @@
          (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
                `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
 
-;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash? hash?] -> (listof datum?)
+;; Limit the number of checked adapters introduced solely for nullary
+;; dispatch. Direct calls already pay for their scalar entries.
+(define nullary-entry-budget 4)
+
+;; select-nullary-entries : list? hash? hash? -> hash?
+;;   Find surviving direct calls and closure references before rewriting
+;;   forward references. Only modules with nullary dispatch need this scan.
+(define (select-nullary-entries functions targets proven)
+  (define selected (make-hasheq))
+  (define referenced (make-hasheq))
+  ;; nullary? : symbol? -> boolean?
+  ;;   Exclude outlined helpers and non-closure entry conventions.
+  (define (nullary? label)
+    (define target (hash-ref targets label #f))
+    (and target (eq? (entry-closure-type target) '$NullaryClosureCode)))
+  ;; visit : datum? -> void?
+  ;;   Count each label once, irrespective of how many sites mention it.
+  (define (visit d)
+    (when (pair? d)
+      (match d
+        [`(ref.func ,label)
+         (when (nullary? label) (hash-set! referenced label #t))]
+        [`(,(or 'call 'return_call) ,label ,_ ,args)
+         (when (and (nullary? label) (null? (packed-operands args)))
+           (hash-set! selected label #t))]
+        [_ (void)])
+      (for-each visit d)))
+  (for-each visit functions)
+  ;; Small pools cover opaque thunks, including those stored in data
+  ;; structures. For larger pools only spend slots on known call targets,
+  ;; in stable lift order. Every other closure keeps its checked code.
+  (define candidates
+    (for/list ([f (in-list functions)]
+               #:do [(define label (cadr f))]
+               #:when (and (hash-ref referenced label #f) (not (hash-ref selected label #f))))
+      label))
+  (define small? (<= (length candidates) nullary-entry-budget))
+  (define remaining nullary-entry-budget)
+  (for ([label (in-list candidates)]
+        #:break (zero? remaining)
+        #:when (or small? (hash-ref proven label #f)))
+    (hash-set! selected label #t)
+    (set! remaining (sub1 remaining)))
+  selected)
+
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash? hash? hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
 (define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)]
                                  [binary-targets (hasheq)] [shared-helpers (hasheq)]
-                                 [dispatch-types (hasheq)])
+                                 [dispatch-types (hasheq)] [nullary-targets (hasheq)])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -160,6 +205,10 @@
       (values (helper-name site) (length (tail-site-captures site)))))
   (define callback-calls '())
   (define used (make-hasheq))
+  (define nullary-entries
+    (if (hash-has-key? dispatch-types '$NullaryClosureCode)
+        (select-nullary-entries functions targets nullary-targets)
+        (hasheq)))
   ;; scalar-pair? : symbol? -> boolean?
   ;;   Only closure constructors rewritten by this pass have typed code.
   (define (scalar-pair? proc)
@@ -190,8 +239,10 @@
                ;; flow specializations. For other widths avoid creating an
                ;; adapter just for a closure with no local dispatch sites.
                [(and target (entry-closure-type target)
-                     (or (memv (entry-arity target) '(1 2))
-                         (hash-has-key? dispatch-types (entry-closure-type target))))
+                     (case (entry-arity target)
+                       [(0) (hash-ref nullary-entries label #f)]
+                       [(1 2) #t]
+                       [else (hash-has-key? dispatch-types (entry-closure-type target))]))
                 (hash-set! used label #t)
                 `(struct.new ,type ,hash ,name ,info ,debug
                              (ref.func ,(entry-name target)) ,@captures)]
@@ -290,6 +341,24 @@
     (check-equal? (last (last factory)) '(ref.func $read.scalar))
     (check-equal? (last adapter) '(return_call $read.scalar (local.get $clos)))
     (check-equal? (third scalar) '(type $NullaryClosureCode)))
+  (test-case "nullary dispatch bounds speculative entries and retains forward direct calls"
+    (define labels '($a $b $c $d $e $f $g))
+    (define targets
+      (for/hasheq ([label (in-list labels)])
+        (values label (entry label 0 1 '$NullaryClosureCode void))))
+    (define functions
+      (append
+       (for/list ([label (in-list labels)])
+         `(func ,label (ref.func ,label)))
+       '((func $caller
+           (call $f (local.get $clos) (array.new_fixed $Args 1 (global.get $false)))
+           (return_call $g (local.get $clos) (array.new_fixed $Args 0))))))
+    (check-equal? (hash-keys (select-nullary-entries functions targets (hasheq))) '($g))
+    (define selected (select-nullary-entries functions targets targets))
+    (check-equal? (hash-count selected) (add1 nullary-entry-budget))
+    (check-true (hash-has-key? selected '$g))
+    (check-false (hash-has-key? selected '$f))
+    (check-true (hash-has-key? (select-nullary-entries functions targets (hasheq '$f #t)) '$f)))
   (test-case "only the code field of a surviving unary closure changes"
     (define clos '((param $clos (ref $Closure))))
     (define h

@@ -171,6 +171,18 @@
     (check-false
      (member '(global $shared-empty-args (ref $Args) (array.new_fixed $Args 0)) (cdr mod))))
 
+  (test-case "nullary dispatch prioritizes the two flow targets over unrelated thunks"
+    (define mod
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (comp #'(lambda (b x)
+                  (define choose (if b (lambda () x) (lambda () (add1 x))))
+                  (list (lambda () 1) (lambda () 2) (lambda () 3)
+                        (lambda () 4) (lambda () 5) (choose))))))
+    (check-equal?
+     (count (lambda (f) (member '(type $NullaryClosureCode) f)) (lifted-functions mod))
+     2))
+
   (test-case "binary number comparisons skip rest arrays and probes"
     (define mod
       (parameterize ([current-debug-allocations? #t]
@@ -466,6 +478,30 @@
       (check-equal? (length (regexp-match* #rx"[(]func [$]dispatch-nullary " wat)) 1)
       (check-regexp-match #rx"[(]return_call [$]dispatch-nullary " wat)
       (check-regexp-match #rx"[(]return_call_ref [$]NullaryClosureCode " wat))
+
+    (test-case (format "selective nullary dispatch retains checked fallback and captures ~a" lane)
+      (define source (build-path work "selective-nullary.rkt"))
+      (write-program source
+        '(let ()
+           (define (make-readers x)
+             (vector (lambda () x) (lambda () (+ x 1)) (lambda () (+ x 2))
+                     (lambda () (+ x 3)) (lambda () (+ x 4)) (lambda () (+ x 5))))
+           (define readers (make-readers 37))
+           (define (read-at i) ((vector-ref readers i)))
+           (webracket-debug-allocation-budget! 1000)
+           (let* ([a (read-at 0)] [b (read-at 5)]
+                  [counts (webracket-debug-allocation-counters)])
+             (list a b counts
+                   (apply (vector-ref readers 3) '())
+                   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'extra)])
+                     ((vector-ref readers 1) 0))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "selective-nullary-~a" lane))
+                         cache lane #t))
+      (check-equal? status 0 stderr)
+      (match-define (list 37 42 counts 40 'extra) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-false (regexp-match? #rx"[(]type [$]NullaryClosureCode[)]" wat)))
 
     (test-case (format "unary indirect calls allocate only on fallback ~a" lane)
       (define source (build-path work "unary-indirect.rkt"))
