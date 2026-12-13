@@ -19640,6 +19640,7 @@
      (for-each emit-local x1)
      (define initial (map Store! x1 (AExpr* ae)))
      (hash-set! loop-parameters label x1)
+     (define previous-locals (*locals*))
      (define loop-body
        (parameterize ([current-rhs-locals '()])
          (define body (Expr e dd cd))
@@ -19647,10 +19648,24 @@
                 ,@(local-initializer-forms (current-rhs-locals))
                 ,body)))
      (hash-remove! loop-parameters label)
+     ;; private-locals : -> hash?
+     ;;   Collect only bindings introduced in this loop or its nested loops.
+     (define (private-locals)
+       (define names (make-hasheq))
+       (let collect ([ls (*locals*)])
+         (unless (eq? ls previous-locals)
+           (match (car ls)
+             [(list* v '(ref eq) _) (hash-set! names (if (symbol? v) v (LocalVar v)) #t)]
+             [_ (void)])
+           (collect (cdr ls))))
+       names)
+     ;; fresh-scalar : symbol? -> symbol?
+     ;;   Declare a flag or f64 payload in the enclosing Wasm function.
+     (define (fresh-scalar type) (LocalVar (emit-fresh-local 'product type)))
      `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
              ,@initial
              ,(if (hash-empty? loop-parameters)
-                  (optimize-numeric-loop loop-body used-loop-helpers)
+                  (optimize-numeric-loop loop-body used-loop-helpers private-locals fresh-scalar)
                   loop-body))]
     [(loop-jump ,s ,x ,ae ...)
      (define label (Var x))

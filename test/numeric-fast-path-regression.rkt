@@ -68,6 +68,37 @@
      (define v (vector 5 7))
      (run v v (lambda (i) (vector-set! v i 42)))))
 
+(define products
+  '(let ()
+     (define (compute a b c d)
+       (let loop ([i 0] [acc '()])
+         (if (= i 2)
+             acc
+             (let* ([x (- (* a b) (* c d))]
+                    [y (+ (* a d) (* b c))])
+               (loop (add1 i) (cons (list x y (eqv? x -0.0) (+ y 0.25)) acc))))))
+     (define (attempt a b)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+         (compute a 2.0 b 3.0)))
+     (list (compute 1.5 2.0 0.25 4.0) (compute -0.0 1.0 0.0 2.0)
+           ;; The first product rounds to 1.0 before subtraction.
+           (compute 1.0000000000000002 0.9999999999999998 1.0 1.0)
+           (compute 1 2 3.0 4.0) (compute 1.0 2.0 1/2 4)
+           (compute 1 2 3 4) (attempt 'bad 3.0) (attempt 1.0 'bad))))
+
+;; raw-products : list? list? -> exact-nonnegative-integer?
+;;   Count unboxed products with a chosen intervening statement sequence.
+(define (raw-products private between)
+  (define wat
+    (optimize-numeric-loop
+     `(block (local.set $x (struct.new $Flonum (i32.const 0) (f64.const 1.0)))
+             (local.set $p (call $*/2 (local.get $x) (local.get $x)))
+             ,@between
+             (local.set $q (call $*/2 (local.get $x) (local.get $x)))
+             (local.set $r (call $-/2 (local.get $p) (local.get $q))))
+     (make-hasheq) (lambda () (for/hasheq ([x private]) (values x #t))) gensym))
+  (length (regexp-match* #rx"[(]f64[.]mul " (format "~s" wat))))
+
 ;; count-reads : datum? ... -> exact-nonnegative-integer?
 ;;   Exercise the same copy and mutation patterns independently of ANF names.
 (define (count-reads . middle)
@@ -76,19 +107,20 @@
      `(block (local.set $x (call $vector-ref (local.get $v) (local.get $i)))
              ,@middle
              (local.set $y (call $vector-ref (local.get $v) (local.get $i))))
-     (make-hasheq)))
+     (make-hasheq) make-hasheq gensym))
   (length (regexp-match* #rx"call [$]loop-vector-ref " (format "~s" wat))))
 
-;; check-program : path? string? datum? -> string?
-;;   Check split Wasm against Racket and return the program WAT for inspection.
-(define (check-program work name program)
+;; check-program : path? string? datum? [boolean?] -> string?
+;;   Check Wasm against Racket and return the program WAT for inspection.
+(define (check-program work name program [split? #t])
   (define source (build-path work (string-append name ".rkt")))
   (write-to-file (list 'format "~s" program) source)
   (parameterize ([current-directory repo])
     (check-equal?
      (run-webracket-cli-command
       (parse-webracket-cli
-       (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+       (vector (if split? "--split-runtime" "--no-split-runtime")
+               "--no-stdlib" "--no-io-format-provider"
                "--no-expander-read-provider" "--no-expander-read-syntax-provider"
                "--provider-cache-dir" (path->string (build-path work "providers"))
                "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
@@ -129,5 +161,18 @@
                          (call $vector-set! (local.get $a) (local.get $i) (local.get $x)))])
           (check-equal? (count-reads barrier) 2 (format "~s" barrier))))
       (test-case "writes through aliases and unknown callbacks invalidate reads"
-        (void (check-program work "read-effects" read-effects))))
+        (void (check-program work "read-effects" read-effects)))
+      (test-case "only single-use, loop-private, dominating products qualify"
+        (check-equal? (raw-products '($p $q) '()) 2)
+        (check-equal? (raw-products '($q) '()) 0)
+        (for ([barrier '((local.set $save (local.get $p))
+                         (local.set $p (local.get $x))
+                         (call $unknown)
+                         (if (local.get $flag) (then (nop))))])
+          (check-equal? (raw-products '($p $q) (list barrier)) 0)))
+      (test-case "products preserve rounding, signed zero, fallback and contracts"
+        (define wat (check-program work "products" products))
+        (check-equal? (length (regexp-match* #rx"[(]f64[.]mul " wat)) 4))
+      (test-case "local fast paths also link in a standalone module"
+        (void (check-program work "standalone" `(list ,numeric-loop ,products) #f))))
     (lambda () (delete-directory/files work))))

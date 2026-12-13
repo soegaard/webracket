@@ -1186,3 +1186,71 @@ box operations in the closure suite. Treat aggregate timings cautiously,
 especially the build times collected in separate runs. All benchmark
 answers matched Racket and the six test-basics chunks matched the baseline
 byte for byte, including its two known false leaves.
+
+## FFT arithmetic, vector access and intermediate products
+
+Measured 2026-12-13 against `8d878fb1f` on macOS arm64 with Racket
+9.3.0.2 and Node 26.3.1. The first two commits put guarded two-flonum
+arithmetic and checked fixnum-index vector access in the shared runtime.
+They retain the fixnum pair path and the original fallback diagnostics.
+The next three changes apply to local loops in generated programs.
+
+| Cumulative FFT build | Program bytes | ms per 10 transforms | vs baseline | vs preceding row |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 22,696 | 8.632 | — | — |
+| Both shared runtime changes | 22,696 | 3.423 | −60.34% | −60.34% |
+| Program-local helpers | 23,244 | 2.739 | −68.27% | −19.99% |
+| Reuse repeated reads | 23,234 | 2.588 | −70.01% | −5.49% |
+| Keep paired products in f64 | 24,097 | 2.282 | −73.56% | −11.84% |
+
+These medians use 20 rounds in fresh processes, with randomized order
+reversed in alternate rounds. Each process contributed three batches
+after two warmups. The four changes in the table beat their preceding
+row in 20, 20, 18 and 20 of the 20 process comparisons respectively.
+An independent capture of all 1,024 complex outputs across 50 transforms
+matched the baseline bit for bit in every configuration.
+
+The compiler scans each outermost local loop including its nested loops
+a bounded number of times. It selects flonum helpers when a loop contains
+a flonum constructor and emits helpers once per program as needed.
+Only a previous successful read with unchanged operands and a live result
+can replace a vector read. Writes through aliases, unknown calls and
+control-flow boundaries invalidate the facts. Products must be loop-private,
+each read once by the same addition or subtraction. The multiplications
+execute in source order with separate rounding. Generic arithmetic can
+still materialize either operand. See [the pass](../../pkgs/webracket-lib/compiler/private/numeric-loops.rkt)
+and [regressions](../../test/numeric-fast-path-regression.rkt).
+
+| Dynamic count | Baseline | Final | Saved | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| FFT vector reads | 429,540 | 327,140 | 102,400 | 23.84% |
+| FFT vector writes | 224,650 | 224,650 | 0 | 0.00% |
+| FFT flonums | 574,610 | 328,890 | 245,720 | 42.76% |
+| FFT tracked allocations | 574,630 | 328,910 | 245,720 | 42.76% |
+| All twelve tracked allocations | 10,830,513 | 10,584,793 | 245,720 | 2.27% |
+| test-basics tracked allocations | 362,499 | 362,499 | 0 | 0.00% |
+| Combined tracked allocations | 11,193,012 | 10,947,292 | 245,720 | 2.20% |
+
+Instrumented copies counted backing-array operations in vector access
+helpers and flonum constructions in both modules, excluding the opening
+clock result per timed benchmark batch. The allocation totals include
+flonums, closures, free arrays, argument arrays, pairs and compiler boxes.
+Only FFT changed its counts. The two runtime changes alone left allocation
+counts unchanged.
+
+| Workload | Program bytes | Warm build ms | V8 program compilation ms | Execution ms |
+| --- | ---: | ---: | ---: | ---: |
+| FFT | 22,696 → 24,097 (+6.17%) | 156.179 → 164.529 (+5.35%) | 0.161 → 0.206 (+27.43%) | 8.491 → 2.276 (−73.19%) |
+| All twelve | 302,835 → 304,522 (+0.56%) | 1,905.338 → 1,915.312 (+0.52%) | 2.291 → 2.503 (+9.23%) | 472.039 → 470.231 (−0.38%) |
+| Without lattice2 | 273,231 → 274,919 (+0.62%) | 1,746.196 → 1,756.092 (+0.57%) | 2.105 → 2.292 (+8.88%) | 84.461 → 78.023 (−7.62%) |
+| test-basics | 1,996,499 → 1,996,407 (−0.005%) | 5,400.828 → 5,580.750 (+3.33%) | 4.324 → 4.303 (−0.49%) | 150.222 → 150.490 (+0.18%) |
+| Combined | 2,299,334 → 2,300,929 (+0.07%) | 7,306.166 → 7,496.062 (+2.60%) | 6.616 → 6.806 (+2.88%) | 622.261 → 620.720 (−0.25%) |
+
+The full-suite run sums per-program medians from three warm builds and
+nine execution samples, alternating baseline and final execution order.
+Builds ran separately. Small differences are noisy, particularly the V8
+compilation measurements and the aggregate dominated by lattice2. The
+shared runtime grew from 1,091,169 to 1,091,498 bytes (+329, +0.03%).
+All twelve answers matched Racket. All six test-basics chunks matched
+the original output byte for byte, including the two existing false
+leaves `inexact-real?` and `printer boolean parameters`.
