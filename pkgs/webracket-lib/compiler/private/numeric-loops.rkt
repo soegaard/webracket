@@ -25,6 +25,49 @@
            ,@(if op (list (flonum-binary-fast-path op)) (vector-access-fast-path write?))
            (return_call ,target ,@(for/list ([arg (in-list args)]) `(local.get ,arg))))))
 
+;; reuse-vector-reads : datum? -> datum?
+;;   Value-number local copies in straight-line code. A successful read of
+;;   a plain vector has no user hook. Even a write through an unknown alias
+;;   kills all reads. Keep the saved local's version as it can be reassigned.
+(define (reuse-vector-reads body)
+  (define versions (make-hasheq))
+  (define reads (make-hash))
+  (define (version x) (hash-ref versions x x))
+  (define (reset!)
+    (hash-clear! versions)
+    (hash-clear! reads))
+  (define (walk w)
+    (match w
+      [(list 'local.set dst (list 'local.get src))
+       (hash-set! versions dst (version src))
+       w]
+      [(list 'local.set dst
+             (list 'call '$vector-ref (list 'local.get v) (list 'local.get i)))
+       (define key (cons (version v) (version i)))
+       (define prior (hash-ref reads key #f))
+       (cond
+         [(and prior (eq? (version (car prior)) (cdr prior)))
+          (hash-set! versions dst (cdr prior))
+          `(local.set ,dst (local.get ,(car prior)))]
+         [else
+          (define id (gensym))
+          (hash-set! versions dst id)
+          (hash-set! reads key (cons dst id))
+          w])]
+      [(list 'local.set dst
+             (list 'call (or '$+/2 '$-/2 '$*/2) (list 'local.get _) (list 'local.get _)))
+       (hash-set! versions dst (gensym))
+       w]
+      ;; Only anonymous sequencing blocks are transparent. Start afresh
+      ;; inside and after any other instruction, including branch arms,
+      ;; loops, label joins, local.tee, stores and arbitrary calls.
+      [(list* 'block (? pair?) _) (map walk w)]
+      [(? pair?)
+       (reset!)
+       (begin0 (map walk w) (reset!))]
+      [_ w]))
+  (walk body))
+
 ;; optimize-numeric-loop : datum? hash? -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
@@ -52,4 +95,7 @@
       [(? pair?) (map rewrite w)]
       [_ w]))
   (scan body)
-  (if (or floats? vectors?) (rewrite body) body))
+  (cond
+    [vectors? (rewrite (reuse-vector-reads body))]
+    [floats? (rewrite body)]
+    [else body]))

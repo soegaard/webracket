@@ -2,6 +2,7 @@
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
 (require racket/file racket/port racket/runtime-path racket/system rackunit
+         "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
 (define-runtime-path repo "..")
@@ -52,6 +53,32 @@
      (list (update (vector 1.5 2 3/2 0.0) 4)
            (attempt '#(2)) (attempt (vector)) (attempt (vector 'bad)))))
 
+(define read-effects
+  '(let ()
+     (define (run v alias change!)
+       (let loop ([i 0] [acc '()])
+         (if (= i 2)
+             acc
+             (let* ([a (vector-ref v i)]
+                    [b (vector-ref v i)])
+               (vector-set! alias i (+ a b))
+               (define c (vector-ref v i))
+               (change! i)
+               (loop (add1 i) (cons (list a b c (vector-ref v i)) acc))))))
+     (define v (vector 5 7))
+     (run v v (lambda (i) (vector-set! v i 42)))))
+
+;; count-reads : datum? ... -> exact-nonnegative-integer?
+;;   Exercise the same copy and mutation patterns independently of ANF names.
+(define (count-reads . middle)
+  (define wat
+    (optimize-numeric-loop
+     `(block (local.set $x (call $vector-ref (local.get $v) (local.get $i)))
+             ,@middle
+             (local.set $y (call $vector-ref (local.get $v) (local.get $i))))
+     (make-hasheq)))
+  (length (regexp-match* #rx"call [$]loop-vector-ref " (format "~s" wat))))
+
 ;; check-program : path? string? datum? -> string?
 ;;   Check split Wasm against Racket and return the program WAT for inspection.
 (define (check-program work name program)
@@ -89,5 +116,18 @@
         (define wat (check-program work "numeric-loop" numeric-loop))
         (for ([name '("fl-add" "fl-sub" "fl-mul" "vector-ref" "vector-set!")])
           (define pattern (regexp (string-append "[(]func [$]loop-" name " ")))
-          (check-equal? (length (regexp-match* pattern wat)) 1 name))))
+          (check-equal? (length (regexp-match* pattern wat)) 1 name)))
+      (test-case "reuse only live reads in the same straight-line region"
+        (check-equal? (count-reads '(local.set $alias (local.get $v))
+                                   '(local.set $v (local.get $alias))) 1)
+        (for ([barrier '((local.set $v (local.get $other))
+                         (local.set $i (local.get $j))
+                         (local.set $x (local.get $other))
+                         (local.tee $x (local.get $other))
+                         (if (local.get $condition) (then (nop)))
+                         (call $unknown)
+                         (call $vector-set! (local.get $a) (local.get $i) (local.get $x)))])
+          (check-equal? (count-reads barrier) 2 (format "~s" barrier))))
+      (test-case "writes through aliases and unknown callbacks invalidate reads"
+        (void (check-program work "read-effects" read-effects))))
     (lambda () (delete-directory/files work))))
