@@ -12455,8 +12455,93 @@
 ;;; the current compiler state conservatively instead of predicting future
 ;;; lowering changes.
 
+;; factory-environments : list? hash? hash? hash? -> free-id-table?
+;;   Find private recursive factories whose returned lambda already captures
+;;   the factory's only other free variable. Classification checks every
+;;   operator use and rejects value uses and incompatible argument counts.
+(define (factory-environments abs free-ht kind-ht binder-ht)
+  (define candidates (make-free-id-table))
+  (unless (or (current-debug-allocations?) (current-debug-procedures?))
+    (for ([ab (in-list abs)] #:when (eq? (hash-ref kind-ht ab) 'direct))
+      (define x    (hash-ref binder-ht ab))
+      (define free (hash-ref free-ht ab))
+      (when (and x (= (id-set-size free) 2) (set-in? x free))
+        (nanopass-case (LANF AExpr) ab
+          [(λ ,s (formals (,x1 ...)) (λ ,s1 ,f ,e))
+           (when (<= (length x1) 2)
+             (define env (findf (lambda (y) (not (id=? x y))) (id-set->list free)))
+             (free-id-table-set! candidates (variable-id x) env))]
+          [else (void)])))
+    ;; Inspect each recorded capture once. Never grow the payload of an
+    ;; intervening closure to supply the extra argument at a nested call.
+    (unless (zero? (free-id-table-count candidates))
+      (for* ([free (in-hash-values free-ht)] [x (in-list (id-set->list free))])
+        (define env (free-id-table-ref candidates (variable-id x) #f))
+        (when (and env (not (set-in? env free)))
+          (free-id-table-remove! candidates (variable-id x))))))
+  candidates)
+
+;; pass-factory-environments : LANF free-id-table? -> LANF
+;;   Replace one capture by a leading formal. The existing label-only worker
+;;   path then removes the self reference, even inside an escaping callback.
+;;   Alpha renaming gives each binding a distinct identifier. Assignment
+;;   conversion has already replaced mutable source variables by cells.
+(define-pass pass-factory-environments : LANF (T candidates) -> LANF ()
+  (definitions
+    (define initialized (make-free-id-table))
+    (define active (make-free-id-table))
+    (define renames (make-parameter (make-immutable-free-id-table)))
+    ;; rename : variable? -> variable?
+    ;;   Use the fresh formal while converting the factory's own body.
+    (define (rename x)
+      (free-id-table-ref (renames) (variable-id x) x))
+    ;; eligible-env : variable? -> (or/c variable? #f)
+    ;;   Only forward an initialized lexical value, never a recursive binding.
+    (define (eligible-env x)
+      (define env (free-id-table-ref candidates (variable-id x) #f))
+      (and env (free-id-table-ref initialized (variable-id env) #f) env)))
+  (TopLevelForm : TopLevelForm (T) -> TopLevelForm ())
+  (Abstraction : Abstraction (AB) -> Abstraction ()
+    [(λ ,s (formals (,x ...)) ,e)
+     (for ([v (in-list x)]) (free-id-table-set! initialized (variable-id v) #t))
+     `(λ ,s (formals (,x ...)) ,(Expr e))])
+  (Expr : Expr (E) -> Expr ()
+    [(let-values ,s ([(,x ...) ,ce] ...) ,e)
+     (define rhs (map CExpr ce))
+     (for ([xs (in-list x)] [r (in-list ce)] #:when (= (length xs) 1))
+       (unless (nanopass-case (LANF CExpr) r
+                 ;; Passing a local procedure as a value could disqualify
+                 ;; its own direct entry. Keep compiler cells private too.
+                 [,ab #t]
+                 [,cab #t]
+                 [(primapp ,s0 ,pr ,ae ...) (eq? (primitive-symbol pr) 'boxed)]
+                 [else #f])
+         (free-id-table-set! initialized (variable-id (car xs)) #t)))
+     `(let-values ,s ([(,x ...) ,rhs] ...) ,(Expr e))]
+    [(letrec-values ,s ([(,x) (λ ,s1 (formals (,x1 ...)) ,e1)]) ,e)
+     (guard (eligible-env x))
+     (define env (eligible-env x))
+     (define arg (new-var env))
+     (free-id-table-set! active (variable-id x) env)
+     (define body
+       (parameterize ([renames (free-id-table-set (renames) (variable-id env) arg)])
+         (Expr e1)))
+     `(letrec-values ,s ([(,x) (λ ,s1 (formals (,arg ,x1 ...)) ,body)]) ,(Expr e))])
+  (CExpr : CExpr (CE) -> CExpr ()
+    [(set! ,s ,x ,[ae])
+     (free-id-table-remove! initialized (variable-id x))
+     `(set! ,s ,x ,ae)]
+    [(app ,s ,x ,ae ...)
+     (guard (free-id-table-ref active (variable-id x) #f))
+     (define env (free-id-table-ref active (variable-id x)))
+     `(app ,s ,x ,(rename env) ,(map AExpr ae) ...)])
+  (AExpr : AExpr (AE) -> AExpr ()
+    [,x (rename x)])
+  (let ([result (TopLevelForm T)])
+    (if (zero? (free-id-table-count active)) T result)))
+
 ;; closure-conversion-analysis :
-;; LANF -> (values LANF
+;; LANF [#:pass-environments? boolean?] -> (values LANF
 ;;                 (hasheq/c any/c id-set?)             ; free-ht
 ;;                 (listof any/c)                       ; abs
 ;;                 (hasheq/c any/c symbol?)             ; kind-ht
@@ -12466,15 +12551,25 @@
 ;;                 (hasheq/c any/c (or/c variable? #f)) ; binder-ht
 ;;                 (hasheq/c any/c id-set?)             ; extended-ht
 ;;                 (hasheq/c any/c (listof any/c)))     ; direct-callees-ht
-;;   Run the analysis stages used by closure conversion without rewriting the AST.
-(define (closure-conversion-analysis T)
+;;   Keep diagnostics on the original AST. Production can expose private
+;;   factory parameters before computing the extended environments.
+(define (closure-conversion-analysis T #:pass-environments? [pass-env? #f])
   (letv ((T free-ht abs) (determine-free-variables T))
     (define-values (kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht)
       (classify-lambdas! T free-ht abs))
-    (define-values (extended-ht direct-callees-ht)
-      (determine-extended-free-variables! T free-ht abs kind-ht))
-    (values T free-ht abs kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht
-            extended-ht direct-callees-ht)))
+    (define candidates (and pass-env? (factory-environments abs free-ht kind-ht binder-ht)))
+    (define rewritten
+      (if (and candidates (positive? (free-id-table-count candidates)))
+          (pass-factory-environments T candidates)
+          T))
+    (cond
+      [(eq? T rewritten)
+       (define-values (extended-ht direct-callees-ht)
+         (determine-extended-free-variables! T free-ht abs kind-ht))
+       (values T free-ht abs kind-ht direct-sites-ht direct-candidate-ht disqualified-ht binder-ht
+               extended-ht direct-callees-ht)]
+      ;; Rebuild identity-keyed summaries once for all changed bindings.
+      [else (closure-conversion-analysis rewritten)])))
 
 ;; summarize-closure-conversion-analysis
 ;; : LANF -> (listof
@@ -16924,7 +17019,7 @@
   (letv ((T free-ht abs kind-ht _direct-sites-ht _direct-candidate-ht disqualified-ht
             binder-ht
             extended-ht direct-callees-ht)
-         (closure-conversion-analysis T))
+         (closure-conversion-analysis T #:pass-environments? #t))
     (define-values (_base-needs-ht origin-ht)
       (determine-direct-helper-base-needs! T free-ht abs kind-ht))
     (current-private-continuations (make-hasheq))

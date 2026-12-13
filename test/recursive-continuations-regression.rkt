@@ -35,6 +35,64 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "a private recursive factory leaves only three inline task captures"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/scheduler.sch")))
+        (define wat (check-program work "scheduler" `(let () ,@kernel (scheduler 8 40))))
+        (check-regexp-match #rx"struct.new [$]Closure3 " wat)
+        (check-false (regexp-match? #rx"struct.new [$]ArrayClosure " wat))
+        (check-false (regexp-match? #rx"array.new_fixed [$]Free " wat))
+        (check-false (regexp-match? #rx"struct.set [$]Closure2 " wat)))
+      (test-case "saved tasks keep their original state and independent queues"
+        (define program
+          '(let ()
+             (define (start queue n)
+               (define (make id state)
+                 (lambda ()
+                   (vector-set! queue id (make id (add1 state)))
+                   state))
+               (let ([queue 'shadow]) (make 0 n)))
+             (define a (vector #f))
+             (define b (vector #f))
+             (define old (start a 10))
+             (define other (start b 90))
+             (list (old) (other) ((vector-ref a 0)) (old)
+                   ((vector-ref b 0)) ((vector-ref a 0)))))
+        (define wat (check-program work "saved-tasks" program))
+        (check-regexp-match #rx"struct.new [$]Closure3 " wat)
+        (check-false (regexp-match? #rx"struct.new [$]ArrayClosure " wat)))
+      (test-case "a caller without the queue keeps the original factory"
+        (define wat
+          (check-program work "factory-no-queue"
+            '(let ()
+               (define (start queue)
+                 (define (make id state)
+                   (lambda ()
+                     (vector-set! queue id (make id (add1 state)))
+                     state))
+                 (lambda (n) (make 0 n)))
+               (define queue (vector #f))
+               (define spawn (start queue))
+               (list ((spawn 10)) ((vector-ref queue 0))))))
+        (check-regexp-match #rx"struct.new [$]ArrayClosure " wat))
+      (test-case "observable factories, bad calls and reassigned environments retain semantics"
+        (void
+         (check-program work "factory-fallback"
+           '(let ()
+              (define (observed x)
+                (define (make n)
+                  (lambda () (if (zero? n) x (make (sub1 n)))))
+                (list (procedure-arity make) (((make 1)))))
+              (define (bad x)
+                (define (make n)
+                  (lambda () (if (zero? n) x (make))))
+                (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)]) ((make 1))))
+              (define (changed x)
+                (define (make n)
+                  (lambda () (if (zero? n) x (make (sub1 n)))))
+                (define saved (make 1))
+                (set! x 77)
+                ((saved)))
+              (list (observed 11) (bad 22) (changed 33))))))
       (test-case "closed families use typed unary records in split and standalone programs"
         (define program
           '(let ()
