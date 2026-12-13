@@ -17437,6 +17437,15 @@
            `(direct0app ,s ,(label-of ab) ,ar ,ae* ...)]
           [else
            `(directapp ,s ,(label-of ab) ,ar ,ae0 ,ae* ...)])])]
+    ;; An escaping letrec lambda still receives its actual closure in $clos.
+    ;; Its self reference needs neither a callee lookup nor dynamic dispatch.
+    [(app ,s ,x ,ae1 ...)
+     (guard (and (current-self) (id=? x (current-self))
+                 (not (current-debug-procedures?)) (not (current-debug-allocations?))
+                 (= (source-formals->arity (abstraction-formals (current-abstraction)))
+                    (length ae1))))
+     (define ae* (map AExpr ae1))
+     `(selfapp ,s ,(label-of (current-abstraction)) ,(length ae1) ,ae* ...)]
     [(app ,s ,ae ,ae1 ...)
      (define ae* (map AExpr ae1))
      `(app ,s ,(AExpr ae) ,ae* ...)]
