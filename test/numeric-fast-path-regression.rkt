@@ -506,6 +506,26 @@
                        (+ (record 'bad) (record 2) (record 3)))
                      (six 1 2 3 4 5 6)))))
         (check-regexp-match #rx"call [$][+] " wat))
+      (test-case "three-local products retain numeric promotion and operand order"
+        (define wat
+          (check-program work "local-product"
+            '(let ([seen '()])
+               (define (record v) (set! seen (cons v seen)) v)
+               (define (product a b c) (* a b c))
+               (list (product 536870911 3 -2) (product 3 2.5 4)
+                     (product 1/2 4 5)
+                     (with-handlers ([exn:fail? (lambda (_) seen)])
+                       (product (record 'bad) (record 2) (record 3)))))))
+        (check-regexp-match #rx"call [$][*]/2 " wat)
+        (check-false (regexp-match? #rx"call [$][*] " wat)))
+      (test-case "products with literals and wider products keep the variadic path"
+        (define wat
+          (check-program work "other-products"
+            '(let ()
+               (define (scale a b) (* 2 a b))
+               (define (four a b c d) (* a b c d))
+               (list (scale 3 4) (four 1 2 3 4)))))
+        (check-equal? (length (regexp-match* #rx"call [$][*] " wat)) 2))
       (test-case "loop sums use signed modulo with a guarded numeric fallback"
         (define program
           '(let ()

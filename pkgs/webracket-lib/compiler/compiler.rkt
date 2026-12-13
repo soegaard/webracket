@@ -20351,25 +20351,29 @@
           ;; on the general path, and evaluate both operands in source order.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
-         [(and (eq? sym '+) (<= 3 (length ae1) 5))
-          ;; Match $+'s left fold from exact zero. A later operand can move
-          ;; past a numeric check only if it cannot raise or have effects.
+         [(or (and (eq? sym '+) (<= 3 (length ae1) 5))
+              (and (eq? sym '*) (= (length ae1) 3)))
+          ;; Match the runtime's left fold, including its exact identity.
+          ;; A later operand can move past a numeric check only if it cannot
+          ;; raise or have effects. Restrict products to three plain locals.
+          (define sum? (eq? sym '+))
           (define args (AExpr* ae1))
-          ;; sum-operand? : datum? -> boolean?
-          ;;   Accept immediates and the initialized lexical reads emitted by AExpr3.
-          (define (sum-operand? arg)
+          ;; fold-operand? : datum? -> boolean?
+          ;;   Allow sums to use immediates and initialized captures as well.
+          (define (fold-operand? arg)
             (match arg
               [`(local.get ,_) #t]
-              [`(ref.i31 (i32.const ,_)) #t]
-              [`(array.get $Free (local.get $free) (i32.const ,_)) #t]
+              [`(ref.i31 (i32.const ,_)) sum?]
+              [`(array.get $Free (local.get $free) (i32.const ,_)) sum?]
               [`(struct.get ,type ,_ (ref.cast (ref ,type) (local.get $clos)))
-               (and (memq type '($Closure1 $Closure2 $Closure3)) #t)]
+               (and sum? (memq type '($Closure1 $Closure2 $Closure3)) #t)]
               [_ #f]))
           (cond
-            [(andmap sum-operand? args)
-             (for/fold ([sum (Imm 0)]) ([arg (in-list args)])
-               `(call $+/2 ,sum ,arg))]
-            [else `(call $+ ,(build-rest-args args))])]
+            [(andmap fold-operand? args)
+             (define helper (if sum? '$+/2 '$*/2))
+             (for/fold ([acc (Imm (if sum? 0 1))]) ([arg (in-list args)])
+               `(call ,helper ,acc ,arg))]
+            [else `(call ,($ sym) ,(build-rest-args args))])]
          [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
           ;; The binary helpers check both operands in order. They already
           ;; handle signs for gcd and lcm. Division's helper is named $/2.
