@@ -4,6 +4,7 @@
 (require racket/file racket/list racket/port racket/runtime-path racket/system rackunit
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
+         "../pkgs/webracket-lib/compiler/private/grouped-vector-reads.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
          (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
                   current-debug-allocations? current-debug-procedures?)
@@ -421,6 +422,55 @@
         (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 2)
         (check-regexp-match #rx"[(]return_call [$]-/2 " wat)
         (check-regexp-match #rx"[(]call [$]-/2 " wat))
+      (test-case "grouped reads check each length and keep the original ordered fallback"
+        ;; read-slot : symbol? natural? symbol? -> datum?
+        ;;   Build one captured vector read in a worker's entry block.
+        (define (read-slot dst slot index)
+          `(block (local.set ,dst (call $loop-vector-ref
+                                       (array.get $Free (local.get $free) (i32.const ,slot))
+                                       (local.get ,index)))))
+        (define a (read-slot '$a 4 '$i))
+        (define b (read-slot '$b 3 '$i))
+        (define c (read-slot '$c 1 '$i))
+        ;; worker : datum? datum? datum? -> datum?
+        ;;   Reserve a generated name and keep a following effect in the body.
+        (define (worker x y z)
+          `(func $walk (result (ref eq)) (local $group-index.0 i32)
+                 (block (result (ref eq)) ,x ,y ,z (call $effect))))
+        (define grouped (group-vector-reads (worker a b c)))
+        (define block (caddr (last grouped)))
+        (check-equal? (cdddr block) (list a b c))
+        (check-equal? (last (last grouped)) '(call $effect))
+        (define fast (format "~s" (caddr block)))
+        (check-equal? (length (regexp-match* #rx"[(]i31.get_s " fast)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]i32.ge_u " fast)) 3)
+        (check-equal? (length (regexp-match* #rx"[(]array.get [$]Array " fast)) 3)
+        (check-regexp-match #rx"[$]group-index[.]1" fast)
+        (for ([unsafe (list (worker a b (read-slot '$c 1 '$j))
+                            (worker a b (read-slot '$i 1 '$i))
+                            (worker a b a)
+                            (worker a '(call $effect) c))])
+          (check-eq? (group-vector-reads unsafe) unsafe)))
+      (test-case "captured vector reads observe aliases and writes across recursive calls"
+        (define program
+          '(let ()
+             (define (collect x y z lo hi)
+               (define (walk i)
+                 (let ([a (vector-ref x i)] [b (vector-ref y i)] [c (vector-ref z i)])
+                   (vector-set! x i hi)
+                   (cons (list a b c (vector-ref z i))
+                         (if (= i lo) '() (walk (- i 1))))))
+               (walk hi))
+             (define v (vector 'x 'y 'z))
+             (collect v '#(1 2 3 4 5) v 0 2)))
+        (define wat (check-program work "aliased-tables" program))
+        (check-regexp-match #rx"[(]block [$]group-done[.]" wat))
+      (test-case "triangle shares the index only for its three leading table reads"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/triangle.sch")))
+        (define wat (check-program work "triangle" `(let () ,@kernel (triangle 22))))
+        (check-equal? (length (regexp-match* #rx"[(]block [$]group-done[.]" wat)) 1)
+        (check-regexp-match #rx"[(]call [$]loop-fx-dec " wat)
+        (check-false (regexp-match? #rx"[(]func [$]loop-fx-(eq|inc) " wat)))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()

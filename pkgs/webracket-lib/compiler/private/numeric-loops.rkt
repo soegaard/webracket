@@ -3,7 +3,7 @@
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
-         "bounded-induction.rkt"
+         "bounded-induction.rkt" "grouped-vector-reads.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -661,4 +661,4 @@
              (if (hash-has-key? control name)
                  (simplify-scalar-control f (hash-ref control name))
                  f))
-           (if (hash-has-key? vector-workers name) (rewrite-worker body) body)]))))
+           (if (hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body)) body)]))))
