@@ -175,6 +175,11 @@
                ;; Fast path: ref.eq
                (if (ref.eq (local.get $v1) (local.get $v2))
                    (then (return (global.get $true))))
+               ;; Distinct immediates cannot be equal. All remaining numeric
+               ;; and structural comparisons require two heap values.
+               (if (i32.or (ref.test (ref i31) (local.get $v1))
+                           (ref.test (ref i31) (local.get $v2)))
+                   (then (return (global.get $false))))
                ;; Fallback to eqv?
                (if (ref.eq (call $eqv? (local.get $v1) (local.get $v2)) (global.get $true))
                    (then (return (global.get $true))))

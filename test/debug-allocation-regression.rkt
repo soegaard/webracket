@@ -277,20 +277,24 @@
                   functions))
     (check-equal? (sort (map second calls) symbol<?) '($car $cdr)))
 
-  (test-case "only literal symbol comparisons bypass structural equality"
+  (test-case "literal symbols and signed fixnums bypass structural equality"
     (define functions
       (parameterize ([current-enable-simplify? #f]
                      [current-frontend-cache-enabled? #f])
         (lifted-functions
-         (comp #'(lambda (x y) (list (equal? x 'left) (equal? 'right y) (equal? x y)))))))
+         (comp #'(lambda (x y)
+                   (list (equal? x 'left) (equal? 'right y)
+                         (equal? -536870912 x) (equal? y 536870911)
+                         (equal? x y) (equal? 536870912 x) (equal? y -536870913)
+                         (equal? x 1.0)))))))
     (check-equal?
      (length (find-forms (lambda (form)
                            (match form
                              [`(select (result (ref eq)) ,_ ,_ (ref.eq ,_ ,_)) #t]
                              [_ #f]))
                          functions))
-     2)
-    (check-equal? (length (find-forms (lambda (x) (eq? x '$equal?)) functions)) 1))
+     4)
+    (check-equal? (length (find-forms (lambda (x) (eq? x '$equal?)) functions)) 4))
 
   (test-case "binary arithmetic needs no rest pairs or allocation probes"
     (define functions
@@ -1048,7 +1052,7 @@
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
 
-    (test-case (format "literal symbol comparisons and mixed case dispatch ~a" lane)
+    (test-case (format "literal comparisons and mixed case dispatch ~a" lane)
       (define source (build-path work "symbol-equality.rkt"))
       (define program
         '(let ()
@@ -1056,7 +1060,9 @@
            (define (mark x) (set! seen (cons x seen)) x)
            (define (probe x)
              (list (equal? 'low x) (equal? x 'low)
-                   (case x [(low high) 'symbol] [("low") 'string] [else 'other])))
+                   (equal? 0 x) (equal? x -536870912)
+                   (case x [(low high) 'symbol] [("low") 'string] [(0 1) 'axis] [else 'other])))
+           (define (same? x y) (equal? x y))
            (define (copy-result f)
              (with-handlers ([exn:fail:contract? (lambda (e) 'wrong-count)])
                (let* ([x (f)] [copy x]) (equal? copy 'low))))
@@ -1065,7 +1071,10 @@
                  (copy-result (lambda () (values 'low)))
                  (copy-result (lambda () (values 'low 'high)))
                  (probe (string->uninterned-symbol "low")) (probe (string-copy "low"))
-                 (probe 0) (probe #f)
+                 (probe 0) (probe 1) (probe -536870912) (probe #f) (probe 0.0)
+                 (same? 0 0.0) (same? 0.0 0) (same? #f 0) (same? #\a #\a)
+                 (same? 536870912 (+ 536870911 1)) (same? '(a 1) (list 'a 1))
+                 (equal? (mark 0) 0) (equal? 1 (mark 2))
                  (equal? (mark 'low) 'low) (equal? 'low (mark 'high))
                  (equal? (list 1 2) (list 1 2))
                  (let ([equal? (lambda (a b) (list b a))]) (equal? 'low 'high))

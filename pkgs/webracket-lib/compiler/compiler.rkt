@@ -19910,11 +19910,13 @@
     ;; Inline Primitives. Inlining.
     [(primapp ,s ,pr ,ae1 ...)
      (define sym (syntax->datum (variable-id pr)))
-     ;; quoted-symbol? : AExpr -> boolean?
-     ;;   Recognize a literal symbol without assuming anything about the other operand.
-     (define (quoted-symbol? ae)
+     ;; identity-literal? : AExpr -> boolean?
+     ;;   Recognize literals for which equal? agrees with ref.eq for any other value.
+     (define (identity-literal? ae)
        (nanopass-case (LANF+closure AExpr) ae
-         [(quote ,s ,d) (symbol? (datum-value d))]
+         [(quote ,s ,d)
+          (define v (datum-value d))
+          (or (symbol? v) (wr-signed-fixnum? v))]
          [else #f]))
 
      (define (primapp-loc s)
@@ -20170,9 +20172,10 @@
                   (then (struct.get $Pair ,field (ref.cast (ref $Pair) ,arg)))
                   (else ,fallback))]
             [_ fallback])]
-         [(and (eq? sym 'equal?) (= (length ae1) 2) (ormap quoted-symbol? ae1))
-          ;; A symbol is equal only to itself. This includes the comparisons
-          ;; introduced by case, even when its scrutinee is not a symbol.
+         [(and (eq? sym 'equal?) (= (length ae1) 2) (ormap identity-literal? ae1))
+          ;; This also handles case dispatch. Only signed fixnums have the
+          ;; canonical immediate representation needed here. Keep heap numbers
+          ;; on the general path, and evaluate both operands in source order.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
          [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
