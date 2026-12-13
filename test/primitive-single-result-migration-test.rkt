@@ -71,7 +71,7 @@
                   current-debug-allocations? current-debug-procedures?)
          (only-in "../pkgs/webracket-lib/compiler/private/structs.rkt" foreign variable)
          (prefix-in compiler: (only-in "../pkgs/webracket-lib/compiler/compiler.rkt"
-                                      single-valued-primitive? single-valued-primitive?/legacy
+                                      comp single-valued-primitive? single-valued-primitive?/legacy
                                       reset-ffi-primitives simplify-primitive-identifier
                                       parse unexpand simplify-LFE unparse-all unparse-LFE reset-counter!))
          (only-in "../pkgs/webracket-lib/compiler/expander.rkt" topexpand))
@@ -144,7 +144,7 @@
 
 (test-case "the projection contains only reviewed proofs and refusals"
   (define expected
-    (append '(not fixnum? make-vector box current-output-port vector-ref)
+    (append '(not fixnum? make-vector box boxed unboxed current-output-port vector-ref)
             (map constructor-example-name constructor-examples)
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
@@ -196,7 +196,7 @@
 
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
   (for ([name (in-list primitive-single-result-pilot-names)]
-        #:unless (memq name (append '(vector-ref string->symbol) reviewed-positional-refinements
+        #:unless (memq name (append '(boxed unboxed vector-ref string->symbol) reviewed-positional-refinements
                                     list-call-result-refinements
                                     comparison-result-refinements collection-result-refinements
                                     hash-single-result-refinements numeric-predicate-refinements
@@ -218,6 +218,37 @@
     (parameterize ([current-primitive-single-result-mode 'metadata])
       (check-true (primitive-single-result-ref (list 'core name) (lambda () (error 'legacy "unexpected reflection")))))
     (printf "single-result agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref results (list 'core name)))))
+
+(test-case "compiler box proofs apply only to the internal helpers"
+  (for ([name '(boxed unboxed)])
+    (check-false (compiler:single-valued-primitive?/legacy name))
+    (for ([mode '(legacy compare metadata)])
+      (parameterize ([current-primitive-single-result-mode mode])
+        (check-equal? (compiler:single-valued-primitive? name) (eq? mode 'metadata))))
+    (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+      (check-false (compiler:single-valued-primitive? name))))
+  (let ([boxed values] [unboxed values])
+    (check-false (compiler:single-valued-primitive? (quote-syntax boxed #:local)))
+    (check-false (compiler:single-valued-primitive? (quote-syntax unboxed #:local)))))
+
+(test-case "Wasm keeps compiler box operations and omits their result checks"
+  (define source #'(lambda (arg) (let ([x 0]) (set! x (+ x arg)) (cons x x))))
+  (for ([mode '(legacy metadata)])
+    (define seen (mutable-seteq))
+    ;; inspect : datum? -> void?
+    ;;   Check each store independently of the generated variable names.
+    (define (inspect form)
+      (match form
+        [`(block (local.set ,x (call ,(and op (or '$boxed '$unboxed)) ,_)) ,rest ...)
+         (set-add! seen op)
+         (check-equal? rest (if (eq? mode 'legacy)
+                                `((local.set ,x (call $expect-one-value (local.get ,x))))
+                                '()))]
+        [(? list?) (for-each inspect form)]
+        [_ (void)]))
+    (parameterize ([current-primitive-single-result-mode mode])
+      (inspect (compiler:comp source)))
+    (check-true (set=? seen (seteq '$boxed '$unboxed)))))
 
 (test-case "runtime resource refinements only establish one normal result"
   (for ([name (in-list runtime-resource-single-refinements)])
@@ -310,7 +341,7 @@
 (test-case "unreviewed primitives match the conservative reference answer"
   (define undecided
     (filter (lambda (name) (not (hash-has-key? results (list 'core name)))) core-primitive-registration-names))
-  (check-equal? (length undecided) 489)
+  (check-equal? (length undecided) 487)
   (for ([name (in-list undecided)])
     (check-false (compiler:single-valued-primitive?/legacy name) (~a name)))
   (for ([mode '(legacy compare metadata)])

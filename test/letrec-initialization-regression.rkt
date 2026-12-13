@@ -63,6 +63,12 @@
    (list 'multiple-value-arity
          '(letrec-values ([(x y) (values 1)] [(z) x]) z)
          #f 'arity "")
+   (list 'mutable-initializer-zero-values
+         '(let ([x (values)]) (set! x 3) x)
+         #f 'arity "")
+   (list 'mutable-initializer-many-values
+         '(let ([x (values 1 2)]) (set! x 3) x)
+         #f 'arity "")
    (list 'assignment-arity-before-readiness
          '(letrec ([x (begin (set! x (values 1 2)) 3)]) x)
          #f 'arity "")))
@@ -81,6 +87,16 @@
               (list (even? 4) (odd? 5)))
             '(#t #t))
    '(equal? (letrec ([get (lambda () x)] [x 1]) (set! x 2) (get)) 2)
+   '(equal? (let-values ([(x y) (values 10 20)])
+              (define (read-both) (list x y))
+              (define (assign! rhs)
+                (with-handlers ([exn:fail:contract:arity? (lambda (_) (read-both))])
+                  (set! x (rhs))
+                  (read-both)))
+              (list (assign! (lambda () (set! y (add1 y)) (values)))
+                    (assign! (lambda () (set! y (add1 y)) (values 1 2)))
+                    (assign! (lambda () (+ x y)))))
+            '((10 21) (10 22) (32 22)))
    '(equal? (letrec-values ([(get x) (values (lambda () x) 42)]) (get)) 42)
    '(equal? (letrec ([get (lambda () x)]
                     [x (let ([x 3]) (set! x 4) x)])

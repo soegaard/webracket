@@ -1095,3 +1095,41 @@ pair projections 1.078 ms. Maximum deliveries were 65,536. Maximum
 cumulative allocation was 11,057,168 bytes. Cumulative allocation measures
 allocation traffic. We did not measure peak residency. The scaling CSV includes all
 sizes and the allocation sample from the median-time run.
+
+## Single-result proofs for compiler boxes (2026-12-13)
+
+Compared with a fresh build of 05a201d42, approving `boxed` and `unboxed`
+removes all 104 one-value check sites in fft. One batch executes 180
+constructors and 1,850,880 reads. The operations remain in the program.
+The mutable procedure table in dderiv accounts for the other 40,000
+checks removed in the timed suite.
+
+| Workload | Checks before | Checks after | Removed | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| fft | 1,851,060 | 0 | 1,851,060 | 100.00% |
+| dderiv | 170,000 | 130,000 | 40,000 | 23.53% |
+| All twelve | 2,965,844 | 1,074,784 | 1,891,060 | 63.76% |
+| Without lattice2 | 2,810,471 | 919,411 | 1,891,060 | 67.29% |
+| test-basics | 38,559 | 33,282 | 5,277 | 13.69% |
+
+| Workload | Program bytes | Warm build ms | V8 program ms | Execution ms |
+| --- | ---: | ---: | ---: | ---: |
+| fft | 23,926 → 23,201 | 163.599 → 168.509 | 0.184 → 0.157 | 12.410 → 10.492 |
+| All twelve | 304,125 → 303,337 | 2,058.547 → 2,064.286 | 2.495 → 2.374 | 477.861 → 468.525 |
+| Without lattice2 | 274,521 → 273,733 | 1,881.537 → 1,891.966 | 2.178 → 2.143 | 88.329 → 87.791 |
+| test-basics | 2,000,120 → 1,996,348 | 5,694.501 → 5,595.748 | 4.347 → 4.254 | 149.307 → 151.031 |
+
+The measurement protocol above used three warm builds and nine execution
+samples per program, alternating the two versions in fresh Node processes.
+Separate instrumented copies recorded identical allocation and call
+counts except for the one-value checks. Tracked allocations stayed at
+10,255,903 for all twelve and 361,679 for test-basics. The shared runtime
+stayed at 1,091,169 bytes. All benchmark results matched native Racket.
+All six test-basics chunks matched the baseline byte for byte, including
+the two known false leaves.
+
+In an additional twelve alternating process pairs, fft improved in all
+twelve. Median execution time over 36 samples fell from 12.629 to 10.622 ms
+(-15.89%). Treat the smaller aggregate timing differences cautiously.
+The unchanged check count in lattice2 accompanied an 8.797 ms timing
+difference, accounting for most of the suite's 9.336 ms difference.

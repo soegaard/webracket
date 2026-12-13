@@ -88,11 +88,14 @@
      [signatures [([p mpair] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(boxed)
+    ;; Assignment conversion passes a single operand to each constructor
+    ;; and write. Reading the cell returns that value, including any
+    ;; letrec placeholder. Initialization guards still run separately.
+    [([boxed single-result])
      [signatures [([v any]) -> (values boxed)]]
      [effects none] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
 
-    [(unboxed)
+    [([unboxed single-result])
      [signatures [([b boxed]) -> (values any)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 

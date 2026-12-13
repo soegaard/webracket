@@ -69,7 +69,8 @@
      ;; The reviewed core lowerings each return one value normally.
      ;; Comparison still returns the independent legacy answer.
      (define reviewed-refinement?
-       (and (member key '((core vector-ref) (core string->symbol) (core reverse) (core string-find)
+       (and (member key '((core boxed) (core unboxed)
+                          (core vector-ref) (core string->symbol) (core reverse) (core string-find)
                           (core append) (core member) (core assoc) (core assq) (core assv)
                           (core remove) (core remq) (core remv)
                           (core boolean=?) (core string=?) (core symbol=?) (core string-ci=?)

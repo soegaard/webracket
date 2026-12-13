@@ -3,7 +3,7 @@
 `pkgs/webracket-lib/compiler/private/primitive-semantics.rkt` supplies positional
 arities for every registered core primitive. Three core port operations also
 declare how to pass omitted arguments to Wasm. The compiler consumes
-913 single-result proofs, 235 boolean-result proofs,
+941 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unused-call
@@ -478,7 +478,7 @@ The compiler's `single-valued-primitive?` query uses this projection for verifie
 core bindings. Source identifiers and IR variables require actual binding
 identity, including renamed imports. Provider aliases and FFI declarations are
 excluded before consulting the cache. Primitives without a proof receive the
-conservative answer, including `values` and `call-with-values`. The 489
+conservative answer, including `values` and `call-with-values`. The 487
 registrations outside the approval projection agree on that answer with the
 independent reference. Neither the SCC result-count adapter nor the unary `values`
 identity adapter changes this query. Using call-specific result counts in the
@@ -488,10 +488,16 @@ Wasm generation also uses this query when a local `let-values` or top-level
 `define-values` binds exactly one name. A direct `primapp` already identifies
 the primitive. If the query proves one ordinary result, the compiler stores
 it directly and omits the call to `$expect-one-value`. Operand evaluation and
-primitive error checks still run. An indirect call, a shadowing procedure or
-a primitive with unknown result count still needs the check, which also
-unpacks a one-element `$Values` bundle. Zero and multiple binders keep their
-own count checks.
+primitive error checks still run. Calls without a single-result proof
+still need the check, which also unpacks a one-element `$Values` bundle.
+Zero and multiple binders keep their own count checks.
+
+The internal `boxed` and `unboxed` helpers used by assignment conversion
+each return one value on normal completion. The constructor returns a fresh
+`$Boxed` cell. Initializers and assignments supply single operands, and
+multiple bindings check and unpack their values before storing them.
+Reading a cell returns its current value. The proof preserves the read,
+the operand checks, and the separate guards for early `letrec` access.
 
 The internal `current-primitive-single-result-mode` parameter provides `legacy`,
 `compare`, and `metadata` (the default). Comparison returns the old answer and

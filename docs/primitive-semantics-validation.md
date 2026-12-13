@@ -2,7 +2,7 @@
 
 This review covers the metadata in
 [`primitive-semantics.rkt`](../pkgs/webracket-lib/compiler/private/primitive-semantics.rkt).
-The compiler uses 1,443 positional arities, 913 single-result proofs, 235
+The compiler uses 1,447 positional arities, 941 single-result proofs, 235
 boolean-result proofs, 12 character, string and symbol result proofs,
 12 arithmetic result proofs,
 69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
@@ -2603,7 +2603,7 @@ the port and from the supplied port in the one-argument form.
 
 ## Before further adoption
 
-All 1,443 positional arities, 913 single-result proofs, 235 boolean-result proofs,
+All 1,447 positional arities, 941 single-result proofs, 235 boolean-result proofs,
 12 character, string and symbol result proofs, 12 arithmetic result proofs,
 69 constant-fold policies, 21 arithmetic partial folds, four typed comparison
 partial folds, 17 quoted accessor folds, nine quoted predicate folds, 40 unary unused-call permissions, 40 fixed result counts and the
