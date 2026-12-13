@@ -865,6 +865,9 @@
                  (with-handlers ([exn:fail:contract? (lambda (_) 'bad-each)]) (for-each f #f))
                  (map cdr '((a b) (c d)))
                  (map (lambda (x) (map f x)) '((5) (6)))
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'stopped)])
+                   (map (lambda (x) (record x) (car x)) '((a) #f (unreached))))
+                 (map (lambda (x) (cons x x)) '(a b))
                  (map g '(7)) (map g '(1 2) '(3 4))
                  (void? (for-each (lambda (x y) (record (+ x y))) '(5) '(6)))
                  (with-handlers ([exn:fail:contract? (lambda (_) 'bad)])
@@ -876,9 +879,10 @@
         (compile-and-run source (build-path work (format "single-list-~a" lane)) cache lane #f))
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout))
-                    '(() (11 12) #t #t bad-map bad-each ((b) (d)) ((15) (16)) ((7)) (4 6) #t bad wrong
-                         (11 12 13 14 15 16 11)))
+                    '(() (11 12) #t #t bad-map bad-each ((b) (d)) ((15) (16)) stopped ((a . a) (b . b))
+                         ((7)) (4 6) #t bad wrong (11 12 13 14 15 16 (a) #f 11)))
       (when (eq? lane 'monolithic)
+        (check-regexp-match #rx"struct.set [$]Pair [$]d [(]ref.as_non_null [(]local.get [$]tail" wat)
         (check-regexp-match #rx"call_ref [$]UnaryClosureCode [(]local.get [$]clos" wat)))
 
     (test-case (format "indirect primitive guards check identity and arity ~a" lane)

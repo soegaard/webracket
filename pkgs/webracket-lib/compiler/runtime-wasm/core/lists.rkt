@@ -458,10 +458,10 @@
   ;;   Emit the shared traversal with the selected unary call.
   (define (traverse invoke)
     `((local.set $cur (local.get $xs0))
-      ,@(if collect? '((local.set $acc (global.get $null))) '())
+      ,@(if collect? '((local.set $res (global.get $null))) '())
       (loop $single
             (if (ref.eq (local.get $cur) (global.get $null))
-                (then (return ,(if collect? '(call $reverse (local.get $acc)) '(global.get $void)))))
+                (then (return ,(if collect? '(local.get $res) '(global.get $void)))))
             (if (i32.eqz (ref.test (ref $Pair) (local.get $cur)))
                 (then (call $raise-pair-expected/who (global.get ,who) (local.get $cur))
                       (unreachable)))
@@ -470,9 +470,16 @@
                   '((global.set $debug-current-procedure (local.get $f))
                     (call $debug-invoke-tick))
                   '())
-            ,(if collect?
-                 `(local.set $acc (call $cons ,invoke (local.get $acc)))
-                 `(drop ,invoke))
+            ;; No pair escapes until return. A future multi-shot continuation
+            ;; implementation must isolate this prefix across resumptions.
+            ,@(if collect?
+                  `((local.set $r ,invoke)
+                    (local.set $cell (struct.new $Pair (i32.const 0) (local.get $r) (global.get $null)))
+                    (if (ref.is_null (local.get $tail))
+                        (then (local.set $res (local.get $cell)))
+                        (else (struct.set $Pair $d (ref.as_non_null (local.get $tail)) (local.get $cell))))
+                    (local.set $tail (local.get $cell)))
+                  `((drop ,invoke)))
             (local.set $cur (struct.get $Pair $d (local.get $pair)))
             (br $single))))
   `(block $generic
@@ -3117,6 +3124,8 @@
              (local $acc    (ref eq))     ;; reversed accumulator
              (local $res    (ref eq))     ;; final result
              (local $r      (ref eq))
+             (local $cell   (ref $Pair))
+             (local $tail   (ref null $Pair)) ;; null until the first result
 
              ;; 1) Check that $proc is a procedure and fetch its invoker
              (if (ref.eq (call $procedure? (local.get $proc))
