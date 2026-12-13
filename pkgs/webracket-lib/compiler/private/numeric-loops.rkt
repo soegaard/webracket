@@ -230,6 +230,39 @@
       [_ w]))
   (walk body))
 
+;; specialize-affine-rhs : datum? procedure? procedure? -> datum?
+;;   Fuse the representation of (+ offset (* index scale)), keeping both
+;;   rounding points. The private product cannot be observed outside the RHS.
+(define (specialize-affine-rhs rhs eligible? fresh)
+  (match rhs
+    [`(block $anf-rhs-region (result (ref eq))
+             (local.set ,tmp ,(== (Undefined)))
+             (block (result (ref eq))
+                    (block (local.set ,tmp
+                            (call $loop-fl-mul (local.get ,index)
+                                  (struct.new $Flonum (i32.const 0) ,(and scale (list 'f64.const _))))))
+                    (call $loop-fl-add (struct.new $Flonum (i32.const 0) ,(and offset (list 'f64.const _)))
+                          (local.get ,tmp))))
+     #:when (and (not (eq? index tmp)) (eligible? tmp))
+     (define tag (fresh 'i32))
+     (define guard
+       `(if (result i32) (ref.test (ref i31) (local.get ,index))
+            (then (i32.eqz (i32.and (local.tee ,tag (i31.get_s (ref.cast (ref i31) (local.get ,index))))
+                                    (i32.const 1))))
+            (else (i32.const 0))))
+     ;; Exact zero times even an infinity or NaN is exact zero. Adding
+     ;; that zero preserves the offset, including its sign for -0.0.
+     (define value
+       `(if (result f64) (i32.eqz (local.get ,tag))
+            (then ,offset)
+            (else (f64.add ,offset
+                           (f64.mul (f64.convert_i32_s (i32.shr_s (local.get ,tag) (i32.const 1)))
+                                    ,scale)))))
+     `(if (result (ref eq)) ,guard
+          (then (struct.new $Flonum (i32.const 0) ,value))
+          (else ,rhs))]
+    [_ rhs]))
+
 ;; optimize-numeric-loop : datum? hash? procedure? procedure? [list?] -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
@@ -239,6 +272,12 @@
   (define increments? #f)
   (define reads (make-hasheq))
   (define replacements (make-hasheq))
+  (define private #f)
+  (define affine-budget 4)
+  ;; eligible? : symbol? -> boolean?
+  ;;   Exclude bindings that might be read outside this loop.
+  (define (eligible? x)
+    (and private (hash-has-key? private x) (= 1 (hash-ref reads x 0))))
   ;; scan : datum? -> void?
   ;;   Count local uses across all branches, including inner loops.
   (define (scan w)
@@ -256,6 +295,14 @@
   (define (rewrite w)
     (match w
       [(? (lambda (x) (hash-has-key? replacements x))) (hash-ref replacements w)]
+      [(list 'local.set dst (and rhs (list* 'block '$anf-rhs-region _)))
+       (define ordinary (rewrite rhs))
+       (define specialized
+         (if (and private (positive? affine-budget))
+             (specialize-affine-rhs ordinary eligible? fresh)
+             ordinary))
+       (unless (eq? ordinary specialized) (set! affine-budget (sub1 affine-budget)))
+       `(local.set ,dst ,specialized)]
       [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
        (hash-set! used '$loop-fx-inc #t)
        (list kind '$loop-fx-inc x)]
@@ -278,11 +325,7 @@
   (scan body)
   (cond
     [(or vectors? floats?)
-     (define private (and floats? (private-locals)))
-     ;; eligible? : symbol? -> boolean?
-     ;;   Exclude bindings that might be read outside this loop.
-     (define (eligible? x)
-       (and private (hash-has-key? private x) (= 1 (hash-ref reads x 0))))
+     (set! private (and floats? (private-locals)))
      (define ordinary (rewrite (simplify-straight-lines body eligible? replacements fresh)))
      (cond
        [(and floats? (not vectors?) (pair? initial))

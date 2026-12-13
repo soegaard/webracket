@@ -146,6 +146,20 @@
              (beyond (+ (* x x) 1.0) (+ i 1)))))
      (list (count 1.0) (count 1/2) (overflow 2.0))))
 
+(define affine-values
+  '(let ()
+     (define (sample start)
+       (let loop ([i start] [n 2] [acc '()])
+         (if (= n 0)
+             acc
+             (let ([x (+ -0.5 (* i 0.125))]
+                   [y (+ -0.0 (* i +inf.0))]
+                   [z (+ 2.0 (* i +nan.0))])
+               (loop (+ i 1) (sub1 n)
+                     (cons (list x (eqv? y -0.0) (= z 2.0)) acc))))))
+     (list (sample -1) (sample 0) (sample 0.0) (sample -0.0)
+           (sample -536870913) (sample 536870911) (sample 1/2))))
+
 (define products
   '(let ()
      (define (compute a b c d)
@@ -370,6 +384,22 @@
       (test-case "products preserve rounding, signed zero, fallback and contracts"
         (define wat (check-program work "products" products))
         (check-equal? (length (regexp-match* #rx"[(]f64[.]mul " wat)) 4))
+      (test-case "affine arithmetic preserves exact zero and signed fixnum conversion"
+        (define wat (check-program work "affine" affine-values))
+        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 3))
+      (test-case "a shared or non-private product must remain boxed"
+        (define rhs
+          '(block $anf-rhs-region (result (ref eq))
+             (local.set $tmp (ref.i31 (i32.const 79)))
+             (block (result (ref eq))
+               (block (local.set $tmp (call $*/2 (local.get $i)
+                                         (struct.new $Flonum (i32.const 0) (f64.const 0.5)))))
+               (call $+/2 (struct.new $Flonum (i32.const 0) (f64.const 1.0)) (local.get $tmp)))))
+        (for ([private (list (hasheq) (hasheq '$tmp #t))]
+              [uses '(() ((call $capture (local.get $tmp))))])
+          (void (optimize-numeric-loop
+                 `(block (local.set $v ,rhs) ,@uses)
+                 (make-hasheq) (lambda () private) (lambda (_) (fail "unexpected affine local"))))))
       (test-case "local fast paths also link in a standalone module"
-        (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state) #f))))
+        (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state ,affine-values) #f))))
     (lambda () (delete-directory/files work))))
