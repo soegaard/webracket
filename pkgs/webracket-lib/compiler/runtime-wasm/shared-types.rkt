@@ -1,6 +1,25 @@
 #lang racket
 
-(provide generate-shared-types)
+(provide generate-shared-types
+         (struct-out scalar-signature) scalar-signatures scalar-signature-for)
+
+;; The same signatures govern the code field, direct entries, indirect calls
+;; and unpacking by generic invokers. The closure is a hidden first argument.
+(struct scalar-signature (type dispatch params))
+
+(define scalar-signatures
+  (list (scalar-signature '$UnaryClosureCode   '$dispatch-unary   '($arg))
+        (scalar-signature '$BinaryClosureCode  '$dispatch-binary  '($left $right))
+        (scalar-signature '$NullaryClosureCode '$dispatch-nullary '())))
+
+(define signatures-by-arity
+  (for/hasheqv ([sig (in-list scalar-signatures)])
+    (values (length (scalar-signature-params sig)) sig)))
+
+;; scalar-signature-for : natural? -> (or/c scalar-signature? #f)
+;;   Select the fixed calling convention for this source arity, if any.
+(define (scalar-signature-for arity)
+  (hash-ref signatures-by-arity arity #f))
 
 ;; generate-shared-types : -> (listof datum?)
 ;;   Build type declarations shared by the core and program runtime modules.
@@ -370,16 +389,14 @@
           (type $ClosureCode  (func (param $clos (ref $Closure))
                                     (param $args (ref $Args))
                                     (result (ref eq))))
-          ;; Generated unary closures, structure predicates and field-specific
-          ;; accessors use this signature in the existing code field.
-          (type $UnaryClosureCode (func (param $clos (ref $Closure))
-                                         (param $arg (ref eq))
-                                         (result (ref eq))))
-          ;; Only generated fixed-arity binary closures advertise this signature.
-          (type $BinaryClosureCode (func (param $clos (ref $Closure))
-                                          (param $arg0 (ref eq))
-                                          (param $arg1 (ref eq))
-                                          (result (ref eq))))
+          ;; Structure predicates and field-specific accessors also use
+          ;; the unary signature. The other signatures are for generated code.
+          ,@(for/list ([sig (in-list scalar-signatures)])
+              `(type ,(scalar-signature-type sig)
+                     (func (param $clos (ref $Closure))
+                           ,@(for/list ([p (in-list (scalar-signature-params sig))])
+                               `(param ,p (ref eq)))
+                           (result (ref eq)))))
           (type $KnownCode0   (func (param $args (ref $Args))
                                     (result (ref eq))))
           (type $KnownCode1   (func (param $env0 (ref eq))

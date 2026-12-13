@@ -45,6 +45,7 @@
          procedure-runtime-only-helpers)
 
 (require "../core-helper.rkt"
+         "../shared-types.rkt"
          (only-in "../../private/define-foreign.rkt" ffi-global-name ffi-wrapper-name)
          (only-in "../../private/primitive-optional-call.rkt" primitive-padded-call-arities)
          "../../private/immediates.rkt"
@@ -2068,12 +2069,25 @@
               (unreachable))
      )))
 
+;; invoke-scalar-closure : symbol? -> (listof datum?)
+;;   After the arity check, unpack an existing argument array for a typed
+;;   closure or case-lambda arm. Generic entries continue to the repacker.
+(define (invoke-scalar-closure receiver)
+  (for/list ([sig (in-list scalar-signatures)])
+    (define type (scalar-signature-type sig))
+    `(if (ref.test (ref ,type) (local.get $code))
+         (then
+          (return_call_ref ,type (local.get ,receiver)
+                           ,@(for/list ([i (in-range (length (scalar-signature-params sig)))])
+                               `(array.get $Args (local.get $args) (i32.const ,i)))
+                           (ref.cast (ref ,type) (local.get $code)))))))
+
 ;; procedure-invoker-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate all procedure invoker helpers.
 (define procedure-invoker-all-runtime-helpers
   (function-forms->runtime-helpers
    'procedure-invoker-all-runtime-helpers
-   '(
+   `(
          (func $invoke-closure
                (type $ProcedureInvoker)
                (param $proc (ref $Procedure))
@@ -2110,19 +2124,7 @@
                     (call $raise-arity-mismatch/proc (local.get $clos) (local.get $arg-count))))
                ;; Generic callers (including apply) have already packed the
                ;; operands. Only unpack after the ordinary arity check.
-               (if (ref.test (ref $UnaryClosureCode) (local.get $code))
-                   (then
-                    (return_call_ref $UnaryClosureCode
-                                     (local.get $clos)
-                                     (array.get $Args (local.get $args) (i32.const 0))
-                                     (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
-               (if (ref.test (ref $BinaryClosureCode) (local.get $code))
-                   (then
-                    (return_call_ref $BinaryClosureCode
-                                     (local.get $clos)
-                                     (array.get $Args (local.get $args) (i32.const 0))
-                                     (array.get $Args (local.get $args) (i32.const 1))
-                                     (ref.cast (ref $BinaryClosureCode) (local.get $code)))))
+               ,@(invoke-scalar-closure '$clos)
                ;; Step 5: repack arguments (if variadic)
                (local.set $args-repacked
                           (call $repack-arguments
@@ -2789,7 +2791,7 @@
 (define procedure-case-lambda-all-runtime-helpers
   (function-forms->runtime-helpers
    'procedure-case-lambda-all-runtime-helpers
-   '(
+   `(
         (func $repack-arguments
               ; Returns new $Args suitable for calling both fixed and variadic procedures.
               ; I.e. function converts the rest arguments to a list and stores them in the last slot.
@@ -2946,19 +2948,7 @@
                        (local.set $arm  (ref.cast (ref $Closure)
                                                   (array.get $Array (local.get $arms) (local.get $i))))
                        (local.set $code (struct.get $Closure $code (local.get $arm)))
-                       (if (ref.test (ref $UnaryClosureCode) (local.get $code))
-                           (then
-                            (return_call_ref $UnaryClosureCode
-                                             (local.get $arm)
-                                             (array.get $Args (local.get $args) (i32.const 0))
-                                             (ref.cast (ref $UnaryClosureCode) (local.get $code)))))
-                       (if (ref.test (ref $BinaryClosureCode) (local.get $code))
-                           (then
-                            (return_call_ref $BinaryClosureCode
-                                             (local.get $arm)
-                                             (array.get $Args (local.get $args) (i32.const 0))
-                                             (array.get $Args (local.get $args) (i32.const 1))
-                                             (ref.cast (ref $BinaryClosureCode) (local.get $code)))))
+                       ,@(invoke-scalar-closure '$arm)
                        (local.set $out (call $repack-arguments (local.get $args) (local.get $m)))
                        (return_call_ref $ClosureCode (local.get $arm) (local.get $out)
                                         (ref.cast (ref $ClosureCode) (local.get $code))))

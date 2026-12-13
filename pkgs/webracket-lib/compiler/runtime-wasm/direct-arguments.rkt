@@ -1,11 +1,11 @@
 #lang racket/base
 
-(require racket/list racket/match "callback-arguments.rkt")
+(require racket/list racket/match "callback-arguments.rkt" "shared-types.rkt")
 
 (provide make-direct-entries register-direct-entry! register-tail-helper! specialize-direct-calls)
 
 ;; Keep the checked entry for exports and calls with unknown counts.
-;; Exact direct calls and unary or binary closures can share a scalar body.
+;; Exact direct calls and fixed-arity closures can share a scalar body.
 (struct entry (name arity prefix closure-type split))
 
 ;; make-direct-entries : -> hash?
@@ -23,10 +23,8 @@
   ;; fixed-arity closure code may advertise a scalar calling convention.
   (define closure-type
     (and (member '(type $ClosureCode) header)
-         (case arity
-           [(1) '$UnaryClosureCode]
-           [(2) '$BinaryClosureCode]
-           [else #f])))
+         (let ([sig (scalar-signature-for arity)])
+           (and sig (scalar-signature-type sig)))))
   ;; split : datum? (datum? -> datum?) -> (listof datum?)
   ;;   Share one body. Successful entries run the probes there, while a failed
   ;;   arity check runs them immediately before raising the original error.
@@ -131,11 +129,12 @@
          (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
                `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
 
-;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash?] -> (listof datum?)
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash? hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
 (define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)]
-                                 [binary-targets (hasheq)] [shared-helpers (hasheq)])
+                                 [binary-targets (hasheq)] [shared-helpers (hasheq)]
+                                 [dispatch-types (hasheq)])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -187,7 +186,12 @@
                           ,hash ,name ,info ,debug (ref.func ,label) ,captures ...)
              (define target (hash-ref targets label #f))
              (cond
-               [(and target (entry-closure-type target))
+               ;; Unary and binary entries are also used by callback and
+               ;; flow specializations. For other widths avoid creating an
+               ;; adapter just for a closure with no local dispatch sites.
+               [(and target (entry-closure-type target)
+                     (or (memv (entry-arity target) '(1 2))
+                         (hash-has-key? dispatch-types (entry-closure-type target))))
                 (hash-set! used label #t)
                 `(struct.new ,type ,hash ,name ,info ,debug
                              (ref.func ,(entry-name target)) ,@captures)]
@@ -269,6 +273,23 @@
                     (block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5))
                            (array.new_fixed $Args 1 (call $arg))))))
   (check-equal? (specialize-direct-calls (list f fallback) entries) (list f fallback))
+  (test-case "a nullary closure alone does not force a second entry"
+    (define clos '((param $clos (ref $Closure))))
+    (define h `(func $read (type $ClosureCode) ,@clos (param $args (ref $Args)) (result (ref eq))))
+    (define check '((if (array.len (local.get $args)) (then (unreachable)))))
+    (define read-fn `(,@h ,@check (global.get $false)))
+    (define make
+      '(func $make (struct.new $Closure (i32.const 0) (global.get $false) (call $info)
+                               (global.get $false) (ref.func $read))))
+    (register-direct-entry! entries read-fn h clos '() '() '() check)
+    (define fs (list make read-fn))
+    (check-equal? (specialize-direct-calls fs entries) fs)
+    (match-define (list factory adapter scalar)
+      (specialize-direct-calls fs entries (hasheq) (hasheq) (hasheq) (hasheq)
+                               (hasheq '$NullaryClosureCode #t)))
+    (check-equal? (last (last factory)) '(ref.func $read.scalar))
+    (check-equal? (last adapter) '(return_call $read.scalar (local.get $clos)))
+    (check-equal? (third scalar) '(type $NullaryClosureCode)))
   (test-case "only the code field of a surviving unary closure changes"
     (define clos '((param $clos (ref $Closure))))
     (define h

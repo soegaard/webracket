@@ -109,6 +109,7 @@
          (only-in "runtime-wasm/initializer-splitting.rkt"
                   split-startup-initializers)
          "runtime-wasm/direct-arguments.rkt"
+         "runtime-wasm/shared-types.rkt"
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
                   defer-private-undefined-diagnostics)
          "private/define-foreign.rkt"
@@ -18789,8 +18790,7 @@
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
     (define binary-targets (make-hasheq))
-    (define uses-unary-dispatch? #f)
-    (define uses-binary-dispatch? #f)
+    (define dispatch-types (make-hasheq))
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -19108,7 +19108,7 @@
                   (local.set $code (struct.get $Closure $code (local.get $clos)))
                   (if (ref.test (ref ,type) (local.get $code))
                       (then
-                       ;; Binary code always enters a generated body with its
+                       ;; Generated code already enters a body with its
                        ;; own probe. Preserve the existing unary probe policy.
                        ,@(if (and (eq? type '$UnaryClosureCode) (current-debug-procedures?))
                              '((global.set $debug-current-procedure (local.get $proc))
@@ -20316,15 +20316,13 @@
      (when binary-labels (hash-set! binary-targets proc binary-labels))
 
      ;; Preserve tail position on both sides of the dispatch helper.
+     (define sig (scalar-signature-for (length operands)))
      (define work
-       (match operands
-         [(list arg)
-          (set! uses-unary-dispatch? #t)
-          `(,(if tc 'return_call 'call) $dispatch-unary (local.get ,proc) ,arg)]
-         [(list left right)
-          (set! uses-binary-dispatch? #t)
-          `(,(if tc 'return_call 'call) $dispatch-binary (local.get ,proc) ,left ,right)]
-         [_
+       (cond
+         [sig
+          (hash-set! dispatch-types (scalar-signature-type sig) #t)
+          `(,(if tc 'return_call 'call) ,(scalar-signature-dispatch sig) (local.get ,proc) ,@operands)]
+         [else
           (define args (generated-args-array (length operands) operands))
           `(,(if tc 'return_call_ref 'call_ref) $ProcedureInvoker (local.get ,proc) ,args
             (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get ,proc))))]))
@@ -21593,13 +21591,13 @@
       (λ ()
         (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
                                                   application-locals binary-targets
-                                                  (shared-vector-helpers used-loop-helpers)))
-        (append (if uses-unary-dispatch?
-                    (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
-                    '())
-                (if uses-binary-dispatch?
-                    (list (dispatch-function '$dispatch-binary '$BinaryClosureCode '($left $right)))
-                    '())
+                                                  (shared-vector-helpers used-loop-helpers)
+                                                  dispatch-types))
+        (append (for/list ([sig (in-list scalar-signatures)]
+                           #:when (hash-has-key? dispatch-types (scalar-signature-type sig)))
+                  (dispatch-function (scalar-signature-dispatch sig)
+                                     (scalar-signature-type sig)
+                                     (scalar-signature-params sig)))
                 (numeric-loop-helpers used-loop-helpers)
                 (specialize-arithmetic-calls
                  (specialize-affine-calls functions affine-producers scalar-loops)

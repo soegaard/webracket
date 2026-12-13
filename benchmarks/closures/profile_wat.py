@@ -9,6 +9,9 @@ TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\)|\(([^\s()"]+)(?:\s+(\$[^\s()"
 FIXED = re.compile(r'\(array.new_fixed \$(Args|Free) (\d+)\b')
 
 
+DISPATCH_ARITIES = {'$dispatch-nullary': 0, '$dispatch-unary': 1, '$dispatch-binary': 2}
+
+
 # instructions : str -> iterator
 #   Yield the span and immediate operands of each folded instruction in a function.
 def instructions(text):
@@ -41,7 +44,7 @@ def call_key(caller, head, children, text):
         return None
     # A guarded scalar entry can forward to its own unboxed loop worker.
     # Independent calls straight to that worker still count at the source arity.
-    if (caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar'
+    if (caller in DISPATCH_ARITIES or target == caller + '.scalar'
             or (head[1] == 'return_call' and target == caller + '.f64')
             or target.startswith(caller + '.env')
             or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):
@@ -56,8 +59,8 @@ def call_key(caller, head, children, text):
     elif target == '$BinaryClosureCode':
         arity = 2
         kind = 'indirect'
-    elif target in ('$dispatch-unary', '$dispatch-binary'):
-        arity = 1 if target == '$dispatch-unary' else 2
+    elif target in DISPATCH_ARITIES:
+        arity = DISPATCH_ARITIES[target]
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
