@@ -166,6 +166,11 @@
     (for ([i (in-range 3)])
       (check-equal? (labels) first-order)))
 
+  (test-case "a module without nullary dispatch has no shared empty argument array"
+    (define mod (comp #'(lambda (x) x)))
+    (check-false
+     (member '(global $shared-empty-args (ref $Args) (array.new_fixed $Args 0)) (cdr mod))))
+
   (test-case "binary number comparisons skip rest arrays and probes"
     (define mod
       (parameterize ([current-debug-allocations? #t]
@@ -453,7 +458,9 @@
       (match-define (list* (list 42 fast) (list 0 fallback) results)
         (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays fast)) 0)
-      (check-equal? (second (assq 'arg-arrays fallback)) 1)
+      (check-equal? (second (assq 'arg-arrays fallback)) 0)
+      (check-equal? (length (regexp-match* #rx"[(]global [$]shared-empty-args " wat)) 1)
+      (check-regexp-match #rx"[(]global.get [$]shared-empty-args[)]" wat)
       (check-equal? (second (assq 'invocations fast)) 1)
       (check-equal? results '(42 42 7 () (1 2) missing extra not-procedure done))
       (check-equal? (length (regexp-match* #rx"[(]func [$]dispatch-nullary " wat)) 1)

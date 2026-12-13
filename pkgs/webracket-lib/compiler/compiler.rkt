@@ -19127,7 +19127,11 @@
                                         (ref.cast (ref ,type) (local.get $code)))))))
              (return_call_ref $ProcedureInvoker
                               (local.get $proc)
-                              ,(generated-args-array (length args) args)
+                              ;; The empty array has no writable elements. Rest
+                              ;; arguments are repacked into a separate array.
+                              ,(if (null? args)
+                                   '(global.get $shared-empty-args)
+                                   (generated-args-array (length args) args))
                               (struct.get $ProcedureInfo $invoke
                                           (struct.get $Procedure $info (local.get $proc))))))
 
@@ -21793,6 +21797,11 @@
              (id-set->list top-vars)          ; top level variables (list of variables)
              console-bridge-bindings          ; top-level bindings exposed through globalThis.WR
              (append top-level-variable-declarations
+                     ;; One private array per instance, outside the per-call
+                     ;; allocation budget. Omit it with the nullary dispatcher.
+                     (if (hash-has-key? dispatch-types '$NullaryClosureCode)
+                         '((global $shared-empty-args (ref $Args) (array.new_fixed $Args 0)))
+                         '())
                      (for/list ([name (in-list (sort (hash-values handler-caches) symbol<?))])
                        `(global ,name (mut (ref null $Closure)) (ref.null $Closure)))
                      diagnostic-data)
