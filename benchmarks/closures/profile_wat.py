@@ -45,9 +45,9 @@ def call_key(caller, head, children, text):
     if (head[1] == 'return_call' and target in (caller + '.known0', caller + '.known1')
             and children and children[-1][1] == 'local.get' and children[-1][2] == '$args'):
         return None
-    # A guarded scalar entry can forward to its own unboxed loop worker.
+    # A scalar entry can forward to its own unboxed loop or multi-result worker.
     # Independent calls straight to that worker still count at the source arity.
-    if (caller in DISPATCH_ARITIES or target == caller + '.scalar'
+    if (caller in DISPATCH_ARITIES or target in (caller + '.scalar', caller + '.results')
             or (head[1] == 'return_call' and caller.endswith('.scalar')
                 and target == caller.removesuffix('.scalar') + '.known1.scalar')
             or (head[1] == 'return_call' and target == caller + '.f64')
@@ -72,7 +72,7 @@ def call_key(caller, head, children, text):
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
-        entry = target.removesuffix('.f64')
+        entry = target.removesuffix('.f64').removesuffix('.results')
         if entry.endswith('.cps'):
             arity = len(children)  # private worker has no environment argument
         elif entry.endswith('.scalar'):

@@ -65,7 +65,39 @@
         (define kernel (file->list (build-path repo "benchmarks/closures/kernels/egcd.sch")))
         (define wat (check-program work "egcd" `(let () ,@kernel (egcd 4096 30030))))
         (check-false (regexp-match? #rx"[(](return_)?call [$]call-with-values " wat))
-        (check-regexp-match #rx"[(]loop " wat))
+        (check-regexp-match #rx"[(]loop " wat)
+        (check-regexp-match #rx"[(]func [$]label[.][^ ]+[.]results " wat)
+        (check-false (regexp-match? #rx"[(]call [$]expect-n-values " wat))
+        ;; Only the adapter for generic calls still packages a triple.
+        (check-equal? (length (regexp-match* #rx"[(]array.new_fixed [$]Values 3 " wat)) 1))
+      (test-case "two results cross scoped calls in order and generic callers still work"
+        (define program
+          '(let ()
+             (define (parts a b)
+               (if (< a b) (values a b)
+                   (let-values ([(x y) (parts (- a b) b)])
+                     (values x (+ y 1)))))
+             (define (generic p) (call-with-values (lambda () (p 9 2)) list))
+             (define (collect i)
+               (let-values ([(u v) (parts (+ i 1) 3)])
+                 (list u v (generic parts))))
+             (list (collect 13) (collect 1))))
+        (define wat (check-program work "pair" program))
+        (check-regexp-match #rx"[(]func [$]label[.][^ ]+[.]results " wat)
+        (void (check-program work "pair-combined" program #f)))
+      (test-case "mixed return widths keep generic checks"
+        (define program
+          '(let ()
+             (define (mixed x)
+               (if (zero? x) (values 1 2) (values 3 4 5)))
+             (define (run i)
+               (if (zero? i)
+                   (let-values ([(a b) (mixed i)]) (list a b))
+                   (let-values ([(a b c) (mixed i)]) (list a b c))))
+             (list (run 0) (run 1))))
+        (define wat (check-program work "mixed" program))
+        (check-false (regexp-match? #rx"[(]func [$]label[.][^ ]+[.]results " wat))
+        (check-regexp-match #rx"[(]call [$]expect-n-values " wat))
       (test-case "unknown counts, rest formals and reassigned producers retain dispatch"
         (define program
           '(let ()

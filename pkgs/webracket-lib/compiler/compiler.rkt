@@ -18417,6 +18417,7 @@
 (require "private/wasm-utils.rkt"
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
+         "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
@@ -19360,9 +19361,12 @@
                               (struct.get $ProcedureInfo $invoke
                                           (struct.get $Procedure $info (local.get $proc))))))
 
+    (define fixed-results? #f)
+    (define fixed-receiver? #f)
     ;; generated-values-array : natural? (listof any/c) -> any/c
     ;;   Allocate a generated $Values array, optionally with a budget probe.
     (define (generated-values-array n values)
+      (when (memv n '(2 3)) (set! fixed-results? #t))
       (with-debug-allocation-tick
        8
        '(ref $Values)
@@ -21015,6 +21019,7 @@
              ; Reuse x0 for the raw result, then unpack the validated $Values.
              [(list x0 x1 ...)  (define mv (emit-fresh-local 'mv  '(ref null $Values)))
                                 (define n  (length (cons x0 x1)))
+                                (when (memv n '(2 3)) (set! fixed-receiver? #t))
                                  `(block ,(CExpr ce x0 <stat>)
                                          ,(Store! mv `(call $expect-n-values ,(Reference x0) (i32.const ,n)))
                                          ,@(for/list ([x (cons x0 x1)]
@@ -21891,8 +21896,13 @@
                                                   (shared-vector-helpers used-loop-helpers)
                                                   dispatch-types nullary-targets
                                                   #:scalar-prefixes scalar-prefixes))
+        (define result-functions
+          (if (and fixed-results? fixed-receiver?
+                   (not (current-debug-allocations?)) (not (current-debug-procedures?)))
+              (specialize-result-calls functions scalar-prefixes)
+              functions))
         (define recursive-functions
-          (specialize-recursive-arithmetic functions used-loop-helpers scalar-prefixes))
+          (specialize-recursive-arithmetic result-functions used-loop-helpers scalar-prefixes))
         (append (for/list ([sig (in-list scalar-signatures)]
                            #:when (hash-has-key? dispatch-types (scalar-signature-type sig)))
                   (dispatch-function (scalar-signature-dispatch sig)
