@@ -18219,7 +18219,8 @@
 
 
 ;; A few helpers for generating WebAssembly is placed in:
-(require "private/wasm-utils.rkt")
+(require "private/wasm-utils.rkt"
+         "private/numeric-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
 
 ; The helpers allow us to follow these conventions:
@@ -18779,6 +18780,7 @@
     (define direct-entries (make-direct-entries))
     (define tail-helper-sites (make-hasheq))
     (define loop-parameters (make-hasheq))
+    (define used-loop-helpers (make-hasheq))
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
     (define binary-targets (make-hasheq))
@@ -19646,7 +19648,10 @@
                 ,body)))
      (hash-remove! loop-parameters label)
      `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
-             ,@initial ,loop-body)]
+             ,@initial
+             ,(if (hash-empty? loop-parameters)
+                  (optimize-numeric-loop loop-body used-loop-helpers)
+                  loop-body))]
     [(loop-jump ,s ,x ,ae ...)
      (define label (Var x))
      (define params (hash-ref loop-parameters label))
@@ -21573,6 +21578,7 @@
                 (if uses-binary-dispatch?
                     (list (dispatch-function '$dispatch-binary '$BinaryClosureCode '($left $right)))
                     '())
+                (numeric-loop-helpers used-loop-helpers)
                 functions))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"

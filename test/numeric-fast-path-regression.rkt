@@ -38,6 +38,20 @@
            (access v 0.0) (access v 1099511627776) (access v -1099511627776)
            (access (vector) 0) (access 'bad 0) v)))
 
+(define numeric-loop
+  '(let ()
+     (define (update v limit)
+       (let loop ([i 0])
+         (when (< i limit)
+           (define x (vector-ref v i))
+           (vector-set! v i (- (* x x) (+ x 1.25)))
+           (loop (add1 i))))
+       v)
+     (define (attempt v)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (update v 1)))
+     (list (update (vector 1.5 2 3/2 0.0) 4)
+           (attempt '#(2)) (attempt (vector)) (attempt (vector 'bad)))))
+
 ;; check-program : path? string? datum? -> string?
 ;;   Check split Wasm against Racket and return the program WAT for inspection.
 (define (check-program work name program)
@@ -69,5 +83,11 @@
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "checked vector reads, writes and fallback indices"
-        (void (check-program work "vectors" vectors))))
+        (define wat (check-program work "vectors" vectors))
+        (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))
+      (test-case "local helpers are shared by all eligible calls"
+        (define wat (check-program work "numeric-loop" numeric-loop))
+        (for ([name '("fl-add" "fl-sub" "fl-mul" "vector-ref" "vector-set!")])
+          (define pattern (regexp (string-append "[(]func [$]loop-" name " ")))
+          (check-equal? (length (regexp-match* pattern wat)) 1 name))))
     (lambda () (delete-directory/files work))))
