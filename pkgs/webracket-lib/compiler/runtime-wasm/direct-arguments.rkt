@@ -2,11 +2,13 @@
 
 (require racket/list racket/match "callback-arguments.rkt" "shared-types.rkt")
 
-(provide make-direct-entries register-direct-entry! register-tail-helper! specialize-direct-calls)
+(provide make-direct-entries register-direct-entry! register-known1-wrapper!
+         register-tail-helper! specialize-direct-calls)
 
 ;; Keep the checked entry for exports and calls with unknown counts.
 ;; Exact direct calls and fixed-arity closures can share a scalar body.
 (struct entry (name arity prefix closure-type split))
+(struct forwarding-entry entry (worker))
 
 ;; make-direct-entries : -> hash?
 ;;   Index eligible lifted functions by identity so rewritten startup functions
@@ -48,6 +50,29 @@
              ,@scalar-locals ,@probes ,@(rewrite (cdr prologue)) ,body))
     (list adapter scalar))
   (hash-set! entries function (entry name arity (length environment) closure-type split)))
+
+;; register-known1-wrapper! : hash? list? list? -> void?
+;;   Keep a binary wrapper's checked export and closure code unchanged. Read
+;;   the capture inside the bridge, after both actuals have been evaluated.
+(define (register-known1-wrapper! entries wrapper worker)
+  (define target (hash-ref entries worker #f))
+  (when (and target (= (entry-arity target) 2) (= (entry-prefix target) 1))
+    (define label (cadr worker))
+    (match wrapper
+      [`(func ,name (export ,_) (type $ClosureCode)
+              (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
+              (return_call ,(== label) ,capture (local.get $args)))
+       (define scalar (string->symbol (format "~a.scalar" name)))
+       ;; split : datum? procedure? -> (listof datum?)
+       ;;   Share the worker's scalar body without unpacking an argument array.
+       (define (split _body _rewrite)
+         (list wrapper
+               `(func ,scalar (param $clos (ref $Closure))
+                      (param $left (ref eq)) (param $right (ref eq)) (result (ref eq))
+                      (return_call ,(entry-name target) ,capture (local.get $left) (local.get $right)))))
+       (hash-set! entries wrapper (forwarding-entry scalar 2 1 #f split label))]
+      ;; Leave instrumented wrappers with their original probes.
+      [_ (void)])))
 
 ;; packed-operands : datum? -> (or/c #f list?)
 ;;   Remove only the compiler's exact array constructor and its optional probe.
@@ -267,9 +292,13 @@
                (define args (and (= (length operands) (add1 prefix))
                                  (packed-operands (last operands))))
                (cond
-                 [(and args (= (length args) (entry-arity target)))
+                 [(and args (= (length args) (entry-arity target))
+                       (or (not (forwarding-entry? target))
+                           (hash-has-key? targets (forwarding-entry-worker target))))
                   (define call `(,a ,(entry-name target) ,@(take operands prefix) ,@args))
                   (hash-set! used (car d) #t)
+                  (when (forwarding-entry? target)
+                    (hash-set! used (forwarding-entry-worker target) #t))
                   ;; Register only exact calls to surviving scalar entries.
                   (when (and (not (hash-empty? workers)) (= prefix 1)
                              (pair? args) (pair? (car args)) (eq? (caar args) 'struct.new))
@@ -324,6 +353,30 @@
                     (block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5))
                            (array.new_fixed $Args 1 (call $arg))))))
   (check-equal? (specialize-direct-calls (list f fallback) entries) (list f fallback))
+  (test-case "only exact binary calls forward through a surviving known1 worker"
+    (define table (make-direct-entries))
+    (define params '((param $x (ref eq)) (param $y (ref eq))))
+    (define check '((if (i32.ne (array.len (local.get $args)) (i32.const 2)) (then (unreachable)))))
+    (define worker `(,@header ,@check ,body))
+    (define capture '(struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos))))
+    (define wrapper
+      `(func $wrap (export "wrap") (type $ClosureCode)
+             (param $clos (ref $Closure)) (param $args (ref $Args)) (result (ref eq))
+             (return_call $f ,capture (local.get $args))))
+    (define direct
+      '(func $invoke (return_call $wrap (call $receiver)
+                                  (array.new_fixed $Args 2 (call $first) (call $second)))))
+    (define generic '(func $other (call $wrap (call $receiver) (array.new_fixed $Args 0))))
+    (register-direct-entry! table worker header env params '() '() check)
+    (register-known1-wrapper! table wrapper worker)
+    (for ([fs (in-list (list (list wrapper worker generic) (list direct wrapper)))])
+      (check-equal? (specialize-direct-calls fs table) fs))
+    (match-define (list adapter scalar checked bridge call)
+      (specialize-direct-calls (list worker wrapper direct) table))
+    (check-equal? checked wrapper)
+    (check-equal? (cadr scalar) '$f.scalar)
+    (check-equal? (last call) '(return_call $wrap.scalar (call $receiver) (call $first) (call $second)))
+    (check-equal? (last bridge) `(return_call $f.scalar ,capture (local.get $left) (local.get $right))))
   (test-case "a nullary closure alone does not force a second entry"
     (define clos '((param $clos (ref $Closure))))
     (define h `(func $read (type $ClosureCode) ,@clos (param $args (ref $Args)) (result (ref eq))))

@@ -21480,6 +21480,7 @@
                   (convert-closure))]
                [known1-func
                 (converted->func (known1-code-label l) '$KnownCode1 #f known1-converted)])
+          (register-known1-wrapper! direct-entries base-func known1-func)
           `(func-group ,base-func ,known1-func))]
        [else
         base-func])]

@@ -48,6 +48,8 @@ def call_key(caller, head, children, text):
     # A guarded scalar entry can forward to its own unboxed loop worker.
     # Independent calls straight to that worker still count at the source arity.
     if (caller in DISPATCH_ARITIES or target == caller + '.scalar'
+            or (head[1] == 'return_call' and caller.endswith('.scalar')
+                and target == caller.removesuffix('.scalar') + '.known1.scalar')
             or (head[1] == 'return_call' and target == caller + '.f64')
             or target.startswith(caller + '.env')
             or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):
