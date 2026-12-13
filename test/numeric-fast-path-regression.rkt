@@ -49,6 +49,20 @@
            (access v 0.0) (access v 1099511627776) (access v -1099511627776)
            (access (vector) 0) (access 'bad 0) v)))
 
+(define integer-loop
+  '(let ()
+     (define (inspect x y)
+       (let loop ([i 0] [acc '()])
+         (if (= i 2)
+             acc
+             (loop (+ i 1)
+                   (cons (list (= x y) (< x y) (<= x y) (> x y) (>= x y)
+                               (+ x 1) (+ x 2) (+ 1 y))
+                         acc)))))
+     (list (inspect -536870912 536870911) (inspect 536870911 -536870912)
+           (inspect -3 -3) (inspect 536870912 536870911)
+           (inspect 1/2 0.5) (inspect -0.0 0) (inspect +nan.0 1))))
+
 (define numeric-loop
   '(let ()
      (define (update v limit)
@@ -153,6 +167,25 @@
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
         (void (check-program work "moduli" moduli)))
+      (test-case "checked loop comparisons and increment preserve numeric fallbacks"
+        (define wat (check-program work "integer-loop" integer-loop))
+        (for ([name '("eq" "lt" "le" "gt" "ge" "inc")])
+          (define pattern (regexp (string-append "[(]func [$]loop-fx-" name " ")))
+          (check-equal? (length (regexp-match* pattern wat)) 1 name))
+        (check-equal? (length (regexp-match* #rx"call [$]loop-fx-inc " wat)) 2))
+      (test-case "a plain comparison alone does not request an integer helper"
+        (define body '(return_call $=/2 (local.get $x) (local.get $y)))
+        (define used (make-hasheq))
+        (check-equal? (optimize-numeric-loop body used make-hasheq gensym) body)
+        (check-equal? (numeric-loop-helpers used) '()))
+      (test-case "a floating-point bound cannot use a fixnum helper"
+        (define body
+          '(block (local.set $i (call $+/2 (local.get $i) (ref.i31 (i32.const 2))))
+                  (return_call $>/2 (local.get $x) (struct.new $Flonum (i32.const 0) (f64.const 16.0)))))
+        (define used (make-hasheq))
+        (define result (optimize-numeric-loop body used make-hasheq gensym))
+        (check-equal? (caddr result) (caddr body))
+        (check-equal? (hash-keys used) '($loop-fx-inc)))
       (test-case "checked vector reads, writes and fallback indices"
         (define wat (check-program work "vectors" vectors))
         (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))

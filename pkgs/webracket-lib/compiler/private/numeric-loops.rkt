@@ -2,7 +2,8 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require racket/match "wasm-utils.rkt")
+(require racket/match "wasm-utils.rkt"
+         (only-in "immediates.rkt" most-positive-fixnum))
 (provide optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
 (define helpers
@@ -11,6 +12,53 @@
     ($*/2         $loop-fl-mul      f64.mul)
     ($vector-ref  $loop-vector-ref  #f)
     ($vector-set! $loop-vector-set! #f)))
+
+(define comparisons
+  '(($=/2  $loop-fx-eq i32.eq)
+    ($</2  $loop-fx-lt i32.lt_s)
+    ($<=/2 $loop-fx-le i32.le_s)
+    ($>/2  $loop-fx-gt i32.gt_s)
+    ($>=/2 $loop-fx-ge i32.ge_s)))
+
+(define one (Imm 1))
+
+;; fixnum-candidate? : datum? -> boolean?
+;;   Accept simple variable reads and tagged integer literals. In particular,
+;;   a comparison against a boxed flonum can never take the integer path.
+(define (fixnum-candidate? x)
+  (match x
+    [(list (or 'local.get 'global.get) _) #t]
+    [(list 'ref.i31 (list 'i32.const (? exact-integer? n))) (even? n)]
+    [_ #f]))
+
+;; comparison-helper : symbol? symbol? symbol? -> datum?
+;;   Signed order is preserved by tagging. Check both low bits since other
+;;   immediates, including booleans and characters, also inhabit i31.
+(define (comparison-helper target name op)
+  `(func ,name (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+     (local $x/tag i32) (local $y/tag i32)
+     (if (i32.and (ref.test (ref i31) (local.get $x))
+                  (ref.test (ref i31) (local.get $y)))
+         (then
+          (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+          (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+          (if (i32.eqz (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+              (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+                                    (,op (local.get $x/tag) (local.get $y/tag))))))))
+     (return_call ,target (local.get $x) (local.get $y))))
+
+;; increment-helper : -> datum?
+;;   Keep (+ x 1) on its original binary path for overflow and non-fixnums.
+(define (increment-helper)
+  `(func $loop-fx-inc (param $x (ref eq)) (result (ref eq))
+     (local $x/tag i32)
+     (if (ref.test (ref i31) (local.get $x))
+         (then
+          (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+          (if (i32.and (i32.eqz (i32.and (local.get $x/tag) (i32.const 1)))
+                       (i32.lt_s (local.get $x/tag) (i32.const ,(imm most-positive-fixnum))))
+              (then (return (ref.i31 (i32.add (local.get $x/tag) (i32.const ,(imm 1)))))))))
+     (return_call $+/2 (local.get $x) ,one)))
 
 ;; shared-vector-helpers : hash? -> hash?
 ;;   Redirect other direct accesses only when a loop already pays for the
@@ -23,6 +71,15 @@
 ;;   Emit each requested helper once, in stable order. Failed guards retain
 ;;   the runtime primitive's full numerical and contract behavior.
 (define (numeric-loop-helpers used)
+  (append
+   (if (hash-ref used '$loop-fx-inc #f) (list (increment-helper)) '())
+   (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
+     (apply comparison-helper spec))
+   (arithmetic-and-vector-helpers used)))
+
+;; arithmetic-and-vector-helpers : hash? -> (listof datum?)
+;;   Generate the requested flonum and checked vector operations.
+(define (arithmetic-and-vector-helpers used)
   (for/list ([spec (in-list helpers)] #:when (hash-ref used (car spec) #f))
     (match-define (list target name op) spec)
     (define write? (eq? target '$vector-set!))
@@ -155,6 +212,7 @@
 (define (optimize-numeric-loop body used private-locals fresh)
   (define floats? #f)
   (define vectors? #f)
+  (define increments? #f)
   (define reads (make-hasheq))
   (define replacements (make-hasheq))
   ;; scan : datum? -> void?
@@ -165,6 +223,8 @@
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
         [(list* (or 'call 'return_call) (or '$vector-ref '$vector-set!) _) (set! vectors? #t)]
+        [(list (or 'call 'return_call) '$+/2 (? fixnum-candidate?) (== one))
+         (set! increments? #t)]
         [_ (void)])
       (for-each scan w)))
   ;; rewrite : datum? -> datum?
@@ -172,10 +232,18 @@
   (define (rewrite w)
     (match w
       [(? (lambda (x) (hash-has-key? replacements x))) (hash-ref replacements w)]
+      [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
+       (hash-set! used '$loop-fx-inc #t)
+       (list kind '$loop-fx-inc x)]
       [(list* (and kind (or 'call 'return_call)) target args)
        (define spec (assq target helpers))
+       (define cmp (and (or vectors? increments?) (assq target comparisons)))
        (define callee
          (cond
+           ;; Prefer comparisons in loops with evidence of integer indexing.
+           [(and cmp (andmap fixnum-candidate? args))
+            (hash-set! used target #t)
+            (cadr cmp)]
            [(and spec (or floats? (not (caddr spec))))
             (hash-set! used target #t)
             (cadr spec)]
@@ -192,4 +260,5 @@
      (define (eligible? x)
        (and private (hash-has-key? private x) (= 1 (hash-ref reads x 0))))
      (rewrite (simplify-straight-lines body eligible? replacements fresh))]
+    [increments? (rewrite body)]
     [else body]))
