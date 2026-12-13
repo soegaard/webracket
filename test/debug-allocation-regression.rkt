@@ -878,6 +878,33 @@
       (when (eq? lane 'monolithic)
         (check-regexp-match #rx"call_ref [$]UnaryClosureCode [(]local.get [$]clos" wat)))
 
+    (test-case (format "indirect primitive guards check identity and arity ~a" lane)
+      (define source (build-path work "primitive-dispatch.rkt"))
+      (write-program source
+        '(let ()
+           (define (one f x) (f x))
+           (define (two f x y) (f x y))
+           (define (shadow car append)
+             (list (one car '(a b)) (two append 'x 'y)))
+           (webracket-debug-allocation-budget! 1000)
+           (let* ([a (one car '(a b))]
+                  [b (one cadr '(a b))]
+                  [c (two append '(x y) 'z)]
+                  [counts (webracket-debug-allocation-counters)])
+             (list counts a b c
+                   (shadow (lambda (x) 'mine) (lambda (x y) (list y x)))
+                   (one append '(a))
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'bad)]) (one cadr '(a)))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'wrong)]) (two car 1 2))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "primitive-dispatch-~a" lane))
+                         cache lane #t #:extra-flags '("--debug-procedures")))
+      (check-equal? status 0 stderr)
+      (match-define (cons counts results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-equal? results '(a b (x y . z) (mine (y x)) (a) bad wrong))
+      (check-regexp-match #rx"return_call [$]append/2" wat))
+
     (test-case (format "three and four direct operands retain order and tail calls ~a" lane)
       (define source (build-path work "wide-direct.rkt"))
       (write-program source

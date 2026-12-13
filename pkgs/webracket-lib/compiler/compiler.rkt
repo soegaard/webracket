@@ -19054,6 +19054,7 @@
     (define (CExpr ce dd cd)         (CExpr2 ce dd cd #f))
     (define f-tmp                    (Var (new-var 'f))) ; used by app
     (define used-primitives-ht       (make-hasheq))
+    (define primitive-values         (make-hasheq))
 
     (define (record-used-primitive! pr)
       (hash-set! used-primitives-ht pr #t))
@@ -19066,7 +19067,9 @@
     ;; program-primitive-reference : variable? -> datum?
     ;;   Fetch a core or foreign procedure value using its Wasm global.
     (define (program-primitive-reference v)
-      `(global.get ,(program-primitive-global-name (syntax-e (variable-id v)))))
+      (define name (program-primitive-global-name (syntax-e (variable-id v))))
+      (hash-set! primitive-values name #t)
+      `(global.get ,name))
 
     (define primitive-func->symbol
       (for/hasheq ([pr (in-list primitives)])
@@ -19102,6 +19105,28 @@
        '(ref $Args)
        `(array.new_fixed $Args ,n ,@args)))
 
+    ;; primitive-dispatch : symbol? (listof datum?) -> (listof datum?)
+    ;;   Guard only procedure objects referenced as values by this program.
+    ;;   Identity excludes shadowing, wrappers and procedures of other arities.
+    (define (primitive-dispatch type args)
+      (define candidates
+        (case type
+          [($UnaryClosureCode)  '((car $car) (cadr $cadr))]
+          [($BinaryClosureCode) '((append $append/2))]
+          [else '()]))
+      (for/list ([candidate (in-list candidates)]
+                 #:do [(match-define (list prim target) candidate)
+                       (define global ($ (prim: prim)))]
+                 #:when (hash-has-key? primitive-values global))
+        (record-used-primitive! prim)
+        `(if (ref.eq (local.get $proc) (global.get ,global))
+             (then
+              ,@(if (current-debug-procedures?)
+                    '((global.set $debug-current-procedure (local.get $proc))
+                      (call $debug-invoke-tick))
+                    '())
+              (return_call ,target ,@args)))))
+
     ;; dispatch-function : symbol? symbol? (listof symbol?) -> datum?
     ;;   Tail-call matching scalar code. Pack only the generic fallback.
     (define (dispatch-function label type params)
@@ -19126,6 +19151,7 @@
                              '())
                        (return_call_ref ,type (local.get $clos) ,@args
                                         (ref.cast (ref ,type) (local.get $code)))))))
+             ,@(primitive-dispatch type args)
              (return_call_ref $ProcedureInvoker
                               (local.get $proc)
                               ;; The empty array has no writable elements. Rest
