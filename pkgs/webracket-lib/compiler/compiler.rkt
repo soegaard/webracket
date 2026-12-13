@@ -10472,15 +10472,85 @@
        (closedapp s ab e1 ...)      => (closedapp ab e1 ...)
        (app       s e0 e1 ...)      => (app       e0 e1 ...))))
 
+;; bind-immediate-values : LFE3 -> LFE3
+;;   Expose a producer and its fixed receiver to ordinary binding and loop
+;;   lowering. Only run after full alpha renaming and assignment conversion:
+;;   assigned procedures are boxed, never bare lambda bindings.
+(define-pass bind-immediate-values : LFE3 (T) -> LFE3 ()
+  (definitions
+    (define producers (make-free-id-table))
+    (define counts (make-hasheq))
+
+    ;; result-count : LFE3-Expr -> (or/c #f natural?)
+    ;;   Inspect only normal return positions, once per node. A synchronous
+    ;;   call-with-values returns whatever its receiver returns. This proves
+    ;;   recursive producers with explicit values in both terminal branches
+    ;;   without following the recursive edge or assuming it terminates.
+    (define (result-count expr)
+      (hash-ref! counts expr
+        (lambda ()
+          (nanopass-case (LFE3 Expr) expr
+            [(primapp ,s ,pr ,e ...)
+             (guard (eq? (primitive-symbol pr) 'values))
+             (length e)]
+            [(primapp ,s ,pr ,e (λ ,s1 ,f ,e1))
+             (guard (eq? (primitive-symbol pr) 'call-with-values))
+             (result-count e1)]
+            [(if ,s ,e0 ,e1 ,e2)
+             (define n (result-count e1))
+             (and n (equal? n (result-count e2)) n)]
+            [(let-values ,s ([(,x ...) ,e] ...) ,e0) (result-count e0)]
+            [(begin ,s ,e0 ,e1 ...) (result-count (if (null? e1) e0 (last e1)))]
+            [else #f]))))
+
+    ;; register! : (listof (listof variable?)) (listof LFE3-Expr) -> void?
+    ;;   Index lexical procedures by binding identity. Do not follow aliases.
+    (define (register! groups rhss)
+      (for ([xs (in-list groups)] [rhs (in-list rhss)] #:when (= (length xs) 1))
+        (nanopass-case (LFE3 Expr) rhs
+          [(λ ,s (formals (,x ...)) ,e)
+           (free-id-table-set! producers (variable-id (car xs)) (cons (length x) e))]
+          [else (void)])))
+
+    ;; producer-count : LFE3-Expr -> (or/c #f natural?)
+    ;;   Require the actual local callee and its input arity at direct calls.
+    (define (producer-count expr)
+      (nanopass-case (LFE3 Expr) expr
+        [(app ,s ,x ,e ...)
+         (define callee (free-id-table-ref producers (variable-id x) #f))
+         (and callee (= (length e) (car callee)) (result-count (cdr callee)))]
+        [else (result-count expr)])))
+  (TopLevelForm : TopLevelForm (T) -> TopLevelForm ())
+  (Expr : Expr (E) -> Expr ()
+    [(let-values ,s ([(,x ...) ,e] ...) ,e0)
+     (define rhss (map Expr e))
+     (register! x e)
+     `(let-values ,s ([(,x ...) ,rhss] ...) ,(Expr e0))]
+    [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
+     (register! x e)
+     `(letrec-values ,s ([(,x ...) ,(map Expr e)] ...) ,(Expr e0))]
+    [(primapp ,s ,pr (λ ,s1 (formals ()) ,e1) (λ ,s2 (formals (,x ...)) ,e2))
+     (guard (and (eq? (primitive-symbol pr) 'call-with-values)
+                 (pair? x) (equal? (length x) (producer-count e1))))
+     `(let-values ,s ([(,x ...) ,(Expr e1)]) ,(Expr e2))])
+  (TopLevelForm T))
+
 (define-pass categorize-applications : LFE2+ (T) -> LFE3 ()
   (definitions
-    (define (Expr* Es) (map Expr Es))
-    (define (Values s es)
-      ; avoid wrapping a single expression in a values form
-      (with-output-language (LFE3 Expr)
-        (match (length es)
-          [1 (first es)]
-          [_ `(primapp ,s ,(var:values) ,es ...)]))))
+    (define candidates? #f)
+    ;; literal? : LFE3-Expr -> boolean?
+    ;;   Exclude non-literal procedures, including case lambdas.
+    (define (literal? arg)
+      (nanopass-case (LFE3 Expr) arg
+        [(λ ,s ,f ,e) #t]
+        [else #f]))
+    ;; Prim : syntax? variable? (listof LFE3-Expr) -> LFE3-Expr
+    ;;   Skip the binding pass entirely in programs without literal pairs.
+    (define (Prim s x args)
+      (when (and (eq? (primitive-symbol x) 'call-with-values)
+                 (= (length args) 2) (andmap literal? args))
+        (set! candidates? #t))
+      (with-output-language (LFE3 Expr) `(primapp ,s ,x ,args ...))))
   (Formals             : Formals             (F) -> Formals             ())
   (TopLevelForm        : TopLevelForm        (T) -> TopLevelForm        ())
   (ModuleLevelForm     : ModuleLevelForm     (M) -> ModuleLevelForm     ())
@@ -10488,18 +10558,22 @@
   (Expr : Expr (E) -> Expr ()
     ; the rule order is important here, since this rule applies in the other cases too    
     [(app ,s ,x           ,[e1] ...) (guard (runtime-preferred-primitive-alias? x))
-                                     `(primapp   ,s ,x              ,e1 ...)]
+                                     (Prim s x e1)]
     [(app ,s (top ,s0 ,x) ,[e1] ...) (guard (runtime-preferred-primitive-alias? x))
-                                     `(primapp   ,s ,x              ,e1 ...)]
+                                     (Prim s x e1)]
     [(app ,s ,x           ,[e1] ...) (guard (compiler-primitive? x))  (if (special-primitive? x) ; like 
                                                                  `(app       ,s ,x              ,e1 ...)
-                                                                 `(primapp   ,s ,x              ,e1 ...))]
+                                                                 (Prim s x e1))]
     [(app ,s (top ,s0 ,x) ,[e1] ...) (guard (compiler-primitive? x))  (if (special-primitive? x)
                                                                  `(app       ,s ,x              ,e1 ...)
-                                                                 `(primapp   ,s ,x              ,e1 ...))]
+                                                                 (Prim s x e1))]
     [(app ,s (λ ,s1 ,[f] ,[e]) ,[e1] ...)             `(closedapp ,s ,`(λ ,s1 ,f ,e) ,e1 ...)]
     [(app ,s ,[e0] ,[e1] ...)                         `(app       ,s ,e0             ,e1 ...)])
-  (TopLevelForm T))
+  (let ([result (TopLevelForm T)])
+    (if (and candidates? (eq? (α-rename-mode) 'full)
+             (not (current-debug-procedures?)) (not (current-debug-allocations?)))
+        (bind-immediate-values result)
+        result)))
 
 (module+ helpers
   (provide primapp closedapp app)

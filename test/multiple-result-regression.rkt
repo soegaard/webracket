@@ -48,6 +48,40 @@
         (void (check-program work "dynamic" program))
         (define wat (check-program work "combined" program #f))
         (check-regexp-match #rx"[(]global.get [$]cwv-empty-args[)]" wat))
+      (test-case "immediate receivers preserve scope, mutation and evaluation order"
+        (define program
+          '(let ([seen '()] [x 17])
+             (define (record v) (set! seen (cons v seen)) v)
+             (define f
+               (call-with-values
+                (lambda () (values (record x) (record 4)))
+                (lambda (x y)
+                  (set! x (record (+ x y)))
+                  (lambda () (list x y)))))
+             (list (f) seen x)))
+        (define wat (check-program work "immediate" program))
+        (check-false (regexp-match? #rx"[(](return_)?call [$]call-with-values " wat)))
+      (test-case "recursive fixed producers expose the receiver's tail loop"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/egcd.sch")))
+        (define wat (check-program work "egcd" `(let () ,@kernel (egcd 4096 30030))))
+        (check-false (regexp-match? #rx"[(](return_)?call [$]call-with-values " wat))
+        (check-regexp-match #rx"[(]loop " wat))
+      (test-case "unknown counts, rest formals and reassigned producers retain dispatch"
+        (define program
+          '(let ()
+             (define (vary x)
+               (if x (values 1 2) (values 3 4 5)))
+             (define (changing) (values 1 2))
+             (define (use x)
+               (call-with-values (lambda () (vary x)) (lambda (a b) (+ a b))))
+             (set! changing (lambda () (values 5 6)))
+             (list (use #t)
+                   (call-with-values (lambda () (values 3 4)) (lambda xs xs))
+                   (call-with-values (lambda () (changing)) (lambda (a b) (* a b)))
+                   (let ([call-with-values (lambda (p q) (q 7 8))])
+                     (call-with-values (lambda () (values 9 10)) (lambda (a b) (+ a b)))))))
+        (define wat (check-program work "fallback" program))
+        (check-equal? (length (regexp-match* #rx"[(](return_)?call [$]call-with-values " wat)) 3))
       (test-case "the consumer can tail-call through the generic runtime"
         (void (check-program work "tail"
                 '(let loop ([i 50000])
