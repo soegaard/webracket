@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/match "wasm-utils.rkt" "bounded-induction.rkt")
-(provide specialize-flonum-loop)
+(provide specialize-flonum-loop (struct-out scalar-entry))
 
 ;; The boxed loop remains the fallback. Only duplicate small, pure loops with
 ;; a floating-point recurrence. A local has one representation throughout the
@@ -15,11 +15,12 @@
 
 ;; scalar marks a local name pending successful validation of the whole loop.
 (struct scalar (name))
+(struct scalar-entry (initial sources private body))
 
-;; specialize-flonum-loop : datum? list? hash? procedure? -> datum?
+;; specialize-flonum-loop : datum? list? hash? procedure? [hash?] -> datum?
 ;;   Guard already evaluated inputs once. Reject unsupported instructions or
 ;;   representation conflicts before committing any extra Wasm locals.
-(define (specialize-flonum-loop loop initial private fresh)
+(define (specialize-flonum-loop loop initial private fresh [loops #f])
   (let/ec reject
     ;; decline : -> none/c
     ;;   Retain the ordinary helper calls without adding a fast path.
@@ -162,19 +163,32 @@
        (define guards
          (for/list ([input (in-list inputs)])
            `(ref.test (ref $Flonum) (local.get ,(car input)))))
-       (define entries
+       ;; entries : boolean? -> list?
+       ;;   A private worker receives the original input names as f64 params.
+       (define (entries raw?)
          (for/list ([input (in-list inputs)])
            (define param (hash-ref names (car input) #f))
            (define invariant (hash-ref names (cdr input) #f))
-           (define value (flonum-payload `(local.get ,(car input))))
+           (define value
+             (if raw? `(local.get ,(cdr input)) (flonum-payload `(local.get ,(car input)))))
            (cond
              [(and param invariant) `(local.set ,param (local.tee ,invariant ,value))]
              [(or param invariant) => (lambda (x) `(local.set ,x ,value))]
              [else '(nop)])))
        (define kept
          (for/list ([init (in-list prefills)] #:unless (hash-has-key? names (cadr init))) init))
-       `(if (result (ref eq))
-            ,(foldl (lambda (a b) `(i32.and ,a ,b)) (car guards) (cdr guards))
-            (then ,@entries ,@induction (loop ,label (result (ref eq)) ,@kept ,code))
-            (else ,loop))]
+       (define tail `(,@induction (loop ,label (result (ref eq)) ,@kept ,code)))
+       (define guarded
+         `(if (result (ref eq))
+              ,(foldl (lambda (a b) `(i32.and ,a ,b)) (car guards) (cdr guards))
+              (then ,@(entries #f) ,@tail)
+              (else ,loop)))
+       ;; The only non-floating parameter must be independently initialized
+       ;; by the induction proof. Require every other boxed local to be private.
+       (when (and loops (= (length inputs) 2) (= (length initial) 3) (pair? induction)
+                  (for/and ([(x k) (in-hash kinds)])
+                    (or (eq? k 'f64) (hash-has-key? params x) (hash-has-key? private x))))
+         (hash-set! loops guarded
+                    (scalar-entry initial (map cdr inputs) private (append (entries #t) tail))))
+       guarded]
       [_ loop])))

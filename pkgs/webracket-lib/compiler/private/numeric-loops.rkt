@@ -263,10 +263,11 @@
           (else ,rhs))]
     [_ rhs]))
 
-;; optimize-numeric-loop : datum? hash? procedure? procedure? [list?] -> datum?
+;; optimize-numeric-loop : datum? hash? procedure? procedure? [list? hash? hash?] -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
-(define (optimize-numeric-loop body used private-locals fresh [initial '()])
+(define (optimize-numeric-loop body used private-locals fresh [initial '()]
+                               [producers #f] [loops #f])
   (define floats? #f)
   (define vectors? #f)
   (define increments? #f)
@@ -301,7 +302,9 @@
          (if (and private (positive? affine-budget))
              (specialize-affine-rhs ordinary eligible? fresh)
              ordinary))
-       (unless (eq? ordinary specialized) (set! affine-budget (sub1 affine-budget)))
+       (unless (eq? ordinary specialized)
+         (set! affine-budget (sub1 affine-budget))
+         (when (and producers (eligible? dst)) (hash-set! producers specialized #t)))
        `(local.set ,dst ,specialized)]
       [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
        (hash-set! used '$loop-fx-inc #t)
@@ -329,7 +332,7 @@
      (define ordinary (rewrite (simplify-straight-lines body eligible? replacements fresh)))
      (cond
        [(and floats? (not vectors?) (pair? initial))
-        (specialize-flonum-loop ordinary initial private fresh)]
+        (specialize-flonum-loop ordinary initial private fresh loops)]
        [else ordinary])]
     [increments? (rewrite body)]
     [else body]))

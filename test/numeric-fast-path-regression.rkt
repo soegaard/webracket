@@ -160,6 +160,33 @@
      (list (sample -1) (sample 0) (sample 0.0) (sample -0.0)
            (sample -536870913) (sample 536870911) (sample 1/2))))
 
+;; affine-calls : flonum? flonum? -> datum?
+;;   Exercise both direct entries, mixed calls, skipped columns and checked sums.
+(define (affine-calls offset scale)
+  `(let ()
+     (define (steps p q)
+       (let recur ([a p] [b q] [round 0])
+         (define aa (* a a))
+         (define bb (* b b))
+         (if (or (= round 9) (> (+ aa bb) 4.0))
+             round
+             (recur (+ (- aa bb) p) (+ (* 2.0 (* a b)) q) (+ round 1)))))
+     (define (line start stop row seed)
+       (let rows ([j row] [t seed])
+         (if (= j (+ row 1)) t
+             (let ([v (+ -0.125 (* j 0.125))])
+               (let cols ([i start] [sum t])
+                 (if (= i stop) (rows (+ j 1) sum)
+                     (let ([u (+ ,offset (* i ,scale))])
+                       (cols (+ i 1) (+ sum (steps u v))))))))))
+     (list (line 0 0 1 11) (line 0 1 0 0) (line 0.0 1.0 0 0)
+           (line -3 3 1 0) (line -3.0 3 1 0) (line -3 3 1.0 0)
+           (line 1/2 7/2 1 0) (line 1/2 7/2 1/2 0)
+           (line 536870910 536870914 0 0)
+           (line -536870914 -536870910 0 0)
+           (line -1 4 0 536870911) (line 0 2 0 1/3)
+           (steps 1/2 0.5) (steps +nan.0 0.0))))
+
 (define products
   '(let ()
      (define (compute a b c d)
@@ -400,6 +427,13 @@
           (void (optimize-numeric-loop
                  `(block (local.set $v ,rhs) ,@uses)
                  (make-hasheq) (lambda () private) (lambda (_) (fail "unexpected affine local"))))))
+      (test-case "one shared f64 worker serves direct and checked entries"
+        (define wat (check-program work "affine-calls" (affine-calls -0.5 0.125)))
+        (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]scalar[.]f64 " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [^ ]+[.]scalar[.]f64 " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]return_call [^ ]+[.]scalar[.]f64 " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]loop [$][$]recur[.]" wat)) 2))
       (test-case "local fast paths also link in a standalone module"
-        (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state ,affine-values) #f))))
+        (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state
+                                                      ,affine-values ,(affine-calls 3.0 +inf.0)) #f))))
     (lambda () (delete-directory/files work))))
