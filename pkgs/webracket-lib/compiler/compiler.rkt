@@ -19665,7 +19665,7 @@
      `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
              ,@initial
              ,(if (hash-empty? loop-parameters)
-                  (optimize-numeric-loop loop-body used-loop-helpers private-locals fresh-scalar)
+                  (optimize-numeric-loop loop-body used-loop-helpers private-locals fresh-scalar initial)
                   loop-body))]
     [(loop-jump ,s ,x ,ae ...)
      (define label (Var x))

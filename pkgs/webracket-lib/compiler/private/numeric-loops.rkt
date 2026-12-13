@@ -2,7 +2,7 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require racket/match "wasm-utils.rkt"
+(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt"
          (only-in "immediates.rkt" most-positive-fixnum))
 (provide optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
@@ -230,10 +230,10 @@
       [_ w]))
   (walk body))
 
-;; optimize-numeric-loop : datum? hash? procedure? procedure? -> datum?
+;; optimize-numeric-loop : datum? hash? procedure? procedure? [list?] -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
-(define (optimize-numeric-loop body used private-locals fresh)
+(define (optimize-numeric-loop body used private-locals fresh [initial '()])
   (define floats? #f)
   (define vectors? #f)
   (define increments? #f)
@@ -283,6 +283,10 @@
      ;;   Exclude bindings that might be read outside this loop.
      (define (eligible? x)
        (and private (hash-has-key? private x) (= 1 (hash-ref reads x 0))))
-     (rewrite (simplify-straight-lines body eligible? replacements fresh))]
+     (define ordinary (rewrite (simplify-straight-lines body eligible? replacements fresh)))
+     (cond
+       [(and floats? (not vectors?) (pair? initial))
+        (specialize-flonum-loop ordinary initial private fresh)]
+       [else ordinary])]
     [increments? (rewrite body)]
     [else body]))

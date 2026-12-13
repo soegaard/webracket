@@ -2,6 +2,7 @@
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
 (require racket/file racket/port racket/runtime-path racket/system rackunit
+         "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
@@ -91,6 +92,37 @@
                (loop (add1 i) (cons (list a b c (vector-ref v i)) acc))))))
      (define v (vector 5 7))
      (run v v (lambda (i) (vector-set! v i 42)))))
+
+(define floating-state
+  '(let ()
+     (define (count a b)
+       (let orbit ([x a] [y b] [i 0])
+         (define xx (* x x))
+         (define yy (* y y))
+         (if (or (= i 12) (> (+ xx yy) 4.0))
+             i
+             (orbit (+ (- xx yy) a) (+ (* 2.0 (* x y)) b) (+ i 1)))))
+     (define (attempt a b)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (count a b)))
+     (list (count 0.1 0.4) (count -0.75 0.21) (count 0.5 0.5)
+           (count -0.0 0.0) (count +nan.0 1.0) (count +inf.0 -0.0)
+           (count 1/2 0.5) (count 0.5 1/2) (count 1 1)
+           (attempt 'bad 1.0) (attempt 1.0 'bad))))
+
+(define observable-state
+  '(let ()
+     (define (previous a)
+       (let history ([x a] [i 0])
+         (define xx (* x x))
+         (if (or (= i 2) (> xx 4.0))
+             x
+             (history (+ xx 0.25) (+ i 1)))))
+     (define (record a)
+       (define seen '())
+       (let observe ([x a] [i 0])
+         (set! seen (cons x seen))
+         (if (= i 2) seen (observe (+ (* x x) 0.5) (+ i 1)))))
+     (list (previous 3.0) (previous -0.5) (record 1.5))))
 
 (define products
   '(let ()
@@ -231,6 +263,34 @@
           (check-equal? (count-reads barrier) 2 (format "~s" barrier))))
       (test-case "writes through aliases and unknown callbacks invalidate reads"
         (void (check-program work "read-effects" read-effects)))
+      (test-case "floating loop state keeps simultaneous updates and numeric fallbacks"
+        (define wat (check-program work "floating-state" floating-state))
+        (check-equal? (length (regexp-match* #rx"[(]loop [$][$]orbit[.]" wat)) 2)
+        (check-true (regexp-match? #rx"[(]f64[.]gt " wat)))
+      (test-case "returned and escaping loop values retain their boxes"
+        (define wat (check-program work "observable-state" observable-state))
+        (for ([label '("history" "observe")])
+          (define pattern (regexp (string-append "[(]loop [$][$]" label "[.]")))
+          (check-equal? (length (regexp-match* pattern wat)) 1 label)))
+      (test-case "incomplete definitions and conflicting loop updates decline before allocating"
+        (define product '(local.set $square (call $loop-fl-mul (local.get $x) (local.get $x))))
+        (define update '(local.set $x (call $loop-fl-add (local.get $square) (local.get $x))))
+        (define test '(ref.eq (local.get $flag) (global.get $false)))
+        (define exact-zero '(ref.i31 (i32.const 0)))
+        (for ([forms (in-list
+                      (list
+                       `((if ,test (then ,product) (else (return ,exact-zero))) ,update)
+                       `((if ,test (then ,product) (else ,update)) ,update)
+                       `(,product ,update (local.set $x ,exact-zero))
+                       `(,product ,update (local.set $x (call $loop-fl-mul ,exact-zero (local.get $x))))
+                       `(,product ,update (local.set $external (local.get $x)))
+                       `(,product ,update (call $unknown (local.get $x)))
+                       (cons product (for/list ([i (in-range 100)]) update))))])
+          (define loop `(loop $again (result (ref eq)) (block ,@forms (br $again))))
+          (check-eq? (specialize-flonum-loop loop '((local.set $x (local.get $a)))
+                                              (hasheq '$square #t)
+                                              (lambda (_) (fail "unexpected scalar local")))
+                     loop)))
       (test-case "only single-use, loop-private, dominating products qualify"
         (check-equal? (raw-products '($p $q) '()) 2)
         (check-equal? (raw-products '($q) '()) 0)
@@ -243,5 +303,5 @@
         (define wat (check-program work "products" products))
         (check-equal? (length (regexp-match* #rx"[(]f64[.]mul " wat)) 4))
       (test-case "local fast paths also link in a standalone module"
-        (void (check-program work "standalone" `(list ,numeric-loop ,products) #f))))
+        (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state) #f))))
     (lambda () (delete-directory/files work))))
