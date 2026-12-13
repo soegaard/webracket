@@ -343,6 +343,7 @@
 
 
 ;; 3.18 Iterations and comprehensions
+(provide do)
 (require (only-in racket/base
                   for  for/list  for/vector  for/sum  for/fold  for/or  for/and  for/first
                   for* for*/list for*/vector for*/sum for*/fold for*/or for*/and for*/first

@@ -1,6 +1,8 @@
 #lang racket/base
 
 (require json racket/file racket/list racket/runtime-path racket/string racket/system rackunit
+         ;; Track the language dependency even though the CLI loads it dynamically.
+         (only-in webracket do)
          "../../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
 (define-runtime-path here ".")
@@ -19,7 +21,7 @@
 
 (struct job (name iterations setup expression) #:transparent)
 
-(define jobs
+(define original-jobs
   (list (job 'tak       8 '() '(tak 18 12 6))
         (job 'cpstak    8 '() '(cpstak 18 12 6))
         (job 'scheme-c2 500 '() `((comp ',countdown '()) '()))
@@ -30,6 +32,16 @@
              '((define input (string->list (string-append (make-string 133 #\a) "bc"))))
              '(recursive-nfa input))))
 
+(define polynomial '(+ (* 3 x x) (* a x x) (* b x) 5))
+
+(define jobs
+  (append original-jobs
+          (list (job 'deriv   10000 '() `(deriv ',polynomial))
+                (job 'dderiv  10000 '() `(dderiv ',polynomial))
+                (job 'nqueens    20 '() '(nqueens 8))
+                (job 'earley      1 '() '(test 10))
+                (job 'fft        10 '() '(fft-impulse)))))
+
 ;; prepare! : job? path? -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work)
@@ -38,6 +50,11 @@
   (define bindings (append forms (job-setup j)))
   (define expr (job-expression j))
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
+  ;; A failed numerical check must never become the reference answer.
+  (case name
+    [(fft)     (check-true answer)]
+    [(nqueens) (check-equal? answer 92)]
+    [(earley)  (check-equal? answer 4862)]) ; Catalan(9)
   (printf "~a reference ~s\n" name answer)
   (flush-output)
   ;; The host records the two clock imports around each batch. Returning
@@ -76,7 +93,11 @@
 ;; selected-jobs : -> (listof job?)
 ;;   Allow a focused measurement without silently accepting misspelled names.
 (define (selected-jobs)
-  (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
+  (define requested (string-split (or (getenv "CLOSURE_CASES") "")))
+  (define names
+    (if (equal? requested '("original"))
+        (map job-name original-jobs)
+        (map string->symbol requested)))
   (for ([name (in-list names)])
     (unless (findf (lambda (j) (eq? name (job-name j))) jobs)
       (error 'selected-jobs "unknown benchmark ~a" name)))

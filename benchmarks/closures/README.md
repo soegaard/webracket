@@ -1,7 +1,8 @@
 # Closure benchmarks
 
-These seven Scheme programs exercise closure allocation, calling conventions
-and recursive helpers. Use them alongside the broader primitive checks in
+These twelve Scheme programs exercise closure allocation, calling conventions,
+recursive helpers, symbolic dispatch, parsing and numeric loops. Use them
+alongside the broader primitive checks in
 `test/test-basics.rkt`.
 
 ## Running the suite
@@ -13,11 +14,14 @@ as `python3`, Node with Wasm GC and tail calls, and `wasm-tools` on PATH.
 python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/run.rkt
 ```
 
-Set `CLOSURE_CASES='tak cpstak'` to focus on specific workloads. The test log
+The default runs all twelve. Set `CLOSURE_CASES=original` for the first seven
+or `CLOSURE_CASES='tak cpstak'` to focus on specific workloads. The test log
 prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
-alone. [Baseline measurements](BASELINE.md) include all seven programs.
+alone. [Baseline measurements](BASELINE.md) cover the original seven programs.
+The [Hoot comparison](HOOT.md) reports the original seven, the five
+additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
 dispatch with a separate extension to direct calls.
 
@@ -30,17 +34,25 @@ dispatch with a separate extension to direct calls.
 | lattice2 | 1 | Enumerate order-preserving maps, returning 120549 |
 | mazefun | 50 | Generate a deterministic 11×11 maze using folds and callbacks |
 | nfa | 10,000 | Run local recursive states over 133 copies of a followed by bc |
+| deriv | 10,000 | Symbolically differentiate a polynomial using conditional dispatch |
+| dderiv | 10,000 | Differentiate the same polynomial using a table of procedures |
+| nqueens | 20 | Count all 92 solutions of the eight queens problem |
+| earley | 1 | Construct a parser and enumerate all 4,862 parse trees for ten tokens |
+| fft | 10 | Allocate two vectors, transform a shifted impulse of length 1,024 and check five complex bins |
 
 The countdown depth is 100. Its recursive call is under addition, so increasing
 the depth also increases the Wasm stack requirement. Each batch repeats the
 work from scratch. The host checks the last answer of every batch against
 Racket, including the complete maze. Definitions, NFA input construction,
-formatting and printing are outside the clock. Batch-loop overhead is included.
+the derivative dispatch table setup, formatting and printing are outside
+the clock. Batch-loop overhead is included.
 
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
-  rounds rotate program order. `build_ms` includes the CLI compilation in a
+  rounds rotate program order. The Programs row sums the medians and
+  per-batch counts. Shared runtime size and compilation time are separate.
+  `build_ms` includes the CLI compilation in a
   loaded Racket process, with the flags in [run.rkt](run.rkt).
 - Each of three fresh Node processes per workload compiles the original runtime
   and program. `runtime_engine_ms` and `engine_ms` measure the two
@@ -77,6 +89,16 @@ formatting and printing are outside the clock. Batch-loop overhead is included.
 The [kernels](kernels/) are adapted from Racket's
 [common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
-retained. The definitions are unchanged apart from whitespace. The driver
+retained. The driver
 replaces upstream file input, timing forms and repetition counts, shares
-the two countdown expressions and uses matched Takeuchi inputs.
+the two countdown expressions and uses matched Takeuchi inputs. Both
+derivative workloads return the complete expression. Earley uses ten tokens
+instead of fourteen to bound the number of trees materialized per batch.
+
+The upstream FFT advances its complex phase after the inner loop over
+`j` has finished. The original zero input hides this error. Our adaptation
+advances the phase once per `j` and uses a unit impulse at sample 1
+(vector index 2). For the positive-sign transform, bin k should equal
+exp(2πik/1024). The check uses absolute tolerance 1e-9 per component at
+bins 0, 128, 256, 512 and 768. A false result on native Racket also fails
+the suite.

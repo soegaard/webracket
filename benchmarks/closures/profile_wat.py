@@ -34,6 +34,11 @@ def instructions(text):
 #   Count generated calls once, excluding generic-to-scalar adapters and dispatch internals.
 def call_key(caller, head, children, text):
     target = head[2]
+    # Generic entries can forward the existing $args to their own known
+    # entry. The caller has already been counted at the dispatch site.
+    if (head[1] == 'return_call' and target in (caller + '.known0', caller + '.known1')
+            and children and children[-1][1] == 'local.get' and children[-1][2] == '$args'):
+        return None
     if (caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar'
             or target.startswith(caller + '.env')
             or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):

@@ -214,8 +214,13 @@
                               42
                               (define result 1)
                               result)
-                            1))
-              )))
+                            1))))
+       (list "3.18 Iterations and comprehensions"
+             (list "do"
+                   (and (= (do ([i 0 (+ i 1)] [sum 0 (+ sum i)])
+                               ((= i 4) sum))
+                           6)
+                        (void? (do ([i 0 (+ i 1)]) ((= i 2))))))))
 
  (list "4. Datatypes"
        (list "4.1 Equality"

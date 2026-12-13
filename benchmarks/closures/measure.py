@@ -70,7 +70,8 @@ def main(output):
         print('Timing round', round_no + 1, 'checked', flush=True)
 
     instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
-    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args')
+    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args       Pairs')
+    totals = [0] * 8
     for case in cases:
         name = case['name']
         row = rows[name]
@@ -78,14 +79,27 @@ def main(output):
         closures = sum(v for k, v in counts.items() if '.closure.' in k)
         free = sum(v for k, v in counts.items() if k.endswith('.Free'))
         args = sum(v for k, v in counts.items() if k.endswith('.Args'))
-        print(f"{name:12} {median(row['build_ms']):8.2f} {median(row['engine_ms']):8.3f} "
-              f"{median(row['run_ms']):9.2f} {row['wasm_bytes']:9} {closures:10} "
-              f"{free:10} {args:11}", flush=True)
+        pairs = sum(v for k, v in counts.items() if k.endswith('.Pair'))
+        values = [median(row['build_ms']), median(row['engine_ms']), median(row['run_ms']),
+                  row['wasm_bytes'], closures, free, args, pairs]
+        totals = [a + b for a, b in zip(totals, values)]
+        print_row(name, values)
+
+    print_row('Programs', totals)
+    print(f'Shared runtime: {runtime.stat().st_size} bytes, {median(core_ms):.3f} ms V8')
 
     report = dict(racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
                   platform=platform.platform(), runtime_bytes=runtime.stat().st_size,
                   runtime_engine_ms=core_ms, cases=rows)
     output.write_text(json.dumps(report, indent=2) + '\n')
+
+
+# print_row : str, list -> None
+#   Show the same units for a single program and the sum of program medians.
+def print_row(name, values):
+    build, engine, run, size, closures, free, args, pairs = values
+    print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {size:9} "
+          f"{closures:10} {free:10} {args:11} {pairs:11}", flush=True)
 
 
 if __name__ == '__main__':
