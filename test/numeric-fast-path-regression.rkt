@@ -407,6 +407,20 @@
         (check-equal? (specialize-recursive-arithmetic forms used entries)
                       `((func $walk ,fast ,fast (call $walk)) ,@(cdr forms)))
         (check-true (hash-ref used '$vector-ref)))
+      (test-case "unit decrements preserve overflow, fractions and inexact results"
+        (define program
+          '(let ()
+             (define (walk v i x)
+               (if (< i 0) '()
+                   (cons (list (vector-ref v i) (vector-ref v i) (- x 1) (- x 2))
+                         (walk v (- i 1) x))))
+             (list (walk '#(a b) 1 -536870912) (walk '#(c) 0 -536870911)
+                   (walk '#(d) 0 0) (walk '#(e) 0 1/2) (walk '#(f) 0 1.5))))
+        (define wat (check-program work "recursive-decrement" program))
+        (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 2)
+        (check-regexp-match #rx"[(]return_call [$]-/2 " wat)
+        (check-regexp-match #rx"[(]call [$]-/2 " wat))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()

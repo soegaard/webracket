@@ -55,18 +55,22 @@
            '())
      (return_call ,target (local.get $x) (local.get $y))))
 
-;; increment-helper : -> datum?
-;;   Keep (+ x 1) on its original binary path for overflow and non-fixnums.
-(define (increment-helper)
-  `(func $loop-fx-inc (param $x (ref eq)) (result (ref eq))
+;; unit-step-helper : symbol? -> datum?
+;;   Keep binary arithmetic for non-fixnums and the overflowing endpoint.
+(define (unit-step-helper name)
+  (define-values (op safe? limit fallback)
+    (case name
+      [($loop-fx-inc) (values 'i32.add 'i32.lt_s most-positive-fixnum '$+/2)]
+      [($loop-fx-dec) (values 'i32.sub 'i32.gt_s most-negative-fixnum '$-/2)]))
+  `(func ,name (param $x (ref eq)) (result (ref eq))
      (local $x/tag i32)
      (if (ref.test (ref i31) (local.get $x))
          (then
           (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
           (if (i32.and (i32.eqz (i32.and (local.get $x/tag) (i32.const 1)))
-                       (i32.lt_s (local.get $x/tag) (i32.const ,(imm most-positive-fixnum))))
-              (then (return (ref.i31 (i32.add (local.get $x/tag) (i32.const ,(imm 1)))))))))
-     (return_call $+/2 (local.get $x) ,one)))
+                       (,safe? (local.get $x/tag) (i32.const ,(imm limit))))
+              (then (return (ref.i31 (,op (local.get $x/tag) (i32.const ,(imm 1)))))))))
+     (return_call ,fallback (local.get $x) ,one)))
 
 ;; shared-vector-helpers : hash? -> hash?
 ;;   Redirect other direct accesses only when a loop already pays for the
@@ -83,7 +87,8 @@
    (for/list ([spec (in-list '(($loop-fx-add i32.add $+/2) ($loop-fx-sub i32.sub $-/2)))]
               #:when (hash-ref used (car spec) #f))
      (apply recursive-fixnum-helper spec))
-   (if (hash-ref used '$loop-fx-inc #f) (list (increment-helper)) '())
+   (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
+     (unit-step-helper name))
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
      (apply comparison-helper used spec))
    (arithmetic-and-vector-helpers used)))
@@ -624,6 +629,9 @@
       [`(call $vector-ref ,v ,i)
        (hash-set! used '$vector-ref #t)
        `(call $loop-vector-ref ,(rewrite-worker v) ,(rewrite-worker i))]
+      [(list (and kind (or 'call 'return_call)) '$-/2 (list 'local.get v) (== one))
+       (hash-set! used '$loop-fx-dec #t)
+       `(,kind $loop-fx-dec (local.get ,v))]
       [(? pair?) (map rewrite-worker x)]
       [_ x]))
   (if (and (null? roots) (hash-empty? control) (hash-empty? vector-workers))
