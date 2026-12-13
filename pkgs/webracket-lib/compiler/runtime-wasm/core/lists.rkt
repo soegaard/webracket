@@ -11,6 +11,7 @@
          list-runtime-only-helpers)
 
 (require "../core-helper.rkt"
+         (only-in "../../private/parameters.rkt" current-debug-procedures?)
          "../../private/wasm-utils.rkt")
 
 ;; list-global-form-name : datum? -> symbol?
@@ -445,6 +446,46 @@
   '($remq*
     $remv*
     $remw*))
+
+;; single-list-loop : symbol? -> datum?
+;;   Keep a single cursor in a local after list validation. Select the callback
+;;   once, before any effects, so the generic path never repeats a callback.
+(define (single-list-loop who)
+  (define collect? (eq? who '$symbol:map))
+  (define arg      '(struct.get $Pair $a (local.get $pair)))
+  ;; traverse : datum? -> (listof datum?)
+  ;;   Emit the shared traversal with the selected unary call.
+  (define (traverse invoke)
+    `((local.set $cur (local.get $xs0))
+      ,@(if collect? '((local.set $acc (global.get $null))) '())
+      (loop $single
+            (if (ref.eq (local.get $cur) (global.get $null))
+                (then (return ,(if collect? '(call $reverse (local.get $acc)) '(global.get $void)))))
+            (if (i32.eqz (ref.test (ref $Pair) (local.get $cur)))
+                (then (call $raise-pair-expected/who (global.get ,who) (local.get $cur))
+                      (unreachable)))
+            (local.set $pair (ref.cast (ref $Pair) (local.get $cur)))
+            ,@(if (current-debug-procedures?)
+                  '((global.set $debug-current-procedure (local.get $f))
+                    (call $debug-invoke-tick))
+                  '())
+            ,(if collect?
+                 `(local.set $acc (call $cons ,invoke (local.get $acc)))
+                 `(drop ,invoke))
+            (local.set $cur (struct.get $Pair $d (local.get $pair)))
+            (br $single))))
+  `(block $generic
+          (br_if $generic (i32.ne (local.get $nlists) (i32.const 1)))
+          ,@(if collect?
+                `((if (ref.eq (local.get $f) (global.get $prim:cdr))
+                      (then ,@(traverse `(call $cdr ,arg)))))
+                '())
+          (br_if $generic (i32.eqz (ref.test (ref $Closure) (local.get $f))))
+          (local.set $clos (ref.cast (ref $Closure) (local.get $f)))
+          (local.set $code (struct.get $Closure $code (local.get $clos)))
+          (br_if $generic (i32.eqz (ref.test (ref $UnaryClosureCode) (local.get $code))))
+          ,@(traverse `(call_ref $UnaryClosureCode (local.get $clos) ,arg
+                                 (ref.cast (ref $UnaryClosureCode) (local.get $code))))))
 
 ;; member-runtime-helper : symbol? symbol? boolean? any/c -> core-runtime-helper?
 ;;   Build a member-family helper with an optional comparator procedure.
@@ -3059,6 +3100,8 @@
              (result        (ref eq))
 
              (local $f      (ref $Procedure))
+             (local $clos   (ref $Closure))
+             (local $code   (ref func))
              (local $finv   (ref $ProcedureInvoker))
              (local $pair   (ref $Pair))
              (local $nlists i32)
@@ -3102,6 +3145,8 @@
                                        (global.get $prim:map))
                              (i32.const 1))
                        (unreachable)))
+
+             ,(single-list-loop '$symbol:map)
 
              ;; 4) Allocate arrays for list cursors and call arguments; seed list cursors from xss
              (local.set $lists (array.new $Args (global.get $null) (local.get $nlists)))
@@ -3460,6 +3505,8 @@
              (result      (ref eq))
 
              (local $f      (ref $Procedure))
+             (local $clos   (ref $Closure))
+             (local $code   (ref func))
              (local $finv   (ref $ProcedureInvoker))
              (local $pair   (ref $Pair))
              (local $nlists i32)
@@ -3499,6 +3546,8 @@
                                        (global.get $prim:for-each))
                              (i32.const 1))
                        (unreachable)))
+
+             ,(single-list-loop '$symbol:for-each)
 
              ;; 4) Allocate arrays for list cursors and call arguments; seed list cursors from xss
              (local.set $lists (array.new $Args (global.get $null) (local.get $nlists)))
