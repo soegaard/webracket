@@ -791,3 +791,307 @@ compiler produced the faster program.
 The improvement in `nfa` held in all twelve rounds. The median for
 `mazefun` increased in both runs, but each version won six rounds in
 the repeat. Only 50 calls changed in that workload.
+
+## Bounded procedure flow and indirect calls (2026-12-13)
+
+The reference is b063a51bf with the twelve-workload suite from 163bb39b8.
+We ran the same inputs and iteration counts on Racket CS 9.3.0.2 and Node
+v26.3.1. The twelve programs and the six chunks of test-basics are separate
+experiments. Aggregates below sum program medians. A negative time delta
+means less elapsed time.
+
+[Full results by workload and stage](flow-results.csv) give each measured
+value, absolute change and percentage change from baseline. NA means the
+baseline was zero. Metrics that were zero throughout a workload are omitted
+except for time. S1–S5 are cumulative. Final includes two integration fixes
+after S5. [Scaling data](flow-scaling.csv) cover the worklist separately.
+
+### What the compiler can prove
+
+| Change | Baseline calls covered | Share of 91,280,831 | Offline prediction |
+| --- | ---: | ---: | ---: |
+| Exact self calls alone | 21,560,057 | 23.62% | 21,560,057 |
+| S1 plus single-target specialization | 23,460,224 | 25.70% | 23,466,824 |
+| Through S2, up to two targets | 29,736,177 | 32.58% | 29,742,777 |
+| Through S3, including immutable fields | 89,677,373 | 98.24% | 89,683,973 |
+
+Coverage weights static proofs by the original calls that reached each
+site. It includes the 6,000,011 calls already handled by typed callback
+workers. Matching a worker to its original site counts that call once.
+The other two-target calls before pair tracking are 275,942 invocations
+through the unary to-1 and to-collect bindings. Six additional static sites in lattice2
+gain two known targets through pairs, five active, with 59,941,196 calls.
+Outside lattice2, coverage is 186,051 of 1,789,509 calls (10.40%).
+The 6,600-call shortfall at each bound is the first-class append in
+mazefun. We only model first-class car, cdr and cons, with known argument
+counts and explicit field semantics. Generic primitive or imported
+references stay opaque.
+
+1. **Self calls (7268f32ee).** During closure conversion an exact, ordinary
+   recursive call can pass the actual current closure to selfapp. This
+   moves 21,284,146 calls to lex-first and 275,911 to sum onto direct
+   entries. Tail calls use return_call. A Wasm loop would have to repeat
+   the prologue, refresh captured locations, update parameters in parallel
+   and preserve diagnostics. Existing lexical loops handle the simpler
+   cases. Wrong counts, rest entries and debugging retain the old path.
+2. **Bounded flow (7b0db166f).** After closure conversion and flattening,
+   LANF+closure has lexical identities, labels, capture names and explicit
+   applications. Index bindings and labels, then solve once before Wasm
+   generation. A cell starts empty and holds at most two tokens, including
+   a distinct nonprocedure alternative. On widening, expose every old
+   and subsequent token to unknown consumers. Escaped procedures receive
+   unknown arguments and expose their results. Unknown calls expose their
+   arguments without searching all compatible procedures. Globals, boxes,
+   unsupported primitives, case and rest entries and multiple-result
+   bindings lose precision. Require full alpha renaming and disable the
+   new call analysis under procedure or allocation debugging.
+   A singleton exact label uses the original callee as its environment.
+   First-class primitive aliases use the checked primitive path. This
+   removes another 186,051 indirect calls to lifted functions plus
+   1,714,116 generic primitive calls and their one-slot argument arrays.
+   Existing worker specialization also recognizes direct callback calls
+   when the constructor matches. Missing that interaction cost 155,357
+   closures in an early experiment.
+3. **Pair fields (25737f998).** Each immutable cons site has two field
+   edges, including through aliases of the three primitives. Joining up
+   to two site tokens handles nested and cyclic flow without expanding
+   heap trees. Escape propagates into the fields. Unknown projections
+   widen. The generated pair operations retain their type checks.
+   This stage increases precision without changing dynamic call counts.
+4. **Normal results (b93cb063b).** Reuse the compiler's single-result
+   rules for terminal expressions and propagate failures backwards from
+   unproved exits. Every target must agree. Recursive cycles are safe
+   only if every reachable normal exit has one result. A jump or exception
+   produces no normal result. Unknowns fail closed. Nested initializers
+   retain their own checks. In lattice2 this removes 71,227,951 of
+   71,383,324 checks (99.78%), including 11,286,755 beyond the pair
+   comparators. Checks at already direct calls account for much of the
+   extra benefit.
+5. **Binary dispatch (e9882ae89).** For two exact ordinary targets, skip
+   the redundant procedure test and confirm both scalar entries survived
+   outlining before using call_ref or return_call_ref. Load code from the
+   same closure passed as the environment. Other dispatch keeps its
+   existing path. The earlier callback optimization must recognize this
+   shape too. The first attempt brought back 34,750 closures in mazefun.
+   The retained version restores 6,150 closures and 19,800 indirect calls
+   in that program. All 59,941,196 specialized calls are still indirect.
+   None allocate an argument array in either S4 or S5.
+6. **Integration.** Removing a result check hid the literal and bridge
+   constructor pattern from startup inlining. c4b588bd7 accepts both
+   stores while retaining provenance, payload, scratch and arity guards.
+   This avoids 3,424 extra scalar functions in test-basics and 189 across
+   the suite. 8cad1eba1 also caches source arities, exposes case
+   arms explicitly and excludes global or module bindings when recognizing
+   primitive aliases.
+
+### Dispatch comparison
+
+For the six binary sites in the S4 lattice2 module, the two confirmed
+scalar bodies used different layouts but shared ProcedureInfo. Metadata
+identity could not select the code. The guard experiment used the
+distinct layouts of those two verified constructors. This would require
+an additional proof for general use. We validated each experimental
+module, rotated six fresh processes per variant and checked all answers.
+Each median uses 18 timed batches. The variants after the first row omit
+the explicit procedure check and retain Wasm casts. Offline helper variants
+replaced the common dispatcher in a copy of this module.
+
+| Variant | Program bytes | Median ms | Change from S4 |
+| --- | ---: | ---: | ---: |
+| Existing typed dispatcher with fallback | 29,770 | 388.566 | — |
+| Remove procedure check only | 29,680 | 385.396 | -0.82% |
+| Shared typed call | 29,627 | 380.541 | -2.07% |
+| Inline typed call | 29,782 | 377.711 | -2.79% |
+| Shared guarded direct calls | 29,638 | 380.254 | -2.14% |
+| Inline guarded direct calls | 29,874 | 388.801 | +0.06% |
+
+Inline typed calls avoid duplicating callee bodies and do not require
+distinct layouts. Eight additional alternating process pairs using the
+actual compiler output favored S5 in all eight rounds. The 24-sample
+medians went from 405.628 to 395.625 ms (-2.47%). Concurrent build work
+affected absolute timings during this repeat. The main gain in the full
+experiment comes from result checks, with a smaller gain from dispatch.
+
+### Cumulative measurements
+
+Times are in milliseconds. Program bytes exclude the unchanged 1,091,169-byte shared runtime.
+
+#### All 12
+
+| Build | Allocations | Indirect | Checks | Bytes | Build ms | Flow ms | V8 ms | Run ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 11,970,019 | 91,280,831 | 81,904,081 | 307,458 | 2,002.074 | 0 | 2.326 | 650.768 |
+| S1 | 11,970,019 | 69,720,774 | 81,904,081 | 307,158 | 2,010.290 | 0 | 2.186 | 612.215 |
+| S2 | 10,255,903 | 67,820,607 | 81,904,081 | 305,704 | 1,912.630 | 4.622 | 2.163 | 595.429 |
+| S3 | 10,255,903 | 67,820,607 | 81,904,081 | 305,703 | 1,944.197 | 4.925 | 2.197 | 599.240 |
+| S4 | 10,255,903 | 67,820,607 | 2,965,844 | 309,084 | 1,965.129 | 6.808 | 2.200 | 476.756 |
+| S5 | 10,255,903 | 67,820,607 | 2,965,844 | 309,097 | 2,000.459 | 5.983 | 2.124 | 457.971 |
+| Final | 10,255,903 | 67,820,607 | 2,965,844 | 304,126 | 1,923.874 | 6.442 | 2.282 | 482.238 |
+
+#### Without lattice2
+
+| Build | Allocations | Indirect | Checks | Bytes | Build ms | Flow ms | V8 ms | Run ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 5,051,282 | 1,789,509 | 10,520,757 | 276,883 | 1,842.273 | 0 | 2.098 | 100.239 |
+| S1 | 5,051,282 | 1,789,509 | 10,520,757 | 276,733 | 1,844.076 | 0 | 1.980 | 97.249 |
+| S2 | 5,051,282 | 1,603,458 | 10,520,757 | 275,919 | 1,755.650 | 3.956 | 1.939 | 96.293 |
+| S3 | 5,051,282 | 1,603,458 | 10,520,757 | 275,919 | 1,781.972 | 4.529 | 1.994 | 97.743 |
+| S4 | 5,051,282 | 1,603,458 | 2,810,471 | 279,314 | 1,805.035 | 6.305 | 1.983 | 86.983 |
+| S5 | 5,051,282 | 1,603,458 | 2,810,471 | 279,316 | 1,839.330 | 5.436 | 1.943 | 89.394 |
+| Final | 5,051,282 | 1,603,458 | 2,810,471 | 274,522 | 1,767.854 | 5.972 | 2.074 | 90.519 |
+
+#### test-basics
+
+| Build | Allocations | Indirect | Checks | Bytes | Build ms | Flow ms | V8 ms | Run ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 361,679 | 6,631 | 44,062 | 2,013,346 | 5,294.548 | 0 | 4.295 | 152.516 |
+| S1 | 361,679 | 6,631 | 44,062 | 2,013,250 | 5,327.759 | 0 | 4.519 | 152.449 |
+| S2 | 361,679 | 6,223 | 44,062 | 2,013,230 | 5,519.391 | 78.699 | 4.476 | 152.320 |
+| S3 | 361,679 | 6,223 | 44,062 | 2,013,135 | 5,633.748 | 85.515 | 4.433 | 151.935 |
+| S4 | 361,679 | 6,223 | 38,559 | 2,089,201 | 5,526.624 | 93.191 | 4.864 | 158.622 |
+| S5 | 361,679 | 6,223 | 38,559 | 2,089,276 | 5,595.888 | 94.749 | 4.900 | 158.872 |
+| Final | 361,679 | 6,223 | 38,559 | 2,000,138 | 5,526.168 | 94.130 | 4.282 | 150.132 |
+
+### Baseline to final
+
+| Workload | Indirect calls removed | Checks removed | Wasm Δ B | Build Δ | Before ms | After ms | Run Δ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tak | 0 | 381,657 | -84 | -12.11% | 2.388 | 2.151 | -9.92% |
+| cpstak | 0 | 1 | -6 | -3.57% | 4.858 | 4.957 | +2.04% |
+| scheme-c2 | 0 | 10,001 | -162 | -9.07% | 5.511 | 5.755 | +4.42% |
+| scheme-i2 | 0 | 1,312,501 | -275 | +1.36% | 12.636 | 10.972 | -13.17% |
+| lattice2 | 23,274,173 | 71,227,951 | -971 | -2.37% | 550.529 | 391.719 | -28.85% |
+| mazefun | 6,050 | 1,100,351 | -294 | -8.11% | 21.425 | 19.943 | -6.92% |
+| nfa | 0 | 4,060,001 | -94 | -7.10% | 22.784 | 17.256 | -24.26% |
+| deriv | 90,000 | 90,001 | -599 | -11.12% | 2.600 | 2.492 | -4.12% |
+| dderiv | 90,000 | 40,001 | -323 | -4.92% | 3.101 | 2.984 | -3.75% |
+| nqueens | 0 | 330,521 | -36 | -5.27% | 5.194 | 4.843 | -6.75% |
+| earley | 1 | 385,200 | -452 | +5.01% | 7.322 | 6.507 | -11.13% |
+| fft | 0 | 51 | -36 | -0.69% | 12.422 | 12.659 | +1.91% |
+| All 12 | 23,460,224 | 78,938,237 | -3,332 | -3.91% | 650.768 | 482.238 | -25.90% |
+| Without lattice2 | 186,051 | 7,710,286 | -2,361 | -4.04% | 100.239 | 90.519 | -9.70% |
+| test-basics | 408 | 5,503 | -13,208 | +4.37% | 152.516 | 150.132 | -1.56% |
+
+The following totals cover one batch of the twelve programs. Callback and typed binary calls are subsets of indirect calls.
+
+| Metric | Baseline | Final | Difference | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Closures | 689,731 | 689,731 | 0 | +0.00% |
+| Free arrays | 537,006 | 537,006 | 0 | +0.00% |
+| Free slots | 3,151,102 | 3,151,102 | 0 | +0.00% |
+| Args arrays | 2,937,808 | 1,223,692 | -1,714,116 | -58.35% |
+| Args slots | 4,897,764 | 3,183,648 | -1,714,116 | -35.00% |
+| Pairs | 7,805,474 | 7,805,474 | 0 | +0.00% |
+| Tracked allocations | 11,970,019 | 10,255,903 | -1,714,116 | -14.32% |
+| Direct calls | 74,525,932 | 96,272,040 | 21,746,108 | +29.18% |
+| Indirect calls | 91,280,831 | 67,820,607 | -23,460,224 | -25.70% |
+| Typed callbacks | 6,000,011 | 6,000,011 | 0 | +0.00% |
+| Inline typed binary | 0 | 59,941,196 | 59,941,196 | — |
+| One observed target (sites) | 30 | 15 | -15 | -50.00% |
+| Two observed targets (sites) | 11 | 11 | 0 | +0.00% |
+| One-value checks | 81,904,081 | 2,965,844 | -78,938,237 | -96.38% |
+| Program bytes | 307,458 | 304,126 | -3,332 | -1.08% |
+| Including shared runtime | 1,398,627 | 1,395,295 | -3,332 | -0.24% |
+| WebRacket ms | 2,002.074 | 1,923.874 | -78.200 | -3.91% |
+| V8 program ms | 2.326 | 2.282 | -0.043 | -1.86% |
+| V8 shared ms | 2.659 | 2.626 | -0.033 | -1.23% |
+| Execution ms | 650.768 | 482.238 | -168.530 | -25.90% |
+
+### Interpretation and verification
+
+The suite saves 168.530 ms, of which 158.810 ms comes from lattice2.
+Excluding it, 7,710,286 fewer checks (-73.29%) accompany a 9.70%
+reduction in execution time and unchanged allocations. The largest
+remaining check count belongs to fft (1,851,060). The largest remaining
+indirect workload outside lattice2 is scheme-c2 (1,162,000 calls).
+
+To investigate the three slower programs, we repeated each in twelve
+alternating fresh process pairs with 36 samples per build. The final
+program won four rounds in cpstak (4.694 to 4.765 ms, +1.52%), six in
+scheme-c2 (5.622 to 5.621 ms, -0.03%) and three in fft (12.361 to
+12.648 ms, +2.32%). No indirect call counts changed in those programs.
+Only one check disappeared in cpstak and 51 in fft. Profile those
+two before attributing the differences to any particular instruction.
+For the next analysis experiment, measure which primitive result facts
+could safely discharge the remaining fft checks. Keep the two-token
+limit unless broader workloads justify widening it.
+
+Build timings include three warm compilations per program in rotated
+workload order after warmup. The builds for different revisions ran
+sequentially and some overlapped independent verification. Small build
+and V8 differences are sensitive to load. In particular, the lower
+aggregate compiler time does not establish that the analysis speeds
+compilation. The observer measured graph construction, solving,
+single-result inference and target extraction directly. This took
+6.442 ms (0.33% of compilation) in the final suite and 94.130 ms
+(1.70%) in test-basics. The latter took 231.620 ms longer to compile
+(+4.37%), a cost worth profiling separately from solver time.
+
+Run measurements used ordinary split modules. Stages rotated through
+fresh Node processes with a baseline, followed by a dedicated alternating
+baseline and final run for the headline comparison. For each program,
+three fresh processes checked five batches each against native Racket.
+We discarded two warmups per process and report the median of nine batch
+times. For test-basics, we used nine fresh entry invocations per chunk
+and summed chunk medians. V8 times cover WebAssembly.compile, reported
+separately for programs and the shared runtime. Shared time is a pooled
+median counted once. Compare the S4/S5 dispatch repeat above for the
+incremental effect of dispatch, since the main table spans separate runs.
+
+Counters came from separately validated, instrumented copies of the
+program and runtime. Closure counts combine inline and array layouts by
+capture width. Eight runtime allocations in test-basics have a dynamic
+width. Free and Args slots are reported separately from object counts.
+Direct calls count lifted program entries, excluding adapters, primitive
+calls and runtime internals. Indirect counts include typed workers.
+For instance, 1,714,116 first-class primitive calls disappear from the
+indirect column without entering the direct column. The CSV separates
+arity and tail position. The sites and calls rows group emitted sites
+by observed code identities, with primitive objects identified separately.
+The proved rows count static LANF applications before worker generation.
+Neither the number of dynamic environments nor the observed number of
+targets establishes a compiler proof. Every observed target histogram
+sums to the independently counted indirect total.
+
+The final run through tools/verify-separate.py with an explicit Racket
+9.3.0.2 passed 308 checks, including 205 compiler checks, plus the
+separate primitive-dispatch regression and its four-response browser
+case. The latter checked exact output, source-free reuse and recovery.
+We inspected closure-conversion dumps and emitted Wasm and validated
+the modules with wasm-tools. Focused regressions compare actual Node
+output with native evaluation, including caught contract, arity and
+value-count errors. The test-basics oracle was the fresh original
+compiler output, chunked at 80,000 using the no-stdlib result-tree helper.
+All six outputs matched byte for byte at each retained stage, including
+the pre-existing false leaves inexact-real? and printer boolean parameters.
+
+As an additional diagnostic we evaluated 1,110 result expressions
+individually in sandboxed native Racket. Of these, 795 matched, 266
+could not run in that context (including WebRacket-only bindings), and
+49 returned different results, including platform and error-message
+expectations. All 49 were already present in the byte-identical baseline.
+This diagnostic cannot substitute for the WebRacket-specific suite.
+
+### Complexity and scaling
+
+Let N count IR nodes, formal parameters, operands and capture occurrences.
+Each site subscribes to one operator. Each cell emits at most two concrete
+tokens and one widening event. Each concrete operator can install at most
+one edge per actual argument plus a return edge. Even when both alternatives
+are projections, each can see at most two immutable pair tokens. Escaping a
+procedure or pair visits its formals or fields once globally. Future facts
+at a widened cell are exposed without re-emitting them to all subscribers.
+The reverse result graph visits each return dependency at most once after
+a failure. Result-position walks skip initializer bodies checked separately.
+With expected constant-time indexed lookup, the additional analysis uses
+expected O(N) time and O(N) space. This bound applies to the new analysis only.
+
+[flow-scaling.rkt](flow-scaling.rkt) builds nine synthetic graph families
+at seven sizes from 128 to 8,192, five repetitions each. All 477 checks
+passed. Each doubling kept nodes, subscriptions and deliveries within
+twice the preceding count plus four. At 8,192, alias chains took 0.258 ms,
+mutual recursion 3.954 ms, shared calls 0.712 ms, overflow 5.850 ms and
+pair projections 1.078 ms. Maximum deliveries were 65,536. Maximum
+cumulative allocation was 11,057,168 bytes. Cumulative allocation measures
+allocation traffic. We did not measure peak residency. The scaling CSV includes all
+sizes and the allocation sample from the median-time run.
