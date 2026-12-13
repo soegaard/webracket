@@ -70,10 +70,19 @@
      (define (unsafe b)
        (define f (if b (pick #t 1) #f))
        (f 1 2))
+     (define choose-arity
+       (case-lambda
+         [(g) (g 9)]
+         [(g b) ((if b g (make-adder 2)) 4)]))
+     (define (shadow-primitive car)
+       (define project car)
+       (project (cons 41 42)))
      (define (wrong b)
        (define f (if b (pick #t 1) (lambda (x) x)))
        (f 1 2))
      (list (both #t 8) (both #f 8) (mixed #f 8)
+           (choose-arity (make-adder 8)) (choose-arity sub1 #t)
+           (choose-arity sub1 #f) (shadow-primitive cdr)
            (dispatch (pick #t 7) 5) (dispatch (pick #f 12) 5)
            (binary #t 14) (binary #f 18) (binary #t 23)
            (contract (lambda () (unsafe #f))) (contract (lambda () (wrong #f)))

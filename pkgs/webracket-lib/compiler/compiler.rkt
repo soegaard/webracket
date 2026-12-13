@@ -17237,6 +17237,13 @@
         [(case-lambda ,s ,ab* ...)
          ab*]))
 
+    (define source-arities (make-hasheq))
+    ;; abstraction-arity : LANF Abstraction -> integer?
+    ;;   Count formals once, even for many short calls with the wrong arity.
+    (define (abstraction-arity ab)
+      (hash-ref! source-arities ab
+                 (lambda () (source-formals->arity (abstraction-formals ab)))))
+
     ;; unique-case-arm-match : LANF CaseAbstraction natural?
     ;;                      -> (or/c (list any/c natural? integer?) #f)
     ;;   Return the uniquely matching arm, its index, and arity marker for argc,
@@ -17245,7 +17252,7 @@
       (define matches
         (for/list ([ab (in-list (case-abstraction-arms cab))]
                    [i  (in-naturals)]
-                   #:do [(define ar (source-formals->arity (abstraction-formals ab)))]
+                   #:do [(define ar (abstraction-arity ab))]
                    #:when (arity-accepts-count? ar argc))
           (list ab i ar)))
       (match matches
@@ -17412,7 +17419,7 @@
        `(app ,s ,ae0 ,ae* ...)]
        [else
         (define ab target)
-        (define ar (source-formals->arity (abstraction-formals ab)))
+        (define ar (abstraction-arity ab))
         (cond
           [(known0-only-binding-of x)
            `(known0app ,s ,(label-of ab) ,ar ,ae* ...)]
@@ -17443,8 +17450,7 @@
     [(app ,s ,x ,ae1 ...)
      (guard (and (current-self) (id=? x (current-self))
                  (not (current-debug-procedures?)) (not (current-debug-allocations?))
-                 (= (source-formals->arity (abstraction-formals (current-abstraction)))
-                    (length ae1))))
+                 (= (abstraction-arity (current-abstraction)) (length ae1))))
      (define ae* (map AExpr ae1))
      `(selfapp ,s ,(label-of (current-abstraction)) ,(length ae1) ,ae* ...)]
     [(app ,s ,ae ,ae1 ...)
@@ -18478,10 +18484,10 @@
   (for/hasheq ([site (in-hash-keys calls)] #:when (all-one? site #f))
     (values site #t)))
 
-;; analyze-procedure-flow : LANF+closure procedure? -> (values hasheq? hasheq?)
+;; analyze-procedure-flow : LANF+closure procedure? procedure? -> (values hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
 ;;   Opaque consumers include globals, mutation, imports and unsupported calls.
-(define (analyze-procedure-flow tree local?)
+(define (analyze-procedure-flow tree local? primitive-reference?)
   (define g (make-flow))
   (define vars (make-free-id-table))
   (define labels (make-hasheq))
@@ -18534,7 +18540,7 @@
     (nanopass-case (LANF+closure Expr) e
       [,x (cond
             [(local? x) (binding x)]
-            [(and (memq (primitive-symbol x) '(car cdr cons)) (compiler-primitive? x))
+            [(and (memq (primitive-symbol x) '(car cdr cons)) (primitive-reference? x))
              (flow-node g (primitive-symbol x))]
             [else unknown])]
       [(free-ref ,x ,i) (if (local? x) (binding x) unknown)]
@@ -18591,6 +18597,8 @@
       [(direct0app ,s ,l ,ar ,ae1 ...) (invoke e (target l) (map sub ae1))]
       [(selfapp ,s ,l ,ar ,ae1 ...) (invoke e (target l) (map sub ae1))]
       [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...)
+       ;; Do not depend on seeing the enclosing case closure as a value.
+       (expose! (target l))
        (for ([a (in-list ae1)]) (expose! (sub a))) unknown]))
 
   ;; label! : variable? ConvertedAbstraction -> void?
@@ -18827,10 +18835,15 @@
     (define (global-variable? v)
       ; a global (wasm) varible is unboxed
       (non-literal-constant? (syntax-e (variable-id v))))
+    ;; primitive-reference? : variable? -> boolean?
+    ;;   Exclude global and module bindings even when they have a primitive name.
+    (define (primitive-reference? x)
+      (and (not (top-variable? x)) (not (module-variable? x)) (compiler-primitive? x)))
     (define-values (call-targets single-calls)
       (if (and (eq? (α-rename-mode) 'full)
                (not (current-debug-procedures?)) (not (current-debug-allocations?)))
-          (time-gen "procedure-flow" (lambda () (analyze-procedure-flow T local-variable?)))
+          (time-gen "procedure-flow"
+            (lambda () (analyze-procedure-flow T local-variable? primitive-reference?)))
           (values (hasheq) (hasheq))))
     (define diagnostic-symbols (make-hasheq))
     ;; top-reference-symbol-expr : variable? -> datum?
