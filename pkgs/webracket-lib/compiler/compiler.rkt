@@ -537,6 +537,8 @@
 
 (define letrec-initialization-set-key 'webracket:letrec-initialization-set?)
 (define letrec-placeholder-key        'webracket:letrec-placeholder?)
+;; Only assignment conversion can nominate a fresh, private lexical cell.
+(define lexical-cell-key (gensym 'lexical-cell))
 (define original-variable-name-key    'webracket:original-variable-name)
 
 ;; variable-error-name : variable? -> symbol?
@@ -10302,7 +10304,11 @@
         [(formals (,x ...))            x]
         [(formals (,x0 ,x1 ... . ,xd)) (cons x0 (append x1 (list xd)))]
         [(formals ,x)                  (list x)]))
-    (define (Boxed e)   (with-output-language (LFE2+ Expr) `(app ,h ,(var:boxed)   ,e)))
+    ;; Boxed : LFE2+-Expr [boolean?] -> LFE2+-Expr
+    ;;   Mark single-binding cells whose storage can be decided after closure conversion.
+    (define (Boxed e [candidate? #f])
+      (define header (if candidate? (syntax-property h lexical-cell-key #t) h))
+      (with-output-language (LFE2+ Expr) `(app ,header ,(var:boxed) ,e)))
     (define (Unboxed e) (with-output-language (LFE2+ Expr) `(app ,h ,(var:unboxed) ,e)))
     (define (Undefined) (with-output-language (LFE2+ Expr) `(quote ,h ,datum:undefined)))
     (define (letrec-initialization-set? s)
@@ -10323,7 +10329,7 @@
           e
           (match n
             [0 e]
-            [1 (if (mutable? (first xs)) (Boxed e) e)]
+            [1 (if (mutable? (first xs)) (Boxed e (not (placeholder-rhs? e))) e)]
             [_ (with-fresh* (ts xs)
                  (with-output-language (LFE2+ Expr)
                    (let ([bt (for/list ([x xs] [t ts])
@@ -17824,6 +17830,52 @@
     (define (ClosureAllocation*    CAs) (for-each ClosureAllocation    CAs))
     (define (RawProvideSpec*      RPSs) (for-each RawProvideSpec      RPSs))
 
+    ;; Local loops have already replaced some capturing lambdas. A location
+    ;; still passed to a closure or a specialized entry must remain shared.
+    ;; Full alpha-renaming gives lexical locals unique names. A raw use
+    ;; permanently rejects that name, even if a lifted label is visited first.
+    (define cells
+      (and (eq? (α-rename-mode) 'full)
+           (not (current-debug-allocations?)) (not (current-debug-procedures?))
+           (make-hasheq)))
+
+    ;; reject-cell! : variable? -> void?
+    ;;   Preserve the box whenever its identity can be observed.
+    (define (reject-cell! x)
+      (when cells (hash-set! cells (syntax-e (variable-id x)) #f)))
+
+    ;; register-cell! : (listof variable?) LANF+closure-CExpr -> void?
+    ;;   Record the exact constructor site of a fresh, single-valued binding.
+    (define (register-cell! xs ce)
+      (when (and cells (pair? xs) (null? (cdr xs)))
+        ;; ANF can put operand temporaries before the constructor. Follow
+        ;; only the result path, leaving their evaluation and checks intact.
+        (let loop ([rhs ce])
+          (nanopass-case (LANF+closure Expr) rhs
+            [(scoped-rhs ,s ,e) (loop e)]
+            [(let-values ,s ([(,x ...) ,ce0] ...) ,e) (loop e)]
+            [(primapp ,s ,pr ,ae)
+             (when (and (syntax? s) (syntax-property s lexical-cell-key)
+                        (eq? (primitive-symbol pr) 'boxed))
+               (define key (syntax-e (variable-id (car xs))))
+               (hash-set! cells key (and (not (hash-has-key? cells key)) (list rhs))))]
+            [else (void)]))))
+
+    ;; visit-primitive! : LANF+closure-CExpr variable? (listof LANF+closure-AExpr) -> void?
+    ;;   Only the cell operand of a direct read or write may bypass rejection.
+    (define (visit-primitive! ce pr args)
+      (cond
+        [(and cells (pair? args) (variable? (car args))
+              (case (primitive-symbol pr)
+                [(unboxed)    (null? (cdr args))]
+                [(set-boxed!) (and (pair? (cdr args)) (null? (cddr args)))]
+                [else #f]))
+         (define key   (syntax-e (variable-id (car args))))
+         (define sites (hash-ref cells key #f))
+         (hash-set! cells key (and sites (cons ce sites)))
+         (AExpr* (cdr args))]
+        [else (AExpr* args)]))
+
     (define top
       (top-level-global-interface-variables
        (current-imported-top-level-globals))) ; top (outside modules)
@@ -17876,7 +17928,7 @@
     [(formals ,x)                  ((add!) (list x))])
 
   (AExpr : AExpr (AE) -> * ()
-    [,x                      #f]
+    [,x                      (reject-cell! x)]
     [,cca                    (CaseClosureAllocation cca)]
     [,ca                     (ClosureAllocation ca)]
     [(quote ,s ,d)           #f]
@@ -17885,13 +17937,14 @@
     ;       In this pass we are only looking for variables that
     ;       need to be stored in closures.
     [(top ,s ,x)                  #f]
+    [(variable-reference ,s (non-top ,s0 ,x)) (reject-cell! x)]
     [(variable-reference ,s ,vrx) #f]
     [(self-ref ,x)                #f]
-    [(free-ref ,x ,i)             #f])
+    [(free-ref ,x ,i)             (reject-cell! x)])
 
   (CExpr : CExpr (CE) -> * ()
     [,ae                           (AExpr ae)]
-    [(set! ,s ,x ,ae)              (AExpr ae)]
+    [(set! ,s ,x ,ae)              (reject-cell! x) (AExpr ae)]
     [(if  ,s ,ae0 ,e1  ,e2)        (AExpr ae0) (Expr e1)   (Expr e2)]
     [(wcm ,s ,ae0 ,ae1 ,e)         (AExpr ae0) (AExpr ae1) (Expr e)]
     [(app ,s ,ae  ,ae1 ...)        (AExpr* (cons ae ae1))]
@@ -17901,7 +17954,7 @@
     [(direct0app ,s ,l ,ar ,ae1 ...)      (AExpr* ae1)]
     [(selfapp ,s ,l ,ar ,ae1 ...)         (AExpr* ae1)]
     [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...) (AExpr* (cons ae0 ae1))]
-    [(primapp   ,s ,pr ,ae1 ...)   (AExpr* ae1)]
+    [(primapp   ,s ,pr ,ae1 ...)   (visit-primitive! CE pr ae1)]
     [(closedapp ,s ,ca ,ae1 ...)   (ClosureAllocation ca) (AExpr* ae1)]
     [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (loc!* x1) (AExpr* ae) (Expr e)]
     [(loop-jump ,s ,x ,ae ...)     (AExpr* ae)]
@@ -17910,7 +17963,11 @@
     [(begin0    ,s ,e0 ,e1 ...)    (Expr* (cons e0 e1))])
 
   (Expr : Expr (E) -> * ()
-     [(let-values    ,s ([(,x ...) ,ce] ...) ,e) (for-each loc!* x) (CExpr* ce) (Expr e)]
+     [(let-values ,s ([(,x ...) ,ce] ...) ,e)
+      (for-each register-cell! x ce)
+      (for-each loc!* x)
+      (CExpr* ce)
+      (Expr e)]
      [(letrec-values ,s ([(,x ...) ,ce] ...) ,e) (for-each loc!* x) (CExpr* ce) (Expr e)]
      [,ce (CExpr ce)])
 
@@ -17955,11 +18012,19 @@
   ;      (cons module-name1  (list from-name alpha-renamed-name) ...)
   ;      ...)
   
-  ; (displayln sets)
+  ;; Index just the approved operations by node identity. No binding
+  ;; requires a second walk over its body.
+  (define local-cell-ops
+    (if cells
+        (for*/hasheq ([sites (in-hash-values cells)] #:when sites
+                      [site (in-list sites)])
+          (values site #t))
+        (hasheq)))
   (values (first  sets)
           (second sets)
           (third  sets)
-          (group-provides)))
+          (group-provides)
+          local-cell-ops))
 
 (module+ test
   ;; The wrapper has this module's context; the inserted definition has the
@@ -17995,7 +18060,7 @@
     (check-eq? (syntax-e (variable-id (first xs)))
                (syntax-e (variable-id (second xs))))
     (check-false (variable=? (first xs) (second xs)))
-    (define-values (top mod loc provides)
+    (define-values (top mod loc provides _local-cell-ops)
       (classify-variables (top-global-test-program xs)))
     (check-equal? (id-set-size top) 1)
     (check-equal? (id-set-size mod) 0)
@@ -18003,7 +18068,7 @@
 
   (test-case "top-level globals: repeated definitions share one namespace slot"
     (define x (variable #'top-global-repro))
-    (define-values (top mod loc provides)
+    (define-values (top mod loc provides _local-cell-ops)
       (classify-variables (top-global-test-program (list x x))))
     (check-equal? (id-set-size top) 1))
 
@@ -18020,7 +18085,7 @@
              ([(,x) (quote ,#'here ,(datum #'1 1))]
               [(,y) (quote ,#'here ,(datum #'2 2))])
              (quote ,#'here ,(datum #'0 0))))))
-    (define-values (top mod loc provides) (classify-variables program))
+    (define-values (top mod loc provides _local-cell-ops) (classify-variables program))
     (check-equal? (id-set-size top) 0)
     (check-equal? (id-set-size mod) 2)
     (check-equal? (id-set-size loc) 2)
@@ -18030,7 +18095,7 @@
     (define xs
       (for/list ([i (in-range 2)])
         (variable (datum->syntax #f (string->uninterned-symbol "same-name")))))
-    (define-values (top mod loc provides)
+    (define-values (top mod loc provides _local-cell-ops)
       (classify-variables (top-global-test-program xs)))
     (check-equal? (id-set-size top) 2))
 
@@ -18041,7 +18106,7 @@
                      [current-exported-top-level-globals (seteq 'top-global-repro)]
                      [current-imported-top-level-global-module-name "provider"]
                      [current-frontend-cache-enabled? #f])
-        (define-values (top mod loc provides)
+        (define-values (top mod loc provides _local-cell-ops)
           (classify-variables (top-global-test-program (top-global-test-variables))))
         (check-equal? (id-set-size top) 1)
         (define wasm (comp mixed-context-top-global-source))
@@ -18810,7 +18875,7 @@
             (apply values vals))
           (thunk)))
     ;; 1. Classify variables
-    (define-values (top-vars module-vars local-vars provides)
+    (define-values (top-vars module-vars local-vars provides local-cell-ops)
       (time-gen "classify-variables"
         (λ ()
           (classify-variables T))))
@@ -19621,6 +19686,22 @@
                                 [y         `(block 
                                              ,(Expr   e0 y         '<stat>)
                                              ,@(Expr* e1 '<effect> '<stat>))])]
+
+    ;; Keep each read at its ANF evaluation point. In particular a later
+    ;; operand may assign to the same local before the enclosing call.
+    [(primapp ,s ,pr ,ae1 ...)
+     (guard (hash-ref local-cell-ops ce #f))
+     (case (primitive-symbol pr)
+       [(boxed unboxed) (CExpr (car ae1) dd cd)]
+       [(set-boxed!)
+        (define write (Store! (car ae1) (AExpr2 (cadr ae1) <value>)))
+        (define v '(global.get $void))
+        (match dd
+          ['<effect> write]
+          ['<value> (if (eq? cd <return>)
+                        `(block ,write (return ,v))
+                        `(block (result (ref eq)) ,write ,v))]
+          [y `(block ,write ,(Store! y v))])])]
 
     ;; Inline Primitives. Inlining.
     [(primapp ,s ,pr ,ae1 ...)

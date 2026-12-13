@@ -231,8 +231,8 @@
     (check-false (compiler:single-valued-primitive? (quote-syntax boxed #:local)))
     (check-false (compiler:single-valued-primitive? (quote-syntax unboxed #:local)))))
 
-(test-case "Wasm keeps compiler box operations and omits their result checks"
-  (define source #'(lambda (arg) (let ([x 0]) (set! x (+ x arg)) (cons x x))))
+(test-case "Wasm keeps shared compiler box operations and omits their result checks"
+  (define source #'(lambda (arg) (let ([x 0]) (set! x (+ x arg)) (cons x (lambda () x)))))
   (for ([mode '(legacy metadata)])
     (define seen (mutable-seteq))
     ;; inspect : datum? -> void?
