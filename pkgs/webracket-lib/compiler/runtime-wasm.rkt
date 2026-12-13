@@ -550,7 +550,7 @@
           (for/list ([f (in-list dls)]
                      #:when (match f
                               [(list* 'func _ (list 'type type) _)
-                               (or (memq type '($Prim2 $Prim3 $Prim4 $Prim5))
+                               (or (memq type '($Prim2 $Prim3 $Prim4 $Prim5 $ContinuationCode))
                                    (for/or ([sig (in-list scalar-signatures)])
                                      (eq? type (scalar-signature-type sig))))]
                               [_ #f]))

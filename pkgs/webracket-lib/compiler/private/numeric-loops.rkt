@@ -484,13 +484,17 @@
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
+          [(return_call_ref)
+           (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
            (cond
              [(eq? (cadr x) '$dispatch-unary) (set! invokes? #t)]
              [(and (eq? (cadr x) name)
                    (for/or ([a (in-list (cddr x))])
                      (and (pair? a) (eq? (car a) 'struct.new)
-                          (memq (cadr a) '($Closure $Closure1 $Closure2 $Closure3 $ArrayClosure)))))
+                          (memq (cadr a) '($Closure $Closure1 $Closure2 $Closure3 $ArrayClosure
+                                          $Continuation $Continuation1 $Continuation2 $Continuation3
+                                          $Continuation4 $Continuation5)))))
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))

@@ -61,6 +61,9 @@ def call_key(caller, head, children, text):
         if arity not in (1, 2) or children[-1][2] != '$callback':
             raise ValueError(f'Unexpected typed callback in {caller}')
         kind = 'indirect'
+    elif target == '$ContinuationCode':
+        arity = 1
+        kind = 'indirect'
     elif target == '$BinaryClosureCode':
         arity = 2
         kind = 'indirect'
@@ -70,7 +73,9 @@ def call_key(caller, head, children, text):
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
         entry = target.removesuffix('.f64')
-        if entry.endswith('.scalar'):
+        if entry.endswith('.cps'):
+            arity = len(children)  # private worker has no environment argument
+        elif entry.endswith('.scalar'):
             # Private tail helpers pass their captures before the source operands.
             worker = re.search(r'\.env([1-6])\.scalar$', entry)
             prefix = int(worker[1]) if worker else (0 if '.known0.' in entry else 1)
@@ -122,6 +127,9 @@ def instrument(source, dest, module):
             edits.append((end - 1, increment('Pair')))
         elif op in ('call', 'return_call') and target == '$expect-one-value':
             edits.append((end - 1, increment('expect-one-value')))
+        elif op == 'struct.new' and re.fullmatch(r'\$Continuation[1-5]?', target):
+            width = target[len('$Continuation'):] or '0'
+            edits.append((head.end(), increment('closure.' + width)))
         elif op == 'struct.new' and target in (
                 '$Closure', '$Closure1', '$Closure2', '$Closure3', '$ArrayClosure'):
             if target == '$ArrayClosure':

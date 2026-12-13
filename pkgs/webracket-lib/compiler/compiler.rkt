@@ -16853,6 +16853,7 @@
          (closure-conversion-analysis T))
     (define-values (_base-needs-ht origin-ht)
       (determine-direct-helper-base-needs! T free-ht abs kind-ht))
+    (current-private-continuations (make-hasheq))
     (current-direct-letrec-representation-labels (make-hasheq))
     (current-inline-small-closure-arities (make-hasheq))
     (current-known0-direct-labels (make-hasheq))
@@ -16923,6 +16924,83 @@
   (ModuleLevelForm (mf)
     (+ (define-label l cab))))
 
+
+;; private-continuation-family : variable? LANF+closure-Expr hash? -> (or/c #f hash?)
+;;   Prove a single-entry family after lifting. The last worker parameter is
+;;   either a fresh unary lambda or the unchanged parameter on a back edge.
+;;   Only these lambdas may capture it. Reject all other consumers, including
+;;   non-tail calls, aliases, metadata reads, handlers and opaque transfers.
+;;   Visit each lifted body once, without enumerating possible call targets.
+(define (private-continuation-family worker entry lifted)
+  (define family (make-hasheq))
+  (define invoked? #f)
+  (define recursive? #f)
+  (define params
+    (nanopass-case (LANF+closure ConvertedAbstraction) (hash-ref lifted worker)
+      [(λ ,s ,ar (formals (,x ...)) ,e) x]
+      [else '()]))
+  (define arity (length params))
+  (define continuation (and (pair? params) (last params)))
+  ;; continuation? : AExpr -> boolean?
+  ;;   Follow the original alpha-renamed binding through free references.
+  (define (continuation? a)
+    (nanopass-case (LANF+closure AExpr) a
+      [,x (variable=? x continuation)]
+      [(free-ref ,x ,i) (variable=? x continuation)]
+      [else #f]))
+  ;; ordinary? : AExpr -> boolean?
+  ;;   Exclude nested constructors and any use of the private value as data.
+  (define (ordinary? a)
+    (nanopass-case (LANF+closure AExpr) a
+      [,x (not (continuation? a))]
+      [(free-ref ,x ,i) (not (continuation? a))]
+      [(quote ,s ,d) #t]
+      [else #f]))
+  ;; fresh? : AExpr -> boolean?
+  ;;   Check each constructor and its lifted code together. The original
+  ;;   callback may capture data from the caller, but cannot capture k.
+  (define (fresh? a)
+    (nanopass-case (LANF+closure AExpr) a
+      [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
+       (and (= ar 1) (not (eq? k 'direct)) (<= (length ae1) 5)
+            (not (hash-has-key? family l))
+            (for/and ([v (in-list ae1)]) (or (ordinary? v) (continuation? v)))
+            (begin
+              (hash-set! family l (length ae1))
+              (nanopass-case (LANF+closure ConvertedAbstraction) (hash-ref lifted l)
+                [(λ ,s ,ar (formals (,x)) ,e) (safe? e #t)]
+                [else #f])))]
+      [else #f]))
+  ;; transfer? : variable? list? boolean? -> boolean?
+  ;;   Preserve the final argument position at every edge to the worker.
+  (define (transfer? label args initial?)
+    (and (variable=? label worker) (= (length args) arity)
+         (andmap ordinary? (drop-right args 1))
+         (let ([v (last args)])
+           (or (and (not initial?) (continuation? v))
+               (and (fresh? v)
+                    (begin (unless initial? (set! recursive? #t)) #t))))))
+  ;; safe? : Expr boolean? -> boolean?
+  ;;   Allow ordinary ANF computations and branches around tail transfers.
+  (define (safe? expr tail?)
+    (nanopass-case (LANF+closure Expr) expr
+      [(let-values ,s (((,x ...) ,ce*) ...) ,e)
+       (and (for/and ([rhs (in-list ce*)]) (safe? rhs #f)) (safe? e tail?))]
+      [(if ,s ,ae ,e1 ,e2) (and (ordinary? ae) (safe? e1 tail?) (safe? e2 tail?))]
+      [(primapp ,s ,pr ,ae1 ...) (andmap ordinary? ae1)]
+      [(app ,s ,ae0 ,ae1)
+       (and tail? (continuation? ae0) (ordinary? ae1) (begin (set! invoked? #t) #t))]
+      [(selfapp ,s ,l ,ar ,ae1 ...) (and tail? (transfer? l ae1 #f))]
+      [(direct0app ,s ,l ,ar ,ae1 ...) (and tail? (transfer? l ae1 #f))]
+      [,ae (ordinary? ae)]
+      [else #f]))
+  (and continuation (<= arity 9)
+       (nanopass-case (LANF+closure Expr) entry
+         [(direct0app ,s ,l ,ar ,ae1 ...) (transfer? l ae1 #t)]
+         [else #f])
+       (nanopass-case (LANF+closure ConvertedAbstraction) (hash-ref lifted worker)
+         [(λ ,s ,ar ,f ,e) (safe? e #t)])
+       invoked? recursive? family))
 
 (define-pass finish-closure-conversion : LANF (T free-ht kind-ht binder-ht extended-ht direct-callees-ht disqualified-ht origin-ht labels-ht) -> LANF+closure ()
   (definitions
@@ -17633,9 +17711,20 @@
               (hash-set! self-binders ab (car binders)))]
            [else (void)]))
        (define ce** (map CExpr ce*))
+       (define entry (Expr e))
+       ;; Commit the whole family atomically, after checking every incoming
+       ;; argument and use. The worker itself has no closure or public entry.
+       (when (and (pair? xs) (null? (cdr ce**)) (set-in? (car xs) label-only-workers))
+         (define worker (label-of (car abs)))
+         (define family (private-continuation-family worker entry lifted-abstractions))
+         (when family
+           (define labels (current-private-continuations))
+           (hash-set! labels (syntax-e (variable-id worker)) 'worker)
+           (for ([(l width) (in-hash family)])
+             (hash-set! labels (syntax-e (variable-id l)) width))))
        `(letrec-values ,s
           ([(,x ...) ,ce**] ...)
-          ,(Expr e)))])
+          ,entry))])
   (Abstraction     : Abstraction    (AB) -> ClosureAllocation ()
     [(λ ,s ,[f] ,e)
      (define l  (label-of AB))
@@ -18255,6 +18344,7 @@
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
          "private/numeric-loops.rkt"
+         "private/continuation-records.rkt"
          "private/vector-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
 
@@ -18298,6 +18388,8 @@
 (define current-label-map-include-form? (make-parameter #f))
 (define current-label-map-default-include-form? (make-parameter #f))
 (define current-label-map-form-labels (make-parameter #f))
+;; A private entry is either the worker or a unary callback with a known width.
+(define current-private-continuations (make-parameter (make-hasheq)))
 (define current-direct-letrec-representation-labels (make-parameter (make-hasheq)))
 (define current-inline-small-closure-arities (make-parameter (make-hasheq)))
 (define current-known0-direct-labels (make-parameter (make-hasheq)))
@@ -18794,6 +18886,15 @@
 
 (define-pass generate-code : LANF+closure (T) -> * ()
   (definitions
+    (define current-private-entry (make-parameter #f))
+    ;; private-entry : variable? -> (or/c #f 'worker natural?)
+    ;;   Look up the representation proved for this lifted procedure.
+    (define (private-entry l)
+      (hash-ref (current-private-continuations) (syntax-e (variable-id l)) #f))
+    ;; private-worker-label : variable? -> symbol?
+    ;;   Distinguish environment-free scalar calls from ordinary label calls.
+    (define (private-worker-label l)
+      (string->symbol (~a (Label l) ".cps")))
     (define current-inline-small-closure-arity
       (make-parameter #f))
     (define current-known-direct-env-arity
@@ -19391,6 +19492,10 @@
 
   (ClosureAllocation : ClosureAllocation (ca dd) -> * ()
     [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
+     (guard (exact-nonnegative-integer? (private-entry l)))
+     `(struct.new ,(continuation-type (private-entry l)) (ref.func ,(Label l))
+                  ,@(for/list ([a (in-list ae1)]) (AExpr3 a <value>)))]
+    [(closure ,s ,k ,in ,l ,ar ,ae1 ...)
      (when (known0-only-direct-label? l)
        (error 'ClosureAllocation
               "known0-only helper must not allocate an ordinary closure: ~a"
@@ -19533,6 +19638,9 @@
     [(self-ref ,x) '(local.get $clos)]
     [(free-ref ,x ,i)
      (cond
+       [(exact-nonnegative-integer? (current-private-entry))
+        (define type (continuation-type (current-private-entry)))
+        `(struct.get ,type ,(continuation-field i) (ref.cast (ref ,type) (local.get $clos)))]
        [(eq? (current-known-direct-env-arity) 1)
         (if (zero? i)
             '(local.get $env0)
@@ -20332,6 +20440,13 @@
           [_ (error)])]
        [x  (Store! x work)])]
 
+    ;; The family proof permits only unary tail calls to k. The operator is
+    ;; a local or immutable slot and the argument is an ordinary atomic value.
+    [(app ,s ,ae0 ,ae1)
+     (guard (current-private-entry))
+     (define target (AExpr3 ae0 <value>))
+     `(return_call_ref $ContinuationCode ,target ,(AExpr3 ae1 <value>)
+                       (struct.get $Continuation $code (ref.cast (ref $Continuation) ,target)))]
     ;; Keep the actual closure operand, including its dynamic environment.
     ;; Only a plain, exact-arity target can use the ordinary direct entry.
     [(app ,s ,ae ,ae1 ...)
@@ -20558,6 +20673,15 @@
                                    ['<stat>             work])]
        [y                        (Store! y work)])]
     [(direct0app ,s ,l ,ar ,ae2 ...)
+     (guard (eq? (private-entry l) 'worker))
+     (define args (for/list ([a (in-list ae2)]) (AExpr3 a <value>)))
+     (define call `(call ,(private-worker-label l) ,@args))
+     (cond
+       [(eq? cd '<return>) `(return_call ,(private-worker-label l) ,@args)]
+       [(eq? dd <effect>) `(drop ,call)]
+       [(eq? dd <value>) call]
+       [else (Store! dd call)])]
+    [(direct0app ,s ,l ,ar ,ae2 ...)
      (when (known0-only-direct-label? l)
        (error 'generate-code
               "known0-only helper must not use ordinary closure ABI direct0app: ~a"
@@ -20636,6 +20760,9 @@
                                    ['<expr>             work]
                                    ['<stat>             work])]
        [y                        (Store! y work)])]
+    [(selfapp ,s ,l ,ar ,ae2 ...)
+     (guard (eq? (private-entry l) 'worker))
+     `(return_call ,(private-worker-label l) ,@(for/list ([a (in-list ae2)]) (AExpr3 a <value>)))]
     [(selfapp ,s ,l ,ar ,ae2 ...)
      (when (known0-only-direct-label? l)
        (error 'generate-code
@@ -21394,6 +21521,19 @@
     [,g                             (GeneralTopLevelForm g dd)]
     [(#%expression ,s ,e)           (Expr e dd <stat>)]
     [(define-label ,l ,cab)
+     (guard (private-entry l))
+     ;; The worker has no environment. Private unary code receives its record
+     ;; and argument directly. Neither entry needs an exported array adapter.
+     (define role (private-entry l))
+     (match-define (list 'converted-abstraction _ locals prologue _ params body)
+       (parameterize ([current-private-entry role])
+         (ConvertedAbstraction cab #f)))
+     `(func ,(if (eq? role 'worker) (private-worker-label l) (Label l))
+            ,@(if (eq? role 'worker) '() '((type $ContinuationCode) (param $clos (ref eq))))
+            ,@params (result (ref eq))
+            ,@(drop locals (length params))
+            ,@(cdr prologue) ,body)]
+    [(define-label ,l ,cab)
      (define (convert-closure)
        (ConvertedAbstraction cab
                              (set-member? (current-module-initializer-labels)
@@ -21943,12 +22083,15 @@
   ;; Coalesce after generating the functions so initializer batch boundaries
   ;; and fresh-name numbering stay fixed. A checked-read block assigns its
   ;; scratch before the test and consumes the value before the next expression.
+  ;; finish-program : datum? -> datum?
+  ;;   Apply program-only changes without touching the cached runtime.
+  (define (finish-program program)
+    (add-continuation-types (reuse-checked-global-scratch program checked-global-scratch-names)
+                            (current-private-continuations)))
   (if (split-runtime-modules? gen)
       (struct-copy split-runtime-modules gen
-                   [program (reuse-checked-global-scratch
-                             (split-runtime-modules-program gen)
-                             checked-global-scratch-names)])
-      (reuse-checked-global-scratch gen checked-global-scratch-names))
+                   [program (finish-program (split-runtime-modules-program gen))])
+      (finish-program gen))
   )
 
 ;; > (pretty-print (language->s-expression LANF+closure))

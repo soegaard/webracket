@@ -35,6 +35,80 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "closed families use typed unary records in split and standalone programs"
+        (define program
+          '(let ()
+             (define (sum n)
+               (define (walk i k)
+                 (if (< i 1) (k 0)
+                     (walk (- i 1) (lambda (x) (k (+ x i))))))
+               (walk n (lambda (x) x)))
+             (define (branch n)
+               (define (walk i k)
+                 (if (< i 2) (k i)
+                     (walk (- i 1)
+                           (lambda (a)
+                             (walk (- i 2) (lambda (b) (k (+ a b))))))))
+               (walk n (lambda (x) x)))
+             (list (sum 50000) (branch 13))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "compact" "standalone") program split?))
+          (check-true (regexp-match? #rx"struct.new [$]Continuation2 " wat))
+          (check-true (regexp-match? #rx"return_call_ref [$]ContinuationCode " wat))
+          (when split? (check-false (regexp-match? #rx"struct.new [$]ArrayClosure " wat)))
+          (check-false (regexp-match? #rx"type [$]Continuation5 " wat))))
+      (test-case "five private captures stay inline, six fall back, forwarding preserves values"
+        (define wat
+          (check-program work "widths"
+            '(let ()
+               (define (five n)
+                 (define (walk i a b c d k)
+                   (if (< i 1) (k 0)
+                       (walk (sub1 i) b c d a (lambda (x) (k (+ x a b c d))))))
+                 (walk n 1 2 3 4 (lambda (x) (values x 5))))
+               (define (six n)
+                 (define (walk i a b c d e k)
+                   (if (< i 1) (k 0)
+                       (walk (sub1 i) b c d e a (lambda (x) (k (+ x a b c d e))))))
+                 (walk n 1 2 3 4 5 (lambda (x) x)))
+               (let-values ([(v w) (five 7)]) (list v w (six 11))))))
+        (check-true (regexp-match? #rx"struct.new [$]Continuation5 " wat))
+        (check-true (regexp-match? #rx"struct.new [$]ArrayClosure " wat)))
+      (test-case "a nested callback may forward k unchanged to the original worker"
+        (define wat
+          (check-program work "forward"
+            '(let ()
+               (define (start n offset)
+                 (define (walk i k)
+                   (if (< i 1) (k 10)
+                       (walk 0 (lambda (x) (walk (- i 1) k)))))
+                 (walk n (lambda (v) (+ v offset))))
+               (list (start 1000 2) (start 0 -7)))))
+        (check-true (regexp-match? #rx"return_call_ref [$]ContinuationCode " wat)))
+      (test-case "preserve ordinary closures for observations, opaque inputs and non-tail calls"
+        (define wat
+          (check-program work "observed"
+            '(let ()
+               (define (inspect n)
+                 (define (walk i k)
+                   (if (zero? i) (k 3)
+                       (if (procedure? k) (walk (sub1 i) (lambda (x) (k (+ x 1)))) 0)))
+                 (walk n (lambda (x) x)))
+               (define (escape n)
+                 (define (walk i k)
+                   (if (zero? i) k (walk (sub1 i) (lambda (x) (k (+ x 1))))))
+                 (walk n (lambda (x) x)))
+               (define (open n f)
+                 (define (walk i k)
+                   (if (zero? i) (k 7) (walk (sub1 i) (lambda (x) (k (+ x 1))))))
+                 (walk n f))
+               (define (after n)
+                 (define (walk i k)
+                   (if (zero? i) (k 10)
+                       (walk (sub1 i) (lambda (x) (add1 (k x))))))
+                 (walk n (lambda (x) x)))
+               (list (inspect 2) ((escape 4) 20) (open 3 sub1) (after 5)))))
+        (check-false (regexp-match? #rx"struct.new [$]Continuation" wat)))
       (test-case "nested callbacks only need the worker label, even after returning"
         (define wat
           (check-program work "recursive-label"
