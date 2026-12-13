@@ -393,7 +393,7 @@
         (if reads? 1 0)))
     (check-equal? readers 1 "only the four-capture rest procedure reads the array"))
 
-  ;; Fixed direct calls through arity four pass operands in order. At five
+  ;; Fixed direct calls through arity nine pass operands in order. At ten
   ;; the caller still needs an array and its optional allocation probe.
   (for ([debug? (in-list '(#f #t #f))])
     (parameterize ([current-debug-allocations? debug?]
@@ -405,18 +405,19 @@
       (check-regexp-match #rx"[.]scalar$" (symbol->string (second (car calls))))
       (check-equal? (fourth (car calls)) '(ref.i31 (i32.const 2)))
       (for ([expr (in-list (list #'((lambda (x y z) x) 1 2 3)
-                                 #'((lambda (x y z w) y) 1 2 3 4)))]
-            [arity (in-list '(3 4))])
+                                 #'((lambda (x y z w) y) 1 2 3 4)
+                                 #'((lambda (a b c d e f g h i) i) 1 2 3 4 5 6 7 8 9)))]
+            [arity (in-list '(3 4 9))])
         (match-define (list call) (find-forms direct-dummy-call? (comp expr)))
         (check-regexp-match #rx"[.]scalar$" (symbol->string (second call)))
         (check-equal? (drop call 3)
                       (for/list ([i (in-range 1 (add1 arity))])
                         `(ref.i31 (i32.const ,(* 2 i))))))
-      (define wide (comp #'((lambda (a b c d e) a) 1 2 3 4 5)))
+      (define wide (comp #'((lambda (a b c d e f g h i j) a) 1 2 3 4 5 6 7 8 9 10)))
       (define packed (fourth (first (find-forms direct-dummy-call? wide))))
       (define array
-        '(array.new_fixed $Args 5 (ref.i31 (i32.const 2)) (ref.i31 (i32.const 4))
-                          (ref.i31 (i32.const 6)) (ref.i31 (i32.const 8)) (ref.i31 (i32.const 10))))
+        `(array.new_fixed $Args 10
+                          ,@(for/list ([i (in-range 1 11)]) `(ref.i31 (i32.const ,(* 2 i))))))
       (check-equal? packed
                     (if debug?
                         `(block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) ,array)
@@ -821,6 +822,32 @@
                          #rx"[(]call_ref [$]Prim3 [(]local.get [$]cb0"
                          #rx"[(]return_call [$]label[.]cb[0-9]+[.]env2[.]scalar [(]local.get [$]cb0")])
           (check-equal? (regexp-match? pattern wat) ordinary?))))
+
+    (test-case (format "five through nine direct operands retain order and tail calls ~a" lane)
+      (define source (build-path work "nine-direct.rkt"))
+      (write-program source
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (finish a b c d e) (list a b c d e))
+           (define (rotate n a b c d e f g h)
+             (if (zero? n) (finish a b c d h) (rotate (sub1 n) b c d e f g h a)))
+           (define (pack a b c d e f g h i) (list i a))
+           (webracket-debug-allocation-budget! 1000)
+           (let* ([answer (rotate 100001 (mark 1) (mark 2) (mark 3) (mark 4)
+                                  (mark 5) (mark 6) (mark 7) (mark 8))]
+                  [counts (webracket-debug-allocation-counters)])
+             (list counts answer (reverse seen)
+                   (apply pack '(1 2 3 4 5 6 7 8 9))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'wrong)])
+                     (apply pack '(1 2 3 4 5 6 7 8)))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "nine-direct-~a" lane))
+                         cache lane #t #:extra-flags '("--debug-procedures")))
+      (check-equal? status 0 stderr)
+      (match-define (cons counts results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-equal? results '((2 3 4 5 1) (1 2 3 4 5 6 7 8) (9 1) wrong)))
 
     (test-case (format "three and four direct operands retain order and tail calls ~a" lane)
       (define source (build-path work "wide-direct.rkt"))
