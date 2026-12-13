@@ -541,6 +541,7 @@
     (define identity-test? #f)
     (define binary-call? #f)
     (define eq-call? #f)
+    (define self-tail? #f)
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
@@ -557,6 +558,7 @@
            (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
            (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
+           (when (eq? (cadr x) name) (set! self-tail? #t))
            (cond
              [(eq? (cadr x) '$dispatch-unary) (set! invokes? #t)]
              [(and (eq? (cadr x) name)
@@ -569,9 +571,9 @@
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
     ;; Limit code growth to scalar workers consuming a binary callback.
-    (define inline-eq? (and binary-call? eq-call? (hash-has-key? scalar-prefixes name)))
-    (when (and (or identity-test? inline-eq?) (not instrumented?))
-      (hash-set! control name inline-eq?))
+    (define prefix (and binary-call? (hash-ref scalar-prefixes name #f)))
+    (when (and (or identity-test? (and prefix (or eq-call? self-tail?))) (not instrumented?))
+      (hash-set! control name prefix))
     (when (pair? refs) (hash-set! edges name refs))
     (when (and recursive? invokes?) (set! roots (cons name roots))))
   ;; visit! : symbol? -> void?
@@ -608,5 +610,6 @@
         (cond
           [(not (eq? (car f) 'func)) f]
           [(hash-ref selected (cadr f) #f) (rewrite f)]
-          [(hash-has-key? control (cadr f)) (simplify-scalar-control f (hash-ref control (cadr f)))]
+          [(hash-has-key? control (cadr f))
+           (simplify-scalar-control f (hash-ref control (cadr f)))]
           [else f]))))

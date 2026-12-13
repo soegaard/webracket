@@ -1,11 +1,29 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
+(require racket/list racket/match "wasm-utils.rkt")
 (provide simplify-scalar-control)
 
-;; simplify-scalar-control : list? boolean? -> list?
-;;   Forward branch-only identity tests and optionally inline the eq? primitive.
-(define (simplify-scalar-control f inline-eq?)
+;; loop-parameters : list? exact-nonnegative-integer? -> (or/c #f list?)
+;;   Only reuse a frame when Wasm requires assignment before every local read.
+;;   Defaultable locals could otherwise retain a value across iterations.
+(define (loop-parameters f prefix)
+  (define header (cddr f))
+  (define params (filter (lambda (x) (eq? (car x) 'param)) header))
+  (and (<= 1 (length params) 8) (<= prefix (length params))
+       (equal? (filter (lambda (x) (eq? (car x) 'result)) header) '((result (ref eq))))
+       (for/and ([x (in-list header)] #:when (memq (car x) '(param local)))
+         (match x
+           [(list _ (? symbol?) (list 'ref (? symbol?))) #t]
+           [_ #f]))
+       (map cadr params)))
+
+;; simplify-scalar-control : list? (or/c #f exact-nonnegative-integer?) -> list?
+;;   Forward identity tests. A registered binary callback worker also supplies
+;;   its environment width for inlining eq? and looping over direct self calls.
+(define (simplify-scalar-control f prefix)
+  (define name (cadr f))
+  (define params (and prefix (loop-parameters f prefix)))
+  (define again? #f)
   (define reads (make-hasheq))
   (define writes (make-hasheq))
   (define undefined (Undefined))
@@ -14,6 +32,12 @@
   (let scan ([w f])
     (when (pair? w)
       (case (car w)
+        [(loop block if try try_table)
+         (when (and params (pair? (cdr w)) (eq? (cadr w) '$scalar-again))
+           (set! params #f))]
+        [(br br_if br_on_null br_on_non_null br_on_cast br_on_cast_fail)
+         (when (number? (cadr w)) (set! params #f))]
+        [(br_table) (set! params #f)]
         [(local.get) (hash-update! reads (cadr w) add1 0)]
         [(local.set local.tee)
          (unless (and (eq? (car w) 'local.set) (equal? (caddr w) undefined))
@@ -38,17 +62,34 @@
        `(block (result (ref eq))
           (block (if (i32.eqz ,condition) ,(rewrite yes) ,(rewrite no))) ,(rewrite more))]
       [_ #f]))
+  ;; reusable? : list? -> boolean?
+  ;;   Preserve the environment and reject parameter moves such as swaps.
+  ;;   Sources outside the parameter list survive every sequential assignment.
+  (define (reusable? args)
+    (and params (= (length args) (length params))
+         (for/and ([p (in-list params)] [a (in-list args)] [i (in-naturals)])
+           (match a
+             [`(local.get ,(? symbol? v))
+              (or (eq? v p) (and (>= i prefix) (not (memq v params))))]
+             [_ #f]))))
   ;; rewrite : datum? -> datum?
   ;;   Only subsume an immediately preceding store, never a conditional producer.
   (define (rewrite w)
     (match w
       [(list (and op (or 'call 'return_call)) '$eq? a b)
-       #:when inline-eq?
+       #:when prefix
        ;; The two constants are immutable. Both arguments still run once, in order.
        (define value
          `(select (result (ref eq)) (global.get $true) (global.get $false)
                   (ref.eq ,(rewrite a) ,(rewrite b))))
        (if (eq? op 'return_call) `(return ,value) value)]
+      [(list* 'return_call (== name) args)
+       #:when (reusable? args)
+       (set! again? #t)
+       `(block (result (ref eq))
+          ,@(for/list ([p (in-list params)] [a (in-list args)] #:unless (eq? p (cadr a)))
+              `(local.set ,p ,a))
+          (br $scalar-again))]
       [`(block (result (ref eq))
           (block (local.set ,v (select (result (ref eq)) (global.get $true) (global.get $false)
                                       (ref.eq ,a ,b))))
@@ -58,4 +99,11 @@
        (or (branch v `(ref.eq ,a ,b) next) (map rewrite w))]
       [(? pair?) (map rewrite w)]
       [_ w]))
-  (rewrite f))
+  (define changed (rewrite f))
+  (cond
+    [again?
+     ;; Repeat the entire prologue, including local initializers.
+     (define-values (header body)
+       (splitf-at (cddr changed) (lambda (x) (memq (car x) '(type export param result local)))))
+     `(func ,name ,@header (loop $scalar-again (result (ref eq)) ,@body))]
+    [else changed]))

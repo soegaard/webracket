@@ -254,10 +254,10 @@
       [_ (void)]))
   (values sites selected (reverse clones)))
 
-;; emit-callbacks : list? hash? hash? list? -> list?
+;; emit-callbacks : list? hash? hash? list? (or/c #f hash?) -> list?
 ;;   Move each eligible body once and retain the original checked and scalar
 ;;   entries for callers that still supply a procedure.
-(define (emit-callbacks functions sites selected clones)
+(define (emit-callbacks functions sites selected clones scalar-prefixes)
   (define typed
     (for/hasheq ([s (in-hash-values sites)] #:when (group-shared? (site-group s)))
       (values (site-entry s) (group-type (site-group s)))))
@@ -284,6 +284,8 @@
     (match-define (callback name sig xs body reads substitutions) cb)
     (define captures (take '($cb0 $cb1 $cb2) (length reads)))
     (define type (hash-ref typed name #f))
+    ;; The body now runs under its own name with explicit captures.
+    (when scalar-prefixes (hash-set! scalar-prefixes name (length captures)))
     (list
      `(func ,label (type ,sig) (param $clos (ref $Closure)) ,@(parameters xs) (result (ref eq))
             (return_call ,name ,@reads ,@(for/list ([x xs]) `(local.get ,x))))
@@ -297,14 +299,14 @@
       (if cb (split (cadr f) cb) (list (rewrite f (hasheq))))))
    (for/list ([build (in-list clones)]) (build))))
 
-;; specialize-callbacks : list? hash? hash? list? -> list?
+;; specialize-callbacks : list? hash? hash? list? [(or/c #f hash?)] -> list?
 ;;   Rewrite only registered scalar calls with a proven one-hop consumer.
-(define (specialize-callbacks functions workers applications calls)
+(define (specialize-callbacks functions workers applications calls [scalar-prefixes #f])
   (cond
     [(null? calls) functions]
     [else
      (define-values (sites selected clones) (plan-callbacks functions workers applications calls))
-     (if (hash-empty? sites) functions (emit-callbacks functions sites selected clones))]))
+     (if (hash-empty? sites) functions (emit-callbacks functions sites selected clones scalar-prefixes))]))
 
 (module+ test
   (require rackunit)
@@ -352,8 +354,11 @@
   (test-case "the number of loop copies is independent of callbacks and receivers"
     (for ([names (list (make-list 128 '$one) (build-list 128 (lambda (i) (gensym 'callback))))])
       (define-values (fs calls) (example names))
-      (define result (specialize-callbacks fs workers applications calls))
+      (define prefixes (make-hasheq))
+      (define result (specialize-callbacks fs workers applications calls prefixes))
       (define distinct (length (remove-duplicates names eq?)))
+      (check-equal? (hash-count prefixes) distinct)
+      (check-true (for/and ([width (in-hash-values prefixes)]) (= width 1)))
       ;; One body per label, two receivers and a single loop.
       (check-equal? (length result) (+ (length fs) distinct 3))
       (define invocations

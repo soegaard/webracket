@@ -328,7 +328,7 @@
             (hash-set! scalar-prefixes (entry-name target) (entry-prefix target)))
           ((entry-split target) (last f*) rewrite)]
          [else (list f*)]))))
-  (specialize-callbacks scalar-functions workers applications callback-calls))
+  (specialize-callbacks scalar-functions workers applications callback-calls scalar-prefixes))
 
 (module+ test
   (require rackunit)

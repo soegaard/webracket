@@ -336,6 +336,45 @@
         (check-equal? (lower (hasheq)) forms)
         (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
           (parameterize ([debug? #t]) (check-equal? (lower entries) forms))))
+      (test-case "loop over exact self calls only with stable environment and safe local moves"
+        (define header '(func $walk (param $env (ref eq)) (param $x (ref eq)) (param $y (ref eq))
+                              (result (ref eq)) (local $next (ref eq))))
+        (define init '(local.set $next (call_ref $BinaryClosureCode (local.get $code))))
+        (define args '((local.get $env) (local.get $next) (local.get $y)))
+        ;; lower : list? -> list?
+        ;;   Put the worker through the same candidate scan as generated code.
+        (define (lower forms)
+          (specialize-recursive-arithmetic forms (make-hasheq) (hasheq '$walk 1)))
+        (define forms `((,@header ,init (return_call $walk ,@args))))
+        (check-equal? (lower forms)
+                      `((,@header (loop $scalar-again (result (ref eq)) ,init
+                                    (block (result (ref eq))
+                                      (local.set $x (local.get $next)) (br $scalar-again))))))
+        (for ([other '(((local.get $next) (local.get $x) (local.get $y))
+                       ((local.get $env) (local.get $y) (local.get $x))
+                       ((local.get $env) (call $effect) (local.get $y))
+                       ((local.get $env) (local.get $next)))])
+          (define unsafe `((,@header ,init (return_call $walk ,@other))))
+          (check-equal? (lower unsafe) unsafe))
+        (for ([extra '((local $i i32) (local $n (ref null eq)) (block $scalar-again (nop)))])
+          (define unsafe `((,@header ,extra ,init (return_call $walk ,@args))))
+          (check-equal? (lower unsafe) unsafe))
+        (define plain `((,@header (local.set $next (local.get $x)) (return_call $walk ,@args))))
+        (check-equal? (lower plain) plain)
+        (parameterize ([current-debug-procedures? #t]) (check-equal? (lower forms) forms)))
+      (test-case "nested sequence comparators loop in both the closure and captured helper"
+        ;; Keep the comparator polymorphic so the binary call is still indirect.
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/lattice2.sch")))
+        (define wat (check-program work "callback-workers" `(let () ,@kernel (run))))
+        ;; The two generated callbacks also use the binary calling convention.
+        (check-false (regexp-match? #rx"[(](return_)?call [$]eq[?] " wat))
+        (define workers
+          (filter (lambda (f) (regexp-match? #rx"[(]loop [$]scalar-again " f))
+                  (regexp-split #rx"[(]func " wat)))
+        (check-equal? (length workers) 2)
+        (for ([worker (in-list workers)])
+          (check-regexp-match #rx"[(]call_ref [$]BinaryClosureCode " worker)
+          (check-false (regexp-match? #rx"[(](return_)?call [$]eq[?] " worker))))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()
