@@ -2219,12 +2219,32 @@
                (local $mf f64)
                (local $rf f64)
 
-               ;; Exact integers
+               ;; Both fixnum payloads are scaled by two. Signed remainder
+               ;; preserves that scale, so no quotient or $Values is needed.
+               (local.set $n/exact (call $fx?/i32 (local.get $n)))
+               (local.set $m/exact (call $fx?/i32 (local.get $m)))
+               (if (i32.and (local.get $n/exact) (local.get $m/exact))
+                   (then
+                    (local.set $mu (i31.get_s (ref.cast (ref i31) (local.get $m))))
+                    (if (local.get $mu)
+                        (then
+                         (local.set $ru
+                                    (i32.rem_s (i31.get_s (ref.cast (ref i31) (local.get $n)))
+                                               (local.get $mu)))
+                         ;; A nonzero modulo has the divisor's sign. Adding
+                         ;; the opposite-signed divisor keeps the result in range.
+                         (if (i32.and (i32.ne (local.get $ru) (i32.const 0))
+                                      (i32.lt_s (i32.xor (local.get $ru) (local.get $mu))
+                                                (i32.const 0)))
+                             (then (local.set $ru (i32.add (local.get $ru) (local.get $mu)))))
+                         (return (ref.i31 (local.get $ru)))))))
+
+               ;; Other exact integers and the existing zero-divisor check.
                (local.set $n/exact
-                          (i32.or (call $fx?/i32 (local.get $n))
+                          (i32.or (local.get $n/exact)
                                   (ref.test (ref $Bignum) (local.get $n))))
                (local.set $m/exact
-                          (i32.or (call $fx?/i32 (local.get $m))
+                          (i32.or (local.get $m/exact)
                                   (ref.test (ref $Bignum) (local.get $m))))
                (if (i32.and (local.get $n/exact) (local.get $m/exact))
                    (then

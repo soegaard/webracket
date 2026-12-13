@@ -25,6 +25,16 @@
            (contract? (lambda () (* 'bad 0.0)))
            (contract? (lambda () (- 1.0 #f))))))
 
+(define moduli
+  '(let ()
+     (define (residue n m) (modulo n m))
+     (list (residue 13 5) (residue -13 5) (residue 13 -5) (residue -13 -5)
+           (residue 0 -7) (residue 12 -3) (residue -12 3)
+           (residue -536870912 -1) (residue -536870912 536870911)
+           (residue 1 -536870912) (residue 536870911 -536870912)
+           (residue 536870912 -7) (residue -1 536870912)
+           (residue -13.0 5) (residue 13 -5.0))))
+
 (define vectors
   '(let ()
      (define (access v i)
@@ -141,6 +151,8 @@
     (lambda ()
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
+      (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
+        (void (check-program work "moduli" moduli)))
       (test-case "checked vector reads, writes and fallback indices"
         (define wat (check-program work "vectors" vectors))
         (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))
