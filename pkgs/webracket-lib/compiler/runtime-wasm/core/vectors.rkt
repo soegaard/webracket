@@ -26,7 +26,8 @@
          vector-post-stencil-runtime-helper-forms
          vector-runtime-only-helpers)
 
-(require "../core-helper.rkt")
+(require "../core-helper.rkt"
+         (only-in "../../private/wasm-utils.rkt" vector-access-fast-path))
 
 ;; vector-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by vector helpers and vector errors.
@@ -914,7 +915,7 @@
 ;; vector-operation-runtime-only-forms : (listof datum?)
 ;;   Enumerate vector operation helpers used by the monolithic runtime.
 (define vector-operation-runtime-only-forms
-  '(
+  `(
         (func $vector-set/copy (type $Prim3)
               ;; Returns a fresh mutable vector with VAL at index POS.
               (param $v   (ref eq)) ;; vector
@@ -1047,6 +1048,7 @@
          (func $vector-ref (type $Prim2)
                (param $v (ref eq)) (param $i (ref eq))
                (result (ref eq))
+               ,@(vector-access-fast-path #f)
                (call $vector-ref/who
                      (global.get $symbol:vector-ref)
                      (local.get $v)
@@ -1112,6 +1114,7 @@
                (param $i   (ref eq))
                (param $val (ref eq))
                (result     (ref eq))
+               ,@(vector-access-fast-path #t)
                (call $vector-set!/who
                      (global.get $symbol:vector-set!)
                      (local.get $v)

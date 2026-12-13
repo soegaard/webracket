@@ -24,6 +24,20 @@
            (contract? (lambda () (* 'bad 0.0)))
            (contract? (lambda () (- 1.0 #f))))))
 
+(define vectors
+  '(let ()
+     (define (access v i)
+       (define (checked f)
+         (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (f)))
+       (list (checked (lambda () (vector-ref v i)))
+             (checked (lambda () (void? (vector-set! v i 'changed))))
+             (checked (lambda () (vector-ref v i)))))
+     (define v (vector 'first 'last))
+     (list (access v 0) (access v 1) (access '#(immutable) 0)
+           (access v -1) (access v 2) (access v #f) (access v #\a)
+           (access v 0.0) (access v 1099511627776) (access v -1099511627776)
+           (access (vector) 0) (access 'bad 0) v)))
+
 ;; check-program : path? string? datum? -> string?
 ;;   Check split Wasm against Racket and return the program WAT for inspection.
 (define (check-program work name program)
@@ -53,5 +67,7 @@
     void
     (lambda ()
       (test-case "two flonums and generic arithmetic fallbacks"
-        (void (check-program work "arithmetic" arithmetic))))
+        (void (check-program work "arithmetic" arithmetic)))
+      (test-case "checked vector reads, writes and fallback indices"
+        (void (check-program work "vectors" vectors))))
     (lambda () (delete-directory/files work))))
