@@ -131,11 +131,11 @@
          (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
                `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
 
-;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash?] -> (listof datum?)
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
 (define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)]
-                                 [binary-targets (hasheq)])
+                                 [binary-targets (hasheq)] [shared-helpers (hasheq)])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -193,6 +193,9 @@
                              (ref.func ,(entry-name target)) ,@captures)]
                [else original])]
             [_ original])]
+         ;; Reuse same-signature helpers in this existing bottom-up walk.
+         [(and (memq a '(call return_call)) (pair? d) (hash-ref shared-helpers (car d) #f))
+          => (lambda (helper) (list* a helper (cdr d)))]
          [(and (memq a '(call return_call)) (pair? d) (eq? (car d) '$dispatch-binary))
           (match d
             [`($dispatch-binary (local.get ,proc) ,left ,right)

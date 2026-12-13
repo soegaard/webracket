@@ -21586,7 +21586,8 @@
     (time-gen "specialize-direct-calls"
       (λ ()
         (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
-                                                  application-locals binary-targets))
+                                                  application-locals binary-targets
+                                                  (shared-vector-helpers used-loop-helpers)))
         (append (if uses-unary-dispatch?
                     (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
                     '())

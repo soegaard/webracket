@@ -161,6 +161,15 @@
         (for ([name '("fl-add" "fl-sub" "fl-mul" "vector-ref" "vector-set!")])
           (define pattern (regexp (string-append "[(]func [$]loop-" name " ")))
           (check-equal? (length (regexp-match* pattern wat)) 1 name)))
+      (test-case "ordinary vector accesses reuse only helpers requested by loops"
+        ;; Compile the non-loop functions first. Their reads and writes must
+        ;; still use the same checked helpers, including the fallback cases.
+        (define wat (check-program work "shared-vectors" `(list ,vectors ,numeric-loop)))
+        (for ([name '("vector-ref" "vector-set!")])
+          (define runtime (regexp (string-append "call [$]" name " ")))
+          (define helper (regexp (string-append "call [$]loop-" name " ")))
+          (check-equal? (length (regexp-match* runtime wat)) 1 name)
+          (check-true (>= (length (regexp-match* helper wat)) 2) name)))
       (test-case "reuse only live reads in the same straight-line region"
         (check-equal? (count-reads '(local.set $alias (local.get $v))
                                    '(local.set $v (local.get $alias))) 1)

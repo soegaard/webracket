@@ -3,7 +3,7 @@
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt")
-(provide optimize-numeric-loop numeric-loop-helpers)
+(provide optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -11,6 +11,13 @@
     ($*/2         $loop-fl-mul      f64.mul)
     ($vector-ref  $loop-vector-ref  #f)
     ($vector-set! $loop-vector-set! #f)))
+
+;; shared-vector-helpers : hash? -> hash?
+;;   Redirect other direct accesses only when a loop already pays for the
+;;   checked helper. Keep its own runtime fallback outside this rewrite.
+(define (shared-vector-helpers used)
+  (for/hasheq ([target '($vector-ref $vector-set!)] #:when (hash-ref used target #f))
+    (values target (cadr (assq target helpers)))))
 
 ;; numeric-loop-helpers : hash? -> (listof datum?)
 ;;   Emit each requested helper once, in stable order. Failed guards retain
