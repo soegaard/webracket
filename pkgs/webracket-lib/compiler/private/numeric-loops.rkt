@@ -374,8 +374,8 @@
         [(list (or 'local.set 'local.tee) dst rhs)
          (hash-update! assigned dst (if (equal? rhs (Undefined)) values add1) 0)
          (match rhs
-           [(list* 'call (or '$vector-ref '$+/2 '$-/2 '$*/2 '$/2) _)
-            (hash-set! numeric-results dst #t)]
+           [(list* 'call (and op (or '$vector-ref '$+/2 '$-/2 '$*/2 '$/2)) _)
+            (hash-set! numeric-results dst op)]
            [_ (void)])]
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
@@ -407,6 +407,26 @@
          (set! affine-budget (sub1 affine-budget))
          (when (and producers (eligible? dst)) (hash-set! producers specialized #t)))
        `(local.set ,dst ,specialized)]
+      [(list 'call '$modulo (and v (list 'local.get name))
+             (list 'ref.i31 (and divisor/tag (list 'i32.const (? exact-integer? p)))))
+       ;; Limit code growth to sums reduced by a positive literal fixnum.
+       ;; The producer is a cost hint, never a proof of the dividend's type.
+       #:when (and (even? p) (<= (imm 1) p (imm most-positive-fixnum))
+                   (eq? (hash-ref numeric-results name #f) '$+/2)
+                   (= (hash-ref assigned name 0) 1))
+       (define rem/tag (fresh 'i32))
+       (define x/tag `(i31.get_s (ref.cast (ref i31) ,v)))
+       ;; Scaling both operands by two leaves the remainder already tagged.
+       ;; A negative remainder needs one addition to implement modulo.
+       `(block $ok (result (ref eq))
+          (block $slow
+            (br_if $slow (i32.eqz (ref.test (ref i31) ,v)))
+            (br_if $slow (i32.and ,x/tag (i32.const 1)))
+            (local.set ,rem/tag (i32.rem_s ,x/tag ,divisor/tag))
+            (br $ok (ref.i31 (select (i32.add (local.get ,rem/tag) ,divisor/tag)
+                                     (local.get ,rem/tag)
+                                     (i32.lt_s (local.get ,rem/tag) (i32.const 0))))))
+          ,w)]
       [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
        (hash-set! used '$loop-fx-inc #t)
        (list kind '$loop-fx-inc x)]

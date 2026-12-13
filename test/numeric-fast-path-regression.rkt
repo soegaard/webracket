@@ -292,6 +292,39 @@
         (for ([split? '(#t #f)])
           (check-program work (if split? "fixnum-product" "fixnum-product-standalone")
                          program split?)))
+      (test-case "loop sums use signed modulo with a guarded numeric fallback"
+        (define program
+          '(let ()
+             (define (reduce x y)
+               (let loop ([i 0] [acc x])
+                 (if (= i 2) acc
+                     (loop (+ i 1) (modulo (+ acc y) 17)))))
+             (list (reduce -536870912 0) (reduce -18 1) (reduce -17 0)
+                   (reduce 536870911 1) (reduce -536870912 -1)
+                   (reduce 1 16) (reduce -21.0 2))))
+        (define wat (check-program work "sum-modulo" program))
+        (check-regexp-match #rx"[(]i32.rem_s " wat)
+        (check-regexp-match #rx"[(]call [$]modulo " wat))
+      (test-case "modulo specialization requires a single sum and a positive fixnum literal"
+        ;; inline? : symbol? datum? [list?] -> boolean?
+        ;;   Check the folded loop independently of frontend rewrites.
+        (define (inline? op divisor [extra '()])
+          (define wat
+            (optimize-numeric-loop
+             `(block (local.set $i (call $+/2 (local.get $i) (ref.i31 (i32.const 2))))
+                     (local.set $v (call ,op (local.get $a) (local.get $b)))
+                     ,@extra
+                     (call $modulo (local.get $v) ,divisor))
+             (make-hasheq) make-hasheq gensym))
+          (regexp-match? #rx"i32.rem_s" (format "~s" wat)))
+        (define two '(ref.i31 (i32.const 4)))
+        (check-true (inline? '$+/2 two))
+        (check-true (inline? '$+/2 '(ref.i31 (i32.const 1073741822))))
+        (check-false (inline? '$*/2 two))
+        (check-false (inline? '$+/2 two '((local.set $v (local.get $a)))))
+        (check-false (inline? '$+/2 '(local.get $m)))
+        (for ([p '(0 -2 31 1073741824)])
+          (check-false (inline? '$+/2 `(ref.i31 (i32.const ,p))))))
       (test-case "a single recursive comparison with a literal needs no helper"
         (define wat
           (check-program work "recursive-arithmetic"
