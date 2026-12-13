@@ -279,6 +279,41 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "branch-only identity tests preserve case, short circuit and value results"
+        (define program
+          '(let ()
+             (define seen '())
+             (define (record x) (set! seen (cons x seen)) x)
+             (define (pick x)
+               (case (record x) [(low high) 'symbol] [(0 1) 'axis] [else 'other]))
+             (define (join x y)
+               (define v (if x (equal? y 'low) #t))
+               (list v (if v 'yes 'no)))
+             (list (pick 'high) (pick 'low) (pick 0) (pick 1) (pick 1.0) (pick #f)
+                   (join #f 'other) (join #t 'other) (join #t 'low) seen)))
+        (define wat (check-program work "identity-branch" program))
+        (check-regexp-match #rx"[(]i32.eqz [(]ref.eq " wat))
+      (test-case "boolean forwarding needs one adjacent producer and one read"
+        (define c '(ref.eq (local.get $x) (global.get $sym)))
+        (define store `(local.set $t (select (result (ref eq)) (global.get $true)
+                                             (global.get $false) ,c)))
+        (define test '(ref.eq (local.get $t) (global.get $false)))
+        (define use `(if (result (ref eq)) ,test (then (call $no)) (else (call $yes))))
+        (define body `(block (result (ref eq)) (block ,store) ,use))
+        ;; lower : list? -> list?
+        ;;   Exercise selection and forwarding without frontend simplification.
+        (define (lower forms)
+          (specialize-recursive-arithmetic forms (make-hasheq)))
+        (check-equal? (lower `((func $f ,body)))
+                      `((func $f (if (result (ref eq)) (i32.eqz ,c)
+                                     (then (call $no)) (else (call $yes))))))
+        (for ([other '((drop (local.get $t)) (local.set $t (global.get $true))
+                       (drop (local.tee $t (global.get $false))))])
+          (define forms `((func $f ,other ,body)))
+          (check-equal? (lower forms) forms))
+        (define separated `((func $f (block (result (ref eq)) (block ,store)
+                                            (call $effect) ,use))))
+        (check-equal? (lower separated) separated))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()

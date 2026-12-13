@@ -2,7 +2,8 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt"
+(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
+         (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
@@ -529,18 +530,24 @@
   (define edges (make-hasheq))
   (define selected (make-hasheq))
   (define lt-counts (make-hasheq))
+  (define control (make-hasheq))
+  (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
     (define name (cadr f))
     (define refs '())
     (define recursive? #f)
     (define invokes? #f)
+    (define identity-test? #f)
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
           [(call)
            (when (eq? (cadr x) '$</2)
              (hash-update! lt-counts name add1 0))]
+          [(select)
+           (when (match x [(list 'select _ _ _ (list 'ref.eq _ _)) #t] [_ #f])
+             (set! identity-test? #t))]
           [(return_call_ref)
            (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
@@ -555,6 +562,7 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
+    (when (and identity-test? (not instrumented?)) (hash-set! control name #t))
     (when (pair? refs) (hash-set! edges name refs))
     (when (and recursive? invokes?) (set! roots (cons name roots))))
   ;; visit! : symbol? -> void?
@@ -585,7 +593,11 @@
           `(call ,helper ,(rewrite a) ,(rewrite b))])]
       [(? pair?) (map rewrite x)]
       [_ x]))
-  (if (null? roots)
+  (if (and (null? roots) (hash-empty? control))
       functions
       (for/list ([f (in-list functions)])
-        (if (and (eq? (car f) 'func) (hash-ref selected (cadr f) #f)) (rewrite f) f))))
+        (cond
+          [(not (eq? (car f) 'func)) f]
+          [(hash-ref selected (cadr f) #f) (rewrite f)]
+          [(hash-ref control (cadr f) #f) (simplify-scalar-control f)]
+          [else f]))))
