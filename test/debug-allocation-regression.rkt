@@ -317,6 +317,16 @@
     (check-equal? (map second operations)
                   '($+/2 $+/2 $-/2 $+/2 $*/2 $/2 $min/2 $max/2 $gcd/2 $lcm/2)))
 
+  (test-case "three local addends need no rest pairs or allocation probes"
+    (define functions
+      (parameterize ([current-debug-allocations? #t]
+                     [current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions (comp #'(lambda (x y z) (+ x y z))))))
+    (check-equal?
+     (find-forms (lambda (x) (memq x '($+ $+/2 $Pair $debug-allocation-tick))) functions)
+     '($+/2 $+/2 $+/2)))
+
   (test-case "binary and even-length bitwise folds omit the final identity operation"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -1120,10 +1130,14 @@
            (define (mark n) (set! seen (cons n seen)) n)
            (define (probe x y)
              (list (* x y) (/ x y) (min x y) (max x y) (gcd x y) (lcm x y)))
+           (define (sum x y z) (+ x y z))
            (define (bits x y)
              (list (bitwise-and x y) (bitwise-ior x y) (bitwise-xor x y)
                    (bitwise-ior x y -8) (bitwise-and x y -3 -5)))
            (list (probe -6 4) (probe -2/3 4/9) (probe 0 -7) (probe -6.0 4)
+                 (sum 536870911 1 -1) (sum 1/2 1/3 1/6)
+                 (sum 1e20 -1e20 1.0) (sum -0.0 -0.0 -0.0)
+                 (+ (mark 3) (mark 4) (mark 5))
                  (bits -17 5) (bits 1099511627777 -9)
                  (bitwise-and) (bitwise-ior) (bitwise-xor) (bitwise-and (mark 6))
                  (with-handlers ([exn:fail:contract? (lambda (e) 'bad-bit)])

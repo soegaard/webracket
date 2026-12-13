@@ -20178,6 +20178,15 @@
           ;; on the general path, and evaluate both operands in source order.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
+         [(and (eq? sym '+) (= (length ae1) 3))
+          ;; Match $+'s left fold from exact zero without constructing its
+          ;; three rest pairs. Only local reads may move past a numeric check.
+          (define args (AExpr* ae1))
+          (cond
+            [(andmap (lambda (arg) (eq? (car arg) 'local.get)) args)
+             (for/fold ([sum (Imm 0)]) ([arg (in-list args)])
+               `(call $+/2 ,sum ,arg))]
+            [else `(call $+ ,(build-rest-args args))])]
          [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
           ;; The binary helpers check both operands in order. They already
           ;; handle signs for gcd and lcm. Division's helper is named $/2.
