@@ -61,6 +61,14 @@
         (job 'pnpoly    1000 '() '(pnpoly))
         (job 'matmul       5 '() '(check-product 32))))
 
+(define mixed-jobs
+  (list (job 'cps-fib      4 '() '(cps-fib 22))
+        (job 'mperm        1 '() '(mperm '(1 2 3 4 5 6 7 8)))
+        (job 'mergesort   20 '((define input (records 512))) '(check-merge input))
+        (job 'simpson     10 '() '(check-integrals 128))
+        (job 'range-query  2 '() '(range-query))
+        (job 'stencil     20 '() '(stencil 4))))
+
 ;; prepare! : job? path? -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work)
@@ -71,7 +79,10 @@
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
-    [(fft quicksort kd-tree matmul) (check-true answer)]
+    [(fft quicksort kd-tree matmul mergesort simpson range-query) (check-true answer)]
+    [(cps-fib) (check-equal? answer 17711)]
+    [(mperm) (check-equal? answer '(40320 31893))]
+    [(stencil) (check-equal? answer 30496)]
     [(takl)      (check-equal? answer '(7 6 5 4 3 2 1))]
     [(triangle)  (check-equal? answer '(0 0 0 0 0 0 0 0 0 0 0 0 775 0 0))]
     [(lazy-sieve) (check-equal? answer '(541 24133))]
@@ -123,14 +134,17 @@
 ;;   Allow a focused measurement without silently accepting misspelled names.
 (define (selected-jobs)
   (define first18 (append jobs extra-jobs))
-  (define all-jobs (append first18 extended-jobs))
+  (define first24 (append first18 extended-jobs))
+  (define all-jobs (append first24 mixed-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
     [(equal? names '(original)) original-jobs]
     [(equal? names '(extra)) extra-jobs]
     [(equal? names '(first18)) first18]
+    [(equal? names '(first24)) first24]
     [(equal? names '(extended)) extended-jobs]
+    [(equal? names '(mixed)) mixed-jobs]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])

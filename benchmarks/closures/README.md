@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These twenty-four Scheme programs exercise closure allocation, calling conventions,
+These thirty Scheme programs exercise closure allocation, calling conventions,
 recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,9 +19,11 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 24 |
-| `extended` | Six new workloads from takl through matmul |
-| `first18` | Previous suite from tak through counters |
+| `all` | All 30 |
+| `mixed` | Six workloads from cps-fib through stencil |
+| `first24` | First 24 workloads from tak through matmul |
+| `extended` | Six workloads from takl through matmul |
+| `first18` | First 18 workloads from tak through counters |
 | `extra` | Six workloads from graphs through counters |
 | unset | Twelve workloads in the published Hoot comparison |
 | `original` | First seven workloads from tak through nfa |
@@ -87,6 +89,30 @@ The kd-tree checks the row-major index returned for each point. Matmul uses
 `A[i,k] = (i-k)/8` and `B[k,j] = (k+j)/4`, so every product and partial sum
 is exactly representable in binary64.
 
+### Mixed workloads
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| cps-fib | 4 | Compute Fibonacci(22) = 17,711 with explicit unary continuations for the second recursive call and the addition |
+| mperm | 1 | Generate all 40,320 permutations of 1 through 8 by reversing prefixes. Retain the lists with shared tails, then traverse them in reverse generation order |
+| mergesort | 20 | Sort 512 records by 32 repeating keys through a comparator. Check every key and the original position of each tied record |
+| simpson | 10 | Integrate 64 quadratic functions on [0,1] with 128 subintervals each. Check the weighted sums against the exact integrals |
+| range-query | 2 | Build 4,096 predicates for ordered pairs of rectangle corners on an 8×8 grid. Check the number of rectangles containing each of the 64 points |
+| stencil | 20 | Build 1,024 five-point filters and apply four passes to a 32×32 grid with a zero border. Check the final grid in row-major order |
+
+Mergesort reuses immutable input records prepared before the clock. Each sort
+has its own cursor. Mperm and stencil fold their outputs with
+`h = (31h + value) mod 65521`, starting at zero. The expected digests are
+31,893 and 30,496 respectively.
+
+The last three workloads store procedures in vectors and call them indirectly.
+Simpson captures three coefficients per unary function, range-query captures
+four bounds per binary predicate, and stencil captures five weights per
+five-argument filter. Their per-batch call counts are 82,560, 524,288 and
+81,920. Use `CLOSURE_CASES='simpson range-query stencil'` to inspect these
+cases together. The workloads do different amounts of work, so compare
+each against its own baseline when evaluating representation changes.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -148,8 +174,12 @@ upstream input size. Quicksort, mbrot and string-grow are local implementations
 inspired by the [R7RS benchmarks](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
 Their inputs or checks differ from the upstream drivers. Pnpoly is a local
 implementation using the polygon and probes from that suite. Lazy-sieve
-explores the primes workload with streams. Counters, kd-tree and matmul
-are local workloads.
+explores the primes workload with streams. Mperm adapts the public-domain
+[Zaks permutation generator](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src/mperm.scm)
+to a single retained permutation set with an order-sensitive check. Mergesort
+is a local immutable-list implementation inspired by Racket's `sort1`.
+Cps-fib uses explicit continuation passing and ordinary addition. Counters,
+kd-tree, matmul, simpson, range-query and stencil are local workloads.
 
 The upstream FFT advances its complex phase after the inner loop over
 `j` has finished. The original zero input hides this error. Our adaptation
