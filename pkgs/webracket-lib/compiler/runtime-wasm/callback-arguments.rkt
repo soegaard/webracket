@@ -71,12 +71,16 @@
          (set! arity n)
          (set! target fn)
          (invoke op (map visit args))]
-        [`(block ,prefix ...
-                 (local.set ,raw (local.get $env0))
-                 (if (i32.eqz (ref.test (ref $Procedure) (local.get ,raw)))
-                     (then (call $raise-application-not-procedure (local.get ,raw)) (unreachable)))
-                 (local.set ,p (ref.cast (ref $Procedure) (local.get ,raw)))
-                 ,result)
+        [(or `(block ,prefix ...
+                     (local.set ,raw (local.get $env0))
+                     (if (i32.eqz (ref.test (ref $Procedure) (local.get ,raw)))
+                         (then (call $raise-application-not-procedure (local.get ,raw)) (unreachable)))
+                     (local.set ,p (ref.cast (ref $Procedure) (local.get ,raw)))
+                     ,result)
+             `(block ,prefix ...
+                     (local.set ,raw (local.get $env0))
+                     (local.set ,p (ref.cast (ref $Procedure) (local.get ,raw)))
+                     ,result))
          (unless (and (eq? (hash-ref applications raw #f) p)
                       (or (null? prefix) (equal? prefix '((result (ref eq))))))
            (reject #f))
@@ -84,6 +88,13 @@
          ;;   Retain tail position and recursively check the actual operands.
          (define (application call)
            (match call
+             [`(,(and op (or 'call_ref 'return_call_ref)) $BinaryClosureCode
+                (ref.cast (ref $Closure) (local.get ,(== p))) ,left ,right
+                (ref.cast (ref $BinaryClosureCode)
+                          (struct.get $Closure $code (ref.cast (ref $Closure) (local.get ,(== p))))))
+              (when (and arity (not (= arity 2))) (reject #f))
+              (set! arity 2)
+              (invoke (if (eq? op 'call_ref) 'call 'return_call) (list (visit left) (visit right)))]
              [`(,(and op (or 'call 'return_call)) ,dispatch (local.get ,(== p)) ,args ...)
               (define n (case dispatch [($dispatch-unary) 1] [($dispatch-binary) 2] [else #f]))
               (unless (and n (= n (length args)) (or (not arity) (= arity n))) (reject #f))
@@ -360,6 +371,22 @@
               (cdr fs)))
       (check-equal? (eq? direct (specialize-callbacks direct workers applications calls))
                     (eq? label '$other))))
+
+  (test-case "typed binary calls still allow eliminating the callback closure"
+    (for ([source '($checked $other)])
+      (define f
+        `(func $loop (param $env0 (ref eq)) (param $x (ref eq)) (result (ref eq))
+               (block (result (ref eq))
+                      (local.set $raw (local.get $env0))
+                      (local.set $checked (ref.cast (ref $Procedure) (local.get $raw)))
+                      (return_call_ref $BinaryClosureCode
+                                       (ref.cast (ref $Closure) (local.get $checked))
+                                       (local.get $x) (local.get $x)
+                                       (ref.cast (ref $BinaryClosureCode)
+                                                 (struct.get $Closure $code
+                                                             (ref.cast (ref $Closure) (local.get ,source))))))))
+      (define plan (analyze-worker f applications))
+      (check-equal? (and plan (worker-arity plan)) (and (eq? source '$checked) 2))))
 
   (test-case "unregistered bindings and uses outside the application block fail closed"
     (define-values (fs calls) (example '($one $two)))

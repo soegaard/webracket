@@ -131,10 +131,11 @@
          (list `(,@(drop-right adapter 1) (return_call ,name ,@reads ,@args))
                `(func ,name ,@(for/list ([x (in-list env)]) `(param ,x (ref eq))) ,@lowered)))))
 
-;; specialize-direct-calls : (listof datum?) hash? [hash? hash?] -> (listof datum?)
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash?] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
-(define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)])
+(define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)]
+                                 [binary-targets (hasheq)])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -160,6 +161,15 @@
       (values (helper-name site) (length (tail-site-captures site)))))
   (define callback-calls '())
   (define used (make-hasheq))
+  ;; scalar-pair? : symbol? -> boolean?
+  ;;   Only closure constructors rewritten by this pass have typed code.
+  (define (scalar-pair? proc)
+    (match (hash-ref binary-targets proc #f)
+      [(list a b)
+       (for/and ([label (in-list (list a b))])
+         (define target (hash-ref targets label #f))
+         (and target (eq? (entry-closure-type target) '$BinaryClosureCode)))]
+      [_ #f]))
   ;; rewrite : datum? -> datum?
   ;;   Rewrite nested operands first, retaining untouched subtrees by identity.
   (define (rewrite form)
@@ -182,6 +192,15 @@
                 `(struct.new ,type ,hash ,name ,info ,debug
                              (ref.func ,(entry-name target)) ,@captures)]
                [else original])]
+            [_ original])]
+         [(and (memq a '(call return_call)) (pair? d) (eq? (car d) '$dispatch-binary))
+          (match d
+            [`($dispatch-binary (local.get ,proc) ,left ,right)
+             #:when (scalar-pair? proc)
+             (define clos `(ref.cast (ref $Closure) (local.get ,proc)))
+             `(,(if (eq? a 'call) 'call_ref 'return_call_ref)
+               $BinaryClosureCode ,clos ,left ,right
+               (ref.cast (ref $BinaryClosureCode) (struct.get $Closure $code ,clos)))]
             [_ original])]
          [(and (memq a '(call return_call)) (pair? d) (hash-ref targets (car d) #f))
           => (lambda (target)

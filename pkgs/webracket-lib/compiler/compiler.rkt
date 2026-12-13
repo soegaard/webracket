@@ -18703,6 +18703,7 @@
     (define loop-parameters (make-hasheq))
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
+    (define binary-targets (make-hasheq))
     (define uses-unary-dispatch? #f)
     (define uses-binary-dispatch? #f)
 
@@ -20178,6 +20179,14 @@
      (define proc-raw (syntax-e (variable-id proc-raw-var)))
      (emit-local proc-raw '(ref eq) '(global.get $false))
      (hash-set! application-locals proc-raw proc)
+     ;; Key the proof by the fresh application local. The scalar pass checks
+     ;; that both entries still exist after outlining and helper conversion.
+     (define binary-labels
+       (and (= (length operands) 2)
+            (let ([ts (hash-ref call-targets ce #f)])
+              (and ts (andmap flow-procedure? ts)
+                   (map (lambda (t) (Label (flow-procedure-label t))) ts)))))
+     (when binary-labels (hash-set! binary-targets proc binary-labels))
 
      ;; Preserve tail position on both sides of the dispatch helper.
      (define work
@@ -20196,9 +20205,11 @@
      ;; Validate callee before casting to procedure.
      (define (set-proc w)
        `((local.set ,proc-raw ,w)
-         (if (i32.eqz (ref.test (ref $Procedure) (local.get ,proc-raw)))
-             (then (call $raise-application-not-procedure (local.get ,proc-raw))
-                   (unreachable)))
+         ,@(if binary-labels
+               '()
+               `((if (i32.eqz (ref.test (ref $Procedure) (local.get ,proc-raw)))
+                     (then (call $raise-application-not-procedure (local.get ,proc-raw))
+                           (unreachable)))))
          (local.set ,proc (ref.cast (ref $Procedure) (local.get ,proc-raw)))))
 
      (match dd
@@ -21454,7 +21465,7 @@
     (time-gen "specialize-direct-calls"
       (λ ()
         (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
-                                                  application-locals))
+                                                  application-locals binary-targets))
         (append (if uses-unary-dispatch?
                     (list (dispatch-function '$dispatch-unary '$UnaryClosureCode '($arg)))
                     '())

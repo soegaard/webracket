@@ -50,6 +50,9 @@ def call_key(caller, head, children, text):
         if arity not in (1, 2) or children[-1][2] != '$callback':
             raise ValueError(f'Unexpected typed callback in {caller}')
         kind = 'indirect'
+    elif target == '$BinaryClosureCode':
+        arity = 2
+        kind = 'indirect'
     elif target in ('$dispatch-unary', '$dispatch-binary'):
         arity = 1 if target == '$dispatch-unary' else 2
         kind = 'indirect'
@@ -120,6 +123,9 @@ def instrument(source, dest, module):
                 # Read only a validated local, never re-evaluate a callee expression.
                 if key in ('indirect.normal.2', 'indirect.tail.2') and not target.startswith('$Prim'):
                     proc = children[0]
+                    if target == '$BinaryClosureCode':
+                        edits.append((head.end(), increment('binary_exact_closure')))
+                        continue
                     if proc[1] != 'local.get':
                         raise ValueError(f'Unexpected binary call operand in {caller}')
                     operand = f'(local.get {proc[2]})'
