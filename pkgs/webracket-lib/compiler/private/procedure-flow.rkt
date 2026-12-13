@@ -4,7 +4,7 @@
 ;; unknown. Keep a non-procedure alternative distinct from no flow.
 ;; Tokens are interned per lifted procedure, primitive or allocation site.
 (provide make-flow flow-node flow-add! flow-link! flow-escape! flow-call!
-         flow-run! flow-targets flow-counts current-flow-observer
+         flow-run! flow-targets flow-counts current-flow-observer flow-primitive-arity
          (struct-out flow-procedure))
 
 (struct graph (pending escaped nodes edges events) #:mutable)
@@ -14,6 +14,15 @@
 ;; so a recursive list never requires recursive expansion of its shape.
 (struct flow-pair (left right))
 (define current-flow-observer (make-parameter #f))
+
+;; flow-primitive-arity : any/c -> (or/c #f natural?)
+;;   Track only primitives with a direct lowering at the indicated arity.
+;;   Other arities of variadic comparisons still use ordinary dispatch.
+(define (flow-primitive-arity v)
+  (case v
+    [(car cdr) 1]
+    [(cons < <= > >= =) 2]
+    [else #f]))
 
 ;; make-flow : -> graph?
 ;;   Allocate a worklist and an escape set for one compilation.
@@ -126,14 +135,18 @@
        (for/and ([v (in-list vs)])
          (cond
            [(flow-procedure? v) (= argc (vector-length (flow-procedure-formals v)))]
-           [(memq v '(car cdr)) (= argc 1)]
-           [(eq? v 'cons) (= argc 2)]
+           [(flow-primitive-arity v) => (lambda (arity) (= argc arity))]
            [else #f]))
        vs))
 
 (module+ test
   (require rackunit)
   (define g (make-flow))
+  (for ([name '(< <= > >= =)])
+    (define cmp (flow-node g name))
+    (check-equal? (flow-targets cmp 2) (list name))
+    (check-false (flow-targets cmp 1))
+    (check-false (flow-targets cmp 3)))
   (define a (flow-node g))
   (define b (flow-node g))
   (define r (flow-node g))

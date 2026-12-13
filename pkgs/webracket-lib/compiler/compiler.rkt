@@ -18611,7 +18611,7 @@
     (nanopass-case (LANF+closure Expr) e
       [,x (cond
             [(local? x) (binding x)]
-            [(and (memq (primitive-symbol x) '(car cdr cons)) (primitive-reference? x))
+            [(and (flow-primitive-arity (primitive-symbol x)) (primitive-reference? x))
              (flow-node g (primitive-symbol x))]
             [else unknown])]
       [(free-ref ,x ,i) (if (local? x) (binding x) unknown)]
