@@ -41,6 +41,49 @@ additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
 dispatch with a separate extension to direct calls.
 
+## Comparing WebRacket, Hoot and native Racket
+
+The [three-way measurements](THREE-WAY.md) cover all 36 workloads.
+To reproduce them with the same inputs, batch sizes and reference checks,
+use the comparison runner from the repository root.
+
+```sh
+CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/compare.rkt
+```
+
+The same selection options apply here. For a quick check, set
+`CLOSURE_CASES='tak scheduler egcd'`. The ordinary WebRacket runner has no
+Hoot dependency. The comparison runner uses the repository-local
+`.local-tools/guile-hoot` and
+`.local-tools/hoot-0.10.0/share/guile-hoot/0.10.0` by default. To use another
+installation, set `GUILE_HOOT` to a Guile executable or wrapper with the
+Hoot modules on its load paths, and `HOOT_RUNTIME` to the corresponding
+directory containing `reflect-js` and `reflect-wasm`. The driver has been
+tested with Hoot 0.10.0 and Guile 3.0.11.
+
+The log gives a fresh directory under `local/closure-benchmarks/`. Open
+`index.html` to filter and sort the measurements. The same directory holds
+`results.md`, `comparison.csv` and the raw `samples.json`. The CSV prefixes
+`web`, `hoot` and `native` refer to WebRacket, Hoot and the selected Racket.
+Timing percentages are elapsed-time changes relative to the named reference.
+Negative changes mean faster execution.
+
+Each compiler performs a warmup and three measured builds. WebRacket shares
+a cached split runtime, Hoot compiles whole Scheme programs and the selected
+Racket compiles ordinary `racket/base` modules to `.zo` files. The native
+runner uses `racket -t <name>.zo` in a fresh process. The timer starts
+inside the precompiled module after input setup. The runner rotates engine order
+across three rounds and checks all five answers per process. Reported times
+use the median of the last three batches pooled across rounds. The totals
+sum workload medians, so long-running workloads have more influence.
+
+Allocation probes run separately. The Wasm counts measure GC objects, while
+Racket reports estimated bytes allocated via `(current-memory-use 'cumulative)`.
+These units are not interchangeable. The byte estimate includes measurement
+overhead and may vary across batches. File sizes exclude installed engines.
+
+## Workloads
+
 | Workload | Iterations per batch | What runs inside the clock |
 | --- | ---: | --- |
 | tak | 8 | Direct Takeuchi recursion on (18, 12, 6), returning 7 |

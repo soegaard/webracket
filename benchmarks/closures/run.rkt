@@ -5,6 +5,8 @@
          (only-in webracket do)
          "../../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
+(provide selected-jobs prepare! compile!)
+
 (define-runtime-path here ".")
 (define-runtime-path root "../..")
 
@@ -77,9 +79,9 @@
         (job 'scheduler    1 '() '(scheduler 64 1024))
         (job 'egcd         2 '() '(egcd 4096 30030))))
 
-;; prepare! : job? path? -> hash?
+;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
-(define (prepare! j work)
+(define (prepare! j work #:emit [emit void])
   (define name (job-name j))
   (define forms (file->list (build-path here "kernels" (format "~a.sch" name))))
   (define bindings (append forms (job-setup j)))
@@ -110,6 +112,15 @@
     [(earley)  (check-equal? answer 4862)]) ; Catalan(9)
   (printf "~a reference ~s\n" name answer)
   (flush-output)
+  ;; Share the exact batch with the comparison runner. Only the clock,
+  ;; presentation and Scheme spelling of subtraction differ between hosts.
+  ;; batch : datum? -> datum?
+  ;;   Emit the common workload loop with the host's decrement expression.
+  (define (batch decrement)
+    `(let loop ([n ,(job-iterations j)])
+       (let ([value ,expr])
+         (if (= n 1) value (loop ,decrement)))))
+  (emit name bindings batch)
   ;; The host records the two clock imports around each batch. Returning
   ;; every result makes warmups and measured samples independently checkable.
   (define program
@@ -120,15 +131,13 @@
              (format "~s" answers)
              (begin
                (current-inexact-milliseconds)
-               (let ([answer (let loop ([n ,(job-iterations j)])
-                               (let ([value ,expr])
-                                 (if (= n 1) value (loop (sub1 n)))))])
+               (let ([answer ,(batch '(sub1 n))])
                  (current-inexact-milliseconds)
                  (samples (sub1 left) (cons answer answers))))))))
   (write-to-file program (build-path work (format "~a.rkt" name)) #:exists 'replace)
   (hash 'name (symbol->string name) 'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
-;; compile! : path? symbol? -> real?
+;; compile! : path? (or/c string? symbol?) -> real?
 ;;   Time one split build with a shared provider cache and a loaded compiler.
 (define (compile! work name)
   (define args

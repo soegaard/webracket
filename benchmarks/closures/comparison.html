@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Closure benchmarks · WebRacket</title>
+<style>
+:root { color-scheme:light; --ink:#192a38; --muted:#516370; --edge:#d7e0e5;
+  --web:#006960; --hoot:#ab4e19; --native:#4c51aa }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:#f6f8f9; font:15px/1.5 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums }
+main { max-width:1100px; margin:auto; padding:36px 22px }
+h1 { margin:0; font-size:clamp(28px,5vw,40px); letter-spacing:-.04em }
+p { margin:.4em 0; color:var(--muted) }
+nav,section { display:flex; flex-wrap:wrap; gap:12px; margin:24px 0 }
+nav { align-items:end }
+label { font-weight:600; font-size:13px }
+input,select { display:block; font:inherit; font-weight:400; margin-top:5px; background:white;
+  border:1px solid #aebec7; color:var(--ink); padding:9px; border-radius:6px; height:40px }
+a { color:var(--web) }
+nav span { margin-left:auto; padding:9px 0 }
+article { flex:1 1 190px; background:#fff; border:1px solid var(--edge);
+  border-top:4px solid currentColor; border-radius:7px; padding:14px 18px }
+strong { display:block; font-size:26px; letter-spacing:-.02em }
+small { color:var(--muted); font-size:13px }
+.web { color:var(--web) } .hoot { color:var(--hoot) } .native { color:var(--native) }
+#scroll { overflow:auto; background:white; border:1px solid var(--edge); border-radius:8px; margin:12px 0 }
+table { width:100%; min-width:720px; border-collapse:collapse; text-align:right; white-space:nowrap }
+td,th { padding:9px 14px; border-bottom:1px solid #e6ebef }
+th:first-child,td:first-child { text-align:left }
+td:first-child { font:600 14px ui-monospace,monospace }
+th { background:#e9eff2; font-size:13px }
+tr:hover { background:#f4f9fa }
+td.win { font-weight:750 }
+td.bars { width:24% }
+i { display:block; background:currentColor; height:5px; border-radius:2px; margin:2px 0 }
+footer { margin-top:22px; font-size:13px }
+</style>
+<main>
+<h1>Closure benchmarks</h1>
+<p id="meta"></p>
+<nav>
+<label>Measure<select id="metric">
+<option value="ms">Batch execution · ms</option>
+<option value="build_ms">Source compilation · ms</option>
+<option value="bytes">Program size · bytes</option>
+<option value="objects">Wasm GC · objects</option>
+<option value="allocated_bytes">Racket allocation · bytes</option>
+</select></label>
+<label>Order<select id="order">
+<option value="suite">Suite order</option><option value="name">Name</option>
+<option value="web">WebRacket, largest first</option><option value="hoot">Hoot, largest first</option>
+<option value="native">Racket, largest first</option><option value="spread">Widest ratio first</option>
+</select></label>
+<label>Filter<input id="filter" type="search" placeholder="Workload name"></label>
+<span><a href="comparison.csv">CSV</a> · <a href="results.md">Report</a> · <a href="samples.json">Samples</a></span>
+</nav>
+<section id="totals" aria-live="polite"></section>
+<p id="note"></p>
+<div id="scroll"><table>
+<thead><tr><th>Workload</th><th>Iterations</th><th class="web">WebRacket</th>
+<th class="hoot">Hoot</th><th class="native">Racket</th><th>Relative within row</th></tr></thead>
+<tbody></tbody>
+</table></div>
+<footer>
+<p>Bars use the largest value in each row as their scale. Bold marks the lowest comparable measurement.
+Totals cover only visible rows. Each workload uses its own batch size.</p>
+<p>Timings use three fresh processes per engine, with two warmup batches and three measured batches per process.
+Every answer is checked. Source compilation uses three warm builds.</p>
+</footer>
+</main>
+<script>
+const data = /*DATA*/null;
+const engines = {web:'WebRacket', hoot:'Hoot', native:'Racket'};
+const get = id => document.getElementById(id);
+const notes = {
+  ms:'Median execution time per batch. Startup, setup and output formatting are excluded.',
+  build_ms:'WebRacket uses a cached split runtime. Hoot compiles a whole program. Racket writes a compiled module.',
+  bytes:'Main Wasm files and native .zo files have different runtime dependencies. Shared modules are excluded.',
+  objects:'Counts of Wasm GC array and struct constructions. Native Racket reports estimated bytes separately.',
+  allocated_bytes:'Estimated bytes allocated per batch by native Racket, including measurement overhead.'
+};
+
+// render : () -> void
+//   Recompute visible totals and row scales for the selected measurement.
+function render() {
+  const metric = get('metric').value, order = get('order').value;
+  const keys = Object.keys(engines).filter(k => k + '_' + metric in data.rows[0]);
+  const fmt = new Intl.NumberFormat('en-US', {maximumFractionDigits:3,
+    minimumFractionDigits:metric.endsWith('ms') ? 3 : 0});
+  const rows = data.rows.filter(r => r.name.includes(get('filter').value.toLowerCase().trim()));
+  const value = (r,k) => r[k + '_' + metric];
+  const values = r => keys.map(k => value(r,k));
+  const spread = r => Math.max(...values(r)) / Math.min(...values(r)) || 1;
+  for (const option of get('order').options) {
+    option.disabled = (option.value in engines && !keys.includes(option.value)) ||
+                      (option.value === 'spread' && keys.length < 2);
+  }
+  if (get('order').selectedOptions[0].disabled) get('order').value = 'suite';
+  else if (order === 'name') rows.sort((a,b) => a.name.localeCompare(b.name));
+  else if (order === 'spread') rows.sort((a,b) => spread(b)-spread(a));
+  else if (keys.includes(order)) rows.sort((a,b) => value(b,order)-value(a,order));
+  const sum = k => rows.reduce((acc,r) => acc+value(r,k),0);
+  get('totals').innerHTML = keys.map(k => {
+    let change = rows.length + (rows.length === 1 ? ' workload' : ' workloads');
+    if (rows.length && k !== 'native' && metric.endsWith('ms')) {
+      const diff = (sum(k)/sum('native')-1)*100;
+      change = (diff>0?'+':'')+diff.toFixed(2)+'% vs Racket';
+    }
+    return '<article class="'+k+'">'+engines[k]+'<strong>'+fmt.format(sum(k))+
+           '</strong><small>'+change+'</small></article>';
+  }).join('');
+  get('note').textContent = rows.length ? notes[metric] : 'No workloads match this filter.';
+  const body = document.querySelector('tbody');
+  body.replaceChildren();
+  for (const r of rows) {
+    const tr = body.insertRow(), max = Math.max(...values(r));
+    tr.insertCell().textContent = r.name;
+    tr.insertCell().textContent = r.iterations;
+    for (const k of Object.keys(engines)) {
+      const td = tr.insertCell(), v = value(r,k);
+      td.textContent = v == null ? '—' : fmt.format(v);
+      if (keys.length>1 && metric !== 'bytes' && v===Math.min(...values(r))) td.className = 'win';
+    }
+    const bar = tr.insertCell();
+    bar.className = 'bars';
+    for (const k of keys) {
+      const el = document.createElement('i');
+      el.className = k;
+      el.style.width = (max ? 100*value(r,k)/max : 0)+'%';
+      bar.append(el);
+    }
+  }
+}
+get('meta').textContent = data.meta;
+for (const id of ['order','metric','filter']) get(id).addEventListener('input',render);
+render();
+</script>
+</html>
