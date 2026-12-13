@@ -285,6 +285,46 @@
           (else ,rhs))]
     [_ rhs]))
 
+;; comparison-tree : datum? procedure? -> (or/c #f datum?)
+;;   Recognize at most eight consecutive arithmetic bindings ending in a
+;;   comparison. Each intermediate must flow into that comparison exactly
+;;   once. Keep the entire sequence as the fallback, including error order.
+(define (comparison-tree w private-use?)
+  (define pending (make-hasheq))
+  (define leaves (make-hasheq))
+  (define guard #f)
+  ;; operand : symbol? -> datum?
+  ;;   Consume a private intermediate or guard a distinct input local.
+  (define (operand x)
+    (cond
+      [(hash-ref pending x #f) =>
+       (lambda (value) (hash-remove! pending x) value)]
+      [else
+       (define ref `(local.get ,x))
+       (unless (hash-has-key? leaves x)
+         (hash-set! leaves x #t)
+         (define test `(ref.test (ref $Flonum) ,ref))
+         (set! guard (if guard `(i32.and ,guard ,test) test)))
+       (flonum-payload ref)]))
+  (let walk ([form w] [depth 0])
+    (match form
+      [`(block (block (local.set ,dst (call ,op (local.get ,a) (local.get ,b)))) ,rest)
+       (define instr (case op [($+/2) 'f64.add] [($-/2) 'f64.sub]
+                            [($*/2) 'f64.mul] [($/2) 'f64.div] [else #f]))
+       (and instr (< depth 8) (private-use? dst)
+            (let ([value `(,instr ,(operand a) ,(operand b))])
+              (and (not (hash-has-key? leaves dst))
+                   (begin (hash-set! pending dst value) (walk rest (add1 depth))))))]
+      [`(local.set ,out (call ,op (local.get ,a) (local.get ,b)))
+       (define cmp (assq op comparisons))
+       (and cmp (>= depth 2)
+            (let ([test `(,(cadddr cmp) ,(operand a) ,(operand b))])
+              (and (hash-empty? pending)
+                   `(if ,guard
+                        (then (local.set ,out (select (result (ref eq)) ,(Imm #t) ,(Imm #f) ,test)))
+                        (else ,w)))))]
+      [_ #f])))
+
 ;; leading-length : datum? hash? -> (or/c #f datum?)
 ;;   Only move a length read that runs unconditionally on loop entry. A local
 ;;   cannot be rebound by a callback, and changing elements cannot resize it.
@@ -313,6 +353,11 @@
   (define numeric-results (make-hasheq))
   (define replacements (make-hasheq))
   (define private #f)
+  (define tree-budget 2)
+  ;; private-use? : symbol? -> boolean?
+  ;;   Exclude reassigned temporaries, shared results and loop parameters.
+  (define (private-use? x)
+    (and (= 1 (hash-ref assigned x 0)) (eligible? x)))
   (define affine-budget 4)
   ;; eligible? : symbol? -> boolean?
   ;;   Exclude bindings that might be read outside this loop.
@@ -324,7 +369,7 @@
     (when (pair? w)
       (match w
         [(list (or 'local.set 'local.tee) dst rhs)
-         (hash-set! assigned dst #t)
+         (hash-update! assigned dst (if (equal? rhs (Undefined)) values add1) 0)
          (match rhs
            [(list* 'call (or '$vector-ref '$+/2 '$-/2 '$*/2 '$/2) _)
             (hash-set! numeric-results dst #t)]
@@ -341,6 +386,14 @@
   (define (rewrite w)
     (match w
       [(? (lambda (x) (hash-has-key? replacements x))) (hash-ref replacements w)]
+      [`(block (block (local.set ,_ (call ,(or '$+/2 '$-/2 '$*/2 '$/2) ,_ ,_))) ,_)
+       #:when (and vectors? (not floats?) (positive? tree-budget))
+       ;; Without flonum literals the fallback already uses ordinary
+       ;; arithmetic. Keep its original calls to avoid duplicating subtrees.
+       (cond
+         [(comparison-tree w private-use?) =>
+          (lambda (tree) (set! tree-budget (sub1 tree-budget)) tree)]
+         [else (map rewrite w)])]
       [(list 'local.set dst (and rhs (list* 'block '$anf-rhs-region _)))
        (define ordinary (rewrite rhs))
        (define specialized
@@ -378,8 +431,9 @@
   (scan body)
   (cond
     [(or vectors? floats?)
-     (set! private (and floats? (private-locals)))
-     (define simplified (simplify-straight-lines body eligible? replacements fresh combined))
+     (set! private (private-locals))
+     (define simplified
+       (simplify-straight-lines body (lambda (x) (and floats? (eligible? x))) replacements fresh combined))
      (define len (and vectors? (leading-length simplified assigned)))
      (define cached (and len (fresh '(ref eq))))
      (when len (hash-set! replacements len `(local.get ,cached)))

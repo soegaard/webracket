@@ -302,6 +302,26 @@
                                     (list `(if (local.get $guard) (then ,len)))))])
           (define body `(loop $l ,@forms (drop (call $vector-ref (local.get $v) (local.get $i)))))
           (check-equal? (car (optimize-numeric-loop body (make-hasheq) make-hasheq gensym)) 'loop)))
+      (test-case "guard complete comparison trees without evaluating a skipped arm"
+        (define wat
+          (check-program work "tree"
+            '(let ()
+               (define (count v x y d)
+                 (let loop ([i 0] [n 0])
+                   (if (= i (vector-length v)) n
+                       (if (and (> y x)
+                                (let ([z (vector-ref v i)])
+                                  (< x (+ z (/ (* (- y z) (- y x)) d)))))
+                           (loop (+ i 1) (+ n 1))
+                           (loop (+ i 1) n)))))
+               (list (count '#(1.0 2.0 +nan.0) 0.0 2.0 1.0)
+                     (count '#(1.0 1.0) 0.0 2.0 -0.0)
+                     (count '#(1 1/2 4.0) 0 2 3)
+                     (count '#(bad) 1 0 0)
+                     (with-handlers ([exn:fail:contract? (lambda (_) 'bad)]) (count '#(bad) 0 1 1))
+                     (with-handlers ([exn:fail:contract? (lambda (_) 'zero)]) (count '#(1) 0 1 0))))))
+        (check-regexp-match #rx"f64[.]lt .*f64[.]add .*f64[.]div .*f64[.]mul " wat)
+        (check-regexp-match #rx"call [$]/2 " wat))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
