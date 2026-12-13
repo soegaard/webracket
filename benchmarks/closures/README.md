@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These eighteen Scheme programs exercise closure allocation, calling conventions,
+These twenty-four Scheme programs exercise closure allocation, calling conventions,
 recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -11,13 +11,22 @@ Run from the repository root with a selected Racket installation, Python 3.9+
 as `python3`, Node with Wasm GC and tail calls, and `wasm-tools` on PATH.
 
 ```sh
-python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/run.rkt
+CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/run.rkt
 ```
 
-The default keeps the twelve workloads used in the previous Hoot comparison.
-Set `CLOSURE_CASES=all` for all eighteen, `CLOSURE_CASES=extra` for the six
-additions, or `CLOSURE_CASES=original` for the first seven. A list such as
-`CLOSURE_CASES='cpstak graphs counters'` can mix groups. The test log
+Set `CLOSURE_CASES` to a group or a space-separated list of workload names
+such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
+
+| Selection | Workloads |
+| --- | --- |
+| `all` | All 24 |
+| `extended` | Six new workloads from takl through matmul |
+| `first18` | Previous suite from tak through counters |
+| `extra` | Six workloads from graphs through counters |
+| unset | Twelve workloads in the published Hoot comparison |
+| `original` | First seven workloads from tak through nfa |
+
+The test log
 prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
@@ -59,6 +68,24 @@ the clock. Batch-loop overhead is included.
 | mbrot | 1 | Compute a 75×75 Mandelbrot grid and sum all escape counts (166,564), without allocating a pixel buffer |
 | string-grow | 10 | Double and rotate a string 13 times, then check length 131,062 and both ends |
 | counters | 20 | Store 4,096 pairs of escaping closures, update their shared mutable bindings and check the sum of the reads (16,777,216) |
+
+### Extended workloads
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| takl | 8 | Repeat the tak computation with lists of lengths 18, 12 and 6. Compare lengths by walking tails and return the full seven-element suffix |
+| triangle | 1 | Search triangular peg solitaire after the fixed opening jump from hole 12 over 8 into 5. Restore the board after each move and count wins by final hole |
+| lazy-sieve | 20 | Force a stream of integers through successive prime filters using zero-argument thunks. Return the 100th prime (541) and the sum of the first 100 primes (24,133) |
+| kd-tree | 50 | Build a tree of ternary procedures and query every cell of an 8×8×8 cube. Each of the 511 internal closures captures an axis, pivot and two children |
+| pnpoly | 1,000 | Classify 12 points against a 20-edge polygon by crossing parity. Check all classifications with a 12-bit mask (2,730) |
+| matmul | 5 | Fill two dense 32×32 flonum matrices through callbacks, multiply them using strided column reads and check every output against a closed form |
+
+The input lists for takl and coordinate vectors for pnpoly are prepared before
+timing. Triangle starts each search with a fresh board and records all 775
+solutions at hole 13. Lazy-sieve uses non-memoized tails, each forced once.
+The kd-tree checks the row-major index returned for each point. Matmul uses
+`A[i,k] = (i-k)/8` and `B[k,j] = (k+j)/4`, so every product and partial sum
+is exactly representable in binary64.
 
 ## Measurement protocol
 
@@ -104,7 +131,7 @@ the clock. Batch-loop overhead is included.
 
 ## Sources
 
-The original twelve [kernels](kernels/), graphs and paraffins are adapted from Racket's
+The original twelve [kernels](kernels/), graphs, paraffins, takl and triangle are adapted from Racket's
 [common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
 retained. The driver
@@ -112,12 +139,17 @@ replaces upstream file input, timing forms and repetition counts, shares
 the two countdown expressions and uses matched Takeuchi inputs. Both
 derivative workloads return the complete expression. Earley uses ten tokens
 instead of fourteen to bound the number of trees materialized per batch.
+Takl uses the same inputs as tak and cpstak. Triangle uses the 36 directed
+jumps from Gabriel's benchmark and tallies final positions instead of retaining
+complete move sequences.
 
 Graphs materializes the list and returns its length. Paraffins keeps the
 upstream input size. Quicksort, mbrot and string-grow are local implementations
 inspired by the [R7RS benchmarks](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
-Their inputs or checks differ from the upstream drivers. Counters is a local
-test of shared mutable captures.
+Their inputs or checks differ from the upstream drivers. Pnpoly is a local
+implementation using the polygon and probes from that suite. Lazy-sieve
+explores the primes workload with streams. Counters, kd-tree and matmul
+are local workloads.
 
 The upstream FFT advances its complex phase after the inner loop over
 `j` has finished. The original zero input hides this error. Our adaptation

@@ -39,7 +39,10 @@ def call_key(caller, head, children, text):
     if (head[1] == 'return_call' and target in (caller + '.known0', caller + '.known1')
             and children and children[-1][1] == 'local.get' and children[-1][2] == '$args'):
         return None
+    # A guarded scalar entry can forward to its own unboxed loop worker.
+    # Independent calls straight to that worker still count at the source arity.
     if (caller in ('$dispatch-unary', '$dispatch-binary') or target == caller + '.scalar'
+            or (head[1] == 'return_call' and target == caller + '.f64')
             or target.startswith(caller + '.env')
             or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):
         return None
@@ -58,10 +61,11 @@ def call_key(caller, head, children, text):
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
-        if target.endswith('.scalar'):
+        entry = target.removesuffix('.f64')
+        if entry.endswith('.scalar'):
             # Private tail helpers pass their captures before the source operands.
-            worker = re.search(r'\.env([1-6])\.scalar$', target)
-            prefix = int(worker[1]) if worker else (0 if '.known0.' in target else 1)
+            worker = re.search(r'\.env([1-6])\.scalar$', entry)
+            prefix = int(worker[1]) if worker else (0 if '.known0.' in entry else 1)
             arity = len(children) - prefix
         else:
             args = children[1] if kind == 'indirect' else children[-1]

@@ -50,6 +50,17 @@
         (job 'string-grow 10 '() '(grow-string 13))
         (job 'counters    20 '() '(counters 4096))))
 
+(define extended-jobs
+  (list (job 'takl         8 '((define x18 (listn 18))
+                               (define x12 (listn 12))
+                               (define x6 (listn 6)))
+             '(mas x18 x12 x6))
+        (job 'triangle     1 '() '(triangle 22))
+        (job 'lazy-sieve  20 '() '(prime-prefix 100))
+        (job 'kd-tree     50 '() '(check-index))
+        (job 'pnpoly    1000 '() '(pnpoly))
+        (job 'matmul       5 '() '(check-product 32))))
+
 ;; prepare! : job? path? -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work)
@@ -60,7 +71,11 @@
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
-    [(fft quicksort) (check-true answer)]
+    [(fft quicksort kd-tree matmul) (check-true answer)]
+    [(takl)      (check-equal? answer '(7 6 5 4 3 2 1))]
+    [(triangle)  (check-equal? answer '(0 0 0 0 0 0 0 0 0 0 0 0 775 0 0))]
+    [(lazy-sieve) (check-equal? answer '(541 24133))]
+    [(pnpoly)    (check-equal? answer #b101010101010)]
     [(graphs)    (check-equal? answer 596)]
     [(paraffins) (check-equal? answer 24894)]
     [(mbrot)     (check-equal? answer 166564)]
@@ -107,12 +122,15 @@
 ;; selected-jobs : -> (listof job?)
 ;;   Allow a focused measurement without silently accepting misspelled names.
 (define (selected-jobs)
-  (define all-jobs (append jobs extra-jobs))
+  (define first18 (append jobs extra-jobs))
+  (define all-jobs (append first18 extended-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
     [(equal? names '(original)) original-jobs]
     [(equal? names '(extra)) extra-jobs]
+    [(equal? names '(first18)) first18]
+    [(equal? names '(extended)) extended-jobs]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])
