@@ -18507,8 +18507,12 @@
       [(wcm ,s ,ae0 ,ae1 ,e0)
        (expose! (sub ae0)) (expose! (sub ae1)) (sub e0)]
       [(primapp ,s ,pr ,ae ...)
-       (for ([a (in-list ae)]) (expose! (sub a)))
-       unknown]
+       (define name (primitive-symbol pr))
+       (cond
+         [(memq name '(cons car cdr)) (invoke (flow-node g name) (map sub ae))]
+         [else
+          (for ([a (in-list ae)]) (expose! (sub a)))
+          unknown])]
       [(app ,s ,ae ,ae1 ...)
        (define op (sub ae))
        (hash-set! sites e (cons op (length ae1)))

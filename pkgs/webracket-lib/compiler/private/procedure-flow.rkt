@@ -10,6 +10,9 @@
 (struct graph (pending escaped nodes edges events) #:mutable)
 (struct cell (facts uses) #:mutable)
 (struct flow-procedure (label formals result))
+;; Created once per syntactic cons application. Fields are graph nodes,
+;; so a recursive list never requires recursive expansion of its shape.
+(struct flow-pair (left right))
 (define current-flow-observer (make-parameter #f))
 
 ;; make-flow : -> graph?
@@ -46,6 +49,9 @@
 (define (escape! g fact)
   (unless (hash-ref (graph-escaped g) fact #f)
     (hash-set! (graph-escaped g) fact #t)
+    (when (flow-pair? fact)
+      (flow-escape! g (flow-pair-left fact))
+      (flow-escape! g (flow-pair-right fact)))
     (when (flow-procedure? fact)
       (for ([p (in-vector (flow-procedure-formals fact))])
         (flow-add! g p 'unknown))
@@ -88,6 +94,15 @@
                (for ([a (in-list args)] [p (in-vector (flow-procedure-formals v))])
                  (flow-link! g a p))
                (flow-link! g (flow-procedure-result v) result)]
+              [(and (eq? v 'cons) (= argc 2))
+               (flow-add! g result (flow-pair (car args) (cadr args)))]
+              [(and (memq v '(car cdr)) (= argc 1))
+               (define field (if (eq? v 'car) flow-pair-left flow-pair-right))
+               (watch! g (car args)
+                       (lambda (pair)
+                         (if (flow-pair? pair)
+                             (flow-link! g (field pair) result)
+                             (flow-add! g result 'unknown))))]
               [else
                (for ([a (in-list args)]) (flow-escape! g a))
                (flow-add! g result 'unknown)]))))
@@ -145,4 +160,14 @@
   (check-false (flow-targets later 1))
   (define mixed (flow-node g 'nonprocedure))
   (flow-add! g mixed f)
-  (check-false (flow-targets mixed 1)))
+  (check-false (flow-targets mixed 1))
+  (define pairs (flow-node g))
+  (define out (flow-node g))
+  (flow-call! g (flow-node g 'cdr) (list pairs) out)
+  (for ([v '(car cdr)])
+    (flow-call! g (flow-node g 'cons) (list pairs (flow-node g v)) pairs))
+  (flow-run! g)
+  (check-equal? (length (flow-targets out 1)) 2)
+  (flow-add! g pairs 'unknown)
+  (flow-run! g)
+  (check-false (flow-targets out 1)))
