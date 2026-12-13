@@ -7,12 +7,22 @@
 (define-runtime-path repo "..")
 
 (define program
-  '(let ()
+  `(let ()
      (define log '())
      (define (record v) (set! log (cons v log)) v)
      (define (contract thunk)
        (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (thunk)))
+     ;; An oversized function keeps its loop separate. The nested function
+     ;; still has its own budget and should lower its own loop.
+     (define (large x)
+       (if x
+           (let oversized ([n 2])
+             (if (zero? n)
+                 (lambda (k) (let small ([i k]) (if (zero? i) 8 (small (sub1 i)))))
+                 (oversized (sub1 n))))
+           (list ,@(for/list ([i (in-range 1100)]) 'x))))
      (list
+      ((large #t) 3)
       ;; Parallel updates, left-to-right effects and a pending continuation.
       (+ 10 (let swap ([n 3] [a (record 1)] [b (record 2)])
               (if (zero? n) a (swap (sub1 n) (record b) (record a)))))
@@ -36,6 +46,29 @@
         (list x y))
       (let ([x (let single ([n 2]) (if (zero? n) 5 (single (sub1 n))))])
         (add1 x))
+      ;; Leave two nested loops in one jump, swapping the enclosing formals.
+      (let outer ([n 10001] [x 1] [y 2])
+        (if (zero? n) (list x y)
+            (let middle ([j 1])
+              (if (zero? j)
+                  (let inner ([k 1])
+                    (if (zero? k) (outer (sub1 n) y x) (inner (sub1 k))))
+                  (middle (sub1 j))))))
+      (let shadow ([n 3])
+        (if (zero? n)
+            (let shadow ([m 7]) (if (zero? m) 19 (shadow (sub1 m))))
+            (shadow (sub1 n))))
+      ;; A pending addition prevents a jump out of the inner loop.
+      (let parent ([n 3])
+        (if (zero? n) 9
+            (+ 1 (let child ([k 2])
+                   (if (zero? k) (parent (sub1 n)) (child (sub1 k)))))))
+      ;; A value use of the inner binding forces an ordinary function
+      ;; boundary, even though its call to the outer binding is in tail position.
+      (let rejected ([n 2])
+        (if (zero? n) 7
+            (let saved ([k 1])
+              (if (zero? k) (rejected (sub1 n)) (apply saved '(0))))))
       (contract (lambda () (let bad-step ([n 1]) (if (zero? n) 5 (bad-step (values 0 1))))))
       (contract (lambda () (let bad-init ([n (values)]) (if (zero? n) 5 (bad-init 0)))))
       (contract (lambda () (let bad-arity ([n 1]) (if (zero? n) 5 (bad-arity)))))
@@ -67,9 +100,9 @@
                    "--dest" (path->string work) (path->string source))))
          0))
       (define wat (file->string (build-path work "loops.wat")))
-      (for ([name '(swap again change collect two single bad-step bad-init)])
+      (for ([name '(swap again change collect two single small bad-step bad-init outer middle inner shadow child)])
         (check-true (regexp-match? (regexp (format "[(]br [$][$]~a[.]" name)) wat) (symbol->string name)))
-      (for ([name '(escape pending bad-arity boundary marked)])
+      (for ([name '(escape pending bad-arity boundary marked parent rejected saved oversized)])
         (check-false (regexp-match? (regexp (format "[(]loop [$][$]~a[.]" name)) wat) (symbol->string name)))
       (define output
         (parameterize ([current-directory work])

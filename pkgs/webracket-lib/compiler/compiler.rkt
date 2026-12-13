@@ -10634,7 +10634,7 @@
 
 ;; A lexical loop has one immediate entry. Record its recursive calls by
 ;; node identity so a rejected candidate follows the ordinary closure path.
-(struct loop-candidate (arity [valid? #:mutable] [jumps #:mutable]))
+(struct loop-candidate (arity region [valid? #:mutable] [jumps #:mutable]))
 
 ;; recognize-loops! : LFE3-Expr hasheq? -> void?
 ;;   Validate each use of a candidate in one traversal of an alpha-renamed expression.
@@ -10652,51 +10652,73 @@
     (define target (lookup x))
     (when target (set-loop-candidate-valid?! target #f)))
 
-  ;; visit : LFE3-Expr [loop-candidate? or #f] -> void?
-  ;;   Only the final expression of a sequence or binding inherits a tail target.
-  (define (visit E [tail #f])
-    (nanopass-case (LFE3 Expr) E
-      [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
-       (guard (and (variable=? x x0) (= (length x1) (length e1))))
-       (define target (loop-candidate (length x1) #t '()))
-       (for-each visit e1)
-       (free-id-table-set! active (variable-id x) target)
-       (visit e target)
-       (free-id-table-remove! active (variable-id x))
-       (when (and (loop-candidate-valid? target) (pair? (loop-candidate-jumps target)))
-         (hash-set! sites E #t)
-         (for ([jump (in-list (loop-candidate-jumps target))])
-           (hash-set! sites jump #t)))]
-      [(app ,s ,x ,e1 ...)
-       (define target (lookup x))
-       (when target
-         (if (and (eq? target tail) (= (length e1) (loop-candidate-arity target)))
-             (set-loop-candidate-jumps! target (cons E (loop-candidate-jumps target)))
-             (set-loop-candidate-valid?! target #f)))
-       (for-each visit e1)]
-      [(app ,s ,e0 ,e1 ...)        (visit e0) (for-each visit e1)]
-      [(primapp ,s ,pr ,e1 ...)    (for-each visit e1)]
-      [(closedapp ,s ,ab ,e1 ...)  (visit ab) (for-each visit e1)]
-      [(λ ,s ,f ,e)                (visit e)]
-      [(case-lambda ,s ,ab ...)    (for-each visit ab)]
-      [(if ,s ,e0 ,e1 ,e2)         (visit e0) (visit e1 tail) (visit e2 tail)]
-      [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (for-each visit e) (visit e0 tail)]
-      [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (for-each visit e) (visit e0 tail)]
-      [(begin ,s ,e0 ,e1 ...)
-       (let next ([e e0] [rest e1])
-         (if (null? rest)
-             (visit e tail)
-             (begin (visit e) (next (car rest) (cdr rest)))))]
-      [(begin0 ,s ,e0 ,e1 ...)     (visit e0) (for-each visit e1)]
-      [(wcm ,s ,e0 ,e1 ,e2)        (visit e0) (visit e1) (visit e2)]
-      [(set! ,s ,x ,e)             (reject! x) (visit e)]
-      [(variable-reference ,s (non-top ,s0 ,x)) (reject! x)]
-      [(variable-reference ,s ,vrx) (void)]
-      [(quote ,s ,d)                (void)]
-      [(quote-syntax ,s ,d)         (void)]
-      [(top ,s ,x)                  (void)]
-      [,x                           (reject! x)]))
-  (visit root))
+  ;; inspect-body! : LFE3-Expr -> void?
+  ;;   Budget each function independently. Merging loops into very large
+  ;;   initializers can make V8's lazy baseline compilation of the frame
+  ;;   dominate execution. Count each expression once, including nested
+  ;;   candidates but excluding bodies that retain a function boundary.
+  (define (inspect-body! body)
+    (define size 0)
+    (define accepted '())
+
+    ;; visit : LFE3-Expr [loop-candidate? or #f] -> void?
+    ;;   Only the final expression of a sequence or binding inherits a tail target.
+    (define (visit E [tail #f])
+      (set! size (add1 size))
+      (nanopass-case (LFE3 Expr) E
+        [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
+         (guard (and (variable=? x x0) (= (length x1) (length e1))))
+         ;; Only a tail-position nest shares a region. A pending operation or
+         ;; ordinary lambda starts a new one, even if an outer label is visible.
+         (define region (if tail (loop-candidate-region tail) E))
+         (define target (loop-candidate (length x1) region #t '()))
+         (for-each visit e1)
+         (free-id-table-set! active (variable-id x) target)
+         (visit e target)
+         (free-id-table-remove! active (variable-id x))
+         (cond
+           [(and (loop-candidate-valid? target) (pair? (loop-candidate-jumps target)))
+            (set! accepted (cons (cons E (loop-candidate-jumps target)) accepted))]
+           ;; A surviving lambda is a Wasm function boundary. Propagate this
+           ;; once on unwind so no outer branch can cross the boundary.
+           [tail (set-loop-candidate-valid?! tail #f)])]
+        [(app ,s ,x ,e1 ...)
+         (define target (lookup x))
+         (when target
+           (if (and tail
+                    (eq? (loop-candidate-region target) (loop-candidate-region tail))
+                    (= (length e1) (loop-candidate-arity target)))
+               (set-loop-candidate-jumps! target (cons E (loop-candidate-jumps target)))
+               (set-loop-candidate-valid?! target #f)))
+         (for-each visit e1)]
+        [(app ,s ,e0 ,e1 ...)        (visit e0) (for-each visit e1)]
+        [(primapp ,s ,pr ,e1 ...)    (for-each visit e1)]
+        [(closedapp ,s ,ab ,e1 ...)  (visit ab) (for-each visit e1)]
+        [(λ ,s ,f ,e)                (inspect-body! e)]
+        [(case-lambda ,s ,ab ...)    (for-each visit ab)]
+        [(if ,s ,e0 ,e1 ,e2)         (visit e0) (visit e1 tail) (visit e2 tail)]
+        [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (for-each visit e) (visit e0 tail)]
+        [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (for-each visit e) (visit e0 tail)]
+        [(begin ,s ,e0 ,e1 ...)
+         (let next ([e e0] [rest e1])
+           (if (null? rest)
+               (visit e tail)
+               (begin (visit e) (next (car rest) (cdr rest)))))]
+        [(begin0 ,s ,e0 ,e1 ...)     (visit e0) (for-each visit e1)]
+        [(wcm ,s ,e0 ,e1 ,e2)        (visit e0) (visit e1) (visit e2)]
+        [(set! ,s ,x ,e)             (reject! x) (visit e)]
+        [(variable-reference ,s (non-top ,s0 ,x)) (reject! x)]
+        [(variable-reference ,s ,vrx) (void)]
+        [(quote ,s ,d)                (void)]
+        [(quote-syntax ,s ,d)         (void)]
+        [(top ,s ,x)                  (void)]
+        [,x                           (reject! x)]))
+
+    (visit body)
+    (when (<= size 1024)
+      (for* ([group (in-list accepted)] [site (in-list group)])
+        (hash-set! sites site #t))))
+  (inspect-body! root))
 
 ; anormalize : LFE3 -> LANF
 (define (anormalize T)
