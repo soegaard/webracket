@@ -198,7 +198,8 @@
              (call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args)))
            ,(and store
                  `(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get ,target))
-                    (call $expect-one-value (local.get ,read-tmp)))))
+                    ,(or `(call $expect-one-value (local.get ,read-tmp))
+                         `(local.get ,read-tmp)))))
          #:when (and (eq? tmp read-tmp) (set-member? literal-targets target))
          (define instructions
            (bridge-thunk-instructions (hash-ref functions callee #f) literal-pair-result))
@@ -222,7 +223,8 @@
          (local.set ,(== entry-result-scratch)
            (call ,callee (global.get $dummy-closure) ,(? empty-startup-args? args)))
          ,(and store `(struct.set $Boxed $v ,(and box `(ref.cast (ref $Boxed) (global.get ,target)))
-                                  (call $expect-one-value (local.get ,(== entry-result-scratch))))))
+                                  ,(or `(call $expect-one-value (local.get ,(== entry-result-scratch)))
+                                       `(local.get ,(== entry-result-scratch))))))
        (define instructions
          (bridge-thunk-instructions (hash-ref functions callee #f)
                                     (λ (locals body) (bridge-thunk-result target locals body roles))))
@@ -428,6 +430,12 @@
      `((func $entry-initialize1
          (block (local.set ,entry-result-scratch ,constructor-body)
                 (struct.set $Boxed $v ,box (local.get ,entry-result-scratch))))))
+    (define proved
+      `(func $entry-initialize1
+         (block (local.set ,entry-result-scratch (call $label.1 (global.get $dummy-closure) ,args))
+                (struct.set $Boxed $v ,box (local.get ,entry-result-scratch)))))
+    (check-equal? (bypass-bridge-startup-thunks (list proved) (list constructor))
+                  (bypass-bridge-startup-thunks (list initialize) (list constructor)))
 
     (define capture
       (thunk 'label.2 '()
@@ -523,8 +531,8 @@
               (block (result (ref $Closure)) (global.get $closedapp-clos) ,@(startup-args-probes args)))))))))
 
 (module+ test
-  (for* ([allocation? '(#f #t)] [procedure? '(#f #t)])
-    (test-case (format "literal constructor proofs and probes: ~a ~a" allocation? procedure?)
+  (for* ([allocation? '(#f #t)] [procedure? '(#f #t)] [proved? '(#f #t)])
+    (test-case (format "literal constructor proofs and probes: ~a ~a ~a" allocation? procedure? proved?)
       (define args
         (if allocation?
             `(block (result (ref $Args)) ,startup-args-allocation-tick (array.new_fixed $Args 0))
@@ -535,8 +543,10 @@
         ((if procedure? values without-procedure-probes)
          (thunk 'pair-helper '() `(return_call $cons ,head ,tail))))
       (define store
-        '(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get $literal))
-           (call $expect-one-value (local.get $result-temp))))
+        `(struct.set $Boxed $v (ref.cast (ref $Boxed) (global.get $literal))
+           ,(if proved?
+                '(local.get $result-temp)
+                '(call $expect-one-value (local.get $result-temp)))))
       (define initializer
         (top-level-initializer
          `(block (local.set $result-temp (call $pair-helper (global.get $dummy-closure) ,args)) ,store)
