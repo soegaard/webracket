@@ -506,14 +506,13 @@
 
             (local $pair (ref $Pair))
             (local $elem (ref eq))
-            ,@(if needs-proc? '((local $args     (ref $Args))
-                                (local $res      (ref eq))
-                                (local $use-proc i32))
+            ,@(if needs-proc? '((local $args (ref null $Args))
+                                (local $res  (ref eq)))
                   '())
             ,@(if needs-proc?
-                  `((if (ref.eq (local.get $same?) (global.get $missing))
-                        (then (local.set $use-proc (i32.const 0)))
-                        (else
+                  ;; A null scratch array selects the default equal? path.
+                  `((if (i32.eqz (ref.eq (local.get $same?) (global.get $missing)))
+                        (then
                          (if (ref.eq (call $procedure? (local.get $same?))
                                      (global.get $false))
                              (then (call $raise-argument-error1
@@ -529,8 +528,7 @@
                                          (global.get $string:member-comparator)
                                          (local.get $same?))
                                    (unreachable)))
-                         (local.set $use-proc (i32.const 1))))
-                    (local.set $args (array.new $Args (global.get $null) (i32.const 2))))
+                         (local.set $args (array.new $Args (global.get $null) (i32.const 2))))))
                   '())
             (loop $search
                   ;; 1) end-of-list? => not found
@@ -545,18 +543,18 @@
                   (local.set $pair (ref.cast (ref $Pair) (local.get $xs)))
                   (local.set $elem (struct.get $Pair $a (local.get $pair)))
                   ,(if needs-proc?
-                       `(if (i32.eqz (local.get $use-proc))
+                       `(if (ref.is_null (local.get $args))
                             (then
                              (if (ref.eq (call $equal? (local.get $needle) (local.get $elem))
                                          (global.get $true))
                                  (then (return (local.get $xs)))))
                             (else
-                             (array.set $Args (local.get $args) (i32.const 0) (local.get $needle))
-                             (array.set $Args (local.get $args) (i32.const 1) (local.get $elem))
+                             (array.set $Args (ref.as_non_null (local.get $args)) (i32.const 0) (local.get $needle))
+                             (array.set $Args (ref.as_non_null (local.get $args)) (i32.const 1) (local.get $elem))
                              (local.set $res
                                         (call_ref $ProcedureInvoker
                                                   (ref.cast (ref $Procedure) (local.get $same?))
-                                                  (local.get $args)
+                                                  (ref.as_non_null (local.get $args))
                                                   (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (ref.cast (ref $Procedure) (local.get $same?))))))
                              (if (ref.eq (local.get $res) (global.get $true))
                                  (then (return (local.get $xs))))))
