@@ -5617,6 +5617,10 @@
                     (if (call $exact-zero-value?/i32 (local.get $y))
                         (then (return (global.get $zero)))))]
                  [else '()]))
+             ;; fixnum-as-i64 : symbol? -> datum?
+             ;;   Untag a checked fixnum local before widening its signed payload.
+             (define (fixnum-as-i64 name)
+               `(i64.extend_i32_s ,(Half `(i31.get_s (ref.cast (ref i31) (local.get ,name))))))
              (define (binop $op $who $flop $intop $ratop $complexop
                             $exact-flop $fl-exactop [zero-mode #f])
                (define fx-op (case zero-mode [(add) 'i32.add] [(sub) 'i32.sub] [else #f]))
@@ -5646,10 +5650,19 @@
                                        (then (return (ref.i31 (local.get $result/tag)))))
                                    (return (call ,$intop (local.get $x) (local.get $y))))))
                             '())
-                      ;; Keep the tagged fixnum path first. Only two flonums can
-                      ;; bypass the mixed, exact-zero and complex dispatch below.
+                      ;; Keep flonums first for multiplication.
                       ,(flonum-binary-fast-path
                         (case zero-mode [(add) 'f64.add] [(sub) 'f64.sub] [(mul) 'f64.mul]))
+                      ;; Two signed 30-bit operands always multiply within i64.
+                      ;; Normalize the product even when it needs a bignum.
+                      ,@(if (eq? zero-mode 'mul)
+                            `((if (i32.and (call $fx?/i32 (local.get $x))
+                                           (call $fx?/i32 (local.get $y)))
+                                  (then
+                                   (return (call $integer-from-i64
+                                                 (i64.mul ,(fixnum-as-i64 '$x)
+                                                          ,(fixnum-as-i64 '$y)))))))
+                            '())
                       (local.set $x/is-complex (ref.test (ref $Complex) (local.get $x)))
                       (local.set $y/is-complex (ref.test (ref $Complex) (local.get $y)))
                       (if (i32.eqz

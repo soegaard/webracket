@@ -279,6 +279,19 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
+        (define program
+          '(let ()
+             (define (product x y) (* x y))
+             (list (product -536870912 -536870912) (product 536870911 536870911)
+                   (product -536870912 536870911) (product -536870912 -1)
+                   (product 268435456 -2) (product 268435456 2)
+                   (product 0 -536870912) (product -7 0) (product -11 31)
+                   (product 536870912 -3) (product 1/2 3) (product 2 3+4i)
+                   (eqv? (product 0 +nan.0) 0) (eqv? (product -0.0 2) -0.0))))
+        (for ([split? '(#t #f)])
+          (check-program work (if split? "fixnum-product" "fixnum-product-standalone")
+                         program split?)))
       (test-case "a single recursive comparison with a literal needs no helper"
         (define wat
           (check-program work "recursive-arithmetic"
