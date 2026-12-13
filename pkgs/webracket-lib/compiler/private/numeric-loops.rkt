@@ -149,11 +149,11 @@
                           (local.get ,(product-raw a)) (local.get ,(product-raw b)))))
        (else (call ,op ,(materialize a) ,(materialize b)))))
 
-;; simplify-straight-lines : datum? procedure? hash? procedure? -> datum?
+;; simplify-straight-lines : datum? procedure? hash? procedure? (or/c hash? #f) -> datum?
 ;;   Value-number local copies in straight-line code. A successful read of
 ;;   a plain vector has no user hook. Even a write through an unknown alias
 ;;   kills all reads. Keep the saved local's version as it can be reassigned.
-(define (simplify-straight-lines body eligible? replacements fresh)
+(define (simplify-straight-lines body eligible? replacements fresh producers)
   (define versions (make-hasheq))
   (define reads (make-hash))
   (define pending (make-hasheq))
@@ -184,7 +184,9 @@
   (define (consume! call)
     (match-define (list 'call op (list 'local.get a) (list 'local.get b)) call)
     (when (and (hash-has-key? pending a) (hash-has-key? pending b))
-      (hash-set! replacements call (combine op (select! a) (select! b)))))
+      (define result (combine op (select! a) (select! b)))
+      (when producers (hash-set! producers result #t))
+      (hash-set! replacements call result)))
   ;; walk : datum? -> datum?
   ;;   Rewrite reads in execution order and plan delayed boxes.
   (define (walk w)
@@ -263,11 +265,11 @@
           (else ,rhs))]
     [_ rhs]))
 
-;; optimize-numeric-loop : datum? hash? procedure? procedure? [list? hash? hash?] -> datum?
+;; optimize-numeric-loop : datum? hash? procedure? procedure? [list? hash? hash? hash?] -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
 (define (optimize-numeric-loop body used private-locals fresh [initial '()]
-                               [producers #f] [loops #f])
+                               [producers #f] [loops #f] [combined #f])
   (define floats? #f)
   (define vectors? #f)
   (define increments? #f)
@@ -329,7 +331,8 @@
   (cond
     [(or vectors? floats?)
      (set! private (and floats? (private-locals)))
-     (define ordinary (rewrite (simplify-straight-lines body eligible? replacements fresh)))
+     (define ordinary
+       (rewrite (simplify-straight-lines body eligible? replacements fresh combined)))
      (cond
        [(and floats? (not vectors?) (pair? initial))
         (specialize-flonum-loop ordinary initial private fresh loops)]

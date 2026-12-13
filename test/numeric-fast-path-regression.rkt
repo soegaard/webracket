@@ -5,6 +5,7 @@
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
+         "../pkgs/webracket-lib/compiler/private/unboxed-arithmetic.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
 (define-runtime-path repo "..")
@@ -186,6 +187,26 @@
            (line -536870914 -536870910 0 0)
            (line -1 4 0 536870911) (line 0 2 0 1/3)
            (steps 1/2 0.5) (steps +nan.0 0.0))))
+
+(define butterflies
+  '(let ()
+     (define (step v dst a b c d)
+       (define t 0)
+       (let loop ([i 0])
+         (when (< i 1)
+           (vector-set! dst 2 0.0)
+           (set! t (- (* a b) (* c d)))
+           (vector-set! dst 0 (- (vector-ref v 0) t))
+           (vector-set! dst 1 (+ (vector-ref v 0) t))
+           (set! t 17)
+           (loop (+ i 1))))
+       dst)
+     (define same (vector 5.0 0 0))
+     (list (step same same 1.0 2.0 3.0 4.0)
+           (step (vector 0) (vector 0 0 0) -0.0 2.0 0.0 1.0)
+           (step (vector 1/2) (vector 0 0 0) 2.0 0.5 0.5 0.25)
+           (step (vector 1) (vector 0 0 0) 0 +inf.0 1 1/2)
+           (step (vector 0.0) (vector 0 0 0) 1.0000000000000002 0.9999999999999998 1.0 1.0))))
 
 (define products
   '(let ()
@@ -411,6 +432,42 @@
       (test-case "products preserve rounding, signed zero, fallback and contracts"
         (define wat (check-program work "products" products))
         (check-equal? (length (regexp-match* #rx"[(]f64[.]mul " wat)) 4))
+      (test-case "unboxed right operands preserve mixed arithmetic and aliased vector reads"
+        (define wat (check-program work "butterflies" butterflies))
+        (for ([op '("add" "sub")])
+          (define name (string-append "[$]loop-fl-" op "[.]raw "))
+          (for ([prefix '("func " "call ")])
+            (check-equal? (length (regexp-match* (regexp (string-append "[(]" prefix name)) wat)) 1))))
+      (test-case "only a private definition reaching one subtraction and one addition qualifies"
+        (define rhs '(if (result (ref eq)) (local.get $guard)
+                         (then (struct.new $Flonum (i32.const 0) (f64.add (local.get $p) (local.get $q))))
+                         (else (call $fallback))))
+        (define producer `(local.set $tmp ,rhs))
+        (define copy '(local.set $t (local.get $tmp)))
+        (define minus '(local.set $a (call $loop-fl-sub (local.get $x) (local.get $t))))
+        (define plus '(local.set $b (call $loop-fl-add (local.get $y) (local.get $t))))
+        (define escape '(call $save (local.get $t)))
+        ;; lower : list? -> list?
+        ;;   Register the same producer under different uses and control flow.
+        (define (lower body)
+          (specialize-arithmetic-calls
+           `((func $f (result (ref eq)) (local $tmp (ref eq)) ,@body))
+           (hasheq rhs #t)))
+        (check-equal? (length (lower `(,producer ,copy ,minus ,plus))) 3)
+        (for ([body (in-list
+                     (list `(,producer ,copy ,minus ,plus ,escape)
+                           `(,producer ,copy ,minus (local.set $t (local.get $z)) ,plus)
+                           `(,producer ,copy ,minus (drop (local.tee $t (local.get $z))) ,plus)
+                           `(,producer ,copy ,plus ,plus)
+                           `(,producer ,copy ,minus ,plus ,plus)
+                           `(,producer ,copy ,minus ,plus (local.set $t (local.get $z)) ,plus)
+                           `((local $tmp.raw f64) ,producer ,copy ,minus ,plus)
+                           `(,producer ,copy ,minus (if (local.get $flag) (then ,plus)))
+                           `(,producer ,copy (local.set $saved (local.get $t)) ,minus ,plus
+                              (return (local.get $saved)))
+                           `((loop $l ,producer ,copy ,minus ,plus) ,escape)
+                           `((loop $l ,escape ,producer ,copy ,minus ,plus (br $l)))))])
+          (check-equal? (length (lower body)) 1)))
       (test-case "affine arithmetic preserves exact zero and signed fixnum conversion"
         (define wat (check-program work "affine" affine-values))
         (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 3))
@@ -435,5 +492,6 @@
         (check-equal? (length (regexp-match* #rx"[(]loop [$][$]recur[.]" wat)) 2))
       (test-case "local fast paths also link in a standalone module"
         (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state
-                                                      ,affine-values ,(affine-calls 3.0 +inf.0)) #f))))
+                                                      ,affine-values ,(affine-calls 3.0 +inf.0)
+                                                      ,butterflies) #f))))
     (lambda () (delete-directory/files work))))

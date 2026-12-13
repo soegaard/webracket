@@ -18221,6 +18221,7 @@
 ;; A few helpers for generating WebAssembly is placed in:
 (require "private/wasm-utils.rkt"
          "private/affine-calls.rkt"
+         "private/unboxed-arithmetic.rkt"
          "private/numeric-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
 
@@ -18783,6 +18784,7 @@
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
     (define affine-producers (make-hasheq))
+    (define combined-products (make-hasheq))
     (define scalar-loops (make-hasheq))
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
@@ -19669,7 +19671,7 @@
              ,@initial
              ,(if (hash-empty? loop-parameters)
                   (optimize-numeric-loop loop-body used-loop-helpers private-locals fresh-scalar
-                                         initial affine-producers scalar-loops)
+                                         initial affine-producers scalar-loops combined-products)
                   loop-body))]
     [(loop-jump ,s ,x ,ae ...)
      (define label (Var x))
@@ -21599,7 +21601,9 @@
                     (list (dispatch-function '$dispatch-binary '$BinaryClosureCode '($left $right)))
                     '())
                 (numeric-loop-helpers used-loop-helpers)
-                (specialize-affine-calls functions affine-producers scalar-loops)))))
+                (specialize-arithmetic-calls
+                 (specialize-affine-calls functions affine-producers scalar-loops)
+                 combined-products)))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()
