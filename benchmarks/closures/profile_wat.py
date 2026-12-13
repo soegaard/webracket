@@ -104,6 +104,9 @@ def instrument(source, dest, module):
             else:
                 width = target[len('$Closure'):] or '0'
             edits.append((head.end(), increment('closure.' + width)))
+        elif module == 'program' and op == 'br' and target.startswith('$$'):
+            # Named-let back edges transfer control without calling a procedure.
+            edits.append((head.end(), increment('loop-jump')))
         elif module == 'program' and op in ('call', 'call_ref', 'return_call', 'return_call_ref'):
             key = call_key(caller, head, children, text)
             if key:

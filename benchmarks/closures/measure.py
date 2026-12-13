@@ -39,8 +39,9 @@ def profile(case):
     counts = samples[0]['counts']
     if any(s['counts'] != counts for s in samples[1:]):
         raise ValueError(f"Unstable counters for {case['name']}")
-    if not any(k.startswith('program.direct.') and n for k, n in counts.items()):
-        raise ValueError(f"No direct calls observed in {case['name']}")
+    if not any((k.startswith('program.direct.') or k == 'program.loop-jump') and n
+               for k, n in counts.items()):
+        raise ValueError(f"No direct calls or loop jumps observed in {case['name']}")
     return {k: v for k, v in sorted(counts.items()) if v}
 
 

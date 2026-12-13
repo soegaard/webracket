@@ -60,6 +60,9 @@ formatting and printing are outside the clock. Batch-loop overhead is included.
   including rest lists built for variadic primitives. Program and runtime are separate.
 - `expect-one-value` counts calls to the single-value check after its operand
   has returned. These are calls, excluded from the allocation totals.
+- `program.loop-jump` counts branches to lexical loop labels, including
+  transfers from nested loops to their enclosing loops. These branches
+  are excluded from the direct and indirect call counts.
 - `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
   Direct calls include specialized loops calling a known callback. Indirect
   calls include unary and binary dispatch, procedure invokers and typed

@@ -10597,6 +10597,8 @@
        (closedapp s ab ae1 ...)             => (closedapp ab ae1 ...)
        ;; Evaluate a full binding RHS with its local initializers scoped to this point.
        (scoped-rhs s e)                     => (scoped-rhs e)
+       (local-loop s x ([x1 ae] ...) e)     => (local-loop x ([x1 ae] ...) e)
+       (loop-jump s x ae ...)               => (loop-jump x ae ...)
        (begin  s e0 e1 ...)                 => (begin  e0 e1 ...)
        (begin0 s e0 e1 ...)                 => (begin0 e0 e1 ...)))
   (Expr (e)
@@ -10630,6 +10632,72 @@
 ;; Only Expr/name creates these single-use bindings for normalized operands.
 (define operand-temp-key (gensym 'anf-operand-temp))
 
+;; A lexical loop has one immediate entry. Record its recursive calls by
+;; node identity so a rejected candidate follows the ordinary closure path.
+(struct loop-candidate (arity [valid? #:mutable] [jumps #:mutable]))
+
+;; recognize-loops! : LFE3-Expr hasheq? -> void?
+;;   Validate each use of a candidate in one traversal of an alpha-renamed expression.
+(define (recognize-loops! root sites)
+  (define active (make-free-id-table))
+
+  ;; lookup : variable? -> (or/c #f loop-candidate?)
+  ;;   Find the lexically enclosing candidate, including across non-tail contexts.
+  (define (lookup x)
+    (free-id-table-ref active (variable-id x) #f))
+
+  ;; reject! : variable? -> void?
+  ;;   Ordinary value uses require the original procedure.
+  (define (reject! x)
+    (define target (lookup x))
+    (when target (set-loop-candidate-valid?! target #f)))
+
+  ;; visit : LFE3-Expr [loop-candidate? or #f] -> void?
+  ;;   Only the final expression of a sequence or binding inherits a tail target.
+  (define (visit E [tail #f])
+    (nanopass-case (LFE3 Expr) E
+      [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
+       (guard (and (variable=? x x0) (= (length x1) (length e1))))
+       (define target (loop-candidate (length x1) #t '()))
+       (for-each visit e1)
+       (free-id-table-set! active (variable-id x) target)
+       (visit e target)
+       (free-id-table-remove! active (variable-id x))
+       (when (and (loop-candidate-valid? target) (pair? (loop-candidate-jumps target)))
+         (hash-set! sites E #t)
+         (for ([jump (in-list (loop-candidate-jumps target))])
+           (hash-set! sites jump #t)))]
+      [(app ,s ,x ,e1 ...)
+       (define target (lookup x))
+       (when target
+         (if (and (eq? target tail) (= (length e1) (loop-candidate-arity target)))
+             (set-loop-candidate-jumps! target (cons E (loop-candidate-jumps target)))
+             (set-loop-candidate-valid?! target #f)))
+       (for-each visit e1)]
+      [(app ,s ,e0 ,e1 ...)        (visit e0) (for-each visit e1)]
+      [(primapp ,s ,pr ,e1 ...)    (for-each visit e1)]
+      [(closedapp ,s ,ab ,e1 ...)  (visit ab) (for-each visit e1)]
+      [(λ ,s ,f ,e)                (visit e)]
+      [(case-lambda ,s ,ab ...)    (for-each visit ab)]
+      [(if ,s ,e0 ,e1 ,e2)         (visit e0) (visit e1 tail) (visit e2 tail)]
+      [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (for-each visit e) (visit e0 tail)]
+      [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (for-each visit e) (visit e0 tail)]
+      [(begin ,s ,e0 ,e1 ...)
+       (let next ([e e0] [rest e1])
+         (if (null? rest)
+             (visit e tail)
+             (begin (visit e) (next (car rest) (cdr rest)))))]
+      [(begin0 ,s ,e0 ,e1 ...)     (visit e0) (for-each visit e1)]
+      [(wcm ,s ,e0 ,e1 ,e2)        (visit e0) (visit e1) (visit e2)]
+      [(set! ,s ,x ,e)             (reject! x) (visit e)]
+      [(variable-reference ,s (non-top ,s0 ,x)) (reject! x)]
+      [(variable-reference ,s ,vrx) (void)]
+      [(quote ,s ,d)                (void)]
+      [(quote-syntax ,s ,d)         (void)]
+      [(top ,s ,x)                  (void)]
+      [,x                           (reject! x)]))
+  (visit root))
+
 ; anormalize : LFE3 -> LANF
 (define (anormalize T)
   ; (Formals             : Formals             (F) -> Formals             ())
@@ -10639,6 +10707,14 @@
   (define (with-source src stx)
     (syntax-property stx 'source-stx src))
   (define operand-temp-header (syntax-property #'an operand-temp-key #t))
+  (define loop-sites (make-hasheq))
+
+  ;; inspect! : LFE3-Expr -> void?
+  ;;   Require unique local names and retain observable debug entry points.
+  (define (inspect! e)
+    (when (and (eq? (α-rename-mode) 'full)
+               (not (current-debug-allocations?)) (not (current-debug-procedures?)))
+      (recognize-loops! e loop-sites)))
 
   ;; make-h : (or/c syntax? #f) [syntax?] -> syntax?
   ;;   Preserve the source location on an ANF-generated form's header.
@@ -10655,7 +10731,7 @@
     (with-output-language (LANF TopLevelForm)
       (nanopass-case (LFE3 TopLevelForm) T
         [(topbegin ,s ,t ...)           `(topbegin ,s ,(TopLevelForm* t) ...)]
-        [(#%expression ,s ,e)           `(#%expression ,s ,(Expr e id))]
+        [(#%expression ,s ,e)           (inspect! e) `(#%expression ,s ,(Expr e id))]
         [(topmodule ,s ,mn ,mp ,mf ...) `(topmodule ,s ,mn ,mp ,(ModuleLevelForm* mf) ...)]
         [,g                             (GeneralTopLevelForm g)])))
 
@@ -10668,9 +10744,9 @@
   (define (GeneralTopLevelForm G)
     (with-output-language (LANF GeneralTopLevelForm)
       (nanopass-case (LFE3 GeneralTopLevelForm) G
-        [,e                                (Expr e id)]
-        [(define-values   ,s (,x ...) ,e)  `(define-values   ,s (,x ...) ,(RHS s e))]
-        [(define-syntaxes ,s (,x ...) ,e)  `(define-syntaxes ,s (,x ...) ,(RHS s e))]
+        [,e                                (inspect! e) (Expr e id)]
+        [(define-values   ,s (,x ...) ,e)  (inspect! e) `(define-values   ,s (,x ...) ,(RHS s e))]
+        [(define-syntaxes ,s (,x ...) ,e)  (inspect! e) `(define-syntaxes ,s (,x ...) ,(RHS s e))]
         [(#%require       ,s ,rrs ...)     `(#%require ,s ,(map RawRequireSpec rrs) ...)]
         [else (error 'anormalize-GeneralTopLevelForm
                      "expected general top-level form, got ~a"
@@ -10773,6 +10849,7 @@
             (or single-clause?
                 (ormap (λ (a) (nanopass-case (LANF AExpr) a [,ab #t] [else #f])) ae)))]
       [(app ,s ,ae0 ,ae1 ...)   #t]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) #t]
       ;; Keep the conditional visible to result-count analysis. Its branch
       ;; locals and their initializers must stay inside the RHS region.
       [(if ,s ,ae0 ,e1 ,e2)     single-clause?]
@@ -10897,6 +10974,12 @@
          (Expr*/names e1 (λ (ae1) (k `(primapp   ,s ,pr ,ae1 ...))))]
         [(closedapp ,s ,ab ,e1 ...)
          (Expr*/names e1 (λ (ae1) (k `(closedapp ,s ,(Abstraction ab id) ,ae1 ...))))]
+        [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
+         (guard (hash-ref loop-sites E #f))
+         (Expr*/names e1 (λ (ae) (k `(local-loop ,s ,x ([,x1 ,ae] ...) ,(Expr e id)))))]
+        [(app ,s ,x ,e1 ...)
+         (guard (hash-ref loop-sites E #f))
+         (Expr*/names e1 (λ (ae) (k `(loop-jump ,s ,x ,ae ...))))]
         [(app       ,s ,e0 ,e1 ...)
          (Expr/name s e0 (λ (ae0) (Expr*/names e1 (λ (ae1) (k `(app ,s ,ae0 ,ae1 ...))))))]
         ; Atomic expressions
@@ -11527,6 +11610,9 @@
                                                   (values CE (set-union* (cons xs xs1))))]
     [(primapp   ,s ,pr      ,[ae1 xs1] ...)   (values CE (set-union* xs1))]
     [(closedapp ,s ,[ab xs] ,[ae1 xs1] ...)   (values CE (set-union* (cons xs xs1)))]
+    [(local-loop ,s ,x ([,x1 ,[ae xs1]] ...) ,[e xs])
+     (values CE (set-union (set-union* xs1) (set-difference xs (ids->id-set x1))))]
+    [(loop-jump ,s ,x ,[ae xs1] ...)          (values CE (set-union* xs1))]
     [(scoped-rhs ,s ,[e xs])                  (values CE xs)]
     [(begin     ,s ,[e0 xs0] ,[e1 xs] ...)    (values CE (set-union* (cons xs0 xs)))]
     [(begin0    ,s ,[e0 xs0] ,[e1 xs] ...)    (values CE (set-union* (cons xs0 xs)))])
@@ -11881,6 +11967,8 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+      [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
       [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
@@ -12166,6 +12254,8 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+      [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
       [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
@@ -12847,6 +12937,8 @@
        (Abstraction ab)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+      [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
       [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
@@ -13977,6 +14069,8 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
@@ -14315,6 +14409,8 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
@@ -14449,6 +14545,8 @@
          (Abstraction ab)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
@@ -17326,6 +17424,10 @@
     [(closedapp ,s ,ab ,ae1 ...)
      (define ae* (map AExpr ae1))
      `(closedapp ,s ,(Abstraction ab) ,ae* ...)]
+    [(local-loop ,s ,x ([,x1 ,ae] ...) ,e)
+     (define args (map AExpr ae))
+     `(local-loop ,s ,x ([,x1 ,args] ...) ,(Expr e))]
+    [(loop-jump ,s ,x ,ae ...) `(loop-jump ,s ,x ,(map AExpr ae) ...)]
     [(scoped-rhs ,s ,e) `(scoped-rhs ,s ,(Expr e))]
     [(begin ,s ,e0 ,e1 ...)
      (match (map Expr (cons e0 e1))
@@ -17763,6 +17865,8 @@
     [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...) (AExpr* (cons ae0 ae1))]
     [(primapp   ,s ,pr ,ae1 ...)   (AExpr* ae1)]
     [(closedapp ,s ,ca ,ae1 ...)   (ClosureAllocation ca) (AExpr* ae1)]
+    [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (loc!* x1) (AExpr* ae) (Expr e)]
+    [(loop-jump ,s ,x ,ae ...)     (AExpr* ae)]
     [(scoped-rhs ,s ,e)            (Expr e)]
     [(begin     ,s ,e0 ,e1 ...)    (Expr* (cons e0 e1))]
     [(begin0    ,s ,e0 ,e1 ...)    (Expr* (cons e0 e1))])
@@ -18261,6 +18365,7 @@
        (for-each visit! ce) (visit! e)]
       [(if ,s ,ae ,e1 ,e2) (visit! e1) (visit! e2)]
       [(wcm ,s ,ae0 ,ae1 ,e) (visit! e)]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (visit! e)]
       [(scoped-rhs ,s ,e) (visit! e)]
       [(begin ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
       [(begin0 ,s ,e0 ,e1 ...) (for-each visit! (cons e0 e1))]
@@ -18323,6 +18428,7 @@
     (define handler-caches (make-hasheq))
     (define direct-entries (make-direct-entries))
     (define tail-helper-sites (make-hasheq))
+    (define loop-parameters (make-hasheq))
     ;; Only generated application temporaries may disappear with a callback check.
     (define application-locals (make-hasheq))
     (define uses-unary-dispatch? #f)
@@ -19178,6 +19284,32 @@
                                             #;(CExpr `(begin (top:= ,(Var x) ,(AExpr ae))
                                                              (top:= ,y ,(Var x)))
                                                      dd cd)])]
+    [(local-loop ,s ,x ([,x1 ,ae] ...) ,e)
+     ;; The entry operands have already been normalized outside the loop.
+     ;; Keep allocating local initializers (e.g. vector backing arrays) inside
+     ;; the header so each iteration has the same lifetime as a fresh call.
+     (define label (Var x))
+     (for-each emit-local x1)
+     (define initial (map Store! x1 (AExpr* ae)))
+     (hash-set! loop-parameters label x1)
+     (define loop-body
+       (parameterize ([current-rhs-locals '()])
+         (define body (Expr e dd cd))
+         `(loop ,label ,@(if (eq? dd <value>) '((result (ref eq))) '())
+                ,@(local-initializer-forms (current-rhs-locals))
+                ,body)))
+     (hash-remove! loop-parameters label)
+     `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
+             ,@initial ,loop-body)]
+    [(loop-jump ,s ,x ,ae ...)
+     (define label (Var x))
+     (define params (hash-ref loop-parameters label))
+     ;; Save all next values before overwriting any of the current formals.
+     (define temps (for/list ([arg (in-list ae)]) (emit-fresh-local 'next)))
+     `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
+             ,@(map Store! temps (AExpr* ae))
+             ,@(map Store! params (map Reference temps))
+             (br ,label))]
     [(scoped-rhs ,s ,e)
      (define block
        (parameterize ([current-rhs-locals '()])
@@ -22260,6 +22392,8 @@
       [(primapp ,s ,pr ,ae1 ...)
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+      [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
       [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
@@ -22833,6 +22967,8 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
@@ -22952,6 +23088,8 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
@@ -23074,6 +23212,8 @@
         [(primapp ,s ,pr ,ae1 ...)
          (for ([ae1 (in-list ae1)])
            (AExpr ae1))]
+        [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
+        [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
         [(scoped-rhs ,s ,e) (Expr e)]
         [(begin ,s ,e0 ,e1 ...)
          (Expr e0)
