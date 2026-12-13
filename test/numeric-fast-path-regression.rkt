@@ -2,6 +2,7 @@
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
 (require racket/file racket/port racket/runtime-path racket/system rackunit
+         "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
@@ -123,6 +124,27 @@
          (set! seen (cons x seen))
          (if (= i 2) seen (observe (+ (* x x) 0.5) (+ i 1)))))
      (list (previous 3.0) (previous -0.5) (record 1.5))))
+
+(define induction-boundaries
+  '(let ()
+     (define (negative-count a)
+       (let negative ([x a] [i -3])
+         (if (< i -1) (negative (+ (* x x) 1.0) (+ i 1)) i)))
+     (define (upper-count a)
+       (let upper ([x a] [i 536870909])
+         (if (>= i 536870911) i (upper (+ (* x x) 1.0) (+ i 1)))))
+     (define (zero-count a)
+       (let empty ([x a] [i 7])
+         (if (= i 7) i (empty (+ (* x x) 1.0) (+ i 1)))))
+     (define (count a) (list (negative-count a) (upper-count a) (zero-count a)))
+     ;; The equality limit is behind the start. Only the floating-point
+     ;; exit stops this loop, after the counter has become a bignum.
+     (define (overflow a)
+       (let beyond ([x a] [i 536870911])
+         (if (or (= i -1) (> x 3.0))
+             i
+             (beyond (+ (* x x) 1.0) (+ i 1)))))
+     (list (count 1.0) (count 1/2) (overflow 2.0))))
 
 (define products
   '(let ()
@@ -266,7 +288,53 @@
       (test-case "floating loop state keeps simultaneous updates and numeric fallbacks"
         (define wat (check-program work "floating-state" floating-state))
         (check-equal? (length (regexp-match* #rx"[(]loop [$][$]orbit[.]" wat)) 2)
-        (check-true (regexp-match? #rx"[(]f64[.]gt " wat)))
+        (check-true (regexp-match? #rx"[(]f64[.]gt " wat))
+        ;; Only the fallback still calls the comparison and increment helpers.
+        (for ([op '("eq" "inc")])
+          (define pattern (regexp (string-append "[(]call [$]loop-fx-" op " ")))
+          (check-equal? (length (regexp-match* pattern wat)) 1 op))
+        (check-true (regexp-match? #rx"[(]i32[.]eq [(]local[.]get [^)]*[)] [(]i32[.]const 12[)]" wat)))
+      (test-case "bounded counters preserve negative values, zero trips and fixnum overflow"
+        (define wat (check-program work "induction" induction-boundaries))
+        (for ([label '("negative" "upper" "empty" "beyond")])
+          (define pattern (regexp (string-append "[(]loop [$][$]" label "[.]")))
+          (check-equal? (length (regexp-match* pattern wat)) 2 label))
+        ;; Three proved counters and one checked overflow case, each with a
+        ;; checked fallback. Bound 536870911 must compare as an untagged i32.
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-inc " wat)) 5)
+        (check-true (regexp-match? #rx"[(]i32[.]eq [(]local[.]get [^)]*[)] [(]i32[.]const 536870911[)]" wat)))
+      (test-case "reject unsafe induction without changing the existing scalar loop"
+        (define init '((local.set $i (ref.i31 (i32.const 0)))))
+        (define compare '(local.set $test (call $loop-fx-eq (local.get $i) (ref.i31 (i32.const 8)))))
+        (define advance '(local.set $next (call $loop-fx-inc (local.get $i))))
+        (define update '(local.set $i (local.get $next)))
+        (define private (hasheq '$test #t '$next #t '$copy #t))
+        ;; rejected : list? list? list? -> void?
+        ;;   Check both the proof and its lack of side effects on failure.
+        (define (rejected initial prefix steps)
+          (define body
+            `(block ,@prefix
+                    (if (ref.eq (local.get $test) (global.get $false))
+                        (then (block ,@steps (br $again)))
+                        (else (return (local.get $i))))))
+          (define-values (entries result)
+            (lower-bounded-induction body initial private
+                                     (lambda (_) (fail "unexpected integer local"))))
+          (check-equal? entries '())
+          (check-eq? result body))
+        (define steps (list advance update))
+        (for ([seed '((local.get $unknown) (ref.i31 (i32.const 31)) (ref.i31 (i32.const 10)))])
+          (rejected `((local.set $i ,seed)) (list compare) steps))
+        (rejected init '((local.set $test (call $loop-fx-eq (local.get $i) (local.get $bound)))) steps)
+        ;; The increment is in the false arm, which is reachable at i = 4.
+        (rejected init '((local.set $test (call $loop-fx-lt (local.get $i) (ref.i31 (i32.const 8))))) steps)
+        (rejected init '((local.set $test (call $loop-fx-eq (local.get $i) (ref.i31 (i32.const 31))))) steps)
+        (rejected init (list compare '(local.set $test (local.get $unknown))) steps)
+        (rejected init (list compare advance) (list update))
+        (rejected init (list compare) (list advance '(local.set $copy (local.get $next)) update))
+        (rejected init (list compare) (list advance '(local.set $next (local.get $unknown)) update))
+        (rejected init (list compare) (list advance update advance update))
+        (rejected init (list compare) '((local.set $i (local.get $unknown)))))
       (test-case "returned and escaping loop values retain their boxes"
         (define wat (check-program work "observable-state" observable-state))
         (for ([label '("history" "observe")])

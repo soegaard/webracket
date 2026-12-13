@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
+(require racket/match "wasm-utils.rkt" "bounded-induction.rkt")
 (provide specialize-flonum-loop)
 
 ;; The boxed loop remains the fallback. Only duplicate small, pure loops with
@@ -157,7 +157,8 @@
            [_ (decline)]))
        (define fast (walk body))
        (unless (and (positive? updates) (>= operations 2)) (decline))
-       (define code (allocate fast))
+       (define-values (induction code)
+         (lower-bounded-induction (allocate fast) initial private fresh))
        (define guards
          (for/list ([input (in-list inputs)])
            `(ref.test (ref $Flonum) (local.get ,(car input)))))
@@ -174,6 +175,6 @@
          (for/list ([init (in-list prefills)] #:unless (hash-has-key? names (cadr init))) init))
        `(if (result (ref eq))
             ,(foldl (lambda (a b) `(i32.and ,a ,b)) (car guards) (cdr guards))
-            (then ,@entries (loop ,label (result (ref eq)) ,@kept ,code))
+            (then ,@entries ,@induction (loop ,label (result (ref eq)) ,@kept ,code))
             (else ,loop))]
       [_ loop])))
