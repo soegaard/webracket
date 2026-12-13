@@ -33,7 +33,8 @@ prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
 alone. [Baseline measurements](BASELINE.md) cover the original seven programs.
-The [Hoot comparison](HOOT.md) reports the original seven, the five
+The [30-workload Hoot comparison](HOOT-30.md) covers the full suite.
+The [earlier Hoot comparison](HOOT.md) reports the original seven, the five
 additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
 dispatch with a separate extension to direct calls.
