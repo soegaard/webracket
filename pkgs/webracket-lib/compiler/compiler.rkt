@@ -16949,10 +16949,30 @@
     (define current-self (make-parameter #f))
     (define self-binders (make-hasheq))
 
+    ;; Classification already rejected every value use and arity mismatch,
+    ;; including inside nested lambdas. A fixed worker with only itself free
+    ;; therefore needs no environment anywhere, even in an escaping callback.
+    ;; Keep the raw free sets intact for recursion and calling convention tests.
+    (define label-only-workers
+      (cond
+        [(or (current-debug-allocations?) (current-debug-procedures?)) empty-set]
+        [else
+         (for/fold ([workers empty-set]) ([(ab x) (in-hash binder-ht)]
+                                           #:when (and x (eq? (kind-of ab) 'direct)))
+           (define free (hash-ref free-ht ab empty-set))
+           (if (and (= (id-set-size free) 1) (set-in? x free)
+                    (nanopass-case (LANF AExpr) ab
+                      [(λ ,s ,f ,e) (fixed-arity-formals? f)]
+                      [else #f]))
+               (set-add workers x)
+               workers))]))
+
     ;; direct-self-binder-removable/local? : any/c -> boolean?
     ;;   Check whether ab can drop its own binder from the closure layout.
     (define (direct-self-binder-removable/local? ab)
-      (direct-self-binder-removable? ab kind-ht binder-ht))
+      (define x (hash-ref binder-ht ab #f))
+      (or (and x (set-in? x label-only-workers))
+          (direct-self-binder-removable? ab kind-ht binder-ht)))
 
     ;; current-body-layout-free-of : any/c -> (listof variable?)
     ;;   Return the variables currently carried as explicit env operands by the
@@ -16960,10 +16980,12 @@
     (define (current-body-layout-free-of ab)
       (define syms
         (direct-helper-layout-free-vars ab free-ht kind-ht binder-ht direct-callees-ht))
-      (filter-map (λ (x)
-                    (for/or ([y (in-list (free-of ab))])
-                      (and (equal? (syntax-e (variable-id y)) x) y)))
-                  syms))
+      ;; Layout filtering preserves the original free-variable order.
+      (define retained (for/hasheq ([sym (in-list syms)]) (values sym #t)))
+      (for/list ([y (in-list (free-of ab))]
+                 #:when (and (hash-ref retained (syntax-e (variable-id y)) #f)
+                             (not (set-in? y label-only-workers))))
+        y))
 
     ;; current-closure-env-free-of : any/c -> (listof variable?)
     ;;   Return the variables currently stored in ab's closure payload.
