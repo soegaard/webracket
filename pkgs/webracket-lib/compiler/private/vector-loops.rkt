@@ -188,17 +188,159 @@
                     (walk (car w)))
              (walk (cdr w))))))
 
-;; specialize-vector-loops : list? -> list?
-;;   Restrict the pass to small workers with boxed Racket arguments.
-(define (specialize-vector-loops fs)
+;; swap-worker? : datum? -> boolean?
+;;   Prove the whole callee, including argument order and absence of callbacks.
+(define (swap-worker? f)
+  (match f
+    [`(func ,_ (param ,v (ref eq)) (param ,i (ref eq)) (param ,j (ref eq))
+            (result (ref eq)) (local ,a (ref eq)) (local ,b (ref eq)) ,forms ...)
+     (equal? (skip-prefills (statements forms) (list v i j))
+             `((local.set ,a (call $loop-vector-ref (local.get ,v) (local.get ,i)))
+               (local.set ,b (call $loop-vector-ref (local.get ,v) (local.get ,j)))
+               (drop (call $loop-vector-set! (local.get ,v) (local.get ,i) (local.get ,b)))
+               (return_call $loop-vector-set! (local.get ,v) (local.get ,j) (local.get ,a))))]
+    [_ #f]))
+
+;; partition-step : list? symbol? symbol? symbol? boolean? -> (or/c #f list?)
+;;   Check the two parallel updates and return their scratch slots.
+(define (partition-step forms label i j swap?)
+  (match forms
+    [`((local.set ,inc (call $loop-fx-inc (local.get ,(== i))))
+       ,extra ...
+       (local.set ,next-i (local.get ,inc))
+       (local.set ,next-j (local.get ,new-j))
+       (local.set ,(== i) (local.get ,next-i))
+       (local.set ,(== j) (local.get ,next-j))
+       (br ,(== label)))
+     (cond
+       [swap?
+        (and (equal? extra `((local.set ,new-j (call $loop-fx-inc (local.get ,j)))))
+             (list inc next-i next-j new-j))]
+       [else (and (null? extra) (eq? new-j j) (list inc next-i next-j))])]
+    [_ #f]))
+
+;; partition-code : datum? symbol? symbol? symbol? symbol? symbol? -> datum?
+;;   The invariant 0 <= j <= i < hi keeps both accesses in bounds. No
+;;   failure can restart a partially mutated range. Re-enter the original
+;;   loop at i = hi to share its exit, including any calls and tail calls.
+(define (partition-code vec i j hi pivot cmp)
+  `(block $range.slow
+     ,@(index-guard i '$range.i)
+     ,@(index-guard j '$range.j)
+     ,@(index-guard hi '$range.hi)
+     (br_if $range.slow (i32.gt_u (local.get $range.j) (local.get $range.i)))
+     (br_if $range.slow (i32.ge_u (local.get $range.i) (local.get $range.hi)))
+     ,@(if (eq? (car vec) 'struct.get)
+           '((br_if $range.slow (i32.eqz (ref.test (ref $Closure2) (local.get $clos)))))
+           null)
+     ,@(array-guard vec '$range.a #t)
+     (br_if $range.slow (i32.ge_u (local.get $range.hi) (array.len (local.get $range.a))))
+     (loop $range.partition
+       (local.set $range.elem (array.get $Array (local.get $range.a) (local.get $range.i)))
+       (if (i32.eqz (ref.eq (call ,cmp (local.get $range.elem) (local.get ,pivot)) (global.get $false)))
+           (then
+            (array.set $Array (local.get $range.a) (local.get $range.i)
+                       (array.get $Array (local.get $range.a) (local.get $range.j)))
+            (array.set $Array (local.get $range.a) (local.get $range.j) (local.get $range.elem))
+            (local.set $range.j (i32.add (local.get $range.j) (i32.const 1)))))
+       (local.set $range.i (i32.add (local.get $range.i) (i32.const 1)))
+       (br_if $range.partition (i32.lt_u (local.get $range.i) (local.get $range.hi))))
+     (local.set ,i (local.get ,hi))
+     (local.set ,j ,(boxed-index '(local.get $range.j)))))
+
+;; partition : datum? hash? -> (or/c #f datum?)
+;;   Recognize a primitive comparison followed by an optional known swap.
+;;   Only scratch slots reset at the header may be skipped on the fast path.
+(define (partition loop swaps)
+  (let/ec reject
+    ;; miss : -> none/c
+    ;;   Retain the original loop on an unproven input or update.
+    (define (miss) (reject #f))
+    (match-define `(loop ,label (result (ref eq)) ,body ...) loop)
+    (define forms (statements body))
+    (define core (skip-prefills forms null))
+    (define reset (map cadr (take forms (- (length forms) (length core)))))
+    (match core
+      [`((local.set ,done (call $loop-fx-eq (local.get ,i) (local.get ,hi)))
+         (if (result (ref eq)) (ref.eq (local.get ,done) (global.get $false))
+             (then ,work ...) (else ,_ ...)))
+       (match (statements work)
+         [`((local.set ,elem (call $loop-vector-ref ,vec (local.get ,(== i))))
+            (local.set ,test (call ,cmp (local.get ,elem) (local.get ,pivot)))
+            (if (result (ref eq)) (ref.eq (local.get ,test) (global.get $false))
+                (then ,skip ...) (else ,swap ...)))
+          #:when (memq cmp '($loop-fx-lt $loop-fx-le $loop-fx-gt $loop-fx-ge))
+          (define source
+            (match vec
+              [`(local.get ,v) v]
+              [`(struct.get $Closure2 ,(or '$free0 '$free1)
+                            (ref.cast (ref $Closure2) (local.get $clos))) '$clos]
+              [_ (miss)]))
+          (match (statements swap)
+            [`((drop (call ,target ,(== vec) (local.get ,(== i)) (local.get ,j))) ,step ...)
+             #:when (hash-has-key? swaps target)
+             (define a (partition-step (statements skip) label i j #f))
+             (define b (partition-step step label i j #t))
+             (define live (list i j hi source pivot))
+             (unless (and a b) (miss))
+             (define temps (list* done elem test (append a b)))
+             (and (not (check-duplicates live eq?))
+                  (not (check-duplicates temps eq?))
+                  (andmap (lambda (x) (memq x reset)) temps)
+                  (not (ormap (lambda (x) (memq x reset)) live))
+                  (partition-code vec i j hi pivot cmp))]
+            [_ #f])]
+         [_ #f])]
+      [_ #f])))
+
+;; partition-worker : datum? hash? -> (or/c #f datum?)
+;;   Add at most one fast loop. Preserve the surrounding control flow.
+(define (partition-worker f swaps)
+  (define found? #f)
+  ;; walk : datum? -> datum?
+  ;;   Do not rescan nested loops.
+  (define (walk w)
+    (match w
+      [`(loop ,_ (result (ref eq)) ,_ ...)
+       (define code (and (not found?) (partition w swaps)))
+       (cond
+         [code (set! found? #t) `(block (result (ref eq)) ,code ,w)]
+         [else w])]
+      [(list* 'loop _) w]
+      [(? pair?) (map walk w)]
+      [_ w]))
+  (match f
+    [`(func ,name ,forms ...)
+     (define-values (header body)
+       (splitf-at forms (lambda (x) (and (pair? x) (memq (car x) '(type param result local))))))
+     (define rewritten (map walk body))
+     (and found?
+          `(func ,name ,@header
+                 (local $range.i i32) (local $range.j i32) (local $range.hi i32)
+                 (local $range.a (ref $Array)) (local $range.elem (ref eq))
+                 ,@rewritten))]
+    [_ #f]))
+
+;; specialize-vector-loops : list? hash? -> list?
+;;   Index proven swaps once, independently of function order.
+(define (specialize-vector-loops fs used)
+  (if (hash-ref used '$vector-ref #f) (specialize-workers fs) fs))
+
+;; specialize-workers : list? -> list?
+;;   Only inspect modules with vector reads. Cap each candidate separately.
+(define (specialize-workers fs)
+  (define swaps
+    (for/hasheq ([f (in-list fs)] #:when (and (small-worker? f) (swap-worker? f)))
+      (values (cadr f) #t)))
   (for/list ([f (in-list fs)])
     (or (and (small-worker? f)
-             (match f
-               [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
-                       (local ,locals (ref eq)) ... ,forms ...)
-                (define fast (reduction (skip-prefills (statements forms) params) params))
-                (and fast
-                     `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
-                            ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
-               [_ #f]))
+             (or (match f
+                   [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
+                           (local ,locals (ref eq)) ... ,forms ...)
+                    (define fast (reduction (skip-prefills (statements forms) params) params))
+                    (and fast
+                         `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
+                                ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
+                   [_ #f])
+                 (and (not (hash-empty? swaps)) (partition-worker f swaps))))
         f)))

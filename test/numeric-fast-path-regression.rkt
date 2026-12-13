@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
-(require racket/file racket/port racket/runtime-path racket/system rackunit
+(require racket/file racket/list racket/port racket/runtime-path racket/system rackunit
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
@@ -346,6 +346,52 @@
                      (probe v v 2 #t 1) (probe 'bad v 2 0 1)))))
         (check-regexp-match #rx"loop [$]range[.]reduce" wat)
         (check-regexp-match #rx"i64[.]mul " wat))
+      (test-case "partition handles self-swaps, duplicate keys, mixed keys and failing writes"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/quicksort.sch")))
+        (define wat
+          (check-program work "partitions"
+            `(let ()
+               ,@kernel
+               (define (sort-copy xs)
+                 (define v (list->vector xs))
+                 (quicksort! v <)
+                 (vector->list v))
+               (define (attempt v)
+                 (with-handlers ([exn:fail:contract? (lambda (_) (vector->list v))])
+                   (quicksort! v <)))
+               (list (check-sort 97) (check-sort 0) (check-sort 1)
+                     (sort-copy '(2 2 2 2)) (sort-copy '(1 2 3 4))
+                     (sort-copy '(4 2.0 1 4.0 3 2 1))
+                     (attempt '#(2 1)) (attempt (vector 4 1 'bad 3))))))
+        (check-regexp-match #rx"loop [$]range[.]partition" wat))
+      (test-case "partition must preserve comparator effects"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/quicksort.sch")))
+        (define wat
+          (check-program work "partition-callback"
+            `(let ()
+               ,@(take kernel 3)
+               (define seen '())
+               (define v (vector 4 1 2 5 3))
+               (quicksort! v (lambda (x y)
+                               (set! seen (cons x seen))
+                               (when (= x 4) (vector-set! v 1 6))
+                               (< x y)))
+               (list seen (vector->list v)))))
+        (check-false (regexp-match? #rx"loop [$]range[.]partition" wat)))
+      (test-case "a swap with extra observable effects is not a plain exchange"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/quicksort.sch")))
+        (define wat
+          (check-program work "observable-swap"
+            `(let ()
+               (define calls 0)
+               (define (exchange! v i j)
+                 (set! calls (+ calls 1))
+                 (let ([x (vector-ref v i)])
+                   (vector-set! v i (vector-ref v j))
+                   (vector-set! v j x)))
+               ,@(cdr kernel)
+               (list (check-sort 21) calls))))
+        (check-false (regexp-match? #rx"loop [$]range[.]partition" wat)))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"

@@ -21650,7 +21650,8 @@
                 (specialize-vector-loops
                  (specialize-arithmetic-calls
                   (specialize-affine-calls functions affine-producers scalar-loops)
-                  combined-products))))))
+                  combined-products)
+                 used-loop-helpers)))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()
