@@ -736,6 +736,47 @@
         ;; checked fallback. Bound 536870911 must compare as an untagged i32.
         (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-inc " wat)) 5)
         (check-true (regexp-match? #rx"[(]i32[.]eq [(]local[.]get [^)]*[)] [(]i32[.]const 536870911[)]" wat)))
+      (test-case "ordinary counted loops retag callback arguments and preserve effect order"
+        (define program
+          '(let ()
+             (define seen '())
+             (define (record i) (set! seen (cons i seen)))
+             (do ([i -2 (+ i 1)]) ((= i 3)) (record i))
+             (do ([i 0 (+ i 1)]) ((= i 0)) (record i))
+             (do ([i 536870909 (+ i 1)]) ((= i 536870911)) (record i))
+             seen))
+        (define wat (check-program work "integer-counted" program))
+        (check-regexp-match #rx"[(]i32[.]eq [(]local[.]get [^)]+[)] [(]i32[.]const 536870911[)]" wat)
+        (check-false (regexp-match? #rx"[(]func [$]loop-fx-(eq|inc) " wat)))
+      (test-case "ordinary induction rejects hidden writes and preserves other callers' helpers"
+        (define used (make-hasheq))
+        (define effect '(drop (call $record (local.get $i))))
+        ;; lower : datum? datum? symbol? -> datum?
+        ;;   Exercise pre-helper induction and the checked fallback on a shared module.
+        (define (lower step start label)
+          (optimize-numeric-loop
+           `(loop $again
+              (local.set $t (call $=/2 (local.get $i) (ref.i31 (i32.const 6))))
+              (if (ref.eq (local.get $t) (global.get $false))
+                  (then (block ,step
+                               (local.set $i (call $+/2 (local.get $i) (ref.i31 (i32.const 2))))
+                               (br ,label)))
+                  (else (drop (global.get $void)))))
+           used make-hasheq (lambda (_) '$index) `((local.set $i ,start))))
+        (define zero '(ref.i31 (i32.const 0)))
+        (define fast (lower effect zero '$again))
+        (check-equal? (car fast) 'block)
+        (check-true (hash-empty? used))
+        (for ([bad '((drop (call $record (local.tee $i (local.get $other))))
+                     (drop (block (result (ref eq)) (br $again)))
+                     (local.set $v (call $side (local.tee $i (local.get $other)))))])
+          (check-equal? (car (lower bad zero '$again)) 'loop))
+        (check-equal? (car (lower effect '(ref.i31 (i32.const 8)) '$again)) 'loop)
+        (check-equal? (car (lower effect zero '$other)) 'loop)
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t]) (check-equal? (car (lower effect zero '$again)) 'loop)))
+        (check-equal? (lower effect zero '$again) fast)
+        (check-equal? (map cadr (numeric-loop-helpers used)) '($loop-fx-inc $loop-fx-eq)))
       (test-case "reject unsafe induction without changing the existing scalar loop"
         (define init '((local.set $i (ref.i31 (i32.const 0)))))
         (define compare '(local.set $test (call $loop-fx-eq (local.get $i) (ref.i31 (i32.const 8)))))

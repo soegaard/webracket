@@ -3,6 +3,7 @@
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
+         "bounded-induction.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -474,6 +475,20 @@
        [(and floats? (not vectors?) (pair? initial))
         (specialize-flonum-loop ordinary initial private fresh loops)]
        [else ordinary])]
+    ;; Prove the counter before registering helpers. Only surviving calls
+    ;; request declarations, including calls from other loops in this module.
+    [(and increments? (match initial [`((local.set ,_ (ref.i31 (i32.const ,_)))) #t] [_ #f])
+          (not (current-debug-procedures?)) (not (current-debug-allocations?))
+          (match body
+            [`(loop ,(? symbol?) (result ,_) ,_ ...) #f]
+            [(list* 'loop (? symbol?) _) #t]
+            [_ #f]))
+     (define label (cadr body))
+     (define-values (prep fast)
+       (lower-bounded-induction (cons 'block (cddr body)) initial (private-locals) fresh label))
+     (if (null? prep)
+         (rewrite body)
+         `(block ,@prep (loop ,label ,@(map rewrite (cdr fast)))))]
     [increments? (rewrite body)]
     [else body]))
 
