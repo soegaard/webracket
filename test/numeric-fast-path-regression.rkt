@@ -279,7 +279,7 @@
   (dynamic-wind
     void
     (lambda ()
-      (test-case "recursive continuations share guarded arithmetic and preserve numeric fallbacks"
+      (test-case "a single recursive comparison with a literal needs no helper"
         (define wat
           (check-program work "recursive-arithmetic"
             '(let ()
@@ -291,13 +291,64 @@
                  (walk n start (lambda (v) v)))
                (define (attempt n x step)
                  (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (run n x step)))
-               (list (run 2 -536870912 1) (run 2 536870911 -1)
+               (list (run -536870912 7 1) (run 1.5 7 1) (run 1/2 7 1)
+                     (run 2 -536870912 1) (run 2 536870911 -1)
                      (run 2 536870912 1) (run 2 1/2 0.25)
                      (attempt #f 1 1) (attempt 1 #\a 1) (attempt 1 0 'bad)))))
-        (for ([op '("lt" "sub" "add")])
+        (check-false (regexp-match? #rx"[$]loop-fx-lt " wat))
+        (check-regexp-match #rx"[(]call [$]</2 " wat)
+        (check-regexp-match #rx"[(]i32.lt_s [(]i31.get_s " wat)
+        (for ([op '("sub" "add")])
           (define name (string-append "[$]loop-fx-" op " "))
           (check-equal? (length (regexp-match* (regexp (string-append "[(]func " name)) wat)) 1)
           (check-regexp-match (regexp (string-append "[(]call " name)) wat)))
+      (test-case "two local operands preserve signed order, numeric fallback and evaluation order"
+        (define program
+          '(let ()
+             (define (compare a b)
+               (define (walk x y k)
+                 (if (< x y) (k #t)
+                     (walk -1 0 (lambda (v) (k (not v))))))
+               (walk a b (lambda (v) v)))
+             (define log '())
+             (define (record x) (set! log (cons x log)) x)
+             (list (compare -536870912 536870911) (compare 536870911 -536870912)
+                   (compare -1 -1) (compare 536870911 536870912)
+                   (compare -536870913 -536870912) (compare 1/2 1)
+                   (compare 1 1.25) (compare +nan.0 0) (compare 0 -0.0)
+                   (compare (record 1) (record 2)) log)))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "lt-local" "lt-standalone") program split?))
+          (check-false (regexp-match? #rx"[$]loop-fx-lt " wat))
+          (check-regexp-match #rx"[(]i32.lt_s [(]i31.get_s " wat)))
+      (test-case "recursive comparisons keep shared helpers and never duplicate effectful reads"
+        (define x '(local.get $x))
+        (define y '(local.get $y))
+        (define cmp `(call $</2 ,x ,y))
+        ;; lower : datum? list? boolean? -> datum?
+        ;;   Exercise the worker and its reachable callback with optional prior loop use.
+        (define (lower expr [callback '()] [prior? #f])
+          (define used (make-hasheq))
+          (when prior? (hash-set! used '$</2 #t))
+          (define functions
+            (specialize-recursive-arithmetic
+             `((func $walk ,expr (return_call_ref $ContinuationCode)
+                     (return_call $walk (struct.new $Continuation (ref.func $cb))))
+               (func $cb ,@callback (ref.func $walk)))
+             used))
+          (append (numeric-loop-helpers used) functions))
+        (define shared `(call $loop-fx-lt ,x ,y))
+        (check-equal? (caddr (second (lower cmp '() #t))) shared)
+        (define two (lower cmp (list cmp)))
+        (check-equal? (caddr (second two)) shared)
+        (check-equal? (caddr (third two)) shared)
+        (for ([rhs '((call $read) (global.get $v) (ref.i31 (i32.const 31))
+                     (ref.i31 (i32.const 1073741824)))])
+          (define result (lower `(call $</2 (local.get $x) ,rhs)))
+          (check-equal? (caddr (second result)) `(call $loop-fx-lt ,x ,rhs)))
+        (define reversed (lower `(call $</2 (ref.i31 (i32.const -1073741824)) ,y)))
+        (check-equal? (cadr (first reversed)) '$walk)
+        (check-regexp-match #rx"i32.lt_s [(]i32.const -1073741824[)] [(]i31.get_s" (format "~s" reversed)))
       (test-case "invariant lengths and guarded comparisons preserve mixed numbers and NaNs"
         (define wat
           (check-program work "ordered-comparisons"

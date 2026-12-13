@@ -53,6 +53,9 @@
              (list (sum 50000) (branch 13))))
         (for ([split? '(#t #f)])
           (define wat (check-program work (if split? "compact" "standalone") program split?))
+          ;; Both workers use <, so the module should keep one shared helper.
+          (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-lt " wat)) 1)
+          (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-lt " wat)) 2)
           (check-true (regexp-match? #rx"struct.new [$]Continuation2 " wat))
           (check-true (regexp-match? #rx"return_call_ref [$]ContinuationCode " wat))
           (when split? (check-false (regexp-match? #rx"struct.new [$]ArrayClosure " wat)))

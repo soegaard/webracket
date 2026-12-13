@@ -3,7 +3,7 @@
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt"
-         (only-in "immediates.rkt" most-positive-fixnum))
+         (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
 (define helpers
@@ -468,6 +468,39 @@
        (return (ref.i31 (local.get $result/tag))))
      (return_call ,fallback (local.get $x) (local.get $y))))
 
+;; inline-recursive-lt : datum? datum? -> (or/c datum? #f)
+;;   Only duplicate stable reads. A literal must already be a signed tagged
+;;   fixnum, since comparing the raw i32 bypasses ref.i31 truncation.
+(define (inline-recursive-lt a b)
+  ;; tagged : datum? -> (or/c datum? #f)
+  ;;   Read a local after its i31 guard, or use the literal's tagged bits.
+  (define (tagged v)
+    (match v
+      [`(local.get ,_) `(i31.get_s (ref.cast (ref i31) ,v))]
+      [`(ref.i31 (i32.const ,(? exact-integer? n)))
+       (and (even? n) (<= (imm most-negative-fixnum) n (imm most-positive-fixnum))
+            (cadr v))]
+      [_ #f]))
+  (define x (tagged a))
+  (define y (tagged b))
+  (cond
+    [(not (and x y)) #f]
+    [else
+     (define locals (filter (lambda (v) (eq? (car v) 'local.get)) (list a b)))
+     (define tags
+       (cond
+         [(null? locals) #f]
+         [(pair? (cdr locals)) `(i32.or ,x ,y)]
+         [else (tagged (car locals))]))
+     (and tags
+          `(block $done (result (ref eq))
+             (block $slow
+               ,@(for/list ([v (in-list locals)])
+                   `(br_if $slow (i32.eqz (ref.test (ref i31) ,v))))
+               (br_if $slow (i32.and ,tags (i32.const 1)))
+               (br $done (select (result (ref eq)) ,(Imm #t) ,(Imm #f) (i32.lt_s ,x ,y))))
+             (call $</2 ,a ,b)))]))
+
 ;; specialize-recursive-arithmetic : list? hash? -> list?
 ;;   Local loops miss recursive workers that tail-call a continuation and
 ;;   pass fresh callbacks to themselves. Follow their code references once.
@@ -475,6 +508,7 @@
 (define (specialize-recursive-arithmetic functions used)
   (define edges (make-hasheq))
   (define selected (make-hasheq))
+  (define lt-counts (make-hasheq))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
     (define name (cadr f))
@@ -484,6 +518,9 @@
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
+          [(call)
+           (when (eq? (cadr x) '$</2)
+             (hash-update! lt-counts name add1 0))]
           [(return_call_ref)
            (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
@@ -506,17 +543,28 @@
     (unless (hash-ref selected name #f)
       (hash-set! selected name #t)
       (for-each visit! (hash-ref edges name '()))))
+  (for-each visit! roots)
+  ;; Only remove a single-use helper. Count all selected callers, including
+  ;; callbacks, and respect requests from previously specialized local loops.
+  (define inline-lt?
+    (and (not (hash-ref used '$</2 #f))
+         (for/or ([name (in-list roots)]) (hash-has-key? lt-counts name))
+         (= 1 (for/sum ([(name count) (in-hash lt-counts)]
+                        #:when (hash-ref selected name #f))
+                count))))
   ;; rewrite : datum? -> datum?
   ;;   Leave argument order, evaluation count and the generic fallback intact.
   (define (rewrite x)
     (match x
       [`(call ,(and op (or '$</2 '$+/2 '$-/2)) ,a ,b)
-       (define helper (case op [($</2) '$loop-fx-lt] [($+/2) '$loop-fx-add] [else '$loop-fx-sub]))
-       (hash-set! used (if (eq? op '$</2) op helper) #t)
-       `(call ,helper ,(rewrite a) ,(rewrite b))]
+       (cond
+         [(and inline-lt? (eq? op '$</2) (inline-recursive-lt a b)) => values]
+         [else
+          (define helper (case op [($</2) '$loop-fx-lt] [($+/2) '$loop-fx-add] [else '$loop-fx-sub]))
+          (hash-set! used (if (eq? op '$</2) op helper) #t)
+          `(call ,helper ,(rewrite a) ,(rewrite b))])]
       [(? pair?) (map rewrite x)]
       [_ x]))
-  (for-each visit! roots)
   (if (null? roots)
       functions
       (for/list ([f (in-list functions)])
