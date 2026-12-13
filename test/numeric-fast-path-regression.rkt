@@ -279,6 +279,29 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "invariant lengths and guarded comparisons preserve mixed numbers and NaNs"
+        (define wat
+          (check-program work "ordered-comparisons"
+            '(let ()
+               (define (count v y)
+                 (let walk ([i 0] [n 0])
+                   (if (= i (vector-length v)) n
+                       (let ([x (vector-ref v i)])
+                         (walk (+ i 1) (if (eq? (> x y) (< x y)) (+ n 1) n))))))
+               (list (count '#(1.0 0.0 -0.0 -1 +inf.0 +nan.0) -0.0)
+                     (count '#(0.5 1/2 4.0) 1/2)
+                     (with-handlers ([exn:fail:contract? (lambda (_) 'bad)]) (count '#(1 a) 2))))))
+        (check-regexp-match #rx"f64[.]gt " wat)
+        (check-regexp-match #rx"f64[.]lt " wat)
+        (check-false (regexp-match? #rx"call [$]eq[?] " wat))
+        (check-regexp-match #rx"call [$]vector-length .*[(]loop [$][$]walk" wat))
+      (test-case "do not hoist conditional lengths or lengths of rebound vectors"
+        (define len '(local.set $len (call $vector-length (local.get $v))))
+        (for ([forms (in-list (list (list '(call $effect) len)
+                                    (list len '(local.set $v (local.get $other)))
+                                    (list `(if (local.get $guard) (then ,len)))))])
+          (define body `(loop $l ,@forms (drop (call $vector-ref (local.get $v) (local.get $i)))))
+          (check-equal? (car (optimize-numeric-loop body (make-hasheq) make-hasheq gensym)) 'loop)))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"

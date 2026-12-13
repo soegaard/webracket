@@ -14,11 +14,11 @@
     ($vector-set! $loop-vector-set! #f)))
 
 (define comparisons
-  '(($=/2  $loop-fx-eq i32.eq)
-    ($</2  $loop-fx-lt i32.lt_s)
-    ($<=/2 $loop-fx-le i32.le_s)
-    ($>/2  $loop-fx-gt i32.gt_s)
-    ($>=/2 $loop-fx-ge i32.ge_s)))
+  '(($=/2  $loop-fx-eq i32.eq   f64.eq)
+    ($</2  $loop-fx-lt i32.lt_s f64.lt)
+    ($<=/2 $loop-fx-le i32.le_s f64.le)
+    ($>/2  $loop-fx-gt i32.gt_s f64.gt)
+    ($>=/2 $loop-fx-ge i32.ge_s f64.ge)))
 
 (define one (Imm 1))
 
@@ -31,10 +31,12 @@
     [(list 'ref.i31 (list 'i32.const (? exact-integer? n))) (even? n)]
     [_ #f]))
 
-;; comparison-helper : symbol? symbol? symbol? -> datum?
+;; comparison-helper : hash? symbol? symbol? symbol? symbol? -> datum?
 ;;   Signed order is preserved by tagging. Check both low bits since other
 ;;   immediates, including booleans and characters, also inhabit i31.
-(define (comparison-helper target name op)
+(define (comparison-helper used target name op float-op)
+  (define x '(local.get $x))
+  (define y '(local.get $y))
   `(func ,name (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
      (local $x/tag i32) (local $y/tag i32)
      (if (i32.and (ref.test (ref i31) (local.get $x))
@@ -45,6 +47,11 @@
           (if (i32.eqz (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
               (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
                                     (,op (local.get $x/tag) (local.get $y/tag))))))))
+     ,@(if (hash-ref used float-op #f)
+           `((if ,(flonum-pair-test x y)
+                 (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+                                       (,float-op ,(flonum-payload x) ,(flonum-payload y)))))))
+           '())
      (return_call ,target (local.get $x) (local.get $y))))
 
 ;; increment-helper : -> datum?
@@ -74,7 +81,7 @@
   (append
    (if (hash-ref used '$loop-fx-inc #f) (list (increment-helper)) '())
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
-     (apply comparison-helper spec))
+     (apply comparison-helper used spec))
    (arithmetic-and-vector-helpers used)))
 
 ;; shared-flonum-payload : datum? -> datum?
@@ -157,6 +164,7 @@
   (define versions (make-hasheq))
   (define reads (make-hash))
   (define pending (make-hasheq))
+  (define booleans (make-hasheq))
   ;; version : symbol? -> symbol?
   ;;   Use the local's own name for its value on entry to the region.
   (define (version x) (hash-ref versions x x))
@@ -170,6 +178,7 @@
   (define (reset!)
     (hash-clear! versions)
     (hash-clear! reads)
+    (hash-clear! booleans)
     (hash-clear! pending))
   ;; select! : symbol? -> product?
   ;;   Record the store by instruction identity, leaving prefills and later
@@ -194,6 +203,17 @@
       [(list 'local.set dst (list 'local.get src))
        (assign! dst (version src))
        w]
+      [`(local.set ,dst (call ,op (local.get ,_) (local.get ,_)))
+       #:when (assq op comparisons)
+       (define id (gensym))
+       (assign! dst id)
+       (hash-set! booleans id #t)
+       w]
+      [`(local.set ,dst (call $eq? (local.get ,a) (local.get ,b)))
+       #:when (and (hash-ref booleans (version a) #f) (hash-ref booleans (version b) #f))
+       (assign! dst (gensym))
+       `(local.set ,dst
+          (select (result (ref eq)) ,(Imm #t) ,(Imm #f) (ref.eq (local.get ,a) (local.get ,b))))]
       [(list 'local.set dst
              (list 'call '$vector-ref (list 'local.get v) (list 'local.get i)))
        (define key (cons (version v) (version i)))
@@ -265,6 +285,21 @@
           (else ,rhs))]
     [_ rhs]))
 
+;; leading-length : datum? hash? -> (or/c #f datum?)
+;;   Only move a length read that runs unconditionally on loop entry. A local
+;;   cannot be rebound by a callback, and changing elements cannot resize it.
+(define (leading-length loop assigned)
+  (match loop
+    [`(loop ,_ ,forms ...)
+     (let first ([xs forms])
+       (match xs
+         [(cons (or '(result (ref eq)) `(local.set ,_ ,(== (Undefined)))) rest) (first rest)]
+         [(cons (list* 'block body) _) (first body)]
+         [(cons `(local.set ,_ ,(and len `(call $vector-length (local.get ,v)))) _)
+          (and (not (hash-has-key? assigned v)) len)]
+         [_ #f]))]
+    [_ #f]))
+
 ;; optimize-numeric-loop : datum? hash? procedure? procedure? [list? hash? hash? hash?] -> datum?
 ;;   Keep fixnum-first arithmetic in loops without flonum evidence. This
 ;;   profitability heuristic never substitutes for the runtime type guards.
@@ -274,6 +309,8 @@
   (define vectors? #f)
   (define increments? #f)
   (define reads (make-hasheq))
+  (define assigned (make-hasheq))
+  (define numeric-results (make-hasheq))
   (define replacements (make-hasheq))
   (define private #f)
   (define affine-budget 4)
@@ -286,6 +323,12 @@
   (define (scan w)
     (when (pair? w)
       (match w
+        [(list (or 'local.set 'local.tee) dst rhs)
+         (hash-set! assigned dst #t)
+         (match rhs
+           [(list* 'call (or '$vector-ref '$+/2 '$-/2 '$*/2 '$/2) _)
+            (hash-set! numeric-results dst #t)]
+           [_ (void)])]
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
         [(list* (or 'call 'return_call) (or '$vector-ref '$vector-set!) _) (set! vectors? #t)]
@@ -319,6 +362,11 @@
            ;; Prefer comparisons in loops with evidence of integer indexing.
            [(and cmp (andmap fixnum-candidate? args))
             (hash-set! used target #t)
+            ;; A profitability hint only. The helper still tests both inputs.
+            (when (and vectors?
+                       (for/or ([x (in-list args)])
+                         (and (eq? (car x) 'local.get) (hash-ref numeric-results (cadr x) #f))))
+              (hash-set! used (cadddr cmp) #t))
             (cadr cmp)]
            [(and spec (or floats? (not (caddr spec))))
             (hash-set! used target #t)
@@ -331,9 +379,15 @@
   (cond
     [(or vectors? floats?)
      (set! private (and floats? (private-locals)))
-     (define ordinary
-       (rewrite (simplify-straight-lines body eligible? replacements fresh combined)))
+     (define simplified (simplify-straight-lines body eligible? replacements fresh combined))
+     (define len (and vectors? (leading-length simplified assigned)))
+     (define cached (and len (fresh '(ref eq))))
+     (when len (hash-set! replacements len `(local.get ,cached)))
+     (define ordinary (rewrite simplified))
      (cond
+       [len
+        `(block ,@(if (equal? (caddr body) '(result (ref eq))) '((result (ref eq))) '())
+                (local.set ,cached ,len) ,ordinary)]
        [(and floats? (not vectors?) (pair? initial))
         (specialize-flonum-loop ordinary initial private fresh loops)]
        [else ordinary])]
