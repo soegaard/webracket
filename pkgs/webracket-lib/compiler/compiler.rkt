@@ -18412,7 +18412,73 @@
   (list->seteq (set->list labels)))
 
 
-;; analyze-procedure-flow : LANF+closure procedure? -> hasheq?
+;; single-result-expression? : Expr procedure? procedure? -> boolean?
+;;   Follow only result positions. Every initializer keeps its own count check.
+;;   A jump has no normal return. A begin0 returns the first expression's values.
+(define (single-result-expression? e local? call?)
+  ;; one? : Expr -> boolean?
+  ;;   Share the same rules in procedure summaries and at binding sites.
+  (define (one? e)
+    (nanopass-case (LANF+closure Expr) e
+      [(if ,s ,ae ,e1 ,e2) (and (one? e1) (one? e2))]
+      [(scoped-rhs ,s ,e0) (one? e0)]
+      [(let-values ,s ([(,x ...) ,ce] ...) ,e0) (one? e0)]
+      [(letrec-values ,s ([(,x ...) ,ce] ...) ,e0) (one? e0)]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e0) (one? e0)]
+      [(loop-jump ,s ,x ,ae ...) #t]
+      [(begin ,s ,e0 ,e1 ...) (one? (if (null? e1) e0 (last e1)))]
+      [(begin0 ,s ,e0 ,e1 ...) (one? e0)]
+      [(quote ,s ,d) #t]
+      [,x (local? x)]
+      [(free-ref ,x ,i) (local? x)]
+      [(self-ref ,x) #t]
+      [(closure ,s ,k ,in ,l ,ar ,ae1 ...) #t]
+      [(case-closure ,s ,in ,l [,ar ,ca] ...) #t]
+      [(primapp ,s ,pr ,ae ...) (single-valued-primitive? (primitive-symbol pr))]
+      [else (call? e)]))
+  (one? e))
+
+;; single-result-calls : hash? hash? procedure? -> hasheq?
+;;   Propagate possible non-single returns backwards. A recursive cycle
+;;   needs no base case for this safety property. Every finite normal
+;;   return must end at a terminal, and any unproved terminal poisons
+;;   all dependent callers. Missing callees and empty sets fail closed.
+(define (single-result-calls bodies calls local?)
+  (define callers (make-hasheq))
+  (define unsafe (make-hasheq))
+  (define pending '())
+  ;; reject! : symbol? -> void?
+  ;;   Visit each failing procedure and its reverse edges just once.
+  (define (reject! key)
+    (unless (hash-ref unsafe key #f)
+      (hash-set! unsafe key #t)
+      (set! pending (cons key pending))))
+  ;; all-one? : Expr (or/c #f symbol?) -> boolean?
+  ;;   Register dependencies while collecting summaries, then read the solution.
+  (define (all-one? site caller)
+    (define targets (hash-ref calls site #f))
+    (and targets
+         (for/and ([t (in-list targets)])
+           (cond
+             [(flow-procedure? t)
+              (define key (syntax-e (variable-id (flow-procedure-label t))))
+              (when caller
+                (hash-set! callers key (cons caller (hash-ref callers key '()))))
+              (and (hash-has-key? bodies key) (not (hash-ref unsafe key #f)))]
+             [else (single-valued-primitive? t)]))))
+  (for ([(key body) (in-hash bodies)])
+    (unless (single-result-expression? body local? (lambda (site) (all-one? site key)))
+      (reject! key)))
+  (let loop ()
+    (when (pair? pending)
+      (define key (car pending))
+      (set! pending (cdr pending))
+      (for-each reject! (hash-ref callers key '()))
+      (loop)))
+  (for/hasheq ([site (in-hash-keys calls)] #:when (all-one? site #f))
+    (values site #t)))
+
+;; analyze-procedure-flow : LANF+closure procedure? -> (values hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
 ;;   Opaque consumers include globals, mutation, imports and unsupported calls.
 (define (analyze-procedure-flow tree local?)
@@ -18421,6 +18487,7 @@
   (define labels (make-hasheq))
   (define loops (make-hasheq))
   (define sites (make-hasheq))
+  (define bodies (make-hasheq))
   (define unknown (flow-node g 'unknown))
   (define other (flow-node g 'nonprocedure))
   (define observer (current-flow-observer))
@@ -18441,9 +18508,10 @@
   (define (expose! v)
     (flow-escape! g v))
 
-  ;; invoke : cell? (listof cell?) -> cell?
+  ;; invoke : Expr cell? (listof cell?) -> cell?
   ;;   Create a result node for this application.
-  (define (invoke op args)
+  (define (invoke site op args)
+    (hash-set! sites site (cons op (length args)))
     (define out (flow-node g))
     (flow-call! g op args out)
     out)
@@ -18509,20 +18577,19 @@
       [(primapp ,s ,pr ,ae ...)
        (define name (primitive-symbol pr))
        (cond
-         [(memq name '(cons car cdr)) (invoke (flow-node g name) (map sub ae))]
+         [(memq name '(cons car cdr)) (invoke e (flow-node g name) (map sub ae))]
          [else
           (for ([a (in-list ae)]) (expose! (sub a)))
           unknown])]
       [(app ,s ,ae ,ae1 ...)
        (define op (sub ae))
-       (hash-set! sites e (cons op (length ae1)))
-       (invoke op (map sub ae1))]
-      [(closedapp ,s ,ca ,ae1 ...) (invoke (sub ca) (map sub ae1))]
-      [(directapp ,s ,l ,ar ,ae0 ,ae1 ...) (invoke (target l) (map sub ae1))]
-      [(known1app ,s ,l ,ar ,ae0 ,ae1 ...) (invoke (target l) (map sub ae1))]
-      [(known0app ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
-      [(direct0app ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
-      [(selfapp ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
+       (invoke e op (map sub ae1))]
+      [(closedapp ,s ,ca ,ae1 ...) (invoke e (sub ca) (map sub ae1))]
+      [(directapp ,s ,l ,ar ,ae0 ,ae1 ...) (invoke e (target l) (map sub ae1))]
+      [(known1app ,s ,l ,ar ,ae0 ,ae1 ...) (invoke e (target l) (map sub ae1))]
+      [(known0app ,s ,l ,ar ,ae1 ...) (invoke e (target l) (map sub ae1))]
+      [(direct0app ,s ,l ,ar ,ae1 ...) (invoke e (target l) (map sub ae1))]
+      [(selfapp ,s ,l ,ar ,ae1 ...) (invoke e (target l) (map sub ae1))]
       [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...)
        (for ([a (in-list ae1)]) (expose! (sub a))) unknown]))
 
@@ -18537,6 +18604,7 @@
            [(formals (,x ...)) (map binding x)]
            [(formals (,x0 ,x1 ... . ,xd)) (map binding (list* x0 xd x1))]
            [(formals ,x) (list (binding x))]))
+       (hash-set! bodies (syntax-e (variable-id l)) e)
        (define out (visit e op))
        (cond
          [(negative? ar)
@@ -18573,9 +18641,16 @@
   (for ([(site info) (in-hash sites)])
     (define targets (flow-targets (car info) (cdr info)))
     (when targets (hash-set! resolved site targets)))
+  (define single (single-result-calls bodies resolved local?))
+  (define indirect
+    (for/hasheq ([(site ts) (in-hash resolved)]
+                 #:when (nanopass-case (LANF+closure Expr) site
+                          [(app ,s ,ae ,ae1 ...) #t]
+                          [else #f]))
+      (values site ts)))
   (when observer
-    (observer (- (current-inexact-monotonic-milliseconds) start) (flow-counts g) resolved))
-  resolved)
+    (observer (- (current-inexact-monotonic-milliseconds) start) (flow-counts g) indirect))
+  (values indirect single))
 
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
@@ -18659,24 +18734,9 @@
         [else #f]))
 
     ;; known-single-result? : Expr -> boolean?
-    ;;   Recognize ordinary results that need no $Values check or unpacking.
+    ;;   Use the same result-position proof as the interprocedural summaries.
     (define (known-single-result? e)
-      (nanopass-case (LANF+closure Expr) e
-        ;; Follow only result positions. Each binding checks its own RHS
-        ;; separately, so nested initializers are never traversed twice.
-        [(if ,s ,ae ,e1 ,e2) (and (known-single-result? e1) (known-single-result? e2))]
-        [(scoped-rhs ,s ,e0) (known-single-result? e0)]
-        [(let-values ,s ([(,x ...) ,ce] ...) ,e0) (known-single-result? e0)]
-        [(quote ,s ,d) #t]
-        ;; Lexical references read an argument, a checked/unpacked binding
-        ;; or a letrec closure. Raw Wasm temporaries can still hold $Values.
-        [,x (local-variable? x)]
-        [(closure ,s ,k ,in ,l ,ar ,ae1 ...) #t]
-        [(case-closure ,s ,in ,l [,ar ,ca] ...) #t]
-        ;; Only primapp establishes primitive identity. The metadata proof
-        ;; covers every normal return and says nothing about operand checks.
-        [(primapp ,s ,pr ,ae ...) (single-valued-primitive? (primitive-symbol pr))]
-        [else #f]))
+      (single-result-expression? e local-variable? (lambda (site) (hash-ref single-calls site #f))))
 
     ;; used-prologue-locals : datum? (listof datum?) -> (set/c symbol?)
     ;;   Collect locals touched by the generated body and local initializers.
@@ -18766,11 +18826,11 @@
     (define (global-variable? v)
       ; a global (wasm) varible is unboxed
       (non-literal-constant? (syntax-e (variable-id v))))
-    (define call-targets
+    (define-values (call-targets single-calls)
       (if (and (eq? (α-rename-mode) 'full)
                (not (current-debug-procedures?)) (not (current-debug-allocations?)))
           (time-gen "procedure-flow" (lambda () (analyze-procedure-flow T local-variable?)))
-          (hasheq)))
+          (values (hasheq) (hasheq))))
     (define diagnostic-symbols (make-hasheq))
     ;; top-reference-symbol-expr : variable? -> datum?
     ;;   Record the original binding symbol for undefined-reference diagnostics.
