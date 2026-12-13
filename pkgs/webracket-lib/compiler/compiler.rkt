@@ -21811,11 +21811,14 @@
   (define dls
     (time-gen "specialize-direct-calls"
       (λ ()
+        (define scalar-prefixes (make-hasheq))
         (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
                                                   application-locals binary-targets
                                                   (shared-vector-helpers used-loop-helpers)
-                                                  dispatch-types nullary-targets))
-        (define recursive-functions (specialize-recursive-arithmetic functions used-loop-helpers))
+                                                  dispatch-types nullary-targets
+                                                  #:scalar-prefixes scalar-prefixes))
+        (define recursive-functions
+          (specialize-recursive-arithmetic functions used-loop-helpers scalar-prefixes))
         (append (for/list ([sig (in-list scalar-signatures)]
                            #:when (hash-has-key? dispatch-types (scalar-signature-type sig)))
                   (dispatch-function (scalar-signature-dispatch sig)

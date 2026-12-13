@@ -3,9 +3,9 @@
 (require racket/match "wasm-utils.rkt")
 (provide simplify-scalar-control)
 
-;; simplify-scalar-control : list? -> list?
-;;   Forward an identity test directly to its sole, adjacent conditional.
-(define (simplify-scalar-control f)
+;; simplify-scalar-control : list? boolean? -> list?
+;;   Forward branch-only identity tests and optionally inline the eq? primitive.
+(define (simplify-scalar-control f inline-eq?)
   (define reads (make-hasheq))
   (define writes (make-hasheq))
   (define undefined (Undefined))
@@ -42,6 +42,13 @@
   ;;   Only subsume an immediately preceding store, never a conditional producer.
   (define (rewrite w)
     (match w
+      [(list (and op (or 'call 'return_call)) '$eq? a b)
+       #:when inline-eq?
+       ;; The two constants are immutable. Both arguments still run once, in order.
+       (define value
+         `(select (result (ref eq)) (global.get $true) (global.get $false)
+                  (ref.eq ,(rewrite a) ,(rewrite b))))
+       (if (eq? op 'return_call) `(return ,value) value)]
       [`(block (result (ref eq))
           (block (local.set ,v (select (result (ref eq)) (global.get $true) (global.get $false)
                                       (ref.eq ,a ,b))))

@@ -5,6 +5,8 @@
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-debug-allocations? current-debug-procedures?)
          "../pkgs/webracket-lib/compiler/private/unboxed-arithmetic.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
@@ -314,6 +316,26 @@
         (define separated `((func $f (block (result (ref eq)) (block ,store)
                                             (call $effect) ,use))))
         (check-equal? (lower separated) separated))
+      (test-case "scalar callback workers inline only exact eq? calls in operand order"
+        (define callback '(drop (call_ref $BinaryClosureCode (local.get $code))))
+        (define args '((call $first) (call $second)))
+        (define value `(select (result (ref eq)) (global.get $true) (global.get $false)
+                               (ref.eq ,@args)))
+        (define body `((drop (call $eq? ,@args)) (drop (call $eqv? ,@args))
+                       (return_call $eq? ,@args)))
+        (define forms `((func $worker ,callback ,@body) (func $other ,@body)))
+        ;; lower : hash? -> list?
+        ;;   Register the scalar workers independently of function names.
+        (define (lower entries)
+          (specialize-recursive-arithmetic forms (make-hasheq) entries))
+        (define entries (hasheq '$worker 1 '$other 1))
+        (check-equal? (lower entries)
+                      `((func $worker ,callback (drop ,value) (drop (call $eqv? ,@args))
+                              (return ,value))
+                        (func $other ,@body)))
+        (check-equal? (lower (hasheq)) forms)
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t]) (check-equal? (lower entries) forms))))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()

@@ -199,12 +199,13 @@
     (set! remaining (sub1 remaining)))
   selected)
 
-;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash? hash? hash?] -> (listof datum?)
+;; specialize-direct-calls : (listof datum?) hash? [hash? hash? hash? hash? hash? hash? #:scalar-prefixes (or/c #f hash?)] -> (listof datum?)
 ;;   Resolve forward and recursive calls after startup bypasses and outlining.
 ;;   Never change the callee, argument order or tail position of a fallback.
 (define (specialize-direct-calls functions entries [sites (hasheq)] [applications (hasheq)]
                                  [binary-targets (hasheq)] [shared-helpers (hasheq)]
-                                 [dispatch-types (hasheq)] [nullary-targets (hasheq)])
+                                 [dispatch-types (hasheq)] [nullary-targets (hasheq)]
+                                 #:scalar-prefixes [scalar-prefixes #f])
   (define candidates
     (for/hasheq ([site (in-hash-values sites)]) (values (tail-site-label site) site)))
   ;; Only candidate bodies need an extra visit. A replaced function no longer
@@ -228,6 +229,10 @@
     (for/hasheq ([(label _) (in-hash helpers)])
       (define site (hash-ref candidates label))
       (values (helper-name site) (length (tail-site-captures site)))))
+  ;; Identify emitted scalar bodies by registration, independent of spelling.
+  (when scalar-prefixes
+    (for ([(name width) (in-hash workers)])
+      (hash-set! scalar-prefixes name width)))
   (define callback-calls '())
   (define used (make-hasheq))
   (define nullary-entries
@@ -318,7 +323,10 @@
        (cond
          [(hash-has-key? helpers (cadr f)) f*]
          [(hash-ref used (cadr f) #f)
-          ((entry-split (hash-ref entries f)) (last f*) rewrite)]
+          (define target (hash-ref entries f))
+          (when scalar-prefixes
+            (hash-set! scalar-prefixes (entry-name target) (entry-prefix target)))
+          ((entry-split target) (last f*) rewrite)]
          [else (list f*)]))))
   (specialize-callbacks scalar-functions workers applications callback-calls))
 

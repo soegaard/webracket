@@ -522,11 +522,11 @@
                (br $done (select (result (ref eq)) ,(Imm #t) ,(Imm #f) (i32.lt_s ,x ,y))))
              (call $</2 ,a ,b)))]))
 
-;; specialize-recursive-arithmetic : list? hash? -> list?
+;; specialize-recursive-arithmetic : list? hash? [hash?] -> list?
 ;;   Local loops miss recursive workers that tail-call a continuation and
 ;;   pass fresh callbacks to themselves. Follow their code references once.
 ;;   This is a profitability filter only. The helpers guard both operands.
-(define (specialize-recursive-arithmetic functions used)
+(define (specialize-recursive-arithmetic functions used [scalar-prefixes (hasheq)])
   (define edges (make-hasheq))
   (define selected (make-hasheq))
   (define lt-counts (make-hasheq))
@@ -539,18 +539,24 @@
     (define recursive? #f)
     (define invokes? #f)
     (define identity-test? #f)
+    (define binary-call? #f)
+    (define eq-call? #f)
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
           [(call)
+           (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
            (when (eq? (cadr x) '$</2)
              (hash-update! lt-counts name add1 0))]
           [(select)
            (when (match x [(list 'select _ _ _ (list 'ref.eq _ _)) #t] [_ #f])
              (set! identity-test? #t))]
+          [(call_ref)
+           (when (eq? (cadr x) '$BinaryClosureCode) (set! binary-call? #t))]
           [(return_call_ref)
            (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
+           (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
            (cond
              [(eq? (cadr x) '$dispatch-unary) (set! invokes? #t)]
              [(and (eq? (cadr x) name)
@@ -562,7 +568,10 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
-    (when (and identity-test? (not instrumented?)) (hash-set! control name #t))
+    ;; Limit code growth to scalar workers consuming a binary callback.
+    (define inline-eq? (and binary-call? eq-call? (hash-has-key? scalar-prefixes name)))
+    (when (and (or identity-test? inline-eq?) (not instrumented?))
+      (hash-set! control name inline-eq?))
     (when (pair? refs) (hash-set! edges name refs))
     (when (and recursive? invokes?) (set! roots (cons name roots))))
   ;; visit! : symbol? -> void?
@@ -599,5 +608,5 @@
         (cond
           [(not (eq? (car f) 'func)) f]
           [(hash-ref selected (cadr f) #f) (rewrite f)]
-          [(hash-ref control (cadr f) #f) (simplify-scalar-control f)]
+          [(hash-has-key? control (cadr f)) (simplify-scalar-control f (hash-ref control (cadr f)))]
           [else f]))))
