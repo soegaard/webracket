@@ -448,7 +448,8 @@
     $remw*))
 
 ;; single-list-loop : symbol? -> datum?
-;;   Keep a single cursor in a local after list validation. Select the callback
+;;   Check the single head before constructing the generic list of lists.
+;;   Leave invalid heads to the original validator. Select the callback
 ;;   once, before any effects, so the generic path never repeats a callback.
 (define (single-list-loop who)
   (define collect? (eq? who '$symbol:map))
@@ -475,7 +476,9 @@
             (local.set $cur (struct.get $Pair $d (local.get $pair)))
             (br $single))))
   `(block $generic
-          (br_if $generic (i32.ne (local.get $nlists) (i32.const 1)))
+          (br_if $generic (i32.eqz (ref.eq (local.get $rest) (global.get $null))))
+          (br_if $generic (i32.eqz (i32.or (ref.eq (local.get $xs0) (global.get $null))
+                                           (ref.test (ref $Pair) (local.get $xs0)))))
           ,@(if collect?
                 `((if (ref.eq (local.get $f) (global.get $prim:cdr))
                       (then ,@(traverse `(call $cdr ,arg)))))
@@ -3125,6 +3128,8 @@
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
+             ,(single-list-loop '$symbol:map)
+
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
                                          (i32.const 0)
@@ -3143,8 +3148,6 @@
                                        (global.get $prim:map))
                              (i32.const 1))
                        (unreachable)))
-
-             ,(single-list-loop '$symbol:map)
 
              ;; 4) Allocate arrays for list cursors and call arguments; seed list cursors from xss
              (local.set $lists (array.new $Args (global.get $null) (local.get $nlists)))
@@ -3526,6 +3529,8 @@
              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
+             ,(single-list-loop '$symbol:for-each)
+
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
                                          (i32.const 0)
@@ -3544,8 +3549,6 @@
                                        (global.get $prim:for-each))
                              (i32.const 1))
                        (unreachable)))
-
-             ,(single-list-loop '$symbol:for-each)
 
              ;; 4) Allocate arrays for list cursors and call arguments; seed list cursors from xss
              (local.set $lists (array.new $Args (global.get $null) (local.get $nlists)))
