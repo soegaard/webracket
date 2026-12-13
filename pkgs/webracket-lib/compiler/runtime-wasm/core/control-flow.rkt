@@ -305,9 +305,6 @@
            (local $args  (ref $Args))
            (local $n     i32)
 
-           ;; initialize $args to satisfy the validator; overwritten later
-           (local.set $args (array.new $Args (global.get $null) (i32.const 0)))
-
            ;; Step 1: type check generator
            (if (ref.eq (call $procedure? (local.get $gen))
                          (global.get $false))
@@ -331,19 +328,22 @@
            (local.set $vals
                       (call_ref $ProcedureInvoker
                                 (local.get $g)
-                                (array.new $Args (global.get $null) (i32.const 0))
+                                (global.get $cwv-empty-args)
                                 (local.get $ginv)))
 
-           ;; Step 4: unpack returned values into argument array
-           (if (ref.test (ref $Values) (local.get $vals))
-               (then (local.set $vals* (ref.cast (ref $Values) (local.get $vals)))
-                     (local.set $n     (array.len (local.get $vals*)))
-                     (local.set $args  (array.new $Args (global.get $null) (local.get $n)))
-                     (array.copy $Args $Values
-                                 (local.get $args) (i32.const 0)
-                                 (local.get $vals*) (i32.const 0)
-                                 (local.get $n)))
-               (else (local.set $args (array.new_fixed $Args 1 (local.get $vals)))))
+           ;; Step 4: initialize the receiver array on both paths. Keep a
+           ;; fresh copy so the receiver cannot modify the producer's bundle.
+           (local.set $args
+             (if (result (ref $Args)) (ref.test (ref $Values) (local.get $vals))
+                 (then (local.set $vals* (ref.cast (ref $Values) (local.get $vals)))
+                       (local.set $n (array.len (local.get $vals*)))
+                       (local.set $args (array.new $Args (global.get $null) (local.get $n)))
+                       (array.copy $Args $Values
+                                   (local.get $args) (i32.const 0)
+                                   (local.get $vals*) (i32.const 0)
+                                   (local.get $n))
+                       (local.get $args))
+                 (else (array.new_fixed $Args 1 (local.get $vals)))))
 
            ;; Step 5: call receiver in tail position
            (local.set $rinv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $r))))
@@ -809,6 +809,13 @@
         (multiple-value-runtime-helper-forms control-flow-helper-index
                                              control-flow-helper-index))
    multiple-value-runtime-only-helper-names)
+
+  (test-case "call-with-values constructs only the receiver arguments"
+    (define form (core-runtime-helper-form control-flow-helper-index '$call-with-values))
+    (define body (flatten form))
+    (check-equal? (count (lambda (x) (eq? x 'array.new)) body) 1)
+    (check-equal? (count (lambda (x) (eq? x 'array.new_fixed)) body) 1)
+    (check-not-false (memq '$cwv-empty-args body)))
 
   (test-case "values needs no temporary argument array"
     ;; tree-contains-args-allocation? : datum? -> boolean?

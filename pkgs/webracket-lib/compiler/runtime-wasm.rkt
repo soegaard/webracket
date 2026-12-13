@@ -1865,6 +1865,8 @@
          ;; 10.1 Multiple Values
 
          ;;   Implemented in runtime-wasm/core/control-flow.rkt.
+         ;; A producer takes no arguments. No slot can be mutated or retained.
+         (global $cwv-empty-args (ref $Args) (array.new_fixed $Args 0))
          ,@(multiple-value-runtime-helper-forms runtime-helper-index
                                                 core-runtime-helper-index)
 
