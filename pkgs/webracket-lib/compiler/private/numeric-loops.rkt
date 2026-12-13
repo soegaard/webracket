@@ -77,17 +77,41 @@
      (apply comparison-helper spec))
    (arithmetic-and-vector-helpers used)))
 
+;; shared-flonum-payload : datum? -> datum?
+;;   Call the local reader only after the two flonum checks succeed.
+(define (shared-flonum-payload x)
+  `(call $loop-fl-value ,x))
+
 ;; arithmetic-and-vector-helpers : hash? -> (listof datum?)
 ;;   Generate the requested flonum and checked vector operations.
 (define (arithmetic-and-vector-helpers used)
-  (for/list ([spec (in-list helpers)] #:when (hash-ref used (car spec) #f))
-    (match-define (list target name op) spec)
-    (define write? (eq? target '$vector-set!))
-    (define args (cond [op '($x $y)] [write? '($v $i $val)] [else '($v $i)]))
-    `(func ,name ,@(for/list ([arg (in-list args)]) `(param ,arg (ref eq)))
-           (result (ref eq))
-           ,@(if op (list (flonum-binary-fast-path op)) (vector-access-fast-path write?))
-           (return_call ,target ,@(for/list ([arg (in-list args)]) `(local.get ,arg))))))
+  (define requested
+    (for/list ([spec (in-list helpers)] #:when (hash-ref used (car spec) #f))
+      spec))
+  ;; Smaller arithmetic helpers leave V8 more room to inline vector accesses.
+  ;; Avoid the extra call in arithmetic-only modules and for a single operation.
+  (define share?
+    (and (or (hash-ref used '$vector-ref #f) (hash-ref used '$vector-set! #f))
+         (>= (for/sum ([spec (in-list requested)] #:when (caddr spec)) 1) 2)))
+  (define read-payload (if share? shared-flonum-payload flonum-payload))
+  (define operations
+    (for/list ([spec (in-list requested)])
+      (match-define (list target name op) spec)
+      (define write? (eq? target '$vector-set!))
+      (define args (cond [op '($x $y)] [write? '($v $i $val)] [else '($v $i)]))
+      `(func ,name ,@(for/list ([arg (in-list args)]) `(param ,arg (ref eq)))
+             (result (ref eq))
+             ,@(if op
+                   (list (flonum-binary-fast-path op read-payload))
+                   (vector-access-fast-path write?))
+             (return_call ,target ,@(for/list ([arg (in-list args)]) `(local.get ,arg))))))
+  (cond
+    [share?
+     (define reader
+       `(func $loop-fl-value (param $v (ref eq)) (result f64)
+          ,(flonum-payload '(local.get $v))))
+     (cons reader operations)]
+    [else operations]))
 
 ;; A product keeps its original boxed local on the generic path. The flag
 ;; distinguishes this from the f64 path even for signed zero and NaNs.

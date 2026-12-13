@@ -82,14 +82,15 @@
 (define (flonum-payload x)
   `(struct.get $Flonum $v (ref.cast (ref $Flonum) ,x)))
 
-;; flonum-binary-fast-path : symbol? -> datum?
+;; flonum-binary-fast-path : symbol? [procedure?] -> datum?
 ;;   Return early for two flonums and leave all other pairs to generic arithmetic.
-(define (flonum-binary-fast-path op)
+;;   The optional payload reader defaults to a direct field access.
+(define (flonum-binary-fast-path op [payload flonum-payload])
   (define x '(local.get $x))
   (define y '(local.get $y))
   `(if ,(flonum-pair-test x y)
        (then (return (struct.new $Flonum (i32.const 0)
-                                 (,op ,(flonum-payload x) ,(flonum-payload y)))))))
+                                 (,op ,(payload x) ,(payload y)))))))
 
 ;; vector-access-fast-path : boolean? -> (listof datum?)
 ;;   Handle in-bounds fixnum accesses and defer every failure to the original

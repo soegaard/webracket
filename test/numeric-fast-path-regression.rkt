@@ -189,9 +189,24 @@
       (test-case "checked vector reads, writes and fallback indices"
         (define wat (check-program work "vectors" vectors))
         (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))
+      (test-case "sharing flonum reads requires vector access and two arithmetic helpers"
+        ;; check-reader : (listof symbol?) exact-nonnegative-integer? -> void?
+        ;;   Check the definition and both operand reads for each eligible helper.
+        (define (check-reader targets reads)
+          (define used (for/hasheq ([target (in-list targets)]) (values target #t)))
+          (define wat (format "~s" (numeric-loop-helpers used)))
+          (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fl-value " wat))
+                        (if (zero? reads) 0 1))
+          (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fl-value " wat)) reads))
+        (check-reader '($+/2 $-/2 $*/2) 0)
+        (check-reader '($vector-ref $vector-set! $loop-fx-inc $</2) 0)
+        (check-reader '($vector-ref $vector-set! $+/2) 0)
+        (check-reader '($vector-ref $+/2 $-/2) 4)
+        (check-reader '($vector-set! $-/2 $*/2) 4))
       (test-case "local helpers are shared by all eligible calls"
         (define wat (check-program work "numeric-loop" numeric-loop))
-        (for ([name '("fl-add" "fl-sub" "fl-mul" "vector-ref" "vector-set!")])
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fl-value " wat)) 6)
+        (for ([name '("fl-value" "fl-add" "fl-sub" "fl-mul" "vector-ref" "vector-set!")])
           (define pattern (regexp (string-append "[(]func [$]loop-" name " ")))
           (check-equal? (length (regexp-match* pattern wat)) 1 name)))
       (test-case "ordinary vector accesses reuse only helpers requested by loops"
