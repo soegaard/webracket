@@ -24,6 +24,11 @@
   (list
    (list 'forward-repro (call-with-input-file repro-path read) 'y 'read "")
    (list 'self-read '(letrec ([x x]) x) 'x 'read "")
+   (list 'readiness-resets-on-loop-entry
+         '(let loop ([first? #t])
+            (letrec ([x (if first? 42 x)])
+              (if first? (loop #f) x)))
+         'x 'read "")
    (list 'unused-forward-read '(letrec ([x y] [y 1]) y) 'y 'read "")
    (list 'closure-read
          '(letrec ([get (lambda () y)] [x (get)] [y 1]) x)
@@ -104,6 +109,10 @@
             '(9 4))
    '(eq? (let ([x unsafe-undefined]) (set! x unsafe-undefined) x) unsafe-undefined)
    '(eq? (letrec ([x unsafe-undefined]) x) unsafe-undefined)
+   '(equal? (letrec ([x unsafe-undefined]
+                     [y (begin (set! x 42) x)])
+              (list x y))
+            '(42 42))
    '(eq? (letrec ([get (lambda () x)] [x unsafe-undefined]) (get)) unsafe-undefined)
    '(eq? (letrec ([get (lambda () x)] [x 1]) (set! x unsafe-undefined) (get))
          unsafe-undefined)

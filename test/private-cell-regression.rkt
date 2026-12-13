@@ -36,6 +36,13 @@
        ((cdr a) 99)
        (list ((car a)) ((car b))))))
 
+(define private-letrec-program
+  '(let ([step (lambda (n)
+                 (letrec ([x (if (zero? n) x n)]
+                          [y (begin (set! x (add1 x)) x)])
+                   (list x y)))])
+     (list (step 4) (step 8))))
+
 ;; check-program : path? string? datum? exact-nonnegative-integer? -> void?
 ;;   Compare the result with Racket and count internal operations in program Wasm.
 (define (check-program work name program boxes)
@@ -45,7 +52,7 @@
     (check-equal?
      (run-webracket-cli-command
       (parse-webracket-cli
-       (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+       (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider" "--letrec-basic"
                "--no-expander-read-provider" "--no-expander-read-syntax-provider"
                "--provider-cache-dir" (path->string (build-path work "providers"))
                "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
@@ -68,6 +75,8 @@
     void
     (lambda ()
       (test-case "private mutable locals" (check-program work "private" private-program 0))
+      (test-case "private letrec values and readiness flags use locals"
+        (check-program work "private-letrec" private-letrec-program 0))
       (test-case "escaping reader and writer share one cell per activation"
         (check-program work "shared" shared-program 1)))
     (lambda () (delete-directory/files work))))

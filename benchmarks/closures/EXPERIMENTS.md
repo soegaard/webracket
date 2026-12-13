@@ -1133,3 +1133,56 @@ twelve. Median execution time over 36 samples fell from 12.629 to 10.622 ms
 (-15.89%). Treat the smaller aggregate timing differences cautiously.
 The unchanged check count in lattice2 accompanied an 8.797 ms timing
 difference, accounting for most of the suite's 9.336 ms difference.
+
+## Private mutable bindings in Wasm locals (2026-12-13)
+
+Compared with a fresh build of a8899a2f5, stage 1 (d5514cd45) promotes
+ordinary private bindings. Stage 2 also promotes private letrec values and
+their readiness flags. An instrumented copy counted calls and tail calls
+to the four internal box helpers. Each constructor allocates one cell.
+The counts exclude public Racket boxes and namespace storage.
+
+| Compiler boxes | Before | Stage 1 | Stage 2 | Saved | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fft | 180 | 0 | 0 | 180 | 100.00% |
+| All twelve | 180 | 0 | 0 | 180 | 100.00% |
+| test-basics | 156 | 151 | 99 | 57 | 36.54% |
+| Combined | 336 | 151 | 99 | 237 | 70.54% |
+
+All 18 mutable bindings in fft use locals for each of ten transforms per
+batch. Of the 57 cells removed in test-basics, 35 use locals and 22 use
+existing slots in the private frame created by initializer splitting.
+The second stage removes 26 pairs of values and readiness flags.
+
+| Internal helper | Before | After | Saved | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| boxed | 336 | 99 | 237 | 70.54% |
+| unboxed | 1,896,002 | 45,082 | 1,850,920 | 97.62% |
+| set-boxed! | 256,491 | 174 | 256,317 | 99.93% |
+| initialize-boxed! | 51 | 25 | 26 | 50.98% |
+| Combined | 2,152,880 | 45,380 | 2,107,500 | 97.89% |
+
+The timed suite retains 40,000 reads of the shared procedure table in
+dderiv. Setup still allocates one cell in dderiv and two in mazefun.
+Including setup once gives 183 → 3 suite cells (−98.36%). The usual
+closure, free-array, argument-array and pair counts stayed unchanged.
+Including internal cells in the timed counts gives 10,256,083 → 10,255,903
+for all twelve (−0.00176%) and 361,835 → 361,778 for test-basics (−0.01575%).
+
+| Workload | Program bytes | Warm build ms | V8 program ms | Execution ms |
+| --- | ---: | ---: | ---: | ---: |
+| fft | 23,201 → 22,696 | 172.454 → 156.330 | 0.178 → 0.152 | 10.516 → 8.552 |
+| All twelve | 303,338 → 302,836 | 2,092.792 → 1,915.897 | 2.491 → 2.338 | 482.757 → 476.620 |
+| Without lattice2 | 273,734 → 273,232 | 1,930.137 → 1,762.107 | 2.158 → 2.139 | 87.103 → 83.545 |
+| test-basics | 1,996,407 → 1,996,333 | 5,718.609 → 5,440.278 | 4.220 → 4.298 | 150.166 → 149.041 |
+| Combined | 2,299,745 → 2,299,169 | 7,811.401 → 7,356.175 | 6.711 → 6.636 | 632.924 → 625.661 |
+
+We used three warm builds and nine execution samples per program with
+alternating execution order. Shared runtime size stayed at 1,091,169 bytes.
+In a separate fft comparison with 12 alternating process pairs, execution
+fell from 10.491 to 8.570 ms (−18.31%) over 36 samples per version. The
+optimized program was faster in every pair. Only fft changed its timed
+box operations in the closure suite. Treat aggregate timings cautiously,
+especially the build times collected in separate runs. All benchmark
+answers matched Racket and the six test-basics chunks matched the baseline
+byte for byte, including its two known false leaves.

@@ -10329,7 +10329,7 @@
           e
           (match n
             [0 e]
-            [1 (if (mutable? (first xs)) (Boxed e (not (placeholder-rhs? e))) e)]
+            [1 (if (mutable? (first xs)) (Boxed e #t) e)]
             [_ (with-fresh* (ts xs)
                  (with-output-language (LFE2+ Expr)
                    (let ([bt (for/list ([x xs] [t ts])
@@ -10386,11 +10386,13 @@
                                  ([binding (in-list bindings)])
                          (free-id-table-set env (variable-id (car binding)) (cdr binding)))])
          (Expr e0)))
-     ;; Readiness boxes are separate from values and are shared by captured reads.
+     ;; Readiness is independent of the stored value, even for an initialized
+     ;; unsafe-undefined. Keep both cells eligible for private storage and
+     ;; let closure conversion expose any sharing before deciding.
      (define result `(let-values ,s ([(,x ...) ,rhss] ...) ,body))
      (if (null? flags)
          result
-         `(let-values ,s ([(,flags) ,(map (lambda (_flag) (Boxed (Literal #f))) flags)] ...)
+         `(let-values ,s ([(,flags) ,(map (lambda (_flag) (Boxed (Literal #f) #t)) flags)] ...)
             ,result))]
     [(letrec-values ,s ([(,x ...) ,[e*]] ...) ,[e0])
      (let ([e* (for/list ([e e*] [xs x]) (RHS xs e))])
@@ -17834,6 +17836,9 @@
     ;; still passed to a closure or a specialized entry must remain shared.
     ;; Full alpha-renaming gives lexical locals unique names. A raw use
     ;; permanently rejects that name, even if a lifted label is visited first.
+    ;; This also relies on the absence of first-class continuation jumps.
+    ;; A backend that restores saved locals must disable promotion here
+    ;; for cells live across possible captures, including readiness flags.
     (define cells
       (and (eq? (α-rename-mode) 'full)
            (not (current-debug-allocations?)) (not (current-debug-procedures?))
@@ -17867,8 +17872,8 @@
       (cond
         [(and cells (pair? args) (variable? (car args))
               (case (primitive-symbol pr)
-                [(unboxed)    (null? (cdr args))]
-                [(set-boxed!) (and (pair? (cdr args)) (null? (cddr args)))]
+                [(unboxed) (null? (cdr args))]
+                [(set-boxed! initialize-boxed!) (and (pair? (cdr args)) (null? (cddr args)))]
                 [else #f]))
          (define key   (syntax-e (variable-id (car args))))
          (define sites (hash-ref cells key #f))
@@ -19693,7 +19698,9 @@
      (guard (hash-ref local-cell-ops ce #f))
      (case (primitive-symbol pr)
        [(boxed unboxed) (CExpr (car ae1) dd cd)]
-       [(set-boxed!)
+       [(set-boxed! initialize-boxed!)
+        ;; Assignment conversion already sequenced the readiness test,
+        ;; the value store and the separate update of the readiness flag.
         (define write (Store! (car ae1) (AExpr2 (cadr ae1) <value>)))
         (define v '(global.get $void))
         (match dd
