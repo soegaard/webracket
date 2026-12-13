@@ -70,3 +70,23 @@
 
 ; 10. Reference to a primitive
 (define (PrimRef pr)             `(global.get ,($ (prim: (variable-id pr)))))
+
+;; flonum-pair-test : datum? datum? -> datum?
+;;   Check two already evaluated operands before extracting either payload.
+(define (flonum-pair-test x y)
+  `(i32.and (ref.test (ref $Flonum) ,x)
+            (ref.test (ref $Flonum) ,y)))
+
+;; flonum-payload : datum? -> datum?
+;;   Read a previously checked flonum as an f64.
+(define (flonum-payload x)
+  `(struct.get $Flonum $v (ref.cast (ref $Flonum) ,x)))
+
+;; flonum-binary-fast-path : symbol? -> datum?
+;;   Return early for two flonums and leave all other pairs to generic arithmetic.
+(define (flonum-binary-fast-path op)
+  (define x '(local.get $x))
+  (define y '(local.get $y))
+  `(if ,(flonum-pair-test x y)
+       (then (return (struct.new $Flonum (i32.const 0)
+                                 (,op ,(flonum-payload x) ,(flonum-payload y)))))))

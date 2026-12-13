@@ -5626,6 +5626,10 @@
                                        (then (return (ref.i31 (local.get $result/tag)))))
                                    (return (call ,$intop (local.get $x) (local.get $y))))))
                             '())
+                      ;; Keep the tagged fixnum path first. Only two flonums can
+                      ;; bypass the mixed, exact-zero and complex dispatch below.
+                      ,(flonum-binary-fast-path
+                        (case zero-mode [(add) 'f64.add] [(sub) 'f64.sub] [(mul) 'f64.mul]))
                       (local.set $x/is-complex (ref.test (ref $Complex) (local.get $x)))
                       (local.set $y/is-complex (ref.test (ref $Complex) (local.get $y)))
                       (if (i32.eqz
