@@ -20256,12 +20256,22 @@
           ;; on the general path, and evaluate both operands in source order.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
-         [(and (eq? sym '+) (= (length ae1) 3))
-          ;; Match $+'s left fold from exact zero without constructing its
-          ;; three rest pairs. Only local reads may move past a numeric check.
+         [(and (eq? sym '+) (<= 3 (length ae1) 5))
+          ;; Match $+'s left fold from exact zero. A later operand can move
+          ;; past a numeric check only if it cannot raise or have effects.
           (define args (AExpr* ae1))
+          ;; sum-operand? : datum? -> boolean?
+          ;;   Accept immediates and the initialized lexical reads emitted by AExpr3.
+          (define (sum-operand? arg)
+            (match arg
+              [`(local.get ,_) #t]
+              [`(ref.i31 (i32.const ,_)) #t]
+              [`(array.get $Free (local.get $free) (i32.const ,_)) #t]
+              [`(struct.get ,type ,_ (ref.cast (ref ,type) (local.get $clos)))
+               (and (memq type '($Closure1 $Closure2 $Closure3)) #t)]
+              [_ #f]))
           (cond
-            [(andmap (lambda (arg) (eq? (car arg) 'local.get)) args)
+            [(andmap sum-operand? args)
              (for/fold ([sum (Imm 0)]) ([arg (in-list args)])
                `(call $+/2 ,sum ,arg))]
             [else `(call $+ ,(build-rest-args args))])]

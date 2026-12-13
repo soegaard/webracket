@@ -484,6 +484,28 @@
         (for ([split? '(#t #f)])
           (check-program work (if split? "fixnum-product" "fixnum-product-standalone")
                          program split?)))
+      (test-case "short sums fold locals, literal fixnums and both capture layouts"
+        (define wat
+          (check-program work "short-sums"
+            '(let ()
+               (define (small x) (lambda (a) (+ a x 1)))
+               (define (large x y z w) (lambda (a) (+ x y z w a)))
+               (define (four a b c d) (+ a b c d))
+               (list ((small 7) 10) ((large 1 2 3 4) 5)
+                     (four 1e20 -1e20 1.0 2.0) (four 536870911 1 -2 5)))))
+        (check-regexp-match #rx"struct.new [$]ArrayClosure " wat)
+        (check-regexp-match #rx"call [$][+]/2 " wat)
+        (check-false (regexp-match? #rx"call [$][+] " wat)))
+      (test-case "short sums evaluate every operand before arithmetic and leave longer sums alone"
+        (define wat
+          (check-program work "sum-order"
+            '(let ([seen '()])
+               (define (record x) (set! seen (cons x seen)) x)
+               (define (six a b c d e f) (+ a b c d e f))
+               (list (with-handlers ([exn:fail? (lambda (_) seen)])
+                       (+ (record 'bad) (record 2) (record 3)))
+                     (six 1 2 3 4 5 6)))))
+        (check-regexp-match #rx"call [$][+] " wat))
       (test-case "loop sums use signed modulo with a guarded numeric fallback"
         (define program
           '(let ()
