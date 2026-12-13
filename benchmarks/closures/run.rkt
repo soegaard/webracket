@@ -69,6 +69,14 @@
         (job 'range-query  2 '() '(range-query))
         (job 'stencil     20 '() '(stencil 4))))
 
+(define diverse-jobs
+  (list (job 'puzzle       5 '() '(puzzle))
+        (job 'fannkuch     1 '() '(fannkuch 8))
+        (job 'sparse-mv   32 '((define multiply (sparse-operator 32))) '(sparse-mv multiply 512))
+        (job 'combinators  3 '((define input (words 7))) '(combinators input))
+        (job 'scheduler    1 '() '(scheduler 64 1024))
+        (job 'egcd         2 '() '(egcd 4096 30030))))
+
 ;; prepare! : job? path? -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work)
@@ -79,7 +87,12 @@
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
-    [(fft quicksort kd-tree matmul mergesort simpson range-query) (check-true answer)]
+    [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
+    [(puzzle)      (check-equal? answer 2005)]
+    [(fannkuch)    (check-equal? answer '(1616 22))]
+    [(combinators) (check-equal? answer 8)]
+    [(scheduler)   (check-equal? answer 21518)]
+    [(egcd)        (check-equal? answer 113252)]
     [(cps-fib) (check-equal? answer 17711)]
     [(mperm) (check-equal? answer '(40320 31893))]
     [(stencil) (check-equal? answer 30496)]
@@ -135,7 +148,8 @@
 (define (selected-jobs)
   (define first18 (append jobs extra-jobs))
   (define first24 (append first18 extended-jobs))
-  (define all-jobs (append first24 mixed-jobs))
+  (define first30 (append first24 mixed-jobs))
+  (define all-jobs (append first30 diverse-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
@@ -145,6 +159,8 @@
     [(equal? names '(first24)) first24]
     [(equal? names '(extended)) extended-jobs]
     [(equal? names '(mixed)) mixed-jobs]
+    [(equal? names '(first30)) first30]
+    [(equal? names '(diverse)) diverse-jobs]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])

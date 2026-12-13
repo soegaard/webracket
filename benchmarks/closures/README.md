@@ -1,7 +1,7 @@
 # Closure benchmarks
 
-These thirty Scheme programs exercise closure allocation, calling conventions,
-recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
+These 36 Scheme programs exercise closure allocation, calling conventions,
+multiple values, recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
 
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 30 |
+| `all` | All 36 |
+| `diverse` | Six workloads from puzzle through egcd |
+| `first30` | First 30 workloads from tak through stencil |
 | `mixed` | Six workloads from cps-fib through stencil |
 | `first24` | First 24 workloads from tak through matmul |
 | `extended` | Six workloads from takl through matmul |
@@ -33,7 +35,7 @@ prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
 alone. [Baseline measurements](BASELINE.md) cover the original seven programs.
-The [30-workload Hoot comparison](HOOT-30.md) covers the full suite.
+The [30-workload Hoot comparison](HOOT-30.md) covers `first30`.
 The [earlier Hoot comparison](HOOT.md) reports the original seven, the five
 additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
@@ -114,6 +116,32 @@ five-argument filter. Their per-batch call counts are 82,560, 524,288 and
 cases together. The workloads do different amounts of work, so compare
 each against its own baseline when evaluating representation changes.
 
+### Search, sparse arithmetic and control flow
+
+Select these six workloads with `CLOSURE_CASES=diverse`.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| puzzle | 5 | Pack 18 pieces into a 5×5×5 cube with 13 orientations. Undo failed placements and check that the first solution takes 2,005 search nodes |
+| fannkuch | 1 | Enumerate all 40,320 permutations of eight elements in place. Check the alternating flip checksum (1,616) and maximum flip count (22) |
+| sparse-mv | 32 | Apply a captured sparse matrix with 4,352 nonzeros to a ramp. Check each of 512 rows against a closed form |
+| combinators | 3 | Compose character parsers with sequencing, choice and repetition. Count the eight complete matches of `(ab\|ac)*d` among all 16,384 seven-letter words over `abcd` |
+| scheduler | 1 | Dispatch 64 zero-argument tasks for 1,024 rounds. Each call replaces its slot with a fresh closure carrying the next state. Check the ordered digest (21,518) |
+| egcd | 2 | Compute extended gcds of 30,030 with 1 through 4,096. Return three values per recursion level, check Bézout's identity and divisibility, and sum the gcds (113,252) |
+
+Puzzle builds its shape table before timing and starts each search with a
+fresh board and stock. The first piece is fixed. The search count includes
+the completed board. Fannkuch reuses a single scratch vector for all flips.
+Sparse-mv stores 32 lower triangular blocks in compressed sparse row format
+before timing. The input and output vectors are fresh for each product.
+All weights are multiples of one half, so the checks are exact in binary64.
+
+Combinators builds the input corpus before timing and constructs the parser
+inside each iteration. Scheduler hashes returned states in dispatch order
+with the same recurrence as stencil. Egcd uses `call-with-values` for both
+the recursive step and the final check, exercising producers and ternary
+consumers on the same input.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -158,7 +186,7 @@ each against its own baseline when evaluating representation changes.
 
 ## Sources
 
-The original twelve [kernels](kernels/), graphs, paraffins, takl and triangle are adapted from Racket's
+The original twelve [kernels](kernels/), graphs, paraffins, takl, triangle and puzzle are adapted from Racket's
 [common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
 retained. The driver
@@ -168,7 +196,10 @@ derivative workloads return the complete expression. Earley uses ten tokens
 instead of fourteen to bound the number of trees materialized per batch.
 Takl uses the same inputs as tak and cpstak. Triangle uses the 36 directed
 jumps from Gabriel's benchmark and tallies final positions instead of retaining
-complete move sequences.
+complete move sequences. Puzzle uses the public-domain Gabriel/Baskett
+piece order with compact offset vectors and a recursive search that returns
+on the first solution. Its padded board size and trial count match the
+R7RS puzzle input.
 
 Graphs materializes the list and returns its length. Paraffins keeps the
 upstream input size. Quicksort, mbrot and string-grow are local implementations
@@ -180,7 +211,9 @@ explores the primes workload with streams. Mperm adapts the public-domain
 to a single retained permutation set with an order-sensitive check. Mergesort
 is a local immutable-list implementation inspired by Racket's `sort1`.
 Cps-fib uses explicit continuation passing and ordinary addition. Counters,
-kd-tree, matmul, simpson, range-query and stencil are local workloads.
+kd-tree, matmul, simpson, range-query, stencil, sparse-mv, combinators,
+scheduler and egcd are local workloads. Fannkuch is a local implementation
+of the Fannkuch Redux algorithm.
 
 The upstream FFT advances its complex phase after the inner loop over
 `j` has finished. The original zero input hides this error. Our adaptation
