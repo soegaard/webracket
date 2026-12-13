@@ -7,7 +7,7 @@
 ;; A receiver forwards its first argument to a registered private tail worker.
 ;; These markers occur only in validated templates, never in the output.
 (struct receiver (worker body))
-(struct worker (arity body))
+(struct worker (arity body target))
 (struct forward (args))
 (struct invoke (op args))
 (struct callback (name signature formals body reads substitutions))
@@ -52,12 +52,25 @@
 (define (analyze-worker f applications)
   (let/ec reject
     (define arity #f)
+    (define target #f)
     ;; visit : datum? -> datum?
     ;;   Remove the validation block only for the compiler's own scratch pair.
     (define (visit d)
       (match d
         [`(return_call ,(== (cadr f)) (local.get $env0) ,args ...)
          (forward (map visit args))]
+        ;; Flow can already have removed the callback's dispatch block.
+        ;; Only a constructor for this same scalar entry can replace it.
+        [`(,(and op (or 'call 'return_call)) ,fn
+           (ref.cast (ref $Closure) (local.get $env0)) ,args ...)
+         (define n (length args))
+         (unless (and (memv n '(1 2)) (symbol? fn)
+                      (or (not target) (eq? target fn))
+                      (or (not arity) (= arity n)))
+           (reject #f))
+         (set! arity n)
+         (set! target fn)
+         (invoke op (map visit args))]
         [`(block ,prefix ...
                  (local.set ,raw (local.get $env0))
                  (if (i32.eqz (ref.test (ref $Procedure) (local.get ,raw)))
@@ -85,7 +98,7 @@
     (match f
       [`(func ,_ (param $env0 (ref eq)) ,body ...)
        (define template (map visit body))
-       (and arity (worker arity template))]
+       (and arity (worker arity template target))]
       [_ #f])))
 
 ;; analyze-callback : datum? symbol? list? symbol? -> (or/c #f callback?)
@@ -216,7 +229,8 @@
               (let ([target (receiver-worker route)])
                 (hash-ref! loops target
                   (lambda () (analyze-worker (hash-ref original target #f) applications))))))
-       (when (and loop (= width (length caps)) (equal? ar (* 2 (worker-arity loop))))
+       (when (and loop (or (not (worker-target loop)) (eq? fn (worker-target loop)))
+                  (= width (length caps)) (equal? ar (* 2 (worker-arity loop))))
          (define vars (take '($cb0 $cb1 $cb2) width))
          (define cb
            (hash-ref! bodies (list fn layout)
@@ -336,6 +350,16 @@
                    #:when (regexp-match? #rx"^[$]label[.]lp" (symbol->string (cadr f))))
           (car (last f))))
       (check-equal? invocations (if (= distinct 1) '(return_call) '(return_call_ref)))))
+
+  (test-case "a resolved callback still needs its matching environment"
+    (define-values (fs calls) (example '($one)))
+    (for ([label '($one $other)])
+      (define direct
+        (cons (append (drop-right worker-form 1)
+                      `((return_call ,label (ref.cast (ref $Closure) (local.get $env0)) (local.get $x))))
+              (cdr fs)))
+      (check-equal? (eq? direct (specialize-callbacks direct workers applications calls))
+                    (eq? label '$other))))
 
   (test-case "unregistered bindings and uses outside the application block fail closed"
     (define-values (fs calls) (example '($one $two)))

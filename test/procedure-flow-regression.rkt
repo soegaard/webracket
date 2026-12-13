@@ -2,6 +2,7 @@
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
 (require racket/file racket/port racket/runtime-path racket/system rackunit
+         "../pkgs/webracket-lib/compiler/private/procedure-flow.rkt"
          "../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
 (define-runtime-path repo "..")
@@ -29,7 +30,21 @@
      (define b (make 10))
      (define (run f)
        (let-values ([(again v) (f 3 0)]) (list (eq? f again) v)))
+     (define (make-adder n) (lambda (x) (+ x n)))
+     (define (through f x) (f x))
+     (define (unknown f) (f 5))
+     (define (consume g) (g (lambda (x) (* x 2))))
+     (define (vary x)
+       (define f (make-adder 2))
+       (when x (set! f (lambda (_) 91)))
+       (f 7))
      (list (run a) (run b) (run a) ((make-sum 10) 7)
+           (through (make-adder 3) 2) (through (make-adder 7) 2)
+           (unknown (make-adder 1)) (apply consume (list unknown))
+           (vary #t) (vary #f)
+           (let change ([n 2] [f (make-adder 4)])
+             (if (zero? n) (f 8) (change (sub1 n) (lambda (x) (- x n)))))
+           (contract (lambda () ((if (zero? 0) #f (make-adder 2)) 4)))
            (contract (lambda () (apply bad '(1))))
            (contract (lambda () (add1 (a 1 1))))
            (apply rest '(1)) (shadow 19))))
@@ -39,11 +54,15 @@
   (define work (make-temporary-file "call-flow-~a" 'directory (build-path repo "local")))
   (define source (build-path work "flow.rkt"))
   (define expected (eval program (make-base-namespace)))
+  (define observed '())
   (dynamic-wind
     void
     (lambda ()
       (write-to-file (list 'format "~s" program) source)
-      (parameterize ([current-directory repo])
+      (parameterize ([current-directory repo]
+                     [current-flow-observer
+                      (lambda (_ms _stats calls)
+                        (set! observed (append (hash-values calls) observed)))])
         (check-equal?
          (run-webracket-cli-command
           (parse-webracket-cli
@@ -55,6 +74,9 @@
                    "--dest" (path->string work) (path->string source))))
          0))
       (define wat (file->string (build-path work "flow.wat")))
+      (check-true (for/or ([ts (in-list observed)])
+                    (and (null? (cdr ts)) (flow-procedure? (car ts)))))
+      (check-true (for/or ([ts (in-list observed)]) (= (length ts) 2)))
       (define ir (file->string (build-path work "passes" "16-closure-conversion.sexp")))
       (check-true (regexp-match? #px"[(]selfapp\\s+label[.][0-9]+\\s+2" ir))
       (check-true (regexp-match? #px"[(]selfapp\\s+label[.][0-9]+\\s+1" ir))

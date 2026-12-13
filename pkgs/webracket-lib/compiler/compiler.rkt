@@ -59,6 +59,7 @@
          (only-in "private/primitive-optional-call.rkt" primitive-padded-call-arities primitive-runtime-arity-error?)
          (only-in "private/primitive-arity.rkt"
                   core-primitive-arity primitive-arity-ref primitive-arity-binding-key current-primitive-arity-mode)
+         "private/procedure-flow.rkt"
          (only-in "private/primitive-single-result.rkt"
                   primitive-single-result-ref primitive-single-result-binding-key current-primitive-single-result-mode)
          (only-in "private/primitive-boolean-result.rkt"
@@ -18411,6 +18412,167 @@
   (list->seteq (set->list labels)))
 
 
+;; analyze-procedure-flow : LANF+closure procedure? -> hasheq?
+;;   Solve lexical value flow after flattening. Only local bindings participate.
+;;   Opaque consumers include globals, mutation, imports and unsupported calls.
+(define (analyze-procedure-flow tree local?)
+  (define g (make-flow))
+  (define vars (make-free-id-table))
+  (define labels (make-hasheq))
+  (define loops (make-hasheq))
+  (define sites (make-hasheq))
+  (define unknown (flow-node g 'unknown))
+  (define other (flow-node g 'nonprocedure))
+  (define observer (current-flow-observer))
+  (define start (and observer (current-inexact-monotonic-milliseconds)))
+
+  ;; binding : variable? -> cell?
+  ;;   Share the original lexical binding across all captures of it.
+  (define (binding x)
+    (free-id-table-ref! vars (variable-id x) (lambda () (flow-node g))))
+
+  ;; target : variable? -> cell?
+  ;;   Forward references to a lifted label resolve when its definition is seen.
+  (define (target l)
+    (hash-ref! labels (syntax-e (variable-id l)) (lambda () (flow-node g))))
+
+  ;; expose! : cell? -> void?
+  ;;   Treat a value crossing an opaque boundary as externally accessible.
+  (define (expose! v)
+    (flow-escape! g v))
+
+  ;; invoke : cell? (listof cell?) -> cell?
+  ;;   Create a result node for this application.
+  (define (invoke op args)
+    (define out (flow-node g))
+    (flow-call! g op args out)
+    out)
+
+  ;; visit : Expr cell? -> cell?
+  ;;   Build constraints once, retaining application identity for the emitter.
+  (define (visit e self)
+    ;; sub : Expr -> cell?
+    ;;   Analyze an expression in this same lifted procedure.
+    (define (sub x) (visit x self))
+    ;; bind! : (listof variable?) CExpr -> void?
+    ;;   A multiple-value producer may put any of its arguments in any slot.
+    (define (bind! xs rhs)
+      (define value (sub rhs))
+      (cond
+        [(and (pair? xs) (null? (cdr xs))) (flow-link! g value (binding (car xs)))]
+        [else
+         (expose! value)
+         (for ([x (in-list xs)]) (flow-add! g (binding x) 'unknown))]))
+    (nanopass-case (LANF+closure Expr) e
+      [,x (cond
+            [(local? x) (binding x)]
+            [(and (memq (primitive-symbol x) '(car cdr cons)) (compiler-primitive? x))
+             (flow-node g (primitive-symbol x))]
+            [else unknown])]
+      [(free-ref ,x ,i) (if (local? x) (binding x) unknown)]
+      [(self-ref ,x) self]
+      [(quote ,s ,d) other]
+      [(quote-syntax ,s ,d) other]
+      [(top ,s ,x) unknown]
+      [(variable-reference ,s ,vrx) unknown]
+      [(closure ,s ,k ,in ,l ,ar ,ae1 ...) (target l)]
+      [(case-closure ,s ,in ,l [,ar ,ca] ...)
+       (for ([arm (in-list ca)]) (expose! (sub arm)))
+       unknown]
+      [(let-values ,s ([(,x ...) ,ce] ...) ,e0)
+       (for-each bind! x ce) (sub e0)]
+      [(letrec-values ,s ([(,x ...) ,ce] ...) ,e0)
+       (for-each bind! x ce) (sub e0)]
+      [(if ,s ,ae ,e1 ,e2)
+       (define out (flow-node g))
+       (flow-link! g (sub e1) out)
+       (flow-link! g (sub e2) out)
+       out]
+      [(scoped-rhs ,s ,e0) (sub e0)]
+      [(begin ,s ,e0 ,e1 ...)
+       (for/fold ([v (sub e0)]) ([arg (in-list e1)]) (sub arg))]
+      [(begin0 ,s ,e0 ,e1 ...) (begin0 (sub e0) (for-each sub e1))]
+      [(local-loop ,s ,x ([,x1 ,ae] ...) ,e0)
+       (define params (map binding x1))
+       (hash-set! loops (syntax-e (variable-id x)) params)
+       (for ([a (in-list ae)] [p (in-list params)]) (flow-link! g (sub a) p))
+       (sub e0)]
+      [(loop-jump ,s ,x ,ae ...)
+       (for ([a (in-list ae)] [p (in-list (hash-ref loops (syntax-e (variable-id x))))])
+         (flow-link! g (sub a) p))
+       (flow-node g)]
+      [(set! ,s ,x ,ae)
+       (flow-add! g (binding x) 'unknown)
+       (expose! (sub ae)) other]
+      [(wcm ,s ,ae0 ,ae1 ,e0)
+       (expose! (sub ae0)) (expose! (sub ae1)) (sub e0)]
+      [(primapp ,s ,pr ,ae ...)
+       (for ([a (in-list ae)]) (expose! (sub a)))
+       unknown]
+      [(app ,s ,ae ,ae1 ...)
+       (define op (sub ae))
+       (hash-set! sites e (cons op (length ae1)))
+       (invoke op (map sub ae1))]
+      [(closedapp ,s ,ca ,ae1 ...) (invoke (sub ca) (map sub ae1))]
+      [(directapp ,s ,l ,ar ,ae0 ,ae1 ...) (invoke (target l) (map sub ae1))]
+      [(known1app ,s ,l ,ar ,ae0 ,ae1 ...) (invoke (target l) (map sub ae1))]
+      [(known0app ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
+      [(direct0app ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
+      [(selfapp ,s ,l ,ar ,ae1 ...) (invoke (target l) (map sub ae1))]
+      [(casearmapp ,s ,l ,ar ,i ,ae0 ,ae1 ...)
+       (for ([a (in-list ae1)]) (expose! (sub a))) unknown]))
+
+  ;; label! : variable? ConvertedAbstraction -> void?
+  ;;   Connect fixed formals and result. Rest entries have opaque arguments.
+  (define (label! l cab)
+    (nanopass-case (LANF+closure ConvertedAbstraction) cab
+      [(λ ,s ,ar ,f ,e)
+       (define op (target l))
+       (define params
+         (nanopass-case (LANF+closure Formals) f
+           [(formals (,x ...)) (map binding x)]
+           [(formals (,x0 ,x1 ... . ,xd)) (map binding (list* x0 xd x1))]
+           [(formals ,x) (list (binding x))]))
+       (define out (visit e op))
+       (cond
+         [(negative? ar)
+          (for ([p (in-list params)]) (flow-add! g p 'unknown))
+          (flow-add! g op 'unknown)
+          (expose! out)]
+         [else (flow-add! g op (flow-procedure l (list->vector params) out))])]))
+
+  ;; general! : GeneralTopLevelForm -> void?
+  ;;   Cross-module bindings are opaque even when a local definition is visible.
+  (define (general! form)
+    (nanopass-case (LANF+closure GeneralTopLevelForm) form
+      [(define-values ,s (,x ...) ,e) (expose! (visit e unknown))]
+      [(define-syntaxes ,s (,x ...) ,e) (expose! (visit e unknown))]
+      [(#%require ,s ,rrs ...) (void)]
+      [,e (expose! (visit e unknown))]))
+  ;; top! : TopLevelForm -> void?
+  ;;   Collect lifted labels and module or program roots.
+  (define (top! form)
+    (nanopass-case (LANF+closure TopLevelForm) form
+      [(topbegin ,s ,t ...) (for-each top! t)]
+      [(define-label ,l ,cab) (label! l cab)]
+      [(#%expression ,s ,e) (expose! (visit e unknown))]
+      [(topmodule ,s ,mn ,mp ,mf ...)
+       (for ([m (in-list mf)])
+         (nanopass-case (LANF+closure ModuleLevelForm) m
+           [(#%provide ,rps ...) (void)]
+           [(define-label ,l ,cab) (label! l cab)]
+           [,g (general! g)]))]
+      [,g (general! g)]))
+  (top! tree)
+  (flow-run! g)
+  (define resolved (make-hasheq))
+  (for ([(site info) (in-hash sites)])
+    (define targets (flow-targets (car info) (cdr info)))
+    (when targets (hash-set! resolved site targets)))
+  (when observer
+    (observer (- (current-inexact-monotonic-milliseconds) start) (flow-counts g) resolved))
+  resolved)
+
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
 ;;;
@@ -18600,6 +18762,11 @@
     (define (global-variable? v)
       ; a global (wasm) varible is unboxed
       (non-literal-constant? (syntax-e (variable-id v))))
+    (define call-targets
+      (if (and (eq? (α-rename-mode) 'full)
+               (not (current-debug-procedures?)) (not (current-debug-allocations?)))
+          (time-gen "procedure-flow" (lambda () (analyze-procedure-flow T local-variable?)))
+          (hasheq)))
     (define diagnostic-symbols (make-hasheq))
     ;; top-reference-symbol-expr : variable? -> datum?
     ;;   Record the original binding symbol for undefined-reference diagnostics.
@@ -19910,6 +20077,22 @@
           [_ (error)])]
        [x  (Store! x work)])]
 
+    ;; Keep the actual closure operand, including its dynamic environment.
+    ;; Only a plain, exact-arity target can use the ordinary direct entry.
+    [(app ,s ,ae ,ae1 ...)
+     (guard (let ([ts (hash-ref call-targets ce #f)])
+              (and ts (null? (cdr ts)))))
+     (define target (car (hash-ref call-targets ce)))
+     (define call
+       (with-output-language (LANF+closure CExpr)
+         (cond
+           [(flow-procedure? target)
+            (define l (flow-procedure-label target))
+            `(directapp ,s ,l ,(length ae1) ,ae ,ae1 ...)]
+           [else
+            (define pr (variable (datum->syntax #'here target)))
+            `(primapp ,s ,pr ,ae1 ...)])))
+     (CExpr call dd cd)]
     ; This version doesn't repack when it invokes a variadic function.
     [(app ,s ,ae ,ae1 ...)
      ; Note: We do not know that type `ae` has.
