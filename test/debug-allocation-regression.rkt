@@ -148,6 +148,24 @@
                         [_ #f]))
       form))
 
+  (test-case "repeated closure conversion preserves lifted function order"
+    (define source
+      #'(lambda (x)
+          (list (lambda () x) (lambda (a) (+ a x))
+                (lambda (a b) (+ x (- a b)))
+                (case-lambda [() x] [(a) (cons x a)])
+                (lambda (y) (lambda (z) (list x y z))))))
+    ;; labels : -> (listof symbol?)
+    ;;   Recompile rather than comparing two reads of a cached program.
+    (define (labels)
+      (parameterize ([current-frontend-cache-enabled? #f]
+                     [current-enable-simplify? #f])
+        (map cadr (lifted-functions (comp source)))))
+    (define first-order (labels))
+    (check-true (>= (length first-order) 7))
+    (for ([i (in-range 3)])
+      (check-equal? (labels) first-order)))
+
   (test-case "binary number comparisons skip rest arrays and probes"
     (define mod
       (parameterize ([current-debug-allocations? #t]

@@ -17144,6 +17144,14 @@
     ; the converted abstractions are lifted to the top-level,
     ; add the same time we store the arity for each abstraction.
     (define lifted-abstractions (make-hasheq))
+    (define lift-order '())
+    ;; record-lift! : variable? ConvertedAbstraction -> void?
+    ;;   Keep the first traversal position even if a later lift replaces
+    ;;   the body. Identity hash iteration would change Wasm function indices.
+    (define (record-lift! label cab)
+      (unless (hash-has-key? lifted-abstractions label)
+        (set! lift-order (cons label lift-order)))
+      (hash-set! lifted-abstractions label cab))
     (define (formals->arity f)
       ; +n means precisely n
       ;  0 means precisely  0
@@ -17172,13 +17180,13 @@
       (define cab
         (with-output-language (LANF+closure ConvertedAbstraction)
           `(λ ,s ,(formals->arity formals) ,formals ,body)))
-      (hash-set! lifted-abstractions label cab))    
+      (record-lift! label cab))
     (define (case-lift! label formals* body)
       (define ccab
         (with-output-language (LANF+closure ConvertedAbstraction)
           (let ([f (with-output-language  (LANF+closure Formals) `(formals ()))])
             `(λ ,h ,(formals->arity f) ,f ,body)))) ; TODO BUG TODO BUG
-      (hash-set! lifted-abstractions label ccab))
+      (record-lift! label ccab))
     (define (abstraction-formals ab)
       (nanopass-case (LANF Abstraction) ab
         [(λ ,s ,f ,e) f]))
@@ -17710,7 +17718,8 @@
        (list (cons 'lifted (hash-count lifted-abstractions))))
       (with-output-language (LANF+closure TopLevelForm)
         ; the lifted (converted) abstractions are added to the top-level
-        (define dl (for/list ([(l cab) lifted-abstractions])
+        (define dl (for/list ([l (in-list (reverse lift-order))])
+                     (define cab (hash-ref lifted-abstractions l))
                      `(define-label ,l ,cab)))
         `(topbegin ,h ,dl ... ,T^)))))
 
