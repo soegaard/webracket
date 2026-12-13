@@ -18232,7 +18232,8 @@
 (require "private/wasm-utils.rkt"
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
-         "private/numeric-loops.rkt")
+         "private/numeric-loops.rkt"
+         "private/vector-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
 
 ; The helpers allow us to follow these conventions:
@@ -21646,9 +21647,10 @@
                                      (scalar-signature-type sig)
                                      (scalar-signature-params sig)))
                 (numeric-loop-helpers used-loop-helpers)
-                (specialize-arithmetic-calls
-                 (specialize-affine-calls functions affine-producers scalar-loops)
-                 combined-products)))))
+                (specialize-vector-loops
+                 (specialize-arithmetic-calls
+                  (specialize-affine-calls functions affine-producers scalar-loops)
+                  combined-products))))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()

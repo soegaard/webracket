@@ -322,6 +322,30 @@
                      (with-handlers ([exn:fail:contract? (lambda (_) 'zero)]) (count '#(1) 0 1 0))))))
         (check-regexp-match #rx"f64[.]lt .*f64[.]add .*f64[.]div .*f64[.]mul " wat)
         (check-regexp-match #rx"call [$]/2 " wat))
+      (test-case "strided reductions resume at the first mixed element and check both ranges"
+        (define wat
+          (check-program work "strided"
+            '(let ()
+               (define (dot a b n offset stride)
+                 (let loop ([k 0] [sum 0.0])
+                   (if (= k n) sum
+                       (loop (+ k 1)
+                             (+ sum (* (vector-ref a k)
+                                       (vector-ref b (+ (* k stride) offset))))))))
+               (define (probe a b n offset stride)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                   (dot a b n offset stride)))
+               (define v '#(2.0 3.0 5.0 7.0))
+               (list (dot v v 2 1 2) (dot v v 4 0 0)
+                     (dot v '#(1.0 2 3.0 4.0) 4 0 1)
+                     (dot '#(1.0 1/2 4.0) v 3 0 1)
+                     (dot 'bad 'bad 0 -1 536870911)
+                     (probe v '#(1.0 bad) 2 0 1)
+                     (probe v v 3 0 2) (probe v v 2 -1 1)
+                     (probe v v 2 1 -1) (probe v v 10 0 536870911)
+                     (probe v v 2 #t 1) (probe 'bad v 2 0 1)))))
+        (check-regexp-match #rx"loop [$]range[.]reduce" wat)
+        (check-regexp-match #rx"i64[.]mul " wat))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
