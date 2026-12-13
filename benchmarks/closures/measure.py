@@ -31,14 +31,19 @@ def execute(case, probe=False):
     return data
 
 
-# profile : dict -> dict
-#   Check that counters agree across batches before reporting a single batch.
-def profile(case):
+# profile : dict [dict] -> dict
+#   Check steady counts and record lazily created metadata separately.
+def profile(case, row=None):
     instrument(Path(case['name'] + '.wat'), 'program.probe.wasm', 'program')
     samples = execute(case, probe=True)['samples']
-    counts = samples[0]['counts']
-    if any(s['counts'] != counts for s in samples[1:]):
+    initial = samples[0]['counts']
+    counts = samples[1]['counts']
+    extra = {k: v - counts[k] for k, v in initial.items() if v != counts[k]}
+    if (any(s['counts'] != counts for s in samples[2:]) or
+            any(not k.endswith('.alloc.struct.$ProcedureInfo') or v < 0 for k, v in extra.items())):
         raise ValueError(f"Unstable counters for {case['name']}")
+    if row is not None:
+        row['first_batch_metadata'] = sum(extra.values())
     if not any((k.startswith('program.direct.') or k == 'program.loop-jump') and n
                for k, n in counts.items()):
         raise ValueError(f"No direct calls or loop jumps observed in {case['name']}")
@@ -70,18 +75,25 @@ def main(output):
         print('Timing round', round_no + 1, 'checked', flush=True)
 
     instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
-    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args       Pairs')
-    totals = [0] * 8
+    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args       Pairs   All allocs')
+    totals = [0] * 9
     for case in cases:
         name = case['name']
         row = rows[name]
-        counts = row['counts'] = profile(case)
+        counts = row['counts'] = profile(case, row)
         closures = sum(v for k, v in counts.items() if '.closure.' in k)
         free = sum(v for k, v in counts.items() if k.endswith('.Free'))
         args = sum(v for k, v in counts.items() if k.endswith('.Args'))
         pairs = sum(v for k, v in counts.items() if k.endswith('.Pair'))
+        # The opening timestamp is boxed after the first clock import.
+        if not counts.get('runtime.alloc.struct.$Flonum'):
+            raise ValueError(f'Missing clock allocation for {name}')
+        allocations = sum(v for k, v in counts.items() if '.alloc.' in k) - 1
+        if allocations < closures + free + args + pairs:
+            raise ValueError(f'Incomplete allocation counts for {name}')
+        row['allocations'] = allocations
         values = [median(row['build_ms']), median(row['engine_ms']), median(row['run_ms']),
-                  row['wasm_bytes'], closures, free, args, pairs]
+                  row['wasm_bytes'], closures, free, args, pairs, allocations]
         totals = [a + b for a, b in zip(totals, values)]
         print_row(name, values)
 
@@ -97,9 +109,9 @@ def main(output):
 # print_row : str, list -> None
 #   Show the same units for a single program and the sum of program medians.
 def print_row(name, values):
-    build, engine, run, size, closures, free, args, pairs = values
+    build, engine, run, size, closures, free, args, pairs, allocations = values
     print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {size:9} "
-          f"{closures:10} {free:10} {args:11} {pairs:11}", flush=True)
+          f"{closures:10} {free:10} {args:11} {pairs:11} {allocations:12}", flush=True)
 
 
 if __name__ == '__main__':

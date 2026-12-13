@@ -42,6 +42,14 @@
                 (job 'earley      1 '() '(test 10))
                 (job 'fft        10 '() '(fft-impulse)))))
 
+(define extra-jobs
+  (list (job 'graphs       1 '() '(length (fold-over-rdg 5 2 cons '())))
+        (job 'paraffins   10 '() '(nb 17))
+        (job 'quicksort    5 '() '(check-sort 4096))
+        (job 'mbrot        1 '() '(mandelbrot 75))
+        (job 'string-grow 10 '() '(grow-string 13))
+        (job 'counters    20 '() '(counters 4096))))
+
 ;; prepare! : job? path? -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work)
@@ -52,7 +60,13 @@
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
-    [(fft)     (check-true answer)]
+    [(fft quicksort) (check-true answer)]
+    [(graphs)    (check-equal? answer 596)]
+    [(paraffins) (check-equal? answer 24894)]
+    [(mbrot)     (check-equal? answer 166564)]
+    [(string-grow)
+     (check-equal? answer '(131062 "5656565656565656" "4545454545454545"))]
+    [(counters)  (check-equal? answer (* 4096 4096))]
     [(nqueens) (check-equal? answer 92)]
     [(earley)  (check-equal? answer 4862)]) ; Catalan(9)
   (printf "~a reference ~s\n" name answer)
@@ -93,15 +107,18 @@
 ;; selected-jobs : -> (listof job?)
 ;;   Allow a focused measurement without silently accepting misspelled names.
 (define (selected-jobs)
-  (define requested (string-split (or (getenv "CLOSURE_CASES") "")))
-  (define names
-    (if (equal? requested '("original"))
-        (map job-name original-jobs)
-        (map string->symbol requested)))
-  (for ([name (in-list names)])
-    (unless (findf (lambda (j) (eq? name (job-name j))) jobs)
-      (error 'selected-jobs "unknown benchmark ~a" name)))
-  (filter (lambda (j) (or (null? names) (memq (job-name j) names))) jobs))
+  (define all-jobs (append jobs extra-jobs))
+  (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
+  (cond
+    [(null? names) jobs]
+    [(equal? names '(original)) original-jobs]
+    [(equal? names '(extra)) extra-jobs]
+    [(equal? names '(all)) all-jobs]
+    [else
+     (for ([name (in-list names)])
+       (unless (findf (lambda (j) (eq? name (job-name j))) all-jobs)
+         (error 'selected-jobs "unknown benchmark ~a" name)))
+     (filter (lambda (j) (memq (job-name j) names)) all-jobs)]))
 
 ;; benchmark! : path? path? -> void?
 ;;   Warm the compiler once, rotate build order and run the verified Node measurements.

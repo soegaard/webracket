@@ -96,6 +96,12 @@ def instrument(source, dest, module):
 
     for caller, head, end, children in instructions(text):
         op, target = head[1], head[2]
+        # Count each constructor once, separately from the overlapping
+        # closure-width and array-length breakdowns below.
+        if op.startswith(('struct.new', 'array.new')):
+            if not target:
+                raise ValueError(f'Unnamed constructor type in {caller}: {op}')
+            edits.append((end - 1, increment(f"alloc.{op.split('.')[0]}.{target}")))
         if not target:
             continue
         if op.startswith('array.new') and target in ('$Args', '$Free'):

@@ -1,7 +1,7 @@
 # Closure benchmarks
 
-These twelve Scheme programs exercise closure allocation, calling conventions,
-recursive helpers, symbolic dispatch, parsing and numeric loops. Use them
+These eighteen Scheme programs exercise closure allocation, calling conventions,
+recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
 
@@ -14,8 +14,10 @@ as `python3`, Node with Wasm GC and tail calls, and `wasm-tools` on PATH.
 python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/run.rkt
 ```
 
-The default runs all twelve. Set `CLOSURE_CASES=original` for the first seven
-or `CLOSURE_CASES='tak cpstak'` to focus on specific workloads. The test log
+The default keeps the twelve workloads used in the previous Hoot comparison.
+Set `CLOSURE_CASES=all` for all eighteen, `CLOSURE_CASES=extra` for the six
+additions, or `CLOSURE_CASES=original` for the first seven. A list such as
+`CLOSURE_CASES='cpstak graphs counters'` can mix groups. The test log
 prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
@@ -47,6 +49,17 @@ Racket, including the complete maze. Definitions, NFA input construction,
 the derivative dispatch table setup, formatting and printing are outside
 the clock. Batch-loop overhead is included.
 
+### Additional workloads
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| graphs | 1 | Enumerate 596 rooted directed graphs on five vertices with out-degree at most two, using callbacks and permutation trees |
+| paraffins | 10 | Generate and count 24,894 isomers for 17 carbon atoms using nested recursive helpers, lists and vectors |
+| quicksort | 5 | Shuffle 4,096 distinct keys deterministically, sort with a first-class comparator and check every position |
+| mbrot | 1 | Compute a 75×75 Mandelbrot grid and sum all escape counts (166,564), without allocating a pixel buffer |
+| string-grow | 10 | Double and rotate a string 13 times, then check length 131,062 and both ends |
+| counters | 20 | Store 4,096 pairs of escaping closures, update their shared mutable bindings and check the sum of the reads (16,777,216) |
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -63,8 +76,13 @@ the clock. Batch-loop overhead is included.
   bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
-  all five batch deltas to agree. Each receipt reports one batch. Missing keys
-  have count zero.
+  all five batch deltas to agree except for extra lazy `$ProcedureInfo`
+  constructors in the first batch. These are reported as `first_batch_metadata`.
+  Each receipt reports one steady-state batch. Missing keys have count zero.
+- `alloc.struct.$Type` and `alloc.array.$Type` count Wasm GC constructors by
+  type. `allocations` sums those counters and subtracts the one flonum allocated
+  for the opening timestamp. The following breakdowns overlap this total.
+  Counts describe constructor executions rather than bytes allocated or retained.
 - `closure.N` counts ordinary Wasm closure constructors with N stored captures.
   A width unavailable statically is recorded as `dynamic`. Guest-language
   vectors in scheme-i2 are vectors. `Args` and `Free` count actual array
@@ -86,7 +104,7 @@ the clock. Batch-loop overhead is included.
 
 ## Sources
 
-The [kernels](kernels/) are adapted from Racket's
+The original twelve [kernels](kernels/), graphs and paraffins are adapted from Racket's
 [common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
 retained. The driver
@@ -94,6 +112,12 @@ replaces upstream file input, timing forms and repetition counts, shares
 the two countdown expressions and uses matched Takeuchi inputs. Both
 derivative workloads return the complete expression. Earley uses ten tokens
 instead of fourteen to bound the number of trees materialized per batch.
+
+Graphs materializes the list and returns its length. Paraffins keeps the
+upstream input size. Quicksort, mbrot and string-grow are local implementations
+inspired by the [R7RS benchmarks](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
+Their inputs or checks differ from the upstream drivers. Counters is a local
+test of shared mutable captures.
 
 The upstream FFT advances its complex phase after the inner loop over
 `j` has finished. The original zero input hides this error. Our adaptation
