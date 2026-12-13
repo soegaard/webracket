@@ -531,6 +531,7 @@
   (define selected (make-hasheq))
   (define lt-counts (make-hasheq))
   (define control (make-hasheq))
+  (define vector-workers (make-hasheq))
   (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
@@ -542,10 +543,17 @@
     (define binary-call? #f)
     (define eq-call? #f)
     (define self-tail? #f)
+    (define self-call? #f)
+    (define indexed-reads 0)
     (let scan ([x f])
       (when (pair? x)
         (case (car x)
           [(call)
+           (when (eq? (cadr x) name) (set! self-call? #t))
+           (when (eq? (cadr x) '$vector-ref)
+             (match x
+               [`(call $vector-ref ,_ (local.get ,_)) (set! indexed-reads (add1 indexed-reads))]
+               [_ (void)]))
            (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
            (when (eq? (cadr x) '$</2)
              (hash-update! lt-counts name add1 0))]
@@ -570,6 +578,11 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
+    ;; A recursive worker may do its reads before the local loop that calls it.
+    ;; Require repeated dynamic indices to justify adding a module-local helper.
+    (when (and self-call? (>= indexed-reads 2) (not instrumented?)
+               (hash-has-key? scalar-prefixes name))
+      (hash-set! vector-workers name #t))
     ;; Limit code growth to scalar workers consuming a binary callback.
     (define prefix (and binary-call? (hash-ref scalar-prefixes name #f)))
     (when (and (or identity-test? (and prefix (or eq-call? self-tail?))) (not instrumented?))
@@ -604,12 +617,25 @@
           `(call ,helper ,(rewrite a) ,(rewrite b))])]
       [(? pair?) (map rewrite x)]
       [_ x]))
-  (if (and (null? roots) (hash-empty? control))
+  ;; rewrite-worker : datum? -> datum?
+  ;;   Share the checked loop helper and leave its runtime fallback untouched.
+  (define (rewrite-worker x)
+    (match x
+      [`(call $vector-ref ,v ,i)
+       (hash-set! used '$vector-ref #t)
+       `(call $loop-vector-ref ,(rewrite-worker v) ,(rewrite-worker i))]
+      [(? pair?) (map rewrite-worker x)]
+      [_ x]))
+  (if (and (null? roots) (hash-empty? control) (hash-empty? vector-workers))
       functions
       (for/list ([f (in-list functions)])
         (cond
           [(not (eq? (car f) 'func)) f]
           [(hash-ref selected (cadr f) #f) (rewrite f)]
-          [(hash-has-key? control (cadr f))
-           (simplify-scalar-control f (hash-ref control (cadr f)))]
-          [else f]))))
+          [else
+           (define name (cadr f))
+           (define body
+             (if (hash-has-key? control name)
+                 (simplify-scalar-control f (hash-ref control name))
+                 f))
+           (if (hash-has-key? vector-workers name) (rewrite-worker body) body)]))))

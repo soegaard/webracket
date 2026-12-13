@@ -375,6 +375,38 @@
         (for ([worker (in-list workers)])
           (check-regexp-match #rx"[(]call_ref [$]BinaryClosureCode " worker)
           (check-false (regexp-match? #rx"[(](return_)?call [$]eq[?] " worker))))
+      (test-case "non-tail recursion shares checked indexed reads in split and standalone modules"
+        (define program
+          '(let ()
+             (define (walk v w i)
+               (if (< i 0) '()
+                   (cons (cons (vector-ref v i) (vector-ref w i))
+                         (walk v w (- i 1)))))
+             (list (walk '#(a b c) (vector #f 2 #t) 2)
+                   (walk '#() '#() -1))))
+        (for ([split? '(#t #f)])
+          (define wat
+            (check-program work (if split? "recursive-reads" "recursive-reads-full") program split?))
+          (check-equal? (length (regexp-match* #rx"[(]func [$]loop-vector-ref " wat)) 1)
+          (check-equal? (length (regexp-match* #rx"[(]call [$]loop-vector-ref " wat)) 2)))
+      (test-case "recursive vector selection needs two dynamic reads and a registered worker"
+        (define read '(call $vector-ref (local.get $v) (local.get $i)))
+        (define literal '(call $vector-ref (local.get $v) (ref.i31 (i32.const 0))))
+        (define forms
+          `((func $walk ,read ,read (call $walk))
+            (func $once ,read ,literal (call $once))
+            (func $plain ,read ,read (call $other))))
+        (define entries (hasheq '$walk 0 '$once 0 '$plain 0))
+        (define used (make-hasheq))
+        (check-equal? (specialize-recursive-arithmetic forms used) forms)
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t])
+            (check-equal? (specialize-recursive-arithmetic forms used entries) forms)))
+        (check-true (hash-empty? used))
+        (define fast `(call $loop-vector-ref ,@(cddr read)))
+        (check-equal? (specialize-recursive-arithmetic forms used entries)
+                      `((func $walk ,fast ,fast (call $walk)) ,@(cdr forms)))
+        (check-true (hash-ref used '$vector-ref)))
       (test-case "binary multiplication widens signed fixnums and preserves mixed arithmetic"
         (define program
           '(let ()
