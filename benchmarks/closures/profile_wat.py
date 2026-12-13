@@ -9,7 +9,10 @@ TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\)|\(([^\s()"]+)(?:\s+(\$[^\s()"
 FIXED = re.compile(r'\(array.new_fixed \$(Args|Free) (\d+)\b')
 
 
-DISPATCH_ARITIES = {'$dispatch-nullary': 0, '$dispatch-unary': 1, '$dispatch-binary': 2}
+DISPATCH_ARITIES = {
+    '$dispatch-nullary': 0, '$dispatch-unary': 1,
+    '$dispatch-binary': 2, '$dispatch-ternary': 3,
+}
 
 
 # instructions : str -> iterator

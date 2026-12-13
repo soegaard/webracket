@@ -122,7 +122,7 @@ is exactly representable in binary64.
   are excluded from the direct and indirect call counts.
 - `program.{direct,indirect}.{normal,tail}.N` counts generated calls by arity.
   Direct calls include specialized loops calling a known callback. Indirect
-  calls include unary and binary dispatch, procedure invokers and typed
+  calls include dispatch for arities zero through three, procedure invokers and typed
   callback references. Hidden code and capture operands do not contribute
   to source arity. The counters exclude internal dispatch and scalar
   adapters, direct primitive instructions and calls issued inside the runtime.

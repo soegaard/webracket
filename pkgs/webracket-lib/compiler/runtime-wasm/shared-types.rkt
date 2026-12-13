@@ -10,7 +10,8 @@
 (define scalar-signatures
   (list (scalar-signature '$UnaryClosureCode   '$dispatch-unary   '($arg))
         (scalar-signature '$BinaryClosureCode  '$dispatch-binary  '($left $right))
-        (scalar-signature '$NullaryClosureCode '$dispatch-nullary '())))
+        (scalar-signature '$NullaryClosureCode '$dispatch-nullary '())
+        (scalar-signature '$TernaryClosureCode '$dispatch-ternary '($a $b $c))))
 
 (define signatures-by-arity
   (for/hasheqv ([sig (in-list scalar-signatures)])
