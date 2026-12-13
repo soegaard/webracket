@@ -4,7 +4,7 @@
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt"
          (only-in "immediates.rkt" most-positive-fixnum))
-(provide optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
+(provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -79,6 +79,9 @@
 ;;   the runtime primitive's full numerical and contract behavior.
 (define (numeric-loop-helpers used)
   (append
+   (for/list ([spec (in-list '(($loop-fx-add i32.add $+/2) ($loop-fx-sub i32.sub $-/2)))]
+              #:when (hash-ref used (car spec) #f))
+     (apply recursive-fixnum-helper spec))
    (if (hash-ref used '$loop-fx-inc #f) (list (increment-helper)) '())
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
      (apply comparison-helper used spec))
@@ -447,3 +450,70 @@
        [else ordinary])]
     [increments? (rewrite body)]
     [else body]))
+
+;; recursive-fixnum-helper : symbol? symbol? symbol? -> datum?
+;;   Add or subtract tagged fixnums. Their sum/difference fits i32, but
+;;   must round-trip through signed i31 before it can be returned.
+(define (recursive-fixnum-helper name op fallback)
+  `(func ,name (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+     (local $x/tag i32) (local $y/tag i32) (local $result/tag i32)
+     (block $slow
+       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $x))))
+       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $y))))
+       (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+       (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+       (br_if $slow (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+       (local.set $result/tag (,op (local.get $x/tag) (local.get $y/tag)))
+       (br_if $slow (i32.ne (local.get $result/tag) (i31.get_s (ref.i31 (local.get $result/tag)))))
+       (return (ref.i31 (local.get $result/tag))))
+     (return_call ,fallback (local.get $x) (local.get $y))))
+
+;; specialize-recursive-arithmetic : list? hash? -> list?
+;;   Local loops miss recursive workers that tail-call a continuation and
+;;   pass fresh callbacks to themselves. Follow their code references once.
+;;   This is a profitability filter only. The helpers guard both operands.
+(define (specialize-recursive-arithmetic functions used)
+  (define edges (make-hasheq))
+  (define selected (make-hasheq))
+  (define roots '())
+  (for ([f (in-list functions)] #:when (eq? (car f) 'func))
+    (define name (cadr f))
+    (define refs '())
+    (define recursive? #f)
+    (define invokes? #f)
+    (let scan ([x f])
+      (when (pair? x)
+        (case (car x)
+          [(return_call)
+           (cond
+             [(eq? (cadr x) '$dispatch-unary) (set! invokes? #t)]
+             [(and (eq? (cadr x) name)
+                   (for/or ([a (in-list (cddr x))])
+                     (and (pair? a) (eq? (car a) 'struct.new)
+                          (memq (cadr a) '($Closure $Closure1 $Closure2 $Closure3 $ArrayClosure)))))
+              (set! recursive? #t)])]
+          [(ref.func) (set! refs (cons (cadr x) refs))])
+        (for-each scan (cdr x))))
+    (when (pair? refs) (hash-set! edges name refs))
+    (when (and recursive? invokes?) (set! roots (cons name roots))))
+  ;; visit! : symbol? -> void?
+  ;;   Share the visited set across all roots, including cycles.
+  (define (visit! name)
+    (unless (hash-ref selected name #f)
+      (hash-set! selected name #t)
+      (for-each visit! (hash-ref edges name '()))))
+  ;; rewrite : datum? -> datum?
+  ;;   Leave argument order, evaluation count and the generic fallback intact.
+  (define (rewrite x)
+    (match x
+      [`(call ,(and op (or '$</2 '$+/2 '$-/2)) ,a ,b)
+       (define helper (case op [($</2) '$loop-fx-lt] [($+/2) '$loop-fx-add] [else '$loop-fx-sub]))
+       (hash-set! used (if (eq? op '$</2) op helper) #t)
+       `(call ,helper ,(rewrite a) ,(rewrite b))]
+      [(? pair?) (map rewrite x)]
+      [_ x]))
+  (for-each visit! roots)
+  (if (null? roots)
+      functions
+      (for/list ([f (in-list functions)])
+        (if (and (eq? (car f) 'func) (hash-ref selected (cadr f) #f)) (rewrite f) f))))

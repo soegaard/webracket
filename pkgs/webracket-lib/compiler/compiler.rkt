@@ -21641,6 +21641,7 @@
                                                   application-locals binary-targets
                                                   (shared-vector-helpers used-loop-helpers)
                                                   dispatch-types nullary-targets))
+        (define recursive-functions (specialize-recursive-arithmetic functions used-loop-helpers))
         (append (for/list ([sig (in-list scalar-signatures)]
                            #:when (hash-has-key? dispatch-types (scalar-signature-type sig)))
                   (dispatch-function (scalar-signature-dispatch sig)
@@ -21649,7 +21650,7 @@
                 (numeric-loop-helpers used-loop-helpers)
                 (specialize-vector-loops
                  (specialize-arithmetic-calls
-                  (specialize-affine-calls functions affine-producers scalar-loops)
+                  (specialize-affine-calls recursive-functions affine-producers scalar-loops)
                   combined-products)
                  used-loop-helpers)))))
   (define top-level-variable-declarations

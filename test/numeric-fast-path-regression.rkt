@@ -279,6 +279,25 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "recursive continuations share guarded arithmetic and preserve numeric fallbacks"
+        (define wat
+          (check-program work "recursive-arithmetic"
+            '(let ()
+               (define (run n start step)
+                 (define (walk i x k)
+                   (if (< i 1)
+                       (k x)
+                       (walk (- i 1) (- x step) (lambda (v) (k (+ v step))))))
+                 (walk n start (lambda (v) v)))
+               (define (attempt n x step)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (run n x step)))
+               (list (run 2 -536870912 1) (run 2 536870911 -1)
+                     (run 2 536870912 1) (run 2 1/2 0.25)
+                     (attempt #f 1 1) (attempt 1 #\a 1) (attempt 1 0 'bad)))))
+        (for ([op '("lt" "sub" "add")])
+          (define name (string-append "[$]loop-fx-" op " "))
+          (check-equal? (length (regexp-match* (regexp (string-append "[(]func " name)) wat)) 1)
+          (check-regexp-match (regexp (string-append "[(]call " name)) wat)))
       (test-case "invariant lengths and guarded comparisons preserve mixed numbers and NaNs"
         (define wat
           (check-program work "ordered-comparisons"
