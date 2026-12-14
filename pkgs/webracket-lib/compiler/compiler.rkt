@@ -109,6 +109,7 @@
          (only-in "runtime-wasm/initializer-splitting.rkt"
                   split-startup-initializers)
          "runtime-wasm/direct-arguments.rkt"
+         "runtime-wasm/virtual-callbacks.rkt"
          "runtime-wasm/shared-types.rkt"
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
                   defer-private-undefined-diagnostics)
@@ -22051,11 +22052,16 @@
     (time-gen "specialize-direct-calls"
       (λ ()
         (define scalar-prefixes (make-hasheq))
-        (define functions (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
-                                                  application-locals binary-targets
-                                                  (shared-vector-helpers used-loop-helpers)
-                                                  dispatch-types nullary-targets
-                                                  #:scalar-prefixes scalar-prefixes))
+        (define scalar-functions
+          (specialize-direct-calls lifted-forms direct-entries tail-helper-sites
+                                   application-locals binary-targets
+                                   (shared-vector-helpers used-loop-helpers)
+                                   dispatch-types nullary-targets
+                                   #:scalar-prefixes scalar-prefixes))
+        (define functions
+          (if (or (current-debug-allocations?) (current-debug-procedures?))
+              scalar-functions
+              (specialize-virtual-callbacks scalar-functions application-locals)))
         (define result-functions
           (if (and fixed-results? fixed-receiver?
                    (not (current-debug-allocations?)) (not (current-debug-procedures?)))

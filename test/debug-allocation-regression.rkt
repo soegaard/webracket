@@ -861,6 +861,47 @@
       (check-equal? (read (open-input-string stdout)) '(#f (2 1 0 start)))
       (check-regexp-match #rx"[(]call [$]label[.]cb[0-9]+[.]env2[.]scalar " wat))
 
+    (test-case (format "recursive parser callbacks retry and preserve escaping values ~a" lane)
+      (define source (build-path work "recursive-parser.rkt"))
+      (for ([mode '(normal store debug)])
+        ;; Both alternatives start with a. The second must retry from the
+        ;; original position, including after several successful repetitions.
+        (write-program source
+          `(let ()
+             (define saved (box #f))
+             (define (literal ch)
+               (lambda (text i accept)
+                 (and (< i (string-length text))
+                      (char=? (string-ref text i) ch)
+                      (accept (+ i 1)))))
+             (define (seq p q)
+               (lambda (text i accept) (p text i (lambda (j) (q text j accept)))))
+             (define (either p q)
+               (lambda (text i accept) (or (p text i accept) (q text i accept))))
+             (define (many p)
+               (define (repeat text i accept)
+                 ,@(if (eq? mode 'store) '((set-box! saved accept)) '())
+                 (or (accept i) (p text i (lambda (j) (repeat text j accept)))))
+               repeat)
+             (define (count input)
+               (define a (literal #\a))
+               (define pair (either (seq a (literal #\b)) (seq a (literal #\c))))
+               (define parse (seq (many pair) (literal #\d)))
+               (let loop ([xs input] [hits 0])
+                 (if (null? xs)
+                     hits
+                     (let* ([text (car xs)]
+                            [ok? (parse text 0 (lambda (end) (= end (string-length text))))])
+                       (loop (cdr xs) (if ok? (+ hits 1) hits))))))
+             (define hits (count '("d" "acd" "ab" "acdd" "" "ad" "abd" "acabacd")))
+             (list hits ,(if (eq? mode 'store) '((unbox saved) 6) #t))))
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "parser-~a-~a" lane mode))
+                           cache lane (eq? mode 'debug)))
+        (check-equal? status 0 stderr)
+        (check-equal? (read (open-input-string stdout)) '(4 #t))
+        (check-equal? (string-contains? wat "(func $virtual.") (eq? mode 'normal))))
+
     (test-case (format "effect-only loop callbacks share code and discard any value count ~a" lane)
       (define source (build-path work "effect-loop.rkt"))
       (write-program source
