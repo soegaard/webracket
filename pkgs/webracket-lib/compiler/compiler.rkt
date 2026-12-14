@@ -22111,7 +22111,10 @@
                  (specialize-arithmetic-calls
                   (specialize-affine-calls recursive-functions affine-producers scalar-loops)
                   combined-products)
-                 used-loop-helpers)))))
+                 used-loop-helpers
+                 #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
+                                      (not (current-debug-procedures?))
+                                      (not (current-debug-allocations?))))))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()

@@ -321,26 +321,102 @@
                  ,@rewritten))]
     [_ #f]))
 
-;; specialize-vector-loops : list? hash? -> list?
-;;   Index proven swaps once, independently of function order.
-(define (specialize-vector-loops fs used)
-  (if (hash-ref used '$vector-ref #f) (specialize-workers fs) fs))
+;; projection-index : datum? -> (or/c #f natural?)
+;;   Recognize only a direct, effect-free projection at a small literal index.
+(define (projection-index f)
+  (match f
+    [`(func ,_ (param ,v (ref eq)) (result (ref eq))
+            (return_call $vector-ref (local.get ,v) ,index))
+     (for/first ([i (in-range 4)] #:when (equal? index (Imm i))) i)]
+    [_ #f]))
 
-;; specialize-workers : list? -> list?
-;;   Only inspect modules with vector reads. Cap each candidate separately.
-(define (specialize-workers fs)
-  (define swaps
-    (for/hasheq ([f (in-list fs)] #:when (and (small-worker? f) (swap-worker? f)))
-      (values (cadr f) #t)))
-  (for/list ([f (in-list fs)])
-    (or (and (small-worker? f)
-             (or (match f
-                   [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
-                           (local ,locals (ref eq)) ... ,forms ...)
-                    (define fast (reduction (skip-prefills (statements forms) params) params))
-                    (and fast
-                         `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
-                                ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
-                   [_ #f])
-                 (and (not (hash-empty? swaps)) (partition-worker f swaps))))
-        f)))
+;; dot-product-width : list? symbol? symbol? hash? -> (or/c #f natural?)
+;;   Prove the entire worker reads matching consecutive components, multiplies
+;;   once per component and adds the products in order. Reject reused slots.
+(define (dot-product-width forms a b projections)
+  (let/ec miss
+    (define assigned (make-hasheq))
+    (let loop ([xs forms] [i 0] [sum #f])
+      (match xs
+        [(list `(return_call $+/2 ,left ,right))
+         ;; N-ary + folds from exact zero, which returns the first flonum
+         ;; unchanged. A binary + can also have no initial zero.
+         (and (>= i 2)
+              (or (equal? sum `(call $+/2 ,left ,right))
+                  (and (= i 2) (equal? sum `(call $+/2 (call $+/2 ,(Imm 0) ,left) ,right))))
+              i)]
+        [(list* `(local.set ,x (call ,getter (local.get ,(== a))))
+                `(local.set ,y (call ,getter (local.get ,(== b))))
+                `(local.set ,z (call $*/2 (local.get ,x) (local.get ,y))) rest)
+         (unless (and (< i 4) (eqv? (hash-ref projections getter #f) i)) (miss #f))
+         (for ([slot (in-list (list x y z))])
+           (when (or (memq slot (list a b)) (hash-ref assigned slot #f)) (miss #f))
+           (hash-set! assigned slot #t))
+         (loop rest (add1 i) `(call $+/2 ,(or sum (Imm 0)) (local.get ,z)))]
+        [_ #f]))))
+
+;; dot-product-body : symbol? symbol? natural? -> list?
+;;   Keep intermediates in f64. On a type or bounds miss, restart the pure
+;;   worker so the original vector and numeric operations report errors.
+(define (dot-product-body a b width)
+  (define x '(local.get $range.x))
+  (define y '(local.get $range.y))
+  (define product `(f64.mul ,(flonum-payload x) ,(flonum-payload y)))
+  `((local $range.a (ref $Array)) (local $range.b (ref $Array))
+    (local $range.x (ref eq)) (local $range.y (ref eq)) (local $range.acc f64)
+    (block $range.slow
+      ,@(array-guard `(local.get ,a) '$range.a #f)
+      ,@(array-guard `(local.get ,b) '$range.b #f)
+      ,@(for/list ([arr '($range.a $range.b)])
+          `(br_if $range.slow (i32.lt_u (array.len (local.get ,arr)) (i32.const ,width))))
+      ,@(append*
+         (for/list ([i (in-range width)])
+           `((local.set $range.x (array.get $Array (local.get $range.a) (i32.const ,i)))
+             (local.set $range.y (array.get $Array (local.get $range.b) (i32.const ,i)))
+             (br_if $range.slow (i32.eqz ,(flonum-pair-test x y)))
+             ;; Starting with 0.0 would lose negative zero.
+             (local.set $range.acc ,(if (zero? i) product `(f64.add (local.get $range.acc) ,product))))))
+      (return (struct.new $Flonum (i32.const 0) (local.get $range.acc))))))
+
+;; specialize-vector-loops : list? hash? [#:dot-products? boolean?] -> list?
+;;   Index the relevant callees once, independently of function order. Direct
+;;   vector projections need not cause a numeric loop helper to be emitted.
+(define (specialize-vector-loops fs used #:dot-products? [products? #f])
+  (define loops? (hash-ref used '$vector-ref #f))
+  (define projections (make-hasheq))
+  (define swaps (make-hasheq))
+  (when (or loops? products?)
+    (for ([f (in-list fs)])
+      (when (and loops? (small-worker? f) (swap-worker? f))
+        (hash-set! swaps (cadr f) #t))
+      (cond [(and products? (projection-index f))
+             => (lambda (i) (hash-set! projections (cadr f) i))])))
+  ;; Bound extra code per module, including when many workers share getters.
+  (define budget (if (>= (hash-count projections) 2) 4 0))
+  ;; specialize : datum? -> (or/c #f datum?)
+  ;;   Share the bounded worker scan and retain the original forms on a miss.
+  (define (specialize f)
+    (match f
+      [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
+              (local ,locals (ref eq)) ... ,forms ...)
+       (define body (skip-prefills (statements forms) params))
+       (define fast
+         (cond
+           [(and loops? (reduction body params)) => values]
+           [(and (positive? budget) (= (length params) 2)
+                 (dot-product-width body (car params) (cadr params) projections))
+            => (lambda (n)
+                 (set! budget (sub1 budget))
+                 (append (dot-product-body (car params) (cadr params) n) forms))]
+           [else #f]))
+       (and fast
+            `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
+                   ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
+      [_ #f]))
+  (if (or loops? (positive? budget))
+      (for/list ([f (in-list fs)])
+        (or (and (small-worker? f)
+                 (or (specialize f)
+                     (and (not (hash-empty? swaps)) (partition-worker f swaps))))
+            f))
+      fs))
