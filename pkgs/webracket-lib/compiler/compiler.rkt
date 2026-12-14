@@ -22112,6 +22112,7 @@
                   (specialize-affine-calls recursive-functions affine-producers scalar-loops)
                   combined-products)
                  used-loop-helpers
+                 #:fresh-local (lambda () (LocalVar (new-var 's)))
                  #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
                                       (not (current-debug-procedures?))
                                       (not (current-debug-allocations?))))))))

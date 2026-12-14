@@ -38,12 +38,12 @@
 (define (boxed-index value)
   `(ref.i31 (i32.shl ,value (i32.const ,fixnum-shift))))
 
-;; array-guard : datum? symbol? boolean? -> list?
+;; array-guard : datum? symbol? boolean? [symbol?] -> list?
 ;;   Check representation and, for stores, mutability before extracting storage.
-(define (array-guard src dst write?)
+(define (array-guard src dst write? [slow '$range.slow])
   (define v `(ref.cast (ref $Vector) ,src))
-  `((br_if $range.slow (i32.eqz (ref.test (ref $Vector) ,src)))
-    ,@(if write? `((br_if $range.slow (struct.get $Vector $immutable ,v))) null)
+  `((br_if ,slow (i32.eqz (ref.test (ref $Vector) ,src)))
+    ,@(if write? `((br_if ,slow (struct.get $Vector $immutable ,v))) null)
     (local.set ,dst (struct.get $Vector $arr ,v))))
 
 ;; reduction-step : list? list? symbol? symbol? symbol? -> (or/c #f datum?)
@@ -423,10 +423,119 @@
              (local.set $range.acc ,(if (zero? i) product `(f64.add (local.get $range.acc) ,product))))))
       (return (struct.new $Flonum (i32.const 0) (local.get $range.acc))))))
 
-;; specialize-vector-loops : list? hash? [#:dot-products? boolean?] -> list?
+;; scalarize-vector : list? list? hash? hash? (-> symbol?) -> (or/c #f list?)
+;;   Eliminate one temporary at worker entry. Its only uses must be direct
+;;   calls to matching dot products. The original body handles guard misses.
+(define (scalarize-vector params body producers dots fresh-name)
+  (let/ec miss
+    ;; reject : -> none/c
+    ;;   Abandon the entire candidate on an unknown use or exhausted budget.
+    (define (reject) (miss #f))
+    (match-define (list tmp ops a b)
+      (match body
+        [(cons `(local.set ,v ,rhs) _)
+         (define call
+           (match rhs
+             [`(block $anf-rhs-region (result (ref eq)) ,x) x]
+             [_ rhs]))
+         (match call
+           [`(call ,producer (local.get ,x) (local.get ,y))
+            (list v (hash-ref producers producer reject) x y)]
+           [_ (reject)])]
+        [_ (reject)]))
+    (when (memq tmp params) (reject))
+    (define width (length ops))
+    (define inputs (make-hasheq))
+    (define guards '())
+    (define slots '())
+    (define calls 0)
+
+    ;; fresh : datum? -> symbol?
+    ;;   Allocate a private Wasm local within the worker's code budget.
+    (define (fresh type)
+      (when (>= (length slots) 40) (reject))
+      (define name (fresh-name))
+      (set! slots (cons `(local ,name ,type) slots))
+      name)
+    ;; emit : datum? -> void?
+    ;;   Accumulate pure entry checks and loads in reverse order.
+    (define (emit w) (set! guards (cons w guards)))
+    ;; capture : datum? -> datum?
+    ;;   Compute an unboxed component once for all its uses.
+    (define (capture value)
+      (define name (fresh 'f64))
+      (emit `(local.set ,name ,value))
+      `(local.get ,name))
+    ;; checked-flonum : datum? -> datum?
+    ;;   Fall back before attempting to extract a non-flonum.
+    (define (checked-flonum ref)
+      (emit `(br_if $sra.slow (i32.eqz (ref.test (ref $Flonum) ,ref))))
+      (capture (flonum-payload ref)))
+
+    (define arr (fresh '(ref $Array)))
+    (define elem (fresh '(ref eq)))
+    ;; lanes : symbol? -> list?
+    ;;   Read a vector parameter once, after checking representation and bounds.
+    (define (lanes p)
+      (unless (memq p params) (reject))
+      (hash-ref! inputs p
+        (lambda ()
+          (for-each emit (array-guard `(local.get ,p) arr #f '$sra.slow))
+          (emit `(br_if $sra.slow (i32.lt_u (array.len (local.get ,arr)) (i32.const ,width))))
+          (for/list ([i (in-range width)])
+            (emit `(local.set ,elem (array.get $Array (local.get ,arr) (i32.const ,i))))
+            (checked-flonum `(local.get ,elem))))))
+    (define result
+      (for/list ([x (lanes a)] [y (lanes b)] [op (in-list ops)])
+        (capture `(,op ,x ,y))))
+    ;; components : symbol? -> list?
+    ;;   Substitute the scalar components for a use of the temporary.
+    (define (components x) (if (eq? x tmp) result (lanes x)))
+    ;; dot : symbol? symbol? -> datum?
+    ;;   Fold in source order without a floating-point zero seed.
+    (define (dot x y)
+      (when (>= calls 4) (reject))
+      (set! calls (add1 calls))
+      (for/fold ([sum #f]) ([u (components x)] [v (components y)])
+        (define product `(f64.mul ,u ,v))
+        (if sum `(f64.add ,sum ,product) product)))
+    ;; box : datum? -> datum?
+    ;;   Construct the single observable result of a reduction.
+    (define (box v) `(struct.new $Flonum (i32.const 0) ,v))
+
+    ;; walk : datum? -> datum?
+    ;;   Permit only pure scalar operations around the dots. Unknown calls,
+    ;;   stores, captures and bare reads of the temporary invalidate the proof.
+    (define (walk w)
+      (match w
+        [`(,(and tag (or 'call 'return_call)) ,op (local.get ,x) (local.get ,y))
+         #:when (and (eqv? (hash-ref dots op #f) width) (or (eq? x tmp) (eq? y tmp)))
+         (define v (box (dot x y)))
+         (if (eq? tag 'call) v `(return ,v))]
+        [`(,(and tag (or 'call 'return_call)) ,op ,args ...)
+         #:when (or (component-op op) (memq op '($negative? $positive? $sqrt)))
+         `(,tag ,op ,@(map walk args))]
+        [`(local.set ,x ,rhs)
+         (when (or (eq? x tmp) (memq x params)) (reject))
+         `(local.set ,x ,(walk rhs))]
+        [`(local.get ,x) (if (eq? x tmp) (reject) w)]
+        [(or `(global.get $false) `(ref.i31 (i32.const ,_))
+             `(struct.new $Flonum (i32.const 0) (f64.const ,_)) `(result (ref eq))) w]
+        [`(block $anf-rhs-region ,xs ...) `(block $anf-rhs-region ,@(map walk xs))]
+        [(list* (and op (or 'block 'if 'then 'else 'return 'ref.eq)) xs)
+         (cons op (map walk xs))]
+        [_ (reject)]))
+    (define fast (map walk (cdr body)))
+    (unless (positive? calls) (reject))
+    `(,@(reverse slots)
+      (block $sra.slow ,@(reverse guards)
+             (return (block (result (ref eq)) ,@fast))))))
+
+;; specialize-vector-loops : list? hash? [#:dot-products? boolean?] [#:fresh-local (-> symbol?)] -> list?
 ;;   Index the relevant callees once, independently of function order. Direct
 ;;   vector projections need not cause a numeric loop helper to be emitted.
-(define (specialize-vector-loops fs used #:dot-products? [products? #f])
+(define (specialize-vector-loops fs used #:dot-products? [products? #f]
+                                 #:fresh-local [fresh-name #f])
   (define loops? (hash-ref used '$vector-ref #f))
   (define constructors (make-hasheq))
   (define projections  (make-hasheq))
@@ -442,19 +551,28 @@
   (define-values (dots producers) (summarize-components fs projections constructors))
   ;; Bound extra code per module, including when many workers share getters.
   (define budget (if (hash-empty? dots) 0 4))
+  (define vector-budget (if (and fresh-name (positive? budget) (not (hash-empty? producers))) 2 0))
   ;; specialize : datum? -> (or/c #f datum?)
   ;;   Share the bounded worker scan and retain the original forms on a miss.
   (define (specialize f)
     (match f
       [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
               (local ,locals (ref eq)) ... ,forms ...)
+       (define code (statements forms))
+       (define body (skip-prefills code params))
        (define fast
          (cond
-           [(and loops? (reduction (skip-prefills (statements forms) params) params)) => values]
+           [(and loops? (reduction body params)) => values]
            [(and (positive? budget) (hash-ref dots name #f))
             => (lambda (n)
                  (set! budget (sub1 budget))
                  (append (dot-product-body (car params) (cadr params) n) forms))]
+           [(and (positive? vector-budget) (scalarize-vector params body producers dots fresh-name))
+            => (lambda (region)
+                 (set! vector-budget (sub1 vector-budget))
+                 ;; Both paths need the original non-defaultable local initializers.
+                 (define prefills (take code (- (length code) (length body))))
+                 (append (drop-right region 1) prefills (list (last region)) body))]
            [else #f]))
        (and fast
             `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
