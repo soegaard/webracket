@@ -1,7 +1,48 @@
 #lang racket/base
 
 (require racket/match "wasm-utils.rkt")
-(provide specialize-arithmetic-calls)
+(provide specialize-arithmetic-calls specialize-literal-division literal-division-helper)
+
+;; specialize-literal-division : datum? (-> void?) -> datum?
+;;   Pass a fresh literal numerator unboxed. Leave a known exact zero or
+;;   nonnumeric immediate to the original call for its error behavior.
+(define (specialize-literal-division call request-helper!)
+  (match call
+    [`(call $/2 (struct.new $Flonum (i32.const 0) ,(and x (list 'f64.const _))) ,y)
+     (match y
+       [`(ref.i31 (i32.const ,tag))
+        (if (and (even? tag) (not (zero? tag)))
+            `(struct.new $Flonum (i32.const 0)
+                         (f64.div ,x (f64.const ,(exact->inexact (arithmetic-shift tag -1)))))
+            call)]
+       [else
+        (request-helper!)
+        `(call $literal-flonum-div ,x ,y)])]
+    [_ call]))
+
+;; literal-division-helper : -> datum?
+;;   Evaluate the denominator once. Only exact zero raises a division error,
+;;   so inexact signed zeros may go directly through Wasm division.
+(define (literal-division-helper)
+  `(func $literal-flonum-div (param $x f64) (param $y (ref eq)) (result (ref eq))
+     (local $y/tag i32)
+     (if (ref.test (ref i31) (local.get $y))
+         (then
+          (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+          (if (i32.and (i32.eqz (i32.and (local.get $y/tag) (i32.const 1)))
+                       (i32.ne (local.get $y/tag) (i32.const 0)))
+              (then
+               (return
+                (struct.new $Flonum (i32.const 0)
+                            (f64.div (local.get $x)
+                                     (f64.convert_i32_s (i32.shr_s (local.get $y/tag) (i32.const 1)))))))))
+         (else
+          (if (ref.test (ref $Flonum) (local.get $y))
+              (then
+               (return
+                (struct.new $Flonum (i32.const 0)
+                            (f64.div (local.get $x) ,(flonum-payload '(local.get $y)))))))))
+     (return_call $/2 (struct.new $Flonum (i32.const 0) (local.get $x)) (local.get $y))))
 
 ;; Track individual definitions so the FFT swap and twiddle updates can
 ;; reuse the same mutable variable independently of its butterfly value.

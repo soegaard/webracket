@@ -19122,6 +19122,7 @@
     (define tail-helper-sites (make-hasheq))
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
+    (define needs-literal-division? #f)
     (define affine-producers (make-hasheq))
     (define combined-products (make-hasheq))
     (define scalar-loops (make-hasheq))
@@ -20429,7 +20430,11 @@
           ;; The binary helpers check both operands in order. They already
           ;; handle signs for gcd and lcm. Division's helper is named $/2.
           (define helper (if (eq? sym '/) '/2 (string->symbol (~a sym "/2"))))
-          (inline-prim/fixed helper ae1 2)]
+          (define call (inline-prim/fixed helper ae1 2))
+          (if (and (eq? sym '/)
+                   (not (current-debug-allocations?)) (not (current-debug-procedures?)))
+              (specialize-literal-division call (λ () (set! needs-literal-division? #t)))
+              call)]
          [spec
           (inline-prim/spec spec sym ae1)]
          [else
@@ -22063,6 +22068,7 @@
                   (dispatch-function (scalar-signature-dispatch sig)
                                      (scalar-signature-type sig)
                                      (scalar-signature-params sig)))
+                (if needs-literal-division? (list (literal-division-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (specialize-vector-loops
                  (specialize-arithmetic-calls

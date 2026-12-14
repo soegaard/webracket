@@ -354,6 +354,34 @@
                  (regexp-split #rx"[(]func " wat)))
         (check-regexp-match #rx"f64.div [(]local.get [$]x[)] [(]call [$]exact-rational->f64 " helper)
         (check-equal? (length (regexp-match* #rx"struct.new [$]Flonum " helper)) 1))
+      (test-case "literal division shares one helper and preserves zero, fallback and evaluation"
+        (define program
+          '(let ()
+             (define touched 0)
+             (define (mark y) (set! touched (add1 touched)) y)
+             (define (divide y) (/ 1.0 (mark y)))
+             (define (attempt y)
+               (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) 'zero)]
+                               [exn:fail:contract? (lambda (_) 'contract)])
+                 (divide y)))
+             (define (negative y) (/ -2.0 y))
+             (list (divide 4) (negative -8) (negative 0.5)
+                   (divide -536870912) (divide 536870911)
+                   (divide 536870912) (divide 1/2) (divide 1+1i)
+                   (attempt 0) (attempt #f) (attempt 'bad)
+                   (eqv? (divide 0.0) +inf.0) (eqv? (divide -0.0) -inf.0)
+                   (eqv? (divide -inf.0) -0.0)
+                   (let ([x (divide +nan.0)]) (not (= x x)))
+                   (eqv? (/ -0.0 (mark 3)) -0.0) touched)))
+        (define wat (check-program work "literal-division" program))
+        (check-equal? (length (regexp-match* #rx"[(]func [$]literal-flonum-div " wat)) 1)
+        (check-regexp-match #rx"call [$]literal-flonum-div [(]f64.const " wat)
+        (check-regexp-match #rx"return_call [$]/2 [(]struct.new [$]Flonum " wat))
+      (test-case "constant fixnum divisors use signed payloads without a helper"
+        (define wat (check-program work "literal-denominator"
+                                   '(list (/ 1.0 -8) (/ -0.0 -2) (/ 2.0 536870911))))
+        (check-false (regexp-match? #rx"[$]literal-flonum-div" wat))
+        (check-regexp-match #rx"f64.div [(]f64.const 1.0[)] [(]f64.const -8.0[)]" wat))
       (test-case "branch-only identity tests preserve case, short circuit and value results"
         (define program
           '(let ()
