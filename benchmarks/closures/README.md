@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 59 active Scheme programs exercise closure allocation, calling conventions,
+These 65 active Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,14 +19,16 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 59 active workloads |
+| `all` | All 65 active workloads |
+| `classic` | Six workloads from browse through nestedloop |
+| `active59` | Previous active set through mbrot-z, excluding parsing |
 | `contrast` | Six workloads from ack through mbrot-z |
 | `active53` | Previous active set through primes, excluding parsing |
 | `first54` | First 54 workloads from tak through primes |
 | `parsing` | Opt-in indexed string parser |
 | `numeric` | Six workloads from fib through primes |
 | `first48` | First 48 workloads from tak through transducers |
-| `r7rs` | 36 active R7RS benchmark families, including local adaptations |
+| `r7rs` | 39 active R7RS benchmark families, including local adaptations |
 | `language` | Five active workloads from kanren through transducers |
 | `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
@@ -89,8 +91,9 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 53 active workloads with the six
-`contrast` additions. Select `active53` for the previous 47 + 6 split.
+The full report compares the previous 59 active workloads with the six
+`classic` additions. Select `active59` for the 53 + 6 split or
+`active53` for the 47 + 6 split.
 Selecting `first54` or `first48` preserves the earlier split between
 the previous workloads and the six additions. The report also
 recomputes totals without `lattice2` and
@@ -306,6 +309,30 @@ For a focused comparison run
 The [deferred unboxed reduction plan](SPARSE-MV.md) records the
 `sparse-mv` prototypes measured against `active53`.
 
+### Pattern matching, mutation, matrix search and recursion
+
+Select these six workloads with `CLOSURE_CASES=classic`. Each batch performs
+one complete run. The same source runs on all three engines.
+
+| Workload | What runs inside the clock | Checked result |
+| --- | --- | --- |
+| browse | Match three nested patterns with backtracking and repeated variables against 100 units of four records each | 134, 133 and 133 matches |
+| destruc | Split, stamp and splice ten chains for 600 rounds, extending each by 50 cells on refill | Every element of the ten final lists from the R7RS input |
+| matrix | Search normalized five-column sign matrices and test each new five-row subset by integer elimination | 940, 408 and 0 feasible sets of five, six and seven rows |
+| traverse | Make 50 depth-first passes over 1,023 nodes with shared descendants, alternating marks and toggling six fields per node | 51,150 visits and a payload checksum of 78,566,400 |
+| collatz | Compute recursive cycle lengths for starting values 1 through 2,500 using integer quotient | Sum 177,264 and first maximum of 209 at 2,463 |
+| nestedloop | Run two six-deep loops of width eight, one mutating a counter and one passing it through tail calls to enclosing loops | Both return 262,144 |
+
+`browse` builds the database before timing and uses symbols directly for
+the three named variables. `traverse` builds its graph before timing.
+An even number of passes restores the graph for the next batch.
+`destruc` uses two-slot vectors as mutable cells on all three engines.
+
+`matrix` fixes the first row and column to +1 and enumerates distinct row
+sets. Every five rows must be linearly independent. The counts include
+sets related by column permutations and other symmetries, so the results
+differ from the upstream list of canonical representatives.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -351,12 +378,20 @@ The [deferred unboxed reduction plan](SPARSE-MV.md) records the
 
 ## Sources
 
-The numeric and contrast workloads use algorithms from the
+The numeric and contrast workloads, plus `browse`, `destruc` and `matrix`,
+use algorithms from the
 [R7RS suite](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
 The `r7rs` selection groups counterparts by workload family. It includes
 `lattice2`, `string-grow` and `triangle` for upstream `lattice`, `string`
 and `triangl`. Inputs, repetition counts and result checks follow this
 suite's protocol, so timings are specific to these versions.
+
+The other three classic workloads adapt the algorithms in Racket's
+[common suite](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common).
+`traverse` uses a deterministic graph with sharing in place of Gabriel's
+random tree. `collatz` follows `collatz-q` and checks all cycle lengths
+through their sum and maximum. `nestedloop` runs both forms with a smaller
+loop bound.
 
 The contrast kernels are local versions of `ack`, `diviter`, `divrec`,
 `ntakl`, `equal` and `mbrotZ`. The smaller Ackermann input bounds stack

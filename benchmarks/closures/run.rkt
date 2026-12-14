@@ -126,6 +126,15 @@
         (job 'equal       20 '() '(check-equality 5))
         (job 'mbrot-z      1 '() '(complex-mandelbrot 75))))
 
+;; Three R7RS adaptations followed by three from Racket's common suite.
+(define classic-jobs
+  (list (job 'browse      1 '((define units (browse-database 100))) '(browse units))
+        (job 'destruc     1 '() '(destructive 600 50))
+        (job 'matrix      1 '() '(matrix-search 5))
+        (job 'traverse    1 '((define root (make-graph 1023))) '(traverse root 50))
+        (job 'collatz     1 '() '(collatz 2500))
+        (job 'nestedloop  1 '() '(list (imperative-loops 8) (functional-loops 8)))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
@@ -179,6 +188,17 @@
     [(diviter)   (check-equal? answer '(500 999))]
     [(divrec)    (check-equal? answer '(500 1))]
     [(equal)     (check-true answer)]
+    [(browse)    (check-equal? answer '(134 133 133))]
+    [(destruc)
+     ;; Complete result from the R7RS 600 × 50 input.
+     (check-equal? answer
+                   '((1 1 2) (1 1 1) (1 1 1 2) (1 1 1 1)
+                     (1 1 1 1 2) (1 1 1 1 2) (1 1 1 1 2) (1 1 1 1 2) (1 1 1 1 2)
+                     (1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 3)))]
+    [(matrix)    (check-equal? answer '(940 408 0))]
+    [(traverse)  (check-equal? answer (list (* 50 1023) (* 25 6 (quotient (* 1023 1024) 2))))]
+    [(collatz)   (check-equal? answer '(177264 2463 209))]
+    [(nestedloop) (check-equal? answer (make-list 2 (expt 8 6)))]
     [(takl ntakl) (check-equal? answer '(7 6 5 4 3 2 1))]
     [(triangle)  (check-equal? answer '(0 0 0 0 0 0 0 0 0 0 0 0 775 0 0))]
     [(lazy-sieve) (check-equal? answer '(541 24133))]
@@ -219,6 +239,7 @@
   (hash 'name (symbol->string name) 'language (and (memq j language-jobs) #t)
         'numeric (and (memq j numeric-jobs) #t)
         'contrast (and (memq j contrast-jobs) #t)
+        'classic (and (memq j classic-jobs) #t)
         'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
@@ -246,7 +267,8 @@
   (define first42 (append first36 advanced-jobs))
   (define first48 (append first42 language-jobs))
   (define first54 (append first48 numeric-jobs))
-  (define all-jobs (append first54 contrast-jobs))
+  (define first60 (append first54 contrast-jobs))
+  (define all-jobs (append first60 classic-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -268,17 +290,22 @@
     [(equal? names '(first48)) first48]
     [(equal? names '(numeric)) numeric-jobs]
     [(equal? names '(contrast)) contrast-jobs]
+    [(equal? names '(classic)) classic-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
      (define counterparts
        '(tak cpstak lattice2 mazefun deriv nqueens earley fft
          graphs paraffins quicksort mbrot string-grow takl triangle pnpoly
-         mperm puzzle peval gcbench ray nboyer parsing dynamic simplex))
-     (append (filter (lambda (j) (and (active? j) (memq (job-name j) counterparts))) first48)
-             numeric-jobs contrast-jobs)]
+         mperm puzzle peval gcbench ray nboyer parsing dynamic simplex
+         browse destruc matrix))
+     (filter (lambda (j) (and (active? j)
+                              (or (memq (job-name j) counterparts)
+                                  (memq j numeric-jobs) (memq j contrast-jobs))))
+             all-jobs)]
     [(equal? names '(first54)) first54]
     [(equal? names '(active53)) (filter active? first54)]
+    [(equal? names '(active59)) (filter active? first60)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
