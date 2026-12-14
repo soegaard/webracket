@@ -11609,6 +11609,23 @@
 ;; There ought to be no free variables in top-level-forms, but we compute them
 ;; anyway to catch any internal errors.
 
+;; delayed-builtin-variables : -> (promise/c id-set?)
+;;   Share the fallback across nested topbegins in one pass. The primitive
+;;   inventory can change between compilations when FFI bindings change.
+(define (delayed-builtin-variables)
+  (delay
+    (for/fold ([ids empty-set])
+              ([sym (in-sequences (in-list primitives) (in-list non-literal-constants))])
+      (set-add ids (variable (datum->syntax #'dfv sym))))))
+
+;; unresolved-top-level-variables : id-set? id-set? (promise/c id-set?) -> id-set?
+;;   Skip the primitive and constant inventory when top-level bindings suffice.
+(define (unresolved-top-level-variables used bound-at-top builtins)
+  (define remaining (set-difference used bound-at-top))
+  (if (set-empty? remaining)
+      remaining
+      (set-difference remaining (force builtins))))
+
 (define-pass determine-free-variables : LANF (T) -> LANF (free-ht abstractions)
   (definitions
     ; list of all abstractions
@@ -11637,21 +11654,12 @@
                   [else empty-set])]
             [else empty-set]))
         (set-union bound newly-bound)))
-    (define (primitives->id-set)
-      (ids->id-set (map (λ (sym) (variable (datum->syntax #'dfv sym)))
-                        primitives)))
-    (define (non-literal-constants->id-set)
-      (ids->id-set (map (λ (sym) (variable (datum->syntax #'dfv sym)))
-                        non-literal-constants))))
+    (define builtins (delayed-builtin-variables)))
   
   (Formals : Formals (F) -> Formals ())
   (TopLevelForm : TopLevelForm (T xs) -> TopLevelForm (xs)
-    [(topbegin ,s ,[t xs] ...)      (values T (set-difference
-                                               (set-union* xs)
-                                               (set-union bound-at-top #;(bound-at-top-level t)
-                                                          ; todo: only import primitives that are declared
-                                                          (set-union (primitives->id-set)
-                                                                     (non-literal-constants->id-set)))))]
+    [(topbegin ,s ,[t xs] ...)      (values T (unresolved-top-level-variables
+                                               (set-union* xs) bound-at-top builtins))]
     [(topmodule ,s ,mn ,mp ,mf ...) (for ([m mf]) ; todo: find all identifiers defined at the module level
                                       (ModuleLevelForm m empty-set)) ; mark abstractions in the module
                                     (values T empty-set)]            ; no free variables in module
@@ -11757,6 +11765,33 @@
       (displayln "\n---\n") (displayln xs) (newline)
       (error 'determine-free-variables "detected free variables (shouldn't be possible)"))
     (values T ht abs)))
+
+(module+ test
+  (test-case "empty and top-level-bound references skip the builtin inventory"
+    (define builtins (delayed-builtin-variables))
+    (define bound    (make-id-set (variable #'global)))
+    (check-true (set-empty? (unresolved-top-level-variables empty-set bound builtins)))
+    (check-true (set-empty? (unresolved-top-level-variables bound bound builtins)))
+    (check-false (promise-forced? builtins)))
+
+  (test-case "fallback resolves primitives and constants by binding"
+    (define builtins (delayed-builtin-variables))
+    (define global   (variable #'global))
+    (define other    (variable (datum->syntax #f 'car)))
+    (define used     (make-id-set global (variable #'car) (variable #'always-evt) other))
+    (define missing  (unresolved-top-level-variables used (make-id-set global) builtins))
+    (check-true (promise-forced? builtins))
+    (check-equal? (id-set->list missing) (list other)))
+
+  (test-case "an unbound reference inside a nested topbegin still fails analysis"
+    (define s #'here)
+    (define x (variable #'missing-global))
+    (define program
+      (with-output-language (LANF TopLevelForm)
+        `(topbegin ,s (topbegin ,s (#%expression ,s ,x)))))
+    (parameterize ([current-output-port (open-output-string)])
+      (check-exn #rx"determine-free-variables: detected free variables"
+                 (lambda () (determine-free-variables program))))))
 
 
 ;;;
