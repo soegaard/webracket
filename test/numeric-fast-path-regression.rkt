@@ -347,6 +347,14 @@
                  (if (= i n) s (loop (+ i 1) (+ s (f i))))))
              (list (run (curve 2.0) 4) seen (exact-input (curve 1.5) 3))))
         (check-false (string-contains? (check-program work "effectful-loop" program) "$reduce.loop")))
+      (test-case "builder indices are exact even when the arithmetic uses flonums"
+        (define program
+          '(let ()
+             (define (indices a b)
+               (list (build-list 4 (lambda (i) (+ (* a b) i)))
+                     (build-vector 3 (lambda (i) (- (* i a) b)))))
+             (indices 1.5 2.0)))
+        (check-false (string-contains? (check-program work "index-leaves" program) ".capture-f64")))
       (test-case "captured arithmetic keeps the boxed interface and checks every operand"
         (define program
           '(let ()

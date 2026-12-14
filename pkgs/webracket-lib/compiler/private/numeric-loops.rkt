@@ -575,6 +575,18 @@
   (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
   (define flonum-workers '())
   (define leaves (make-hasheq))
+  (define pending-leaves null)
+  (define index-callbacks (make-hasheq))
+  ;; record-builder! : datum? -> void?
+  ;;   A fresh callback passed directly to a builder receives an exact index.
+  ;;   Its boxed argument would always miss the flonum entry guard.
+  (define (record-builder! call)
+    (when (memq (cadr call) '($build-list $build-vector $build-string))
+      (match call
+        [(list _ _ _ (list* 'struct.new (or '$Closure1 '$Closure2 '$Closure3)
+                             _ _ _ _ (list 'ref.func target) _))
+         (hash-set! index-callbacks target #t)]
+        [_ (void)])))
   (define flonum-entries (make-hasheq))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
@@ -592,6 +604,7 @@
       (when (pair? x)
         (case (car x)
           [(call)
+           (record-builder! x)
            (when (eq? (cadr x) name) (set! self-call? #t))
            (when (eq? (cadr x) '$vector-ref)
              (match x
@@ -608,6 +621,7 @@
           [(return_call_ref)
            (when (eq? (cadr x) '$ContinuationCode) (set! invokes? #t))]
           [(return_call)
+           (record-builder! x)
            (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
            (when (eq? (cadr x) name) (set! self-tail? #t))
            (cond
@@ -634,17 +648,23 @@
     (when (and (not self-call?) (not self-tail?) (not instrumented?)
                (hash-has-key? scalar-prefixes name))
       (define plan (analyze-captured-flonums f))
-      (when plan
-        (hash-set! leaves name plan)
-        (define-values (entry worker) (emit-captured-flonums f plan))
-        (hash-set! flonum-entries name entry)
-        (set! flonum-workers (cons worker flonum-workers))))
+      (when plan (set! pending-leaves (cons (cons f plan) pending-leaves))))
     ;; Limit code growth to scalar workers consuming a binary callback.
     (define prefix (and binary-call? (hash-ref scalar-prefixes name #f)))
     (when (and (or identity-test? (and prefix (or eq-call? self-tail?))) (not instrumented?))
       (hash-set! control name prefix))
     (when (pair? refs) (hash-set! edges name refs))
     (when (and recursive? invokes?) (set! roots (cons name roots))))
+  ;; Resolve uses independently of definition order, emitting in source order.
+  (for ([candidate (in-list (reverse pending-leaves))])
+    (define f (car candidate))
+    (define plan (cdr candidate))
+    (define name (cadr f))
+    (unless (hash-has-key? index-callbacks name)
+      (define-values (entry worker) (emit-captured-flonums f plan))
+      (hash-set! leaves name plan)
+      (hash-set! flonum-entries name entry)
+      (set! flonum-workers (cons worker flonum-workers))))
   ;; visit! : symbol? -> void?
   ;;   Share the visited set across all roots, including cycles.
   (define (visit! name)
