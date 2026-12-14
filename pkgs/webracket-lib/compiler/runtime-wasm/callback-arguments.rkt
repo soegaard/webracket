@@ -77,10 +77,12 @@
     (define target #f)
     (define in-loop? #f)
     (define loop-call? #f)
-    ;; invocation : symbol? list? -> invoke?
+    (define all-dropped? #t)
+    ;; invocation : symbol? list? [boolean?] -> invoke?
     ;;   Require an actual callback use in the local loop before cloning it.
-    (define (invocation op args)
+    (define (invocation op args [dropped? #f])
       (when in-loop? (set! loop-call? #t))
+      (unless dropped? (set! all-dropped? #f))
       (invoke op (map visit args)))
     ;; visit : datum? -> datum?
     ;;   Remove the validation block only for the compiler's own scratch pair.
@@ -120,9 +122,9 @@
          (unless (and (eq? (hash-ref applications raw #f) p)
                       (or (null? prefix) (equal? prefix '((result (ref eq))))))
            (reject #f))
-         ;; application : datum? -> invoke?
+         ;; application : datum? [boolean?] -> invoke?
          ;;   Retain tail position and recursively check the actual operands.
-         (define (application call)
+         (define (application call [dropped? #f])
            (match call
              [`(,(and op (or 'call_ref 'return_call_ref)) $BinaryClosureCode
                 (ref.cast (ref $Closure) (local.get ,(== p))) ,left ,right
@@ -130,22 +132,25 @@
                           (struct.get $Closure $code (ref.cast (ref $Closure) (local.get ,(== p))))))
               (when (and arity (not (= arity 2))) (reject #f))
               (set! arity 2)
-              (invocation (if (eq? op 'call_ref) 'call 'return_call) (list left right))]
+              (invocation (if (eq? op 'call_ref) 'call 'return_call) (list left right) dropped?)]
              [`(,(and op (or 'call 'return_call)) ,dispatch (local.get ,(== p)) ,args ...)
               (define n (case dispatch [($dispatch-unary) 1] [($dispatch-binary) 2] [else #f]))
               (unless (and n (= n (length args)) (or (not arity) (= arity n))) (reject #f))
               (set! arity n)
-              (invocation op args)]
+              (invocation op args dropped?)]
              [_ (reject #f)]))
          (match result
            [`(local.set ,x ,call) `(local.set ,(visit x) ,(application call))]
+           ;; Discard the result at the same point, without requiring one value.
+           [`(drop ,(and call (list* (or 'call 'call_ref) _)))
+            `(drop ,(application call #t))]
            [call (application call)])]
         [(? pair?) (map visit d)]
         [_ (when (or (eq? d formal) (eq? d (cadr f)) (reserved? d)) (reject #f)) d]))
     (define template (map visit body))
     (and arity (or (not position) loop-call?)
-         ;; Bound code growth for the second operand to proven direct calls.
-         (or (not (eqv? position 1)) target)
+         ;; Limit second-operand clones to proven targets and effect-only uses.
+         (or (not (eqv? position 1)) target all-dropped?)
          (worker arity template target))))
 
 ;; analyze-callback : datum? symbol? list? symbol? -> (or/c #f callback?)
@@ -466,6 +471,20 @@
          (check-equal? (take (cddr (last result)) 2)
                        '((param $x (ref eq)) (param $cb0 (ref eq))))]
         [else (check-eq? result local)])))
+
+  (test-case "one discarded call cannot authorize an unknown value-producing target"
+    (define use (last worker-form))
+    (define dropped
+      `(block ,@(drop-right (cddr use) 1)
+              (drop (call $dispatch-unary (local.get $checked) (local.get $x)))))
+    ;; consumer : datum? -> list?
+    ;;   Follow an effect-only invocation with a separate result expression.
+    (define (consumer result)
+      `(func $each (param $x (ref eq)) (param $env0 (ref eq)) (result (ref eq))
+             (local $raw (ref eq)) (local $checked (ref $Procedure))
+             (loop $again (result (ref eq)) ,dropped ,result)))
+    (check-pred worker? (analyze-worker (consumer '(global.get $void)) applications 1))
+    (check-false (analyze-worker (consumer use) applications 1)))
 
   (test-case "a resolved callback still needs its matching environment"
     (define-values (fs calls) (example '($one)))

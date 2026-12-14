@@ -861,6 +861,27 @@
       (check-equal? (read (open-input-string stdout)) '(#f (2 1 0 start)))
       (check-regexp-match #rx"[(]call [$]label[.]cb[0-9]+[.]env2[.]scalar " wat))
 
+    (test-case (format "effect-only loop callbacks share code and discard any value count ~a" lane)
+      (define source (build-path work "effect-loop.rkt"))
+      (write-program source
+        '(let ()
+           (define (visit n f)
+             (do ([i 0 (add1 i)]) ((= i n) 'done)
+               (f i)))
+           (define (exercise n)
+             (define seen '())
+             (list (visit n (lambda (x) (set! seen (cons x seen)) (values)))
+                   (visit n (lambda (x) (set! seen (cons (add1 x) seen)) (values x x)))
+                   seen))
+           (exercise 3)))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "effect-loop-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) '(done done (3 2 1 2 1 0)))
+      (check-equal? (length (regexp-match* #rx"[(]func [$]label[.]lp[0-9]+[.]env" wat)) 1)
+      (check-regexp-match #rx"[(]drop [(]call_ref [$]Prim2 [(]local.get [$]cb0" wat))
+
     (test-case (format "five through nine direct operands retain order and tail calls ~a" lane)
       (define source (build-path work "nine-direct.rkt"))
       (write-program source
