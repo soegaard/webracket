@@ -19393,6 +19393,24 @@
         [(let-values ,s ([(,x) (if ,s0 ,x0 ,e1 ,e2)]) ,e) (id=? tmp x0)]
         [else #f]))
 
+    ;; direct-predicate? : symbol? (listof AExpr) -> boolean?
+    ;;   Only bypass a primitive call when it always returns a boolean at this arity.
+    (define (direct-predicate? name args)
+      (and (case name
+             [(null? empty? pair? cons? not) (= (length args) 1)]
+             [(eq?)                          (= (length args) 2)]
+             [else #f])
+           (not (ffi-primitive? name))))
+
+    ;; predicate-condition : symbol? (listof datum?) -> datum?
+    ;;   Test the operands in source order without materializing a Racket boolean.
+    (define (predicate-condition name args)
+      (case name
+        [(null? empty?) `(ref.eq ,(car args) (global.get $null))]
+        [(pair? cons?)  `(ref.test (ref $Pair) ,(car args))]
+        [(not)          `(ref.eq ,(car args) (global.get $false))]
+        [(eq?)          `(ref.eq ,@args)]))
+
     ;; emit-if : datum? Expr Expr destination context [(or/c #f variable?)] -> datum?
     ;;   Preserve a tested boolean binding in each arm, including in tail position.
     (define (emit-if test consequent alternative dd cd [binding #f])
@@ -21182,14 +21200,15 @@
 
     ;; Only Expr/name marks a temporary as single-use. An expanded or, for example,
     ;; tests the binding and also returns it on the true path.
-    [(let-values ,s ([(,x) (primapp ,s0 ,pr ,ae)]) ,e)
-     (guard (and (eq? (primitive-symbol pr) 'null?) (not (ffi-primitive? 'null?))
+    [(let-values ,s ([(,x) (primapp ,s0 ,pr ,ae1 ...)]) ,e)
+     (guard (and (direct-predicate? (primitive-symbol pr) ae1)
                  (local-variable? x)
                  (immediate-test? x e)))
      (define single-use? (and (syntax? s) (syntax-property s operand-temp-key)))
      (define binding (and (not single-use?) x))
      (when binding (emit-local binding))
-     (Expr2 e dd cd (cons `(ref.eq ,(AExpr ae) (global.get $null)) binding))]
+     (define test (predicate-condition (primitive-symbol pr) (AExpr* ae1)))
+     (Expr2 e dd cd (cons test binding))]
 
     [(let-values ,s (((,x** ...) ,ce*) ...) ,e)
      (let ()

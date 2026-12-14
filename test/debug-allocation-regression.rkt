@@ -228,6 +228,28 @@
     ;; The standalone predicate is still a value-producing call.
     (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 1))
 
+  (test-case "list, identity and negation tests branch on Wasm conditions"
+    (define functions
+      (parameterize ([current-enable-simplify? #f]
+                     [current-frontend-cache-enabled? #f])
+        (lifted-functions
+         (comp #'(lambda (x y)
+                   (list (if (pair? x) 1 2)
+                         (or (cons? y) 'other)
+                         (if (empty? y) 3 4)
+                         (if (eq? x y) x y)
+                         (let ([b (not x)]) (if b b y))))))))
+    (define tests
+      (find-forms (lambda (form)
+                    (match form
+                      [`(if ,_ ... (ref.test (ref $Pair) (local.get ,_)) (then ,_) (else ,_)) #t]
+                      [`(if ,_ ... (ref.eq (local.get ,_) ,_) (then ,_) (else ,_)) #t]
+                      [_ #f]))
+                  functions))
+    (check-equal? (length tests) 5)
+    (check-equal? (find-forms (lambda (x) (memq x '($pair? $cons? $empty? $eq? $not))) functions)
+                  '()))
+
   (test-case "negated null? conditions use direct branches, including in operand position"
     (define functions
       (parameterize ([current-enable-simplify? #f]
@@ -1123,7 +1145,7 @@
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((20 30 10) (10 20 30) (4 1 2 3) wrong)))
 
-    (test-case (format "null? branches preserve evaluation, shadowing and tail calls ~a" lane)
+    (test-case (format "predicate branches preserve evaluation, shadowing and tail calls ~a" lane)
       (define source (build-path work "list-branches.rkt"))
       (define program
         '(let ()
@@ -1149,7 +1171,14 @@
            (define (shorter? xs ys)
              (and (not (null? ys))
                   (or (null? xs) (shorter? (cdr xs) (cdr ys)))))
+           (define (predicates x y)
+             (list (or (pair? (mark x)) (mark 'atom))
+                   (let ([b (not x)]) (if b b (list b x)))
+                   (let ([b (eq? (mark x) (mark y))])
+                     (if b (list b x) (list y b)))))
            (list (probe '()) (probe '(a)) (probe #f) (probe 0)
+                 (predicates '(a) '()) (predicates #f #f) (predicates 0 1)
+                 (let ([eq? (lambda (x y) 'same)]) (or (eq? 1 2) 'other))
                  (choose '()) (choose 0)
                  ((capture '())) ((capture 0))
                  (reuse '()) (reuse '(a))
