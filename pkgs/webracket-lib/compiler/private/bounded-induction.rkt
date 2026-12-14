@@ -2,7 +2,7 @@
 
 (require racket/match "wasm-utils.rkt"
          (only-in "immediates.rkt" fixnum-shift most-negative-fixnum most-positive-fixnum))
-(provide lower-bounded-induction)
+(provide lower-bounded-induction fixnum-literal)
 
 ;; fixnum-literal : datum? -> (or/c exact-integer? #f)
 ;;   Decode only canonical tagged fixnums. Odd i31s include booleans and chars.

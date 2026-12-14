@@ -1001,6 +1001,37 @@
         (rejected init (list compare) (list advance '(local.set $next (local.get $unknown)) update))
         (rejected init (list compare) (list advance update advance update))
         (rejected init (list compare) '((local.set $i (local.get $unknown)))))
+      (test-case "checked fixnum loops recover the current iteration on overflow"
+        (define program
+          '(let ()
+             (define (sum n)
+               (let down ([i n] [s 0])
+                 (if (< i 0) s (down (- i 1) (+ i s)))))
+             (define (subtract n x)
+               (let diff ([i n] [s x])
+                 (if (zero? i) s (diff (sub1 i) (- s i)))))
+             (define (product n x)
+               (let mul ([i n] [s x])
+                 (if (= i 0) s (mul (- i 1) (* s i)))))
+             (list (sum -1) (sum 0) (sum 32767) (sum 32768) (sum 40000)
+                   (sum 4.5) (sum 5/2)
+                   (subtract 4 -536870906) (subtract 3 -536870906)
+                   (subtract 4 536870912) (product 12 1) (product 13 1)
+                   (product 5 -500000000) (product 3 2.5))))
+        (define wat (check-program work "checked-fixnums" program))
+        (check-equal? (length (regexp-match* #rx"block [$]fx[.]recover" wat)) 3)
+        (check-true (string-contains? wat "(br_if $fx.recover (i64.gt_u")))
+      (test-case "effectful iterations cannot be replayed"
+        (define program
+          '(let ()
+             (define calls 0)
+             (define (count n)
+               (let again ([i n] [s 536870906])
+                 (set! calls (+ calls 1))
+                 (if (= i 0) s (again (- i 1) (+ s i)))))
+             (list (count 5) calls)))
+        (define wat (check-program work "count-effects" program))
+        (check-false (string-contains? wat "block $fx.recover")))
       (test-case "literal flonum seeds and fresh results stay scalar until return"
         (define program
           '(let ()

@@ -3,7 +3,7 @@
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
-         "bounded-induction.rkt" "grouped-vector-reads.rkt"
+         "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -358,6 +358,7 @@
   (define floats? #f)
   (define vectors? #f)
   (define increments? #f)
+  (define unary-step? #f)
   (define reads (make-hasheq))
   (define assigned (make-hasheq))
   (define numeric-results (make-hasheq))
@@ -383,6 +384,7 @@
          (match rhs
            [(list* 'call (and op (or '$vector-ref '$+/2 '$-/2 '$*/2 '$/2)) _)
             (hash-set! numeric-results dst op)]
+           [(list 'call (or '$add1 '$sub1) _) (set! unary-step? #t)]
            [_ (void)])]
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
@@ -474,6 +476,9 @@
            (specialize-flonum-loop body initial private fresh loops))))
   (cond
     [(and seeded (not (eq? seeded body))) seeded]
+    [(and (not floats?) (not vectors?) (not seeded?)
+          (or unary-step? (>= (hash-count numeric-results) 2))
+          (specialize-fixnum-loop body initial private-locals fresh)) => values]
     [(or vectors? floats?)
      (unless private (set! private (private-locals)))
      (define simplified
