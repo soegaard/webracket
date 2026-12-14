@@ -169,12 +169,12 @@
     (bang                       "!")
     (backslash-x                "\\x")
     (set                        "set")
-    (format-arg-count-prefix    "format: format string requires ")
+    (format-arg-count-prefix    ": format string requires ")
     (format-arg-count-mid       " arguments, given ")
     (format-arg-count-args      "; arguments were:")
-    (format-bad-character-prefix "format: format string requires a character, given something else\n  bad argument: ")
-    (format-bad-exact-integer-prefix "format: format string requires a exact integer, given something else\n  bad argument: ")
-    (format-ill-formed-prefix   "format: ill-formed pattern string\n  explanation: ")
+    (format-bad-character-prefix ": format string requires a character, given something else\n  bad argument: ")
+    (format-bad-exact-integer-prefix ": format string requires a exact integer, given something else\n  bad argument: ")
+    (format-ill-formed-prefix   ": ill-formed pattern string\n  explanation: ")
     (format-ill-formed-dangling "cannot end in `~`")
     (format-ill-formed-tag-prefix "tag `~")
     (format-ill-formed-tag-suffix "` not allowed")
@@ -634,9 +634,10 @@
                                                         (local.get $arg-pair)))
                                  (br $loop))))))
 
-         ;; raise-format:bad-argument-count : i32 i32 list? -> none
+         ;; raise-format:bad-argument-count : symbol? i32 i32 list? -> none
          ;;   Report a Racket-style format argument-count error.
          (func $raise-format:bad-argument-count
+               (param $who      (ref eq)) ;; public procedure name
                (param $required i32)
                (param $given    i32)
                (param $args     (ref eq))
@@ -645,6 +646,8 @@
                (local $message (ref $String))
 
                (local.set $out (call $make-growable-array (i32.const 10)))
+               (call $growable-array-add! (local.get $out)
+                     (call $format/display (local.get $who)))
                (call $growable-array-add! (local.get $out)
                      (ref.cast (ref $String)
                                (global.get $string:format-arg-count-prefix)))
@@ -670,9 +673,10 @@
                            (global.get $true)))
                (unreachable))
 
-         ;; raise-format:ill-formed-pattern : string? i32 list? -> none
+         ;; raise-format:ill-formed-pattern : symbol? string? i32 list? -> none
          ;;   Report a Racket-style ill-formed format pattern error.
          (func $raise-format:ill-formed-pattern
+               (param $who         (ref eq)) ;; public procedure name
                (param $explanation (ref $String))
                (param $given       i32)
                (param $args        (ref eq))
@@ -681,6 +685,8 @@
                (local $message (ref $String))
 
                (local.set $out (call $make-growable-array (i32.const 8)))
+               (call $growable-array-add! (local.get $out)
+                     (call $format/display (local.get $who)))
                (call $growable-array-add! (local.get $out)
                      (ref.cast (ref $String)
                                (global.get $string:format-ill-formed-prefix)))
@@ -701,9 +707,10 @@
                            (global.get $true)))
                (unreachable))
 
-         ;; raise-format:bad-directive-argument : string? any/c i32 list? -> none
+         ;; raise-format:bad-directive-argument : symbol? string? any/c i32 list? -> none
          ;;   Report a Racket-style format directive argument-type error.
          (func $raise-format:bad-directive-argument
+               (param $who    (ref eq)) ;; public procedure name
                (param $prefix (ref $String))
                (param $bad    (ref eq))
                (param $given  i32)
@@ -713,6 +720,8 @@
                (local $message (ref $String))
 
                (local.set $out (call $make-growable-array (i32.const 8)))
+               (call $growable-array-add! (local.get $out)
+                     (call $format/display (local.get $who)))
                (call $growable-array-add! (local.get $out)
                      (local.get $prefix))
                (call $growable-array-add! (local.get $out)
@@ -825,6 +834,15 @@
                          (global.get $string:format-ellipsis)))
 
          ;; format : string? any/c ... -> string?
+         ;;   Use the public name for contract and directive errors.
+         (func $format (type $Prim>=1)
+               (param $fmt-raw (ref eq)) ;; format string
+               (param $args    (ref eq)) ;; rest values
+               (result         (ref eq))
+               (return_call $format/with-who (global.get $symbol:format)
+                            (local.get $fmt-raw) (local.get $args)))
+
+         ;; format/with-who : symbol? string? list? -> string?
          ;;   Small runtime formatter for bootstrap/error paths. It supports
          ;;   `~a`/`~A` via WebRacket's existing generic value renderer,
          ;;   `~e`/`~E` via the current error-value->string-handler,
@@ -833,7 +851,8 @@
          ;;   radix, and truncating `~.` directives used by error paths. Full
          ;;   Racket `format` semantics should come from the staged io/format
          ;;   provider.
-         (func $format (type $Prim>=1)
+         (func $format/with-who
+               (param $who     (ref eq)) ;; public procedure name
                (param $fmt-raw (ref eq)) ;; format string
                (param $args    (ref eq)) ;; rest values
                (result         (ref eq))
@@ -857,7 +876,7 @@
 
                (if (i32.eqz (ref.test (ref $String) (local.get $fmt-raw)))
                    (then (call $raise-argument-error1
-                               (global.get $symbol:format)
+                               (local.get $who)
                                (global.get $string:string?)
                                (local.get $fmt-raw))
                          (unreachable)))
@@ -876,7 +895,7 @@
                                    (ref.eq (local.get $scan) (global.get $null)))
                             (if (i32.eqz (ref.test (ref $Pair) (local.get $scan)))
                                 (then (call $raise-argument-error1
-                                            (global.get $symbol:format)
+                                            (local.get $who)
                                             (global.get $string:list?)
                                             (local.get $scan))
                                       (unreachable)))
@@ -909,6 +928,7 @@
                             (if (i32.ge_u (local.get $i) (local.get $len))
                                 (then
                                  (call $raise-format:ill-formed-pattern
+                                       (local.get $who)
                                        (ref.cast (ref $String)
                                                  (global.get $string:format-ill-formed-dangling))
                                        (local.get $given)
@@ -942,6 +962,7 @@
                                             (i32.add (local.get $needed) (i32.const 1)))
                                  (if (i32.eqz (ref.test (ref $Pair) (local.get $args*)))
                                      (then (call $raise-format:bad-argument-count
+                                                 (local.get $who)
                                                  (local.get $needed)
                                                  (local.get $given)
                                                  (local.get $args))
@@ -955,6 +976,7 @@
                                              (global.get $false))
                                      (then
                                       (call $raise-format:bad-directive-argument
+                                            (local.get $who)
                                             (ref.cast (ref $String)
                                                       (global.get $string:format-bad-character-prefix))
                                             (local.get $value)
@@ -987,6 +1009,7 @@
                                             (i32.add (local.get $needed) (i32.const 1)))
                                  (if (i32.eqz (ref.test (ref $Pair) (local.get $args*)))
                                      (then (call $raise-format:bad-argument-count
+                                                 (local.get $who)
                                                  (local.get $needed)
                                                  (local.get $given)
                                                  (local.get $args))
@@ -1000,6 +1023,7 @@
                                              (global.get $false))
                                      (then
                                       (call $raise-format:bad-directive-argument
+                                            (local.get $who)
                                             (ref.cast (ref $String)
                                                       (global.get $string:format-bad-exact-integer-prefix))
                                             (local.get $value)
@@ -1036,6 +1060,7 @@
                                  (if (i32.ge_u (local.get $i) (local.get $len))
                                      (then
                                       (call $raise-format:ill-formed-pattern
+                                            (local.get $who)
                                             (ref.cast (ref $String)
                                                       (global.get $string:format-ill-formed-dot))
                                             (local.get $given)
@@ -1062,6 +1087,7 @@
                                                  (i32.add (local.get $needed) (i32.const 1)))
                                       (if (i32.eqz (ref.test (ref $Pair) (local.get $args*)))
                                           (then (call $raise-format:bad-argument-count
+                                                      (local.get $who)
                                                       (local.get $needed)
                                                       (local.get $given)
                                                       (local.get $args))
@@ -1101,6 +1127,7 @@
                                                              (local.get $arg-pair)))
                                       (br $loop)))
                                  (call $raise-format:ill-formed-pattern
+                                       (local.get $who)
                                        (ref.cast (ref $String)
                                                  (global.get $string:format-ill-formed-dot))
                                        (local.get $given)
@@ -1118,6 +1145,7 @@
                                             (i32.add (local.get $needed) (i32.const 1)))
                                  (if (i32.eqz (ref.test (ref $Pair) (local.get $args*)))
                                      (then (call $raise-format:bad-argument-count
+                                                 (local.get $who)
                                                  (local.get $needed)
                                                  (local.get $given)
                                                  (local.get $args))
@@ -1157,6 +1185,7 @@
                                             (i32.add (local.get $needed) (i32.const 1)))
                                  (if (i32.eqz (ref.test (ref $Pair) (local.get $args*)))
                                      (then (call $raise-format:bad-argument-count
+                                                 (local.get $who)
                                                  (local.get $needed)
                                                  (local.get $given)
                                                  (local.get $args))
@@ -1199,6 +1228,7 @@
                                   (ref.cast (ref $String)
                                             (global.get $string:format-ill-formed-tag-suffix)))
                             (call $raise-format:ill-formed-pattern
+                                  (local.get $who)
                                   (call $i32growable-array->immutable-string
                                         (local.get $tag-out))
                                   (local.get $given)
@@ -1207,6 +1237,7 @@
 
                (if (i32.gt_u (local.get $given) (local.get $needed))
                    (then (call $raise-format:bad-argument-count
+                               (local.get $who)
                                (local.get $needed)
                                (local.get $given)
                                (local.get $args))
@@ -1231,7 +1262,8 @@
                                (local.get $out))
                          (unreachable)))
                (drop (call $write-string
-                           (call $format
+                           (call $format/with-who
+                                 (global.get $symbol:fprintf)
                                  (local.get $fmt-raw)
                                  (local.get $args))
                            (local.get $out)

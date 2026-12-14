@@ -84,6 +84,14 @@
     (check-equal? after `(#%expression (λ ,args (,name ,@args))) label)
     (printf "flonum single-result ~s: legacy ~s, metadata ~s\n" name before after)))
 
+(test-case "flbit-field fallback agrees with Racket on full-width and partial fields"
+  (for ([v '(1.0 -0.0 1.5)])
+    (for ([range '((0 64) (52 63) (63 64) (51 52) (64 64))])
+      (check-equal? (apply renamed-flbit-field v range)
+                    (apply native-flbit-field v range))))
+  (check-exn #rx"flbit-field: ending index is smaller than starting index\n  ending index: 9"
+             (lambda () (renamed-flbit-field 1.0 64 9))))
+
 (test-case "renamed bindings carry their reviewed facts and unrelated bindings lack those facts"
   (for ([alias (list (cons #'renamed-fl/ 'fl/) (cons #'renamed-fl< 'fl<)
                      (cons #'renamed-flfloor 'flfloor) (cons #'renamed-flbit-field 'flbit-field))])

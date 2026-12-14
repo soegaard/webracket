@@ -183,7 +183,11 @@
                      (lambda () (flbit-field 1.0 65 66))
                      "flbit-field"
                      "(integer-in 0 64)"
-                     "given: CUSTOM-NUMBER"))])
+                     "given: CUSTOM-NUMBER")
+                    (catch-contract/contains?
+                     (lambda () (flbit-field 1.0 2 1))
+                     "flbit-field: ending index is smaller than starting index"
+                     "ending index: CUSTOM-NUMBER"))])
            (error-value->string-handler old)
            ok)))
  (list "flbit-field range errors are catchable with who"
@@ -205,15 +209,11 @@
          "given: 65")
         (catch-contract/contains?
          (lambda () (flbit-field 1.0 2 1))
-         "flbit-field"
-         "start must be <= end")
-        (catch-contract/contains?
-         (lambda () (flbit-field 1.0 0 64))
-         "flbit-field"
-         "result would be outside of WebRacket fixnum range")))
+         "flbit-field: ending index is smaller than starting index\n  ending index: 1")))
  (list "numeric range success cases still work"
        (and (equal? (order-of-magnitude 100) 2)
             (equal? (order-of-magnitude 0.01) -2)
             (equal? (bitwise-bit-field 13 0 3) 5)
             (equal? (bitwise-bit-field 13 2 4) 3)
-            (equal? (flbit-field 1.0 0 1) 0))))
+            (equal? (flbit-field 1.0 0 1) 0)
+            (equal? (flbit-field 1.0 0 64) 4607182418800017408))))

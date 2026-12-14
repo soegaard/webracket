@@ -29,7 +29,7 @@
  (list "format string type errors are catchable with who"
        (catch-contract/contains?
         (lambda () (format 42))
-        "format"
+         "format: contract violation"
         "string?"
         "given: 42"))
  (list "fprintf string type errors are catchable with who"
@@ -43,9 +43,22 @@
          (lambda ()
            (let ([out (open-output-string)])
              (fprintf out 42)))
-         "fprintf"
+         "fprintf: contract violation"
          "string?"
          "given: 42")))
+ (list "fprintf reports its own name for format errors"
+       (let ([out (open-output-string)])
+         (and (catch-contract/contains?
+               (lambda () (fprintf out "~a"))
+               "fprintf: format string requires 1 arguments, given 0")
+              (catch-contract/contains?
+               (lambda () (fprintf out "~q" 1))
+               "fprintf: ill-formed pattern string"
+               "tag `~q` not allowed")
+              (catch-contract/contains?
+               (lambda () (fprintf out "~c" 42))
+               "fprintf: format string requires a character"
+               "bad argument: 42"))))
  (list "format argument count errors are catchable"
        (and
         (catch-contract/contains?

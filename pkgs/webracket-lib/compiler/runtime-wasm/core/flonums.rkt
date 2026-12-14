@@ -22,7 +22,7 @@
     (fl->fx-error:result-for      "result for ")
     (fl->fx-error:outside-fixnum  " would be outside of fixnum range")
     (flbit-field:index            "(integer-in 0 64)")
-    (flbit-field:start<=end       "start must be <= end")))
+    (flbit-field:end-before-start "flbit-field: ending index is smaller than starting index\n  ending index: ")))
 
 ;; flonum-runtime-symbol-constants : (listof symbol?)
 ;;   Declare symbols used by flonum helpers and errors.
@@ -927,10 +927,13 @@
                             (local.get $end))
                       (unreachable)))
             (if (i32.lt_s (local.get $end/i) (local.get $start/i))
-                (then (call $raise-arguments-error
-                            (global.get $symbol:flbit-field)
-                            (global.get $string:flbit-field:start<=end)
-                            (array.new_fixed $Args 0))
+                (then (call $raise
+                            (call $exn:fail:contract/make
+                                  (call $string-append/2
+                                        (global.get $string:flbit-field:end-before-start)
+                                        (call $format/error-value->string (local.get $end)))
+                                  (call $current-continuation-marks (global.get $missing)))
+                            (global.get $true))
                       (unreachable)))
 
             ;; Compute mask for requested width

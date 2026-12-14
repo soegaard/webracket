@@ -125,9 +125,9 @@
          "(integer-in 0 64)"
          "given: 65")
         (catch-contract/contains?
-         (lambda () (flbit-field 1.0 2 1))
-         "flbit-field"
-         "start must be <= end")))
+         (lambda () (flbit-field 1.0 64 9))
+         "flbit-field: ending index is smaller than starting index"
+         "ending index: 9")))
  (list "flbit-field success still works"
        (and (equal? (flbit-field 1.0 0 1) 0)
             (equal? (flbit-field 1.0 52 63) 1023))))

@@ -2993,28 +2993,11 @@ current-parameterization    ; poor-man dynamic parameterization overlay
     (raise-argument-error 'flbit-field "(integer-in 0 64)" end))
   (when (> start end)
     (raise-arguments-error 'flbit-field
-      "start must be <= end" "start" start "end" end))
+      "ending index is smaller than starting index" "ending index" end))
 
-  ;; Get IEEE-754 bytes in a known order (little-endian).
-  (define bs (real->floating-point-bytes a 8 'little-endian))
-
-  ;; Pack bytes into an exact, nonnegative 64-bit integer.
-  (define u64
-    (let loop ([i 0] [acc 0])
-      (if (= i 8)
-          acc
-          (loop (add1 i)
-                (bitwise-ior acc
-                  (arithmetic-shift (bytes-ref bs i) (* 8 i)))))))
-
-  ;; Slice [start, end) from that bitstring.
-  (define width (- end start))
-  (cond
-    [(zero? width) 0]
-    [else
-     (define shifted (arithmetic-shift u64 (- start))) ; right shift
-     (define mask (sub1 (arithmetic-shift 1 width)))   ; (1<<width)-1
-     (bitwise-and shifted mask)]))
+  ;; Use the same byte order in both conversions and treat the sign bit as data.
+  (define bits (integer-bytes->integer (real->floating-point-bytes a 8 #f) #f #f))
+  (bitwise-bit-field bits start end))
 
 
 (define (in-list xs)   'in-list)
