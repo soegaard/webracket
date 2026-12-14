@@ -6,7 +6,7 @@
 (provide prepare-module-runtime prepare-module-core compile-module-artifact compile-module-protocol compile-published-module
          compiler-identity call-with-artifact-config current-artifact-compiler-key current-artifact-core-abi-checks
          current-module-compilation-submit emit-prepared-module-unit!)
-(require json racket/hash
+(require json racket/hash "private/wasm-sections.rkt"
          "cli-lib.rkt" "driver.rkt" "module-artifact.rkt"
          "core-interface.rkt"
          (only-in "assembler.rkt" wat->wasm)
@@ -196,6 +196,7 @@
       [stdlib? #f] [stdlib-io-format-provider? #f]
       [expander-read-provider? #f] [expander-read-syntax-provider? #f]
       [webracket-module-bridge? #f] [frontend-cache? #f]
+      [closed-world? #f] ; Only the final linker sees the complete application.
       [split-runtime? #t] [split-runtime-core-only? #f]
       [split-runtime-provider-runtime? #f] [split-runtime-provider-module? #f]
       [split-runtime-cache-reference? #f] [split-runtime-core-url #f]
@@ -260,6 +261,8 @@
                             i32 (i32.const 1)))
            #:wat (build-path directory ".core-build/core.wat") #:wasm binary)
     (error 'prepare-core "core assembly failed"))
+  (when (webracket-compile-config-strip-wasm-names? cfg)
+    (strip-wasm-name-section! binary))
   (define end-assembly (current-inexact-milliseconds))
   (define interface (build-path directory "core.wri"))
   (write-module-interface! interface

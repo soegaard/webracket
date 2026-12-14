@@ -3,11 +3,13 @@
 ;; Deliberately independent of driver, extractor, and compiler. Linking consumes
 ;; declarations and finished binaries, and only writes copies and a host loader.
 (provide link-module-artifacts)
-(require json "module-artifact.rkt" "private/browser-loader-config.rkt" (only-in "assembler.rkt" runtime))
+(require json file/sha1 "private/wasm-sections.rkt" "module-artifact.rkt" "private/browser-loader-config.rkt" (only-in "assembler.rkt" runtime))
 
 ;; link-module-artifacts : symbol? path-string? (listof path-string?) path-string? -> hash?
 ;;   Validate and order runtime artifacts without reading application sources.
 (define (link-module-artifacts root runtime-path interface-paths destination
+                               #:closed-world? [closed-world? #f] ; Default: reusable core.
+                               #:strip-wasm-names? [strip? #f] ; Default: preserve producer names.
                                #:browser-load-concurrency [browser-load-concurrency default-browser-load-concurrency]) ; Default: 4 browser preparations.
   (unless (browser-load-concurrency? browser-load-concurrency)
     (raise-argument-error 'link-module-artifacts "positive JavaScript-safe integer" browser-load-concurrency))
@@ -75,14 +77,24 @@
   (make-directory* directory)
   (define browser? (eq? (hash-ref sdk 'target) 'browser))
   (define host (build-path directory (if browser? "main.html" "main.js")))
-  ;; copy! : path? string? -> string?
-  ;;   Give the loader local copies so linking works after moving an artifact set.
-  (define (copy! binary hash)
-    (define name (string-append hash ".wasm"))
+  ;; copy! : path? string? [boolean?] -> string?
+  ;;   Apply link options to private copies, including supplied source-free
+  ;;   artifacts. Name each published binary by its final content digest.
+  (define (copy! binary hash [specialize? #f])
+    (define original (and (or strip? specialize?) (file->bytes binary)))
+    (define linked
+      (if specialize?
+          (specialize-core original (filter values (cons provider-binary (hash-values binaries))))
+          original))
+    (define final (if strip? (strip-wasm-names linked) linked))
+    (define changed? (not (eq? original final)))
+    (define name (string-append (if changed? (sha1 (open-input-bytes final)) hash) ".wasm"))
     (define target (build-path directory name))
-    (materialize-artifact! binary target)
+    (if changed?
+        (call-with-atomic-output-file target (lambda (out tmp) (write-bytes final out)))
+        (materialize-artifact! binary target))
     name)
-  (define core-reference (copy! core core-hash))
+  (define core-reference (copy! core core-hash closed-world?))
   (define provider-reference (and provider-binary (copy! provider-binary (hash-ref sdk 'wasm-hash))))
   (define references
     (for/hasheq ([id (in-list order)])
@@ -107,8 +119,8 @@
     (hasheq 'operation "link" 'host (path->string host)
             'browserLoadConcurrency (and browser? browser-load-concurrency)
             'modules (map symbol->string order)
-            'coreBytes (file-size core)
-            'moduleBytes (for/sum ([binary (in-hash-values binaries)]) (file-size binary))
+            'coreBytes (file-size (build-path directory core-reference))
+            'moduleBytes (for/sum ([name (in-hash-values references)]) (file-size (build-path directory name)))
             'hostBytes (file-size host)
             'sourceExtractions 0 'compilations 0 'assemblies 0
             'milliseconds (- (current-inexact-milliseconds) started)))

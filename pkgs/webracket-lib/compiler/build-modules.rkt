@@ -1014,6 +1014,7 @@
             (check-artifact-binary! path (read-module-interface path)))
           (set! link-key
                 (artifact-digest (list compiler-key root-id
+                                       (webracket-compile-config-closed-world? cfg)
                                        (and (eq? target 'browser) browser-load-concurrency)
                                        (for/list ([id (in-list (sort (hash-keys runtimes) symbol<?))])
                                          (define d (read-module-interface (hash-ref runtimes id)))
@@ -1029,6 +1030,8 @@
             [hit (set! link-result old-link) (event! 'reuse-link root-id (hasheq 'milliseconds 0))]
             [else
              (set! link-result (link-module-artifacts root-id core-path (map (lambda (id) (hash-ref runtimes id)) (sort (hash-keys runtimes) symbol<?)) (stage-directory 'link root-id)
+                                                       #:closed-world? (webracket-compile-config-closed-world? cfg)
+                                                       #:strip-wasm-names? (webracket-compile-config-strip-wasm-names? cfg)
                                                        #:browser-load-concurrency browser-load-concurrency))
              (event! 'link root-id link-result)])
           (void)))))
@@ -1089,10 +1092,8 @@
                    (hash-ref expansion-metrics 'expansionPoolMilliseconds)
                    (+ expansion-time (sum "recover" 'recoveryMilliseconds)))
                (hash-ref worker-metrics 'workerPoolMilliseconds) (sum "link" 'milliseconds))
-            'coreBytes (and (not compile-only?) (file-size (artifact-binary-path core-path (read-module-interface core-path))))
-            'moduleBytes (and (not compile-only?) (for/sum ([p (in-list (hash-values runtimes))])
-                           (define d (read-module-interface p))
-                           (if (file-exists? (artifact-binary-path p d)) (file-size (artifact-binary-path p d)) 0)))
+            'coreBytes (and link-result (hash-ref link-result 'coreBytes))
+            'moduleBytes (and link-result (hash-ref link-result 'moduleBytes))
             'milliseconds elapsed
             'events ordered))
   (call-with-output-file (build-path destination "build.json") (lambda (out) (write-json result out) (newline out)) #:exists 'replace)

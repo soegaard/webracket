@@ -70,6 +70,42 @@ webracket --browser --dest generated program.rkt
 }
 
 
+@section[#:tag "production-builds"]{Production Builds}
+
+Development builds keep Wasm debugging names. Use @tt{--production} to
+omit them from generated Wasm files. This preset keeps the shared runtime
+interface and Racket reflection, including procedure names, realms, arities
+and primitive tables. Wasm stack traces and profiles may show numeric indices.
+An explicit @tt{--no-strip-wasm-names} overrides the preset in either order.
+The compiler leaves externally hosted and cache-referenced runtimes alone.
+
+@shellblock{
+webracket --browser --production --dest local/app main.rkt
+racket -l webracket/precompress -- --dest local/deploy local/app/main.html
+}
+
+Run the second command when preparing a deployment. It compresses the
+loader and referenced Wasm files with Brotli and reuses unchanged files.
+See @secref["brotli-deployment"] for server configuration.
+
+For a single application whose Wasm modules are all known at link time,
+@tt{--closed-world} additionally allows the linker to omit private core
+exports unused by the package. It preserves host entry points, initialization
+hooks and the Racket primitive inventory. The option works independently
+of @tt{--production} and requires a final link with a local split runtime.
+It is incompatible with @tt{--no-split-runtime}, @tt{--split-runtime-core-url},
+@tt{--split-runtime-cache-reference} and @tt{--compile-only}.
+
+@shellblock{
+webracket --browser --production --closed-world --dest local/app main.rkt
+}
+
+Use the shared runtime when several applications share one deployment or
+when additional Wasm modules or host code may need private core exports.
+Specializing applications independently can increase the total download
+across a site. With @tt{--separate-modules}, changing only
+@tt{--closed-world} relinks the application while retaining reusable artifacts.
+
 @section[#:tag "separate-compilation"]{Separate Module Compilation}
 
 Separate module compilation is an opt-in, experimental build mode. It emits an
@@ -879,6 +915,11 @@ Debug and inspection options:
   @item{@(flag "--timings"): Print timing breakdown for compilation stages.}
   @item{@(flag "--no-pretty-wat"): Write @tt{.wat} without pretty formatting (default).}
   @item{@(flag "--pretty-wat"): Write @tt{.wat} with pretty formatting.}
+  @item{@(flag "--production") omits Wasm debugging names by default.
+        See @secref["production-builds"].}
+  @item{@(flag "--strip-wasm-names") removes custom @tt{name} sections.
+        @(flag "--no-strip-wasm-names") keeps them.}
+  @item{@(flag "--closed-world") limits private runtime exports to the linked package.}
 ]
 
 Virtual filesystem options:

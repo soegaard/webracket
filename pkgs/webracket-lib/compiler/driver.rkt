@@ -36,6 +36,7 @@
 ;;;
 
 (require "runtime-wasm/packed-constants.rkt"
+         "private/wasm-sections.rkt"
          "private/require-paths.rkt"
          (only-in syntax/modread    with-module-reading-parameterization)
          (only-in racket/path       file-name-from-path
@@ -43,7 +44,8 @@
                                     normalize-path
                                     path-only
                                     path-get-extension)
-         (only-in racket/file       delete-directory/files
+         (only-in racket/file       call-with-atomic-output-file
+                                    delete-directory/files
                                     file->bytes
                                     find-files
                                     make-directory*
@@ -5305,9 +5307,8 @@
   (if browser?
       (path->string
        (find-relative-path
-        (path->complete-path (or (path-only out-host) (current-directory))
-                             (current-directory))
-        (path->complete-path out-wasm (current-directory))))
+        (simplify-path (path->complete-path (or (path-only out-host) (current-directory))) #f)
+        (simplify-path (path->complete-path out-wasm) #f)))
       out-wasm))
 
 
@@ -5348,6 +5349,7 @@
          #:split-runtime-provider-runtime? [split-runtime-provider-runtime? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
          #:split-runtime-ffi-module-explicit? [split-runtime-ffi-module-explicit? #f]
+         #:closed-world?     [closed-world? #f]
          #:strip-wasm-names? [strip-wasm-names? #f]
          ;; Program Debug
          #:print-top-level-results? print-top-level-results?
@@ -5718,6 +5720,7 @@
             (split-runtime-provider-module? ,split-runtime-provider-module?)
             (split-runtime-provider-runtime? ,split-runtime-provider-runtime?)
             (split-runtime-ffi-module? ,split-runtime-ffi-module/effective?)
+            (closed-world? ,closed-world?)
             (strip-wasm-names? ,strip-wasm-names?)
             (print-top-level-results? ,print-top-level-results?)
             (internal-bind-treelist-debug-shape?
@@ -6291,9 +6294,14 @@
   (define runtime-wat
     (and split-runtime-sidecar-path-needed?
          (split-runtime-wat-path out-wat runtime-fingerprint pretty-wat?)))
-  (define runtime-wasm
-    (and split-runtime-sidecar-path-needed?
-         (split-runtime-wasm-path out-wasm runtime-fingerprint)))
+  ;; The runtime cache always holds a reusable named binary. Keep materialized
+  ;; variants distinct so successive builds cannot break an existing loader.
+  ;; sidecar-key : string? -> string?
+  ;;   Distinguish name stripping without changing the shared assembler cache.
+  (define (sidecar-key fingerprint)
+    (if strip-wasm-names?
+        (split-runtime-core-cache-key-fingerprint (list 'strip-names fingerprint))
+        fingerprint))
   (define ffi-fingerprint
     (and split-ffi-module
          (split-runtime-sidecar-fingerprint
@@ -6304,7 +6312,7 @@
          (split-runtime-ffi-wat-path out-wat ffi-fingerprint pretty-wat?)))
   (define ffi-wasm
     (and split-ffi-module
-         (split-runtime-ffi-wasm-path out-wasm ffi-fingerprint)))
+         (split-runtime-ffi-wasm-path out-wasm (sidecar-key ffi-fingerprint))))
   (define provider-fingerprint
     (and split-provider-cache-key
          (split-runtime-core-cache-key-fingerprint split-provider-cache-key)))
@@ -6316,7 +6324,17 @@
   (define provider-wasm
     (and provider-fingerprint
          (content-addressed-sidecar-path out-wasm "webracket-providers"
-                                          provider-fingerprint ".wasm")))
+                                          (sidecar-key provider-fingerprint) ".wasm")))
+  (define runtime-wasm
+    (and split-runtime-sidecar-path-needed?
+         (split-runtime-wasm-path
+          out-wasm
+          (sidecar-key
+           (if closed-world?
+               (split-runtime-core-cache-key-fingerprint
+                (list 'closed-world runtime-fingerprint provider-fingerprint ffi-fingerprint
+                      (split-runtime-modules-import-forms split-modules)))
+               runtime-fingerprint)))))
   (define sidecar-output-files
     (append
      (if split-runtime-sidecar-path-needed?
@@ -6421,22 +6439,19 @@
     (error 'drive-compilation
            (~a "wat->wasm failed to produce bytecode for " filename)))
   (when (and strip-wasm-names? (not core-artifact-only?))
-    (strip-wasm-name-section! 'drive-compilation
-                              out-wasm
-                              #:exec-path-from-shell? exec-path-from-shell?)
-    (when (and split-runtime? (not artifact-only?)
-               (not split-runtime-cache-reference?)
-               (not split-runtime-core-url))
-      (strip-wasm-name-section! 'drive-compilation
-                                runtime-wasm
-                                #:exec-path-from-shell? exec-path-from-shell?))
-    (when provider-wasm
-      (strip-wasm-name-section! 'drive-compilation provider-wasm
-                                #:exec-path-from-shell? exec-path-from-shell?))
-    (when split-ffi-module
-      (strip-wasm-name-section! 'drive-compilation
-                                ffi-wasm
-                                #:exec-path-from-shell? exec-path-from-shell?)))
+    (strip-wasm-name-section! out-wasm)
+    (when (and materialize-split-runtime-sidecar? (not closed-world?))
+      (strip-wasm-name-section! runtime-wasm))
+    (when provider-wasm (strip-wasm-name-section! provider-wasm))
+    (when split-ffi-module (strip-wasm-name-section! ffi-wasm)))
+  (when (and closed-world? materialize-split-runtime-sidecar?)
+    (define reduced
+      (specialize-core (file->bytes runtime-wasm)
+                       (filter values (list out-wasm provider-wasm ffi-wasm))))
+    (call-with-atomic-output-file
+     runtime-wasm
+     (lambda (out tmp)
+       (write-bytes (if strip-wasm-names? (strip-wasm-names reduced) reduced) out))))
   (unless core-artifact-only?
     (ensure-generated-file-exists! 'drive-compilation out-wasm "Wasm bytecode file"))
   (when (and split-runtime? (not artifact-only?)
@@ -9237,47 +9252,6 @@
            (string-append
             "found `wasm-tools` in PATH but could not run `wasm-tools parse --help`.\n"
             "Check the installation and executable permissions."))))
-
-;; strip-wasm-name-section! : symbol? path-string? [#:exec-path-from-shell? boolean?] -> void?
-;;   Remove the custom `name` section from a generated Wasm file.
-(define (strip-wasm-name-section! who
-                                  wasm-path
-                                  #:exec-path-from-shell? [exec-path-from-shell? #t])
-  (define (path-arg path)
-    (path->string (path->complete-path path (current-directory))))
-  (define wasm-tools-path
-    (wasm-tools-executable #:who who
-                           #:missing-purpose "strip Wasm custom name sections"
-                           #:exec-path-from-shell? exec-path-from-shell?))
-  (define tmp-path
-    (make-temporary-file
-     "webracket-strip-wasm-names-~a.wasm"
-     #f
-     (or (path-only wasm-path) (current-directory))))
-  (define success? #t)
-  (define strip-output
-    (with-output-to-string
-      (lambda ()
-        (set! success?
-              (system* wasm-tools-path
-                       "strip"
-                       "-d"
-                       "^name$"
-                       (path-arg wasm-path)
-                       "-o"
-                       (path-arg tmp-path))))))
-  (cond
-    [success?
-     (rename-file-or-directory tmp-path wasm-path #t)]
-    [else
-     (with-handlers ([exn:fail:filesystem? void])
-       (delete-file tmp-path))
-     (error who
-            (string-append
-             "wasm-tools failed to strip the Wasm name section from "
-             (path->string wasm-path)
-             "\n"
-             strip-output))]))
 
 ;;;
 ;;; READ MODULE

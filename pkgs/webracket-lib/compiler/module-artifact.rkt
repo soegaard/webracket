@@ -7,7 +7,7 @@
          check-module-id! artifact-binary-path check-artifact-binary!
          materialize-artifact! wasm-export-names current-module-interface-cache check-unavailable-exports!
          (all-from-out "module-identity.rkt"))
-(require file/sha1 "module-identity.rkt")
+(require "private/wasm-sections.rkt" file/sha1 "module-identity.rkt")
 
 ;; A serial build scopes this cache to immutable generations and checks their
 ;; content digests before publishing. Writers invalidate entries they replace.
@@ -166,44 +166,6 @@
   (unless (and (file-exists? target)
                (equal? (artifact-file-digest source) (artifact-file-digest target)))
     (copy-file source target #t)))
-
-;; wasm-export-names : path-string? -> (listof string?)
-;;   Read the standard export section without invoking a compiler or assembler.
-(define (wasm-export-names path)
-  (call-with-input-file path
-    (lambda (in)
-      (unless (equal? (read-bytes 8 in) #"\0asm\1\0\0\0")
-        (error 'module-link "invalid Wasm header: ~a" path))
-      ;; u32 : input-port? -> exact-nonnegative-integer?
-      ;;   Decode a bounded unsigned LEB128 length or index.
-      (define (u32 p)
-        (let loop ([shift 0] [n 0])
-          (define b (read-byte p))
-          (when (or (eof-object? b) (> shift 28) (and (= shift 28) (> b 15)))
-            (error 'module-link "invalid Wasm integer: ~a" path))
-          (define result (bitwise-ior n (arithmetic-shift (bitwise-and b 127) shift)))
-          (if (< b 128) result (loop (+ shift 7) result))))
-      (let loop ()
-        (define id (read-byte in))
-        (cond
-          [(eof-object? id) '()]
-          [else
-           (define length (u32 in))
-           (define bytes (read-bytes length in))
-           (unless (and (bytes? bytes) (= (bytes-length bytes) length))
-             (error 'module-link "truncated Wasm section: ~a" path))
-           (cond
-             [(= id 7)
-              (define exports (open-input-bytes bytes))
-              (for/list ([_ (in-range (u32 exports))])
-                (define size (u32 exports))
-                (define name (read-bytes size exports))
-                (unless (and (bytes? name) (= (bytes-length name) size))
-                  (error 'module-link "truncated Wasm export: ~a" path))
-                (read-byte exports)
-                (u32 exports)
-                (bytes->string/utf-8 name))]
-             [else (loop)])])))))
 
 ;; check-artifact-binary! : path-string? hash? -> path?
 ;;   Reject stale or damaged binaries before writing a loader.

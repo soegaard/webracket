@@ -52,6 +52,7 @@
    alpha-rename-profile?                  ; print alpha-rename pass diagnostics
    simplify-profile?                      ; print simplify-LFE diagnostics
    pretty-wat?                            ; pretty-print emitted WAT
+   closed-world?                          ; limit private core exports at final link
    strip-wasm-names?                      ; strip Wasm custom name sections after assembly
    exec-path-from-shell?                   ; fall back to login-shell PATH/MANPATH when a compiler tool is absent
    enable-simplify?                       ; enable the early simplify pass
@@ -112,6 +113,7 @@
     (alpha-rename-profile? . ,(webracket-compile-config-alpha-rename-profile? cfg))
     (simplify-profile? . ,(webracket-compile-config-simplify-profile? cfg))
     (pretty-wat? . ,(webracket-compile-config-pretty-wat? cfg))
+    (closed-world? . ,(webracket-compile-config-closed-world? cfg))
     (strip-wasm-names? . ,(webracket-compile-config-strip-wasm-names? cfg))
     (exec-path-from-shell? . ,(webracket-compile-config-exec-path-from-shell? cfg))
     (enable-simplify? . ,(webracket-compile-config-enable-simplify? cfg))
@@ -179,6 +181,7 @@
    (ref 'alpha-rename-profile?)
    (ref 'simplify-profile?)
    (ref 'pretty-wat?)
+   (ref/default 'closed-world? #f)
    (ref/default 'strip-wasm-names? #f)
    (ref/default 'exec-path-from-shell? #t)
    (ref 'enable-simplify?)
@@ -343,6 +346,8 @@
     "  -n, --node                 Generate Node.js output (default).\n"
     "  --dest <dir>               Write default outputs under <dir>.\n"
     "  -r, --run                  Run after compilation (Node mode only).\n"
+    "  --production               Omit Wasm debugging names by default.\n"
+    "  --closed-world             Limit private runtime exports to this package.\n"
     "  --no-split-runtime         Emit a monolithic Wasm module.\n"
     "  --separate-modules         Incrementally build independent module artifacts (experimental).\n"
     "  --jobs <N>                 Bound separate-module expansion and Wasm workers (default: 1).\n"
@@ -397,7 +402,9 @@
   (define alpha-rename-profile? #f)
   (define simplify-profile? #f)
   (define pretty-wat? #f)
-  (define strip-wasm-names? #f)
+  (define production? #f)
+  (define closed-world? #f)
+  (define strip-wasm-names? 'auto)
   (define exec-path-from-shell? #t)
   (define list-primitives? #f)
   (define list-provider-slices? #f)
@@ -704,6 +711,12 @@
                        (set! pretty-wat? #t)]
      [("--no-pretty-wat") "Write .wat without pretty formatting (default)"
                           (set! pretty-wat? #f)]
+     [("--production")
+      "Strip Wasm debugging names by default, preserving Racket reflection"
+      (set! production? #t)]
+     [("--closed-world")
+      "Limit private split runtime exports to the linked package"
+      (set! closed-world? #t)]
      [("--strip-wasm-names")
       "Strip custom name sections from emitted .wasm files"
       (set! strip-wasm-names? #t)]
@@ -945,6 +958,10 @@
      (set! source-filename (car positional-filenames))
      (when (and (not separate-modules?) (positive? (hash-count module-options)))
        (raise-user-error 'webracket "artifact build options require --separate-modules"))
+     (when (and closed-world?
+                (or (not split-runtime?) split-runtime-core-url split-runtime-cache-reference?
+                    (hash-ref module-options 'compile-only? #f)))
+       (raise-user-error 'webracket "--closed-world requires a final link with a local split runtime"))
      (define cfg
       (webracket-compile-config
        run-after
@@ -960,7 +977,8 @@
        alpha-rename-profile?
        simplify-profile?
        pretty-wat?
-       strip-wasm-names?
+       closed-world?
+       (if (eq? strip-wasm-names? 'auto) production? strip-wasm-names?)
        exec-path-from-shell?
        enable-simplify?
        debug-allocations?
@@ -1029,6 +1047,7 @@
                        #:alpha-rename-profile? (webracket-compile-config-alpha-rename-profile? cfg)
                        #:simplify-profile? (webracket-compile-config-simplify-profile? cfg)
                        #:pretty-wat? (webracket-compile-config-pretty-wat? cfg)
+                       #:closed-world? (webracket-compile-config-closed-world? cfg)
                        #:strip-wasm-names?
                        (webracket-compile-config-strip-wasm-names? cfg)
                        #:exec-path-from-shell?
