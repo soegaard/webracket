@@ -313,9 +313,11 @@
                      (set! callback-calls (cons call callback-calls))]
                     ;; An environment-free receiver can already contain the
                     ;; entire loop. It has no closure prefix or private worker.
-                    [(and local-loops? (zero? prefix) (= (entry-arity target) 2)
-                          (inline-callback? (car args)))
-                     (set! callback-calls (cons (local-loop-call call) callback-calls))])
+                    [(and local-loops? (zero? prefix) (= (entry-arity target) 2))
+                     (for ([arg (in-list args)] [position (in-naturals)]
+                           #:when (inline-callback? arg))
+                       (set! callback-calls
+                             (cons (local-loop-call call position) callback-calls)))])
                   call]
                  [else original]))]
          [else original])]))

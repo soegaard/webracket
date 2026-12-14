@@ -840,6 +840,27 @@
                          #rx"[(]return_call [$]label[.]cb[0-9]+[.]env2[.]scalar [(]local.get [$]cb0")])
           (check-equal? (regexp-match? pattern wat) ordinary?))))
 
+    (test-case (format "a second-argument predicate can short-circuit a local loop ~a" lane)
+      (define source (build-path work "predicate-loop.rkt"))
+      (write-program source
+        '(let ()
+           (define (all-before n ok?)
+             (let loop ([i 0])
+               (or (= i n) (and (ok? i) (loop (add1 i))))))
+           (define (exercise limit)
+             (define seen '())
+             (define answer
+               (all-before (begin (set! seen '(start)) 8)
+                           (lambda (x) (set! seen (cons x seen)) (< x limit))))
+             (list answer seen))
+           (exercise 2)))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "predicate-loop-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) '(#f (2 1 0 start)))
+      (check-regexp-match #rx"[(]call [$]label[.]cb[0-9]+[.]env2[.]scalar " wat))
+
     (test-case (format "five through nine direct operands retain order and tail calls ~a" lane)
       (define source (build-path work "nine-direct.rkt"))
       (write-program source
