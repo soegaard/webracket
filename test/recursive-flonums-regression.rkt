@@ -1,6 +1,10 @@
 #lang racket/base
 
-(require rackunit "../pkgs/webracket-lib/compiler/private/recursive-flonums.rkt")
+(require rackunit racket/list
+         "../pkgs/webracket-lib/compiler/private/recursive-flonums.rkt"
+         "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+                  current-debug-allocations? current-debug-procedures?))
 
 (define x '(local.get $x))
 (define one '(struct.new $Flonum (i32.const 0) (f64.const 1.0)))
@@ -27,6 +31,20 @@
                (then ,(if flip? leaf branch)) (else ,(if flip? branch leaf))))))
 
 (module+ test
+  (test-case "only registered scalar entries without instrumentation get private workers"
+    (define functions (list (candidate)))
+    ;; lower : hash? -> list?
+    ;;   Use the same registration and debug gates as the compiler.
+    (define (lower entries)
+      (specialize-recursive-arithmetic functions (make-hasheq) entries))
+    (define entries (hasheq '$walk 1))
+    (check-eq? (lower (hasheq)) functions)
+    (check-eq? (parameterize ([current-debug-allocations? #t]) (lower entries)) functions)
+    (check-eq? (parameterize ([current-debug-procedures? #t]) (lower entries)) functions)
+    (define result (lower entries))
+    (check-equal? (map cadr result) '($walk.rec-f64 $walk))
+    (check-false (regexp-match? #rx"Flonum|ref eq|[$]clos" (format "~s" (car result))))
+    (check-equal? (last (cadr result)) (last (car functions))))
   (test-case "a direct non-tail recursive call preserves the flonum invariant"
     (define plan (analyze-flonum-recurrence (candidate)))
     (check-equal? (recurrence-base plan) x)

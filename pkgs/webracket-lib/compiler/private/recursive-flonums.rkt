@@ -1,7 +1,7 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
-(provide analyze-flonum-recurrence (struct-out recurrence))
+(require racket/list racket/match "wasm-utils.rkt")
+(provide analyze-flonum-recurrence (struct-out recurrence) emit-flonum-recurrence)
 
 ;; The test selects the base case. Each step binds one fresh f64 in source
 ;; order. A self application uses the same representation as its argument.
@@ -83,3 +83,39 @@
             (and recursive? (recurrence arg base-test base (reverse steps) (binary op a b)))]
            [_ (decline)]))]
       [_ #f])))
+
+;; emit-flonum-recurrence : datum? recurrence? -> (values datum? datum?)
+;;   Keep the boxed entry for other types. Only the private worker can call
+;;   itself with a raw parameter and consume the raw result.
+(define (emit-flonum-recurrence f plan)
+  (match-define (recurrence arg test base steps result) plan)
+  (define name (string->symbol (format "~a.rec-f64" (cadr f))))
+  (define input `(local.get ,arg))
+  (define payload (flonum-payload input))
+  ;; entry-test : datum? -> datum?
+  ;;   At the boundary the sole variable in the comparison is still boxed.
+  (define (entry-test w)
+    (match w
+      [`(local.get ,(== arg)) payload]
+      [(? pair?) (map entry-test w)]
+      [_ w]))
+  (define guard
+    `(if (ref.test (ref $Flonum) ,input)
+         (then
+          ;; A base case returning its argument must preserve eq? identity.
+          ,@(if (equal? base input)
+                `((if ,(entry-test test) (then (return ,input))))
+                '())
+          (return (struct.new $Flonum (i32.const 0) (call ,name ,payload))))))
+  (define worker
+    `(func ,name (param ,arg f64) (result f64)
+           ,@(for/list ([step (in-list steps)]) `(local ,(car step) f64))
+           (if (result f64) ,test
+               (then ,base)
+               (else
+                ,@(for/list ([step (in-list steps)])
+                    (match step
+                      [`(,x (self ,a)) `(local.set ,x (call ,name ,a))]
+                      [`(,x ,v)        `(local.set ,x ,v)]))
+                ,result))))
+  (values (append (drop-right f 1) (list guard (last f))) worker))

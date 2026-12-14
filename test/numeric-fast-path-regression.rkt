@@ -13,6 +13,18 @@
 
 (define-runtime-path repo "..")
 
+(define recursive-flonums
+  '(let ()
+     (define (tree n)
+       (if (< n 2.0) n (+ (tree (- n 1.0)) (tree (- n 2.0)))))
+     (define (product n)
+       (if (> n 1.0) (* n (product (- n 1.0))) 1.0))
+     (define (identity-check x) (eq? x (tree x)))
+     (list (tree 12.0) (tree 4.5) (product 5.0) (product +nan.0)
+           (identity-check (- 0.75 1.5)) (eqv? -0.0 (tree -0.0))
+           (tree 0) (tree 1/2) (tree 4) (product 6)
+           (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (tree 'bad)))))
+
 (define arithmetic
   '(let ()
      (define (calc x y) (list (+ x y) (- x y) (* x y)))
@@ -282,6 +294,28 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "recursive f64 workers preserve boxed entry semantics in both module layouts"
+        (for ([split? '(#t #f)])
+          (define wat
+            (check-program work (if split? "recursive-fl" "recursive-fl-standalone")
+                           recursive-flonums split?))
+          (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]rec-f64 " wat)) 2)
+          ;; Each entry delegates once, and the two recurrences have three self calls.
+          (check-equal? (length (regexp-match* #rx"[(]call [^ ]+[.]rec-f64 " wat)) 5)))
+      (test-case "recursive effects, captured values and exact base results keep the boxed path"
+        (define program
+          '(let ()
+             (define visits 0)
+             (define (count n)
+               (set! visits (add1 visits))
+               (if (< n 1.0) n (+ n (count (- n 1.0)))))
+             (define (mixed n)
+               (if (< n 1.0) 0 (* n (mixed (- n 1.0)))))
+             (define (offset d)
+               (define (walk n) (if (< n 1.0) n (+ d (walk (- n 1.0)))))
+               (walk 4.0))
+             (list (count 4.0) visits (exact? (mixed 5.0)) (offset 1.5))))
+        (check-false (string-contains? (check-program work "recursive-boxed" program) ".rec-f64")))
       (test-case "vector storage is fresh in loops and allocated only on the chosen branch"
         (define program
           `(let ()

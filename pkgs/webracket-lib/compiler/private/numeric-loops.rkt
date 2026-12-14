@@ -4,6 +4,7 @@
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
+         "recursive-flonums.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -572,6 +573,8 @@
   (define control (make-hasheq))
   (define vector-workers (make-hasheq))
   (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
+  (define flonum-workers '())
+  (define flonum-entries (make-hasheq))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
     (define name (cadr f))
@@ -619,9 +622,14 @@
         (for-each scan (cdr x))))
     ;; A recursive worker may do its reads before the local loop that calls it.
     ;; Require repeated dynamic indices to justify adding a module-local helper.
-    (when (and self-call? (>= indexed-reads 2) (not instrumented?)
-               (hash-has-key? scalar-prefixes name))
-      (hash-set! vector-workers name #t))
+    (when (and self-call? (not instrumented?) (hash-has-key? scalar-prefixes name))
+      (cond
+        [(>= indexed-reads 2) (hash-set! vector-workers name #t)]
+        [(and (zero? indexed-reads) (not self-tail?) (analyze-flonum-recurrence f))
+         => (lambda (plan)
+              (define-values (entry worker) (emit-flonum-recurrence f plan))
+              (hash-set! flonum-entries name entry)
+              (set! flonum-workers (cons worker flonum-workers)))]))
     ;; Limit code growth to scalar workers consuming a binary callback.
     (define prefix (and binary-call? (hash-ref scalar-prefixes name #f)))
     (when (and (or identity-test? (and prefix (or eq-call? self-tail?))) (not instrumented?))
@@ -668,11 +676,16 @@
        `(,kind $loop-fx-dec (local.get ,v))]
       [(? pair?) (map rewrite-worker x)]
       [_ x]))
-  (if (and (null? roots) (hash-empty? control) (hash-empty? vector-workers))
-      functions
+  (cond
+    [(and (null? roots) (hash-empty? control) (hash-empty? vector-workers) (null? flonum-workers))
+     functions]
+    [else
+     (append
+      (reverse flonum-workers)
       (for/list ([f (in-list functions)])
         (cond
           [(not (eq? (car f) 'func)) f]
+          [(hash-ref flonum-entries (cadr f) #f) => values]
           [(hash-ref selected (cadr f) #f) (rewrite f)]
           [else
            (define name (cadr f))
@@ -680,4 +693,4 @@
              (if (hash-has-key? control name)
                  (simplify-scalar-control f (hash-ref control name))
                  f))
-           (if (hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body)) body)]))))
+           (if (hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body)) body)])))]))
