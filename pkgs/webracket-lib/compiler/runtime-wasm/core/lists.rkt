@@ -448,16 +448,17 @@
     $remw*))
 
 ;; single-list-loop : symbol? -> datum?
-;;   Check the single head before constructing the generic list of lists.
-;;   Leave invalid heads to the original validator. Select the callback
-;;   once, before any effects, so the generic path never repeats a callback.
+;;   Select the unary callback before allocating the generic list of lists.
+;;   Validate its entire input before any effects. Unsupported callbacks
+;;   use the generic validator instead, so no input is validated twice.
 (define (single-list-loop who)
   (define collect? (eq? who '$symbol:map))
   (define arg      '(struct.get $Pair $a (local.get $pair)))
   ;; traverse : datum? -> (listof datum?)
   ;;   Emit the shared traversal with the selected unary call.
   (define (traverse invoke)
-    `((local.set $cur (local.get $xs0))
+    `((drop (call $list-length/validate/who (global.get ,who) (local.get $xs0)))
+      (local.set $cur (local.get $xs0))
       ,@(if collect? '((local.set $res (global.get $null))) '())
       (loop $single
             (if (ref.eq (local.get $cur) (global.get $null))
@@ -484,8 +485,6 @@
             (br $single))))
   `(block $generic
           (br_if $generic (i32.eqz (ref.eq (local.get $rest) (global.get $null))))
-          (br_if $generic (i32.eqz (i32.or (ref.eq (local.get $xs0) (global.get $null))
-                                           (ref.test (ref $Pair) (local.get $xs0)))))
           ,@(if collect?
                 `((if (ref.eq (local.get $f) (global.get $prim:cdr))
                       (then ,@(traverse `(call $cdr ,arg)))))
@@ -3145,9 +3144,9 @@
                                          (local.get $xs0)
                                          (local.get $rest)))
 
-             ;; 3) Walk outer list xss to count #lists; ensure xss is proper and each element is a list head
-             (local.set $nlists (call $validate-list-args
-                                      (global.get $symbol:map)
+             ;; 3) Validate proper lists and equal lengths before invoking proc.
+             (local.set $nlists (call $validate-andmap-ormap-lists
+                                      (global.get $symbol:map) (local.get $proc)
                                       (local.get $xss)))
 
              ;; Racket's map requires at least one list argument
@@ -3163,7 +3162,7 @@
              (local.set $call  (array.new $Args (global.get $null) (local.get $nlists)))
              (call $seed-list-args (local.get $xss) (local.get $lists))
 
-             ;; 5) Main loop: stop at the shortest list
+             ;; 5) Traverse the equal-length inputs in lockstep.
              (local.set $acc (global.get $null))
 
              (loop $loop
@@ -3546,9 +3545,9 @@
                                          (local.get $xs0)
                                          (local.get $rest)))
 
-             ;; 3) Walk outer list xss to count #lists; ensure xss is proper and each element is a list head
-             (local.set $nlists (call $validate-list-args
-                                      (global.get $symbol:for-each)
+             ;; 3) Validate proper lists and equal lengths before invoking proc.
+             (local.set $nlists (call $validate-andmap-ormap-lists
+                                      (global.get $symbol:for-each) (local.get $proc)
                                       (local.get $xss)))
 
              ;; Racket's for-each requires at least one list argument
@@ -3564,7 +3563,7 @@
              (local.set $call  (array.new $Args (global.get $null) (local.get $nlists)))
              (call $seed-list-args (local.get $xss) (local.get $lists))
 
-             ;; 5) Main loop: stop at the shortest list
+             ;; 5) Traverse the equal-length inputs in lockstep.
              (loop $loop
                    ;; (a) Check state of all lists; determine if we stop
                    (local.set $stop (i32.const 0))

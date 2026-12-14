@@ -44,6 +44,21 @@
 (define list-plain-given "given: #(struct list-plain)")
 
 (list
+   (list "map and for-each validate every list before the first callback"
+         (let ([calls 0])
+           (define (one x) (set! calls (add1 calls)) x)
+           (define (two x y) (set! calls (add1 calls)) x)
+           (define (many . xs) (set! calls (add1 calls)) xs)
+           (list
+            (catch-contract/contains? (lambda () (map one '(1 . 2))) "map" "list?")
+            (catch-contract/contains? (lambda () (for-each one '(1 . 2))) "for-each" "list?")
+            (catch-contract/contains? (lambda () (map two '(1 2) '(3 . 4))) "map" "list?")
+            (catch-contract/contains? (lambda () (for-each two '(1 . 2) '(3 4))) "for-each" "list?")
+            (catch-contract/contains? (lambda () (map two '(1 2) '(3))) "map" "same size")
+            (catch-contract/contains? (lambda () (for-each two '() '(3))) "for-each" "same size")
+            (catch-contract/contains? (lambda () (for-each many '(1) '(2) '(3 4)))
+                                      "for-each" "same size")
+            (zero? calls))))
    (list "mutable pair operations reject non-mpairs with who"
          (and
           (catch-contract/contains?
