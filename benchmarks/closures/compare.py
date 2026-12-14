@@ -114,7 +114,8 @@ def compare(racket, hoot, output):
     rows = {}
     for case in cases:
         name = case['name']
-        rows[name] = dict(iterations=case['iterations'], language=case['language'])
+        rows[name] = dict(iterations=case['iterations'], language=case['language'],
+                          numeric=case['numeric'])
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
@@ -188,9 +189,11 @@ def metadata(report):
 #   Compare the two cohorts from the same run and isolate the two large outliers.
 def groups_for(rows, cases):
     groups = {}
-    new = [r for r in rows if cases[r['name']].get('language')]
+    # Preserve the 42 + 6 split for older reports and the first48 selection.
+    cohort = 'numeric' if any(c.get('numeric') for c in cases.values()) else 'language'
+    new = [r for r in rows if cases[r['name']].get(cohort)]
     if new and len(new) < len(rows):
-        groups['Previous'] = [r for r in rows if not cases[r['name']].get('language')]
+        groups['Previous'] = [r for r in rows if not cases[r['name']].get(cohort)]
         groups['New'] = new
     for name in ('lattice2', 'parsing'):
         if name in cases and len(rows) > 1:

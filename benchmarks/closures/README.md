@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 48 Scheme programs exercise closure allocation, calling conventions,
+These 54 Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,10 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 48 |
+| `all` | All 54 |
+| `numeric` | Six workloads from fib through primes |
+| `first48` | First 48 workloads from tak through transducers |
+| `r7rs` | 31 R7RS benchmark families, including local adaptations |
 | `language` | Six workloads from kanren through transducers |
 | `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
@@ -47,8 +50,9 @@ dispatch with a separate extension to direct calls.
 
 ## Comparing WebRacket, Hoot and native Racket
 
-The [48-workload comparison](THREE-WAY-48.md) and [CSV](three-way-48.csv)
-cover `all`. The [42-workload Hoot comparison](HOOT-42.md) covers `first42`. To reproduce the
+The [54-workload comparison](THREE-WAY-54.md) and [CSV](three-way-54.csv)
+cover `all`. The [48-workload comparison](THREE-WAY-48.md) and
+[CSV](three-way-48.csv) cover `first48`. The [42-workload Hoot comparison](HOOT-42.md) covers `first42`. To reproduce the
 earlier [three-way measurements](THREE-WAY.md), select `first36`.
 Run the comparison from the repository root.
 
@@ -76,8 +80,10 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 42 and the six new workloads using
-the same measurements. It also recomputes totals without `lattice2` and
+The full report compares the previous 48 and the six new workloads using
+the same measurements. Selecting `first48` preserves its original split
+between the first 42 and the six language workloads. The report also
+recomputes totals without `lattice2` and
 without `parsing`, one at a time. These groups overlap. The CSV puts
 their summaries after the individual workloads, with `Total` last.
 Use the rows with a nonempty `iterations` field for custom aggregations.
@@ -246,6 +252,25 @@ compares every parsed form with Racket's reader before using the tree
 size as the compact cross-engine check. The parser input is embedded in
 each program, so its storage contributes to the measured file sizes.
 
+### Arithmetic, vector copying and eager lists
+
+Select these six workloads with `CLOSURE_CASES=numeric`.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| fib | 4 | Compute Fibonacci(22) by direct recursion, returning 17,711 |
+| fibfp | 4 | Traverse the same recursion tree with flonum arithmetic, returning 17,711.0 |
+| sum | 20 | Count down from 10,000 through zero with an exact accumulator, returning 50,005,000 |
+| sumfp | 20 | Use the same trip count with flonum induction and accumulation, returning 50,005,000.0 |
+| array1 | 1 | Fill a million-element vector in ascending order, copy it in descending order and return the length and entries at indices 0, 500,000 and 999,999 |
+| primes | 10 | Build the list from 2 through 1,000 and recursively filter multiples, returning the complete list of 168 primes |
+
+The Fibonacci inputs and repetitions match `cps-fib`. The summation inputs
+keep the exact result in fixnum range. The eager sieve builds its entire
+input on each iteration. The driver checks its result independently by
+trial division outside the timed region. The existing `lazy-sieve` uses
+thunks and a different stopping condition.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -290,6 +315,13 @@ each program, so its storage contributes to the measured file sizes.
   actual closure with exact arity two to procedure dispatch.
 
 ## Sources
+
+The six numeric workloads use the algorithms in the
+[R7RS suite](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
+The `r7rs` selection groups counterparts by workload family. It includes
+`lattice2`, `string-grow` and `triangle` for upstream `lattice`, `string`
+and `triangl`. Inputs, repetition counts and result checks follow this
+suite's protocol, so timings are specific to these versions.
 
 Nboyer adapts the public-domain Boyer benchmark from Racket's common suite.
 Parsing retains William Clinger's scanner, parser and license notice from

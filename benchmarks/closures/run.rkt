@@ -101,6 +101,15 @@
         (job 'simplex    250 '() '(simplex))
         (job 'transducers 80 '((define data (make-input 512))) '(run-pipelines data))))
 
+;; Match cps-fib's recursion tree. The exact sum fits in a WebRacket fixnum.
+(define numeric-jobs
+  (list (job 'fib         4 '() '(fib 22))
+        (job 'fibfp       4 '() '(fibfp 22.0))
+        (job 'sum        20 '() '(sum 10000))
+        (job 'sumfp      20 '() '(sumfp 10000.0))
+        (job 'array1      1 '() '(array1 1000000))
+        (job 'primes     10 '() '(primes 1000))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
@@ -116,6 +125,18 @@
   ;; A failed numerical check must never become the reference answer.
   (case name
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
+    [(fib)    (check-equal? answer 17711)]
+    [(fibfp)  (check-equal? answer 17711.0)]
+    [(sum)    (check-equal? answer 50005000)]
+    [(sumfp)  (check-equal? answer 50005000.0)]
+    [(array1) (check-equal? answer '(1000000 0 500000 999999))]
+    [(primes)
+     ;; Check every element by trial division, independently of the sieve.
+     (check-equal? answer
+                   (for/list ([n (in-range 2 1001)]
+                              #:when (for/and ([d (in-range 2 (add1 (integer-sqrt n)))])
+                                       (not (zero? (remainder n d)))))
+                     n))]
     [(kanren)      (check-equal? answer '(120 3999960))]
     [(dynamic)     (check-equal? answer '(number number number boolean pair procedure
                                                  dynamic dynamic dynamic procedure))]
@@ -176,6 +197,7 @@
                  (samples (sub1 left) (cons answer answers))))))))
   (write-to-file program (build-path work (format "~a.rkt" name)) #:exists 'replace)
   (hash 'name (symbol->string name) 'language (and (memq j language-jobs) #t)
+        'numeric (and (memq j numeric-jobs) #t)
         'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
@@ -201,7 +223,8 @@
   (define first30 (append first24 mixed-jobs))
   (define first36 (append first30 diverse-jobs))
   (define first42 (append first36 advanced-jobs))
-  (define all-jobs (append first42 language-jobs))
+  (define first48 (append first42 language-jobs))
+  (define all-jobs (append first48 numeric-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
@@ -217,6 +240,17 @@
     [(equal? names '(advanced)) advanced-jobs]
     [(equal? names '(first42)) first42]
     [(equal? names '(language)) language-jobs]
+    [(equal? names '(first48)) first48]
+    [(equal? names '(numeric)) numeric-jobs]
+    [(equal? names '(r7rs))
+     ;; Include adapted workload families in suite order. The upstream names
+     ;; for lattice2, string-grow and triangle are lattice, string and triangl.
+     (define counterparts
+       '(tak cpstak lattice2 mazefun deriv nqueens earley fft
+         graphs paraffins quicksort mbrot string-grow takl triangle pnpoly
+         mperm puzzle peval gcbench ray nboyer parsing dynamic simplex))
+     (append (filter (lambda (j) (memq (job-name j) counterparts)) first48)
+             numeric-jobs)]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])
