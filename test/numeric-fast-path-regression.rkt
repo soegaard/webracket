@@ -294,6 +294,59 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "numeric reductions hoist invariant captures and preserve guard failures"
+        (define program
+          '(let ()
+             (define (curve a b) (lambda (x) (- (* a x) b)))
+             (define (weighted f n)
+               (let ([step (/ 2.0 n)])
+                 (let loop ([i 1] [total (+ (f -1.0) (f 2.0))])
+                   (if (= i n)
+                       total
+                       (let ([weight (if (odd? i) 0.5 -1.0)])
+                         (loop (+ i 1) (- total (* weight (f (* step i))))))))))
+             (define (attempt a b n)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'invalid)])
+                 (weighted (curve a b) n)))
+             (list (attempt 1.0 0.5 1) (attempt -2.0 0.25 4)
+                   (attempt 2 3 4) (attempt 0.0 -0.0 3.0)
+                   (attempt 0.5 2.0 0) (attempt 3.0 2.0 #f)
+                   (attempt 'bad 1.5 4) (attempt 2.0 1/2 4))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "weighted" "weighted-full") program split?))
+          (check-equal? (length (regexp-match* #rx"[(]loop [$]reduce[.]loop" wat)) 1)
+          (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]capture-f64 " wat)) 1)))
+      (test-case "checked applications use the current closure and preserve skipped iterations"
+        (define program
+          '(let ()
+             (define (affine a b) (lambda (x) (+ (* a x) b)))
+             (define (sum f n)
+               (let loop ([i 1] [s 0.0])
+                 (if (= i n) s (loop (+ i 1) (+ s (f (* 0.5 i)))))))
+             (define fs (make-vector 3))
+             (vector-set! fs 0 (affine 2.0 0.5))
+             (vector-set! fs 1 (affine -1.0 2.0))
+             (vector-set! fs 2 (affine 'unused 0.0))
+             (list (sum (vector-ref fs 0) 4) (sum (vector-ref fs 1) 4)
+                   (sum (vector-ref fs 2) 1))))
+        (define wat (check-program work "checked-reduction" program))
+        (check-equal? (length (regexp-match* #rx"[(]loop [$]reduce[.]loop" wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [^ ]+[.]capture-f64 " wat)) 2))
+      (test-case "loop effects cannot be replayed and an exact callback argument stays exact"
+        (define program
+          '(let ()
+             (define seen 0)
+             (define (curve a) (lambda (x) (+ (* a x) a)))
+             (define (run f n)
+               (let loop ([i 1] [s 0.0])
+                 (if (= i n) s
+                     (begin (set! seen (+ seen 1))
+                            (loop (+ i 1) (+ s (f (* 0.25 i))))))))
+             (define (exact-input f n)
+               (let loop ([i 1] [s 0.0])
+                 (if (= i n) s (loop (+ i 1) (+ s (f i))))))
+             (list (run (curve 2.0) 4) seen (exact-input (curve 1.5) 3))))
+        (check-false (string-contains? (check-program work "effectful-loop" program) "$reduce.loop")))
       (test-case "captured arithmetic keeps the boxed interface and checks every operand"
         (define program
           '(let ()

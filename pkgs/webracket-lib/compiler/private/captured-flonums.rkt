@@ -1,7 +1,8 @@
 #lang racket/base
 
 (require racket/list racket/match "wasm-utils.rkt")
-(provide analyze-captured-flonums emit-captured-flonums)
+(provide analyze-captured-flonums emit-captured-flonums
+         leaf-name leaf-fields capture-refs capture-guards)
 
 ;; A captured arithmetic leaf has one representation for all its direct and
 ;; indirect callers. Fields appear in first-use order, independent of layout.

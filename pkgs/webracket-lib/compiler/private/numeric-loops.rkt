@@ -4,7 +4,7 @@
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
-         "recursive-flonums.rkt" "captured-flonums.rkt"
+         "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -574,6 +574,7 @@
   (define vector-workers (make-hasheq))
   (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
   (define flonum-workers '())
+  (define leaves (make-hasheq))
   (define flonum-entries (make-hasheq))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
@@ -634,6 +635,7 @@
                (hash-has-key? scalar-prefixes name))
       (define plan (analyze-captured-flonums f))
       (when plan
+        (hash-set! leaves name plan)
         (define-values (entry worker) (emit-captured-flonums f plan))
         (hash-set! flonum-entries name entry)
         (set! flonum-workers (cons worker flonum-workers))))
@@ -700,4 +702,8 @@
              (if (hash-has-key? control name)
                  (simplify-scalar-control f (hash-ref control name))
                  f))
-           (if (hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body)) body)])))]))
+           (cond
+             [(hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body))]
+             [(and (not (hash-empty? leaves)) (hash-has-key? scalar-prefixes name))
+              (specialize-flonum-reduction body leaves)]
+             [else body])])))]))
