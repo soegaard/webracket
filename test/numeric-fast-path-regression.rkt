@@ -310,6 +310,31 @@
         (check-regexp-match #rx"array.new_fixed [$]Array 0[)]" wat)
         (check-equal? (length (regexp-match* #rx"call [$]make-array " wat)) 1)
         (check-regexp-match #rx"block [(]result [(]ref [$]Array[)][)] [(]local.set .*?[(]call [$]make-array " wat))
+      (test-case "binary numeric dispatch preserves primitive identity, contracts and fallback"
+        (define program
+          '(let ()
+             (define (tail f x y) (f x y))
+             (define (normal f x y) (list (f x y)))
+             (define (shadow + - <) (list (tail + 1 2) (normal - 3 4) (tail < 5 6)))
+             (define (bad f x y)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (tail f x y)))
+             (list (tail + 536870911 1) (normal - -536870912 1)
+                   (tail + 1+2i 3) (normal - 1/2 0.25) (tail < 1/3 1/2)
+                   (tail < +nan.0 0) (eqv? (tail + -0.0 -0.0) -0.0)
+                   (bad + 'bad 2) (bad - 2 'bad) (bad < 1+2i 2)
+                   (shadow (lambda (a b) b) (lambda (a b) a) (lambda (a b) 'mine))
+                   (tail (lambda args args) 'left 'right)
+                   (normal (procedure-rename + 'renamed) 4 5))))
+        (define wat (check-program work "numeric-dispatch" program))
+        (check-regexp-match #rx"return_call [$]dispatch-binary " wat)
+        (check-regexp-match #rx"call [$]dispatch-binary " wat)
+        (for ([op '("+" "-" "<")])
+          (check-regexp-match
+           (regexp (regexp-quote (string-append "return_call $" op "/2 "))) wat)))
+      (test-case "unreferenced arithmetic primitives add no binary dispatch guards"
+        (define wat (check-program work "no-numeric-guards"
+                                   '(let () (define (call f) (f 10 5)) (call cons))))
+        (check-false (regexp-match? #rx"global.get [$]prim:[+<-][)]" wat)))
       (test-case "branch-only identity tests preserve case, short circuit and value results"
         (define program
           '(let ()

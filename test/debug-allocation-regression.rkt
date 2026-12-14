@@ -575,7 +575,7 @@
            (define (send f a b) (f a b))
            (define choose (case-lambda [(x) x] [(x y) (step x y)]))
            (define (bounce me n) (if (zero? n) 'done (me me (sub1 n))))
-           (list (run step) (run +)
+           (list (run step) (run +) (run *)
                  ((mark 'operator step) (mark 'left 9) (mark 'right 4)) (reverse seen)
                  (map step '(4 7) '(1 2)) (apply step '(10 3))
                  (send choose 6 2) (apply choose '(8 3))
@@ -589,12 +589,14 @@
         (compile-and-run source (build-path work (format "binary-~a" lane))
                          cache lane #t #:extra-flags '("--debug-procedures")))
       (check-equal? status 0 stderr)
-      (match-define (list* (list 42 fast) (list 50 fallback) results)
+      (match-define (list* (list 42 fast) (list 50 addition) (list 400 fallback) results)
         (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays fast)) 0)
+      (check-equal? (second (assq 'arg-arrays addition)) 0)
       (check-equal? (second (assq 'arg-arrays fallback)) 1)
       ;; The generated body already records this invocation.
       (check-equal? (second (assq 'invocations fast)) 1)
+      (check-equal? (second (assq 'invocations addition)) 1)
       (check-equal? (second (assq 'invocations fallback)) 0)
       (check-equal? results '(17 (operator left right) (15 17) 19 16 17 (8) missing extra done))
       (check-regexp-match #rx"[(]return_call [$]dispatch-binary " wat)
@@ -911,8 +913,11 @@
            (let* ([a (one car '(a b))]
                   [b (one cadr '(a b))]
                   [c (two append '(x y) 'z)]
+                  [lt (two < 2 3)]
+                  [diff (two - 7 3)]
+                  [sum (two + 7 3)]
                   [counts (webracket-debug-allocation-counters)])
-             (list counts a b c
+             (list counts a b c lt diff sum
                    (shadow (lambda (x) 'mine) (lambda (x y) (list y x)))
                    (one append '(a))
                    (with-handlers ([exn:fail:contract? (lambda (_) 'bad)]) (one cadr '(a)))
@@ -923,8 +928,9 @@
       (check-equal? status 0 stderr)
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
-      (check-equal? results '(a b (x y . z) (mine (y x)) (a) bad wrong))
-      (check-regexp-match #rx"return_call [$]append/2" wat))
+      (check-equal? results '(a b (x y . z) #t 4 10 (mine (y x)) (a) bad wrong))
+      (for ([target '("$append/2" "$</2" "$-/2" "$+/2")])
+        (check-regexp-match (regexp (regexp-quote (string-append "return_call " target " "))) wat)))
 
     (test-case (format "member uses scratch arguments only for a custom comparator ~a" lane)
       (define source (build-path work "member-default.rkt"))

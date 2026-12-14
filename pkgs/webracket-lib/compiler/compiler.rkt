@@ -19441,7 +19441,7 @@
       (define candidates
         (case type
           [($UnaryClosureCode)  '((car $car) (cadr $cadr))]
-          [($BinaryClosureCode) '((append $append/2))]
+          [($BinaryClosureCode) '((append $append/2) (< $</2) (- $-/2) (+ $+/2))]
           [else '()]))
       (for/list ([candidate (in-list candidates)]
                  #:do [(match-define (list prim target) candidate)
