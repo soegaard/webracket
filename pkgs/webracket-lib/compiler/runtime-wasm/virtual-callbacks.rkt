@@ -160,6 +160,84 @@
     (define replacement (invoke op target (cons (operand receiver local) args)))
     (cons replacement workers)))
 
+;; movable? : datum? -> boolean?
+;;   The family builder has already proved these casts and inline field
+;;   reads safe. Restrict substitution to these and effect-free leaf values.
+(define (movable? d)
+  (match d
+    [`(local.get ,_) #t]
+    [`(ref.i31 (i32.const ,_)) #t]
+    [`(struct.get ,layout ,_ (ref.cast (ref ,layout) ,v)) (movable? v)]
+    [_ #f]))
+
+;; forwarder : list? -> (or/c #f procedure?)
+;;   Recognize a single tail transfer, possibly preceded by unused compiler
+;;   dispatch scratch initialization. All free reads must be parameters.
+(define (forwarder f)
+  (match f
+    [`(func ,_ (param ,xs (ref eq)) ... (result (ref eq)) ,body ...)
+     (define transfer
+       (match body
+         [(list t) t]
+         [`((local ,a (ref $Procedure)) (local ,b (ref eq))
+            (local.set ,b (global.get $false)) (local.set ,a (global.get $dummy-closure)) ,t) t]
+         [_ #f]))
+     (match transfer
+       [`(return_call ,to ,vs ...)
+        #:when (andmap movable? vs)
+        (lambda (op args reject)
+          (unless (and (= (length xs) (length args)) (andmap movable? args)) (reject))
+          (define env (make-immutable-hasheq (map cons xs args)))
+          ;; subst : datum? -> datum?
+          ;;   Substitute simultaneously, preserving names in the caller's scope.
+          (define (subst e)
+            (match e
+              [`(local.get ,x) (hash-ref env x reject)]
+              [(? pair?) (map subst e)]
+              [_ e]))
+          `(,op ,to ,@(map subst vs)))]
+       [_ #f])]
+    [_ #f]))
+
+;; compact-family : pair? -> (or/c #f pair?)
+;;   Fold one layer of forwarding workers at their callers, keeping the
+;;   caller's tail position. Reject chains and cycles instead of expanding
+;;   them recursively. Bound emitted code independently of analysis work.
+(define (compact-family family)
+  (define adapters
+    (for/hasheq ([f (in-list (cdr family))] #:do [(define emit (forwarder f))] #:when emit)
+      (values (cadr f) emit)))
+  (let/ec fail
+    ;; reject : -> none/c
+    ;;   Fall back to the original unspecialized call.
+    (define (reject) (fail #f))
+    ;; fold-call : datum? -> datum?
+    ;;   Rewrite only private direct calls in the new code.
+    (define (fold-call d)
+      (match d
+        [`(,(and op (or 'return_call 'call)) ,target ,args ...)
+         #:when (hash-has-key? adapters target)
+         (define result ((hash-ref adapters target) op args reject))
+         (when (hash-has-key? adapters (cadr result)) (reject))
+         result]
+        [(? pair?) (map fold-call d)]
+        [_ d]))
+    (define result
+      (cons (fold-call (car family))
+            (for/list ([f (in-list (cdr family))] #:unless (hash-has-key? adapters (cadr f)))
+              (fold-call f))))
+    ;; Count folded WAT forms, including declarations and duplicated reads.
+    (define remaining 512)
+    ;; charge : datum? -> void?
+    ;;   Stop before committing a large specialized family.
+    (define (charge d)
+      (when (pair? d)
+        (set! remaining (sub1 remaining))
+        (when (negative? remaining) (reject))
+        (for-each charge d)))
+    (for-each charge result)
+    result))
+
 ;; specialize-virtual-callbacks : list? hash? -> list?
 ;;   Try a fixed number of proven sites in source order. Keep the generic
 ;;   entries available to every other caller and specialize at most one family.
@@ -172,7 +250,8 @@
     (define (try parent call receiver)
       (when (= attempts 6) (done functions))
       (set! attempts (add1 attempts))
-      (define family (specialize-family call receiver by-name applications))
+      (define candidate (specialize-family call receiver by-name applications))
+      (define family (and candidate (compact-family candidate)))
       (when family
         ;; replace : datum? -> datum?
         ;;   Match by node identity to avoid changing similar calls in other scopes.
@@ -221,3 +300,19 @@
                                       (local.get $s) (local.get $i) (local.get $accept))))
   (check-false (attempt `(block (local.set $accept (local.get $s)) ,dispatch)))
   (check-false (attempt `(block (local.tee $clos (local.get $clos)) ,dispatch))))
+
+(module+ test
+  (define reorder
+    '(func $forward (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+           (return_call $worker (local.get $y) (local.get $x))))
+  (for ([op '(call return_call)])
+    (check-equal?
+     (compact-family (list `(,op $forward (local.get $y) (local.get $x)) reorder))
+     `((,op $worker (local.get $x) (local.get $y)))))
+  (check-false (compact-family (list '(call $forward (call $effect) (local.get $x)) reorder)))
+  (check-false
+   (compact-family
+    '((call $again (local.get $x))
+      (func $again (param $x (ref eq)) (result (ref eq)) (return_call $again (local.get $x))))))
+  (check-false
+   (compact-family (list '(call $large) `(func $large ,@(make-list 512 '(nop)))))))

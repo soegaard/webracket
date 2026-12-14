@@ -900,7 +900,9 @@
                            cache lane (eq? mode 'debug)))
         (check-equal? status 0 stderr)
         (check-equal? (read (open-input-string stdout)) '(4 #t))
-        (check-equal? (string-contains? wat "(func $virtual.") (eq? mode 'normal))))
+        ;; The five pure forwarding workers should have disappeared.
+        (check-equal? (length (regexp-match* #rx"[(]func [$]virtual[.]" wat))
+                      (if (eq? mode 'normal) 6 0))))
 
     (test-case (format "effect-only loop callbacks share code and discard any value count ~a" lane)
       (define source (build-path work "effect-loop.rkt"))
