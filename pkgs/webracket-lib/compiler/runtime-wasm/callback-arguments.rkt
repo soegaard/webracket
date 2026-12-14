@@ -2,9 +2,19 @@
 
 (require racket/list racket/match)
 
-(provide specialize-callbacks)
+(provide specialize-callbacks inline-callback? local-loop-call)
 
-;; A receiver forwards its first argument to a registered private tail worker.
+;; Preserve the identity of the original scalar call for the rewrite.
+(struct local-loop-call (form))
+
+;; inline-callback? : datum? -> boolean?
+;;   Skip operands without a fresh closure carrying one to three captures.
+(define (inline-callback? d)
+  (match d
+    [(list* 'struct.new (or '$Closure1 '$Closure2 '$Closure3) _) #t]
+    [_ #f]))
+
+;; A receiver either forwards to a private worker or contains its own loop.
 ;; These markers occur only in validated templates, never in the output.
 (struct receiver (worker body))
 (struct worker (arity body target))
@@ -46,23 +56,46 @@
        (and target (receiver target template))]
       [_ #f])))
 
-;; analyze-worker : datum? hash? -> (or/c #f worker?)
+;; analyze-worker : datum? hash? [boolean?] -> (or/c #f worker?)
 ;;   Accept only unchanged self-forwarding and generated calls of one arity.
 ;;   In particular, exposing the procedure as a value anywhere disqualifies it.
-(define (analyze-worker f applications)
+(define (analyze-worker f applications [local? #f])
   (let/ec reject
+    (define-values (formal body)
+      (match f
+        [`(func ,_ (param ,cb (ref eq)) (param ,x (ref eq)) (result (ref eq)) ,rest ...)
+         #:when local?
+         (values cb (cdddr f))]
+        [`(func ,_ (param $env0 (ref eq)) ,rest ...)
+         #:when (not local?)
+         (values '$env0 rest)]
+        [_ (reject #f)]))
     (define arity #f)
     (define target #f)
+    (define in-loop? #f)
+    (define loop-call? #f)
+    ;; invocation : symbol? list? -> invoke?
+    ;;   Require an actual callback use in the local loop before cloning it.
+    (define (invocation op args)
+      (when in-loop? (set! loop-call? #t))
+      (invoke op (map visit args)))
     ;; visit : datum? -> datum?
     ;;   Remove the validation block only for the compiler's own scratch pair.
     (define (visit d)
       (match d
+        [(cons 'loop _)
+         #:when (and local? (not in-loop?))
+         (set! in-loop? #t)
+         (define result (map visit d))
+         (set! in-loop? #f)
+         result]
         [`(return_call ,(== (cadr f)) (local.get $env0) ,args ...)
+         #:when (not local?)
          (forward (map visit args))]
         ;; Flow can already have removed the callback's dispatch block.
         ;; Only a constructor for this same scalar entry can replace it.
         [`(,(and op (or 'call 'return_call)) ,fn
-           (ref.cast (ref $Closure) (local.get $env0)) ,args ...)
+           (ref.cast (ref $Closure) (local.get ,(== formal))) ,args ...)
          (define n (length args))
          (unless (and (memv n '(1 2)) (symbol? fn)
                       (or (not target) (eq? target fn))
@@ -70,15 +103,15 @@
            (reject #f))
          (set! arity n)
          (set! target fn)
-         (invoke op (map visit args))]
+         (invocation op args)]
         [(or `(block ,prefix ...
-                     (local.set ,raw (local.get $env0))
+                     (local.set ,raw (local.get ,(== formal)))
                      (if (i32.eqz (ref.test (ref $Procedure) (local.get ,raw)))
                          (then (call $raise-application-not-procedure (local.get ,raw)) (unreachable)))
                      (local.set ,p (ref.cast (ref $Procedure) (local.get ,raw)))
                      ,result)
              `(block ,prefix ...
-                     (local.set ,raw (local.get $env0))
+                     (local.set ,raw (local.get ,(== formal)))
                      (local.set ,p (ref.cast (ref $Procedure) (local.get ,raw)))
                      ,result))
          (unless (and (eq? (hash-ref applications raw #f) p)
@@ -94,23 +127,20 @@
                           (struct.get $Closure $code (ref.cast (ref $Closure) (local.get ,(== p))))))
               (when (and arity (not (= arity 2))) (reject #f))
               (set! arity 2)
-              (invoke (if (eq? op 'call_ref) 'call 'return_call) (list (visit left) (visit right)))]
+              (invocation (if (eq? op 'call_ref) 'call 'return_call) (list left right))]
              [`(,(and op (or 'call 'return_call)) ,dispatch (local.get ,(== p)) ,args ...)
               (define n (case dispatch [($dispatch-unary) 1] [($dispatch-binary) 2] [else #f]))
               (unless (and n (= n (length args)) (or (not arity) (= arity n))) (reject #f))
               (set! arity n)
-              (invoke op (map visit args))]
+              (invocation op args)]
              [_ (reject #f)]))
          (match result
            [`(local.set ,x ,call) `(local.set ,(visit x) ,(application call))]
            [call (application call)])]
         [(? pair?) (map visit d)]
-        [_ (when (or (eq? d '$env0) (eq? d (cadr f)) (reserved? d)) (reject #f)) d]))
-    (match f
-      [`(func ,_ (param $env0 (ref eq)) ,body ...)
-       (define template (map visit body))
-       (and arity (worker arity template target))]
-      [_ #f])))
+        [_ (when (or (eq? d formal) (eq? d (cadr f)) (reserved? d)) (reject #f)) d]))
+    (define template (map visit body))
+    (and arity (or (not local?) loop-call?) (worker arity template target))))
 
 ;; analyze-callback : datum? symbol? list? symbol? -> (or/c #f callback?)
 ;;   Move a scalar body only when all closure accesses read the inline fields.
@@ -204,7 +234,9 @@
       (hash-ref! groups (list target width)
         (lambda ()
           (define type (string->symbol (format "$Prim~a" (+ width (worker-arity loop)))))
-          (define g (group (hash-count groups) (hash-ref workers target) type vars entry #f))
+          ;; A local loop replaces one callback formal with its environment.
+          (define hidden (if (receiver-body route) (hash-ref workers target) 1))
+          (define g (group (hash-count groups) hidden type vars entry #f))
           ;; build-loop : -> list?
           ;;   Share the loop across all receivers with this shape.
           (define (build-loop)
@@ -212,34 +244,40 @@
           (set! clones (cons build-loop clones))
           g)))
     (unless (eq? (group-first g) entry) (set-group-shared?! g #t))
-    (define id
-      (hash-ref! adapters (list to width)
-        (lambda ()
-          (define id (hash-count adapters))
-          ;; build-receiver : -> list?
-          ;;   Keep the receiver's own closure and forward the new operands.
-          (define (build-receiver)
-            `(func ,(adapter-name g id) (param $clos (ref $Closure))
-                   ,@(instantiate (receiver-body route) g)))
-          (set! clones (cons build-receiver clones))
-          id)))
+    ;; make-adapter! : -> natural?
+    ;;   Keep the receiver's own closure and forward the new operands.
+    (define (make-adapter!)
+      (define id (hash-count adapters))
+      ;; build-receiver : -> list?
+      ;;   Delay emission until the group's calling convention is known.
+      (define (build-receiver)
+        `(func ,(adapter-name g id) (param $clos (ref $Closure))
+               ,@(instantiate (receiver-body route) g)))
+      (set! clones (cons build-receiver clones))
+      id)
+    (define id (and (receiver-body route) (hash-ref! adapters (list to width) make-adapter!)))
     (hash-set! sites call (site g id entry caps)))
 
-  (for ([call (in-list calls)])
-    (match call
-      [`(,_ ,to ,_ (struct.new ,(and layout (or '$Closure1 '$Closure2 '$Closure3))
-                               (i32.const 0) (global.get ,_)
-                               (struct.new $ProcedureInfo (ref.i31 (i32.const ,ar))
-                                           (global.get ,_) (ref.func $invoke-closure))
-                               (global.get $false) (ref.func ,fn) ,caps ...) ,_ ...)
+  (for ([candidate (in-list calls)])
+    (define local? (local-loop-call? candidate))
+    (define call (if local? (local-loop-call-form candidate) candidate))
+    (define to (cadr call))
+    (match (if local? (third call) (fourth call))
+      [`(struct.new ,(and layout (or '$Closure1 '$Closure2 '$Closure3))
+                    (i32.const 0) (global.get ,_)
+                    (struct.new $ProcedureInfo (ref.i31 (i32.const ,ar))
+                                (global.get ,_) (ref.func $invoke-closure))
+                    (global.get $false) (ref.func ,fn) ,caps ...)
        (define width (case layout [($Closure1) 1] [($Closure2) 2] [else 3]))
        (define route
-         (hash-ref! receivers to (lambda () (analyze-receiver (hash-ref original to #f) workers))))
+         (hash-ref! receivers to
+           (lambda ()
+             (if local? (receiver to #f) (analyze-receiver (hash-ref original to #f) workers)))))
        (define loop
          (and route
               (let ([target (receiver-worker route)])
                 (hash-ref! loops target
-                  (lambda () (analyze-worker (hash-ref original target #f) applications))))))
+                  (lambda () (analyze-worker (hash-ref original target #f) applications local?))))))
        (when (and loop (or (not (worker-target loop)) (eq? fn (worker-target loop)))
                   (= width (length caps)) (equal? ar (* 2 (worker-arity loop))))
          (define vars (take '($cb0 $cb1 $cb2) width))
@@ -270,10 +308,15 @@
       [(hash-ref sites d #f)
        => (lambda (s)
             (match-define (site g id entry caps) s)
-            (match-define (list* op _ env _ args) d)
-            `(,op ,(adapter-name g id) ,(rewrite env reads)
-              ,@(if (group-shared? g) `((ref.func ,entry)) '())
-              ,@(rewrite caps reads) ,@(rewrite args reads)))]
+            (define code (if (group-shared? g) `((ref.func ,entry)) '()))
+            (define captures (rewrite caps reads))
+            (cond
+              [id
+               (match-define (list* op _ env _ args) d)
+               `(,op ,(adapter-name g id) ,(rewrite env reads)
+                     ,@code ,@captures ,@(rewrite args reads))]
+              [else
+               `(,(car d) ,(loop-name g) ,@code ,@captures ,(rewrite (fourth d) reads))]))]
       [else
        (define a (rewrite (car d) reads))
        (define b (rewrite (cdr d) reads))
@@ -366,6 +409,26 @@
                    #:when (regexp-match? #rx"^[$]label[.]lp" (symbol->string (cadr f))))
           (car (last f))))
       (check-equal? invocations (if (= distinct 1) '(return_call) '(return_call_ref)))))
+
+  (test-case "an environment-free receiver specializes only calls inside a loop"
+    (define-values (fs calls) (example '($one)))
+    (define closure (fourth (car calls)))
+    (define call `(call $local ,closure (global.get $true)))
+    (define use (last worker-form))
+    (define loop `(loop $again (result (ref eq)) ,use))
+    (for ([body (list loop use `(loop $again (return (local.get $env0)))
+                      `(block (local.set $env0 (global.get $false)) ,loop))]
+          [eligible? '(#t #f #f #f)])
+      (define local
+        `((func $local (param $env0 (ref eq)) (param $x (ref eq)) (result (ref eq))
+                (local $raw (ref eq)) (local $checked (ref $Procedure)) ,body)
+          (func $caller (drop ,call)) ,(last fs)))
+      (define result
+        (specialize-callbacks local (hasheq) applications (list (local-loop-call call))))
+      (check-equal? (not (eq? result local)) eligible?)
+      (when eligible?
+        (check-match (last (second result))
+                     '(drop (call $label.lp0.env1.scalar (ref.i31 (i32.const 0)) (global.get $true)))))))
 
   (test-case "a resolved callback still needs its matching environment"
     (define-values (fs calls) (example '($one)))

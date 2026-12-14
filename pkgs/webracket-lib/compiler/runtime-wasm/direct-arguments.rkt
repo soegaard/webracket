@@ -1,6 +1,7 @@
 #lang racket/base
 
-(require racket/list racket/match "callback-arguments.rkt" "shared-types.rkt")
+(require racket/list racket/match "callback-arguments.rkt" "shared-types.rkt"
+         "../private/parameters.rkt")
 
 (provide make-direct-entries register-direct-entry! register-known1-wrapper!
          register-tail-helper! specialize-direct-calls)
@@ -234,6 +235,7 @@
     (for ([(name width) (in-hash workers)])
       (hash-set! scalar-prefixes name width)))
   (define callback-calls '())
+  (define local-loops? (not (or (current-debug-allocations?) (current-debug-procedures?))))
   (define used (make-hasheq))
   (define nullary-entries
     (if (hash-has-key? dispatch-types '$NullaryClosureCode)
@@ -305,9 +307,15 @@
                   (when (forwarding-entry? target)
                     (hash-set! used (forwarding-entry-worker target) #t))
                   ;; Register only exact calls to surviving scalar entries.
-                  (when (and (not (hash-empty? workers)) (= prefix 1)
-                             (pair? args) (pair? (car args)) (eq? (caar args) 'struct.new))
-                    (set! callback-calls (cons call callback-calls)))
+                  (cond
+                    [(and (not (hash-empty? workers)) (= prefix 1)
+                          (pair? args) (pair? (car args)) (eq? (caar args) 'struct.new))
+                     (set! callback-calls (cons call callback-calls))]
+                    ;; An environment-free receiver can already contain the
+                    ;; entire loop. It has no closure prefix or private worker.
+                    [(and local-loops? (zero? prefix) (= (entry-arity target) 2)
+                          (inline-callback? (car args)))
+                     (set! callback-calls (cons (local-loop-call call) callback-calls))])
                   call]
                  [else original]))]
          [else original])]))
