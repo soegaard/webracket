@@ -10931,9 +10931,9 @@
     (nanopass-case (LANF Expr) candidate
       [,ae (and (direct-let-atom? ae) ae)]
       [(primapp ,s ,pr ,ae ...)
-       ;; build-seq allocates its backing array on function entry. Keep that
-       ;; allocation inside the clause, even when its enclosing branch is skipped.
-       (and (not (memq (primitive-symbol pr) '(string vector vector-immutable)))
+       ;; String construction still uses a prologue initializer. Vector
+       ;; construction now allocates only when the expression runs.
+       (and (not (eq? (primitive-symbol pr) 'string))
             (andmap direct-let-atom? ae)
             candidate)]
       [else #f]))
@@ -20018,7 +20018,7 @@
                                                      dd cd)])]
     [(local-loop ,s ,x ([,x1 ,ae] ...) ,e)
      ;; The entry operands have already been normalized outside the loop.
-     ;; Keep allocating local initializers (e.g. vector backing arrays) inside
+     ;; Keep allocating local initializers (e.g. string backing arrays) inside
      ;; the header so each iteration has the same lifetime as a fresh call.
      (define label (Var x))
      (for-each emit-local x1)
@@ -20251,6 +20251,22 @@
        `(call ,($ sym) ,@mandatory ,rest-args))
 
      
+     ;; vector-elements : (listof AExpr) -> datum?
+     ;;   Allocate at the expression, including in skipped branches and loops.
+     (define (vector-elements aes)
+       (define n (length aes))
+       (cond
+         ;; Bound operand stack growth and stay below engine limits on
+         ;; array.new_fixed. Both paths evaluate elements left to right.
+         [(<= n 64) `(array.new_fixed $Array ,n ,@(AExpr* aes))]
+         [else
+          (define tmp (LocalVar (emit-fresh-local 'vector-array '(ref $Array))))
+          `(block (result (ref $Array))
+                  (local.set ,tmp (call $make-array (i32.const ,n) ,(Imm 0)))
+                  ,@(for/list ([ae (in-list aes)] [i (in-naturals)])
+                      `(array.set $Array (local.get ,tmp) (i32.const ,i) ,(AExpr ae)))
+                  (local.get ,tmp))]))
+
      ;; Allocate a sequence container, fill it from `aes`, and return the container.
      (define (build-seq aes local-name local-type alloc set finish)
        (define n    (length aes))
@@ -20546,15 +20562,10 @@
                                      (i32.const 0) ; mutable
                                      (ref.cast (ref $I32Array) ,$a))))]          
          [(vector vector-immutable)
-          (build-seq ae1 'quoted-vector-array '(ref $Array)
-                     (λ (n)       `(call $make-array (i32.const ,n) ,(Imm 0)))
-                     (λ ($a i v)  `(array.set $Array ,$a (i32.const ,i) ,v))
-                     (λ ($a)      `(struct.new $Vector
-                                               (i32.const 0) ; hash
-                                               (i32.const
-                                                ,(if (eq? sym 'vector-immutable)
-                                                     1 0))
-                                               ,$a)))]
+          `(struct.new $Vector
+                       (i32.const 0)
+                       (i32.const ,(if (eq? sym 'vector-immutable) 1 0))
+                       ,(vector-elements ae1))]
          
          [else
           (match (length ae1)

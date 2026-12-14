@@ -282,6 +282,34 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "vector storage is fresh in loops and allocated only on the chosen branch"
+        (define program
+          `(let ()
+             (define seen '())
+             (define (mark x) (set! seen (cons x seen)) x)
+             (define (make n)
+               (if (zero? n)
+                   (vector (mark 0) (mark 1))
+                   (vector-immutable (mark 2) (mark 3))))
+             (define (large n)
+               (if n (vector ,@(range 64) (mark n)) (vector)))
+             (define (collect i acc)
+               (if (= i 0) acc (collect (- i 1) (cons (vector i) acc))))
+             (define xs (collect 3 '()))
+             (define a (make 0))
+             (define b (make 1))
+             (define c (large 42))
+             (vector-set! (car xs) 0 99)
+             (list xs a b (immutable? a) (immutable? b)
+                   (large #f) (vector-ref c 64) (vector-length (vector-immutable))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+                     (vector (values 1 2) (mark 'skipped)))
+                   seen)))
+        (define wat (check-program work "vector-storage" program))
+        (check-regexp-match #rx"array.new_fixed [$]Array 2 " wat)
+        (check-regexp-match #rx"array.new_fixed [$]Array 0[)]" wat)
+        (check-equal? (length (regexp-match* #rx"call [$]make-array " wat)) 1)
+        (check-regexp-match #rx"block [(]result [(]ref [$]Array[)][)] [(]local.set .*?[(]call [$]make-array " wat))
       (test-case "branch-only identity tests preserve case, short circuit and value results"
         (define program
           '(let ()
