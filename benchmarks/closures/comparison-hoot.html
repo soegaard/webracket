@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRacket vs Hoot · Closure benchmarks</title>
+<style>
+:root { --ink:#142e38; --muted:#526974; --border:#d8e2e4; --web:#006c5b; --hoot:#ab4b13;
+  --paper:#fff; --wash:#f3f7f7; --active:#e3f2ed; color-scheme:light }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--wash); font:15px/1.5 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums }
+main { width:min(1130px,96%); margin:auto; padding:36px 12px }
+header,.title,.toolbar,.pair { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+header,.title { justify-content:space-between }
+header { margin-bottom:12px; color:var(--muted); font-size:13px }
+header b { display:flex; align-items:center; gap:10px; text-transform:uppercase;
+  letter-spacing:.12em; font-size:12px }
+h1 { margin:0; letter-spacing:-.045em; font-size:clamp(28px,5vw,44px); line-height:1.2 }
+h1 span { color:var(--muted); font-size:.62em; font-weight:500; letter-spacing:0 }
+p { margin:0 }
+.web { color:var(--web) } .hoot { color:var(--hoot) }
+button,select,input { font:inherit; color:inherit; background:var(--paper); border:1px solid #becdd0;
+  padding:8px 12px; border-radius:7px; height:40px }
+button,select { cursor:pointer }
+button:hover,select:hover { background:#ebf3f2 }
+button:focus-visible,select:focus-visible,input:focus-visible { outline:3px solid #429bd7; outline-offset:2px }
+#swap { font-size:14px; font-weight:600 }
+.toolbar { margin:24px 0 16px; display:grid; grid-template-columns:1fr 1.2fr 1.13fr 1fr }
+label { min-width:0; font-size:13px; font-weight:600 }
+input,select { display:block; margin-top:5px; width:100%; font-size:14px; font-weight:400 }
+#stats,.sheet { background:var(--paper); border:1px solid var(--border); border-radius:12px }
+#stats { display:grid; grid-template-columns:repeat(4,1fr); padding:17px 0; margin-bottom:22px }
+article { padding:0 20px; border-left:1px solid var(--border) }
+article:first-child { border:0 }
+article div { font-size:13px; font-weight:650 }
+article strong { display:block; font-size:clamp(19px,2.25vw,28px); letter-spacing:-.035em }
+small,#count,footer,#info { color:var(--muted); font-size:13px }
+.sheet { overflow:hidden }
+#scroll { overflow:auto; max-height:72vh }
+table { border-collapse:separate; border-spacing:0; width:100%; white-space:nowrap; text-align:right }
+td,th { padding:11px 14px; border-bottom:1px solid #e6eced; font-size:14px }
+thead th { background:#ebf0f1; font-size:13px; padding:0; position:sticky; top:0; z-index:1 }
+thead button { border:0; height:44px; padding:0 14px; text-align:inherit; width:100%;
+  border-radius:0; background:transparent; font-weight:600 }
+thead button:focus-visible { outline-offset:-3px }
+thead button:hover { background:#deeaeb }
+thead th[aria-sort] { background:var(--active) }
+thead th[aria-sort="ascending"] button:after { content:" ↑" }
+thead th[aria-sort="descending"] button:after { content:" ↓" }
+th:first-child { text-align:left }
+tbody th { font:600 14px ui-monospace,monospace }
+tbody tr:hover { background:#f6faf9 }
+tbody tr:last-child>* { border-bottom:0 }
+td.gain { font-weight:700 }
+#visual { padding:0 14px; width:19%; text-align:left }
+.bar { display:block; width:100%; height:5px; background:#edf2f2; border-radius:2px }
+.bar+.bar { margin-top:4px }
+.bar i { display:block; height:100%; border-radius:2px; background:currentColor }
+#info { padding:13px 16px; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap;
+  align-items:center; justify-content:space-between; gap:5px }
+#count { font-weight:650 }
+footer { margin:15px 0; line-height:1.7 }
+#empty { padding:30px; text-align:center }
+[hidden] { display:none !important }
+@media(max-width:900px){
+ #visual,.bars { display:none }
+ #stats,.toolbar { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ #stats { gap:16px 0 }
+ article:nth-child(3){ border:0 }
+ main { padding:20px 4px }
+}
+@media(max-width:780px){
+ .optional { display:none }
+ td,tbody th,thead button { font-size:12px; padding:10px 6px }
+ article { padding:0 12px }
+ td,th { font-size:12px }
+ .toolbar { gap:8px }
+ input,select { padding:6px; font-size:13px }
+ header { gap:4px }
+}
+@media(max-width:400px){
+  td,tbody th,thead button { padding:10px 4px; font-size:11px }
+  article strong { font-size:17px }
+}
+</style>
+<main>
+<header>
+  <b><svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true">
+    <path d="M1 4h23M1 11h15" stroke="#006c5b" stroke-width="4"/>
+    <path d="M1 18h9" stroke="#ab4b13" stroke-width="4"/>
+  </svg>Closure benchmarks</b>
+  <span id="meta"></span>
+</header>
+<div class="title">
+  <h1><b id="subject"></b> <span>vs</span> <b id="baseline"></b></h1>
+  <button id="swap">⇄ &nbsp;Swap engines</button>
+</div>
+<div class="toolbar">
+  <label>Group<select id="group"></select></label>
+  <label>Measure<select id="metric">
+    <option value="ms">Batch execution</option>
+    <option value="build_ms">Source compilation</option>
+    <option value="v8_ms">V8 compilation</option>
+    <option value="bytes">Program Wasm size</option>
+    <option value="standalone_bytes">Standalone Wasm size</option>
+    <option value="objects">Wasm GC allocations</option>
+  </select></label>
+  <label>Sort by<select id="order"></select></label>
+  <label>Filter<input id="filter" type="search" placeholder="Find a benchmark"></label>
+</div>
+<section id="stats" aria-live="polite" aria-label="Selection totals"></section>
+<div class="sheet">
+  <div id="info"><span id="note"></span><span id="count"></span></div>
+  <div id="scroll">
+    <table aria-label="Benchmark comparison">
+      <thead><tr>
+        <th><button data-key="name">Benchmark</button></th>
+        <th class="optional"><button data-key="iterations">Iterations</button></th>
+        <th><button data-key="a"></button></th>
+        <th><button data-key="b"></button></th>
+        <th id="visual">Within row</th>
+        <th class="optional"><button data-key="ratio">Speedup</button></th>
+        <th class="optional"><button data-key="saved">Less time</button></th>
+        <th><button data-key="gain"></button></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="empty" hidden>No matching benchmarks. Try a different group or filter.</p>
+  </div>
+</div>
+<footer>
+  <p id="method"></p>
+  <p>Totals cover the visible benchmarks. Each bar pair uses its own scale and follows the column order.
+  Click a column heading to change the sort direction.</p>
+  <p>Each engine ran three fresh processes with two warmup batches and three measured batches per process.
+  Execution times are medians of nine batches. Source times are medians of three warm builds.</p>
+</footer>
+</main>
+<script>
+const data = /*DATA*/null;
+const names = {web:'WebRacket', hoot:'Hoot'};
+const descriptions = {
+  ms:'Median batch time excludes startup, setup, V8 compilation and output formatting.',
+  build_ms:'WebRacket uses a cached split runtime. Hoot compiles each whole program.',
+  v8_ms:'Fresh V8 compilation includes support modules and excludes instantiation.',
+  bytes:'Program size excludes shared support modules.',
+  standalone_bytes:'Standalone size includes one copy of the support modules per program.',
+  objects:'Counts of Wasm GC array and struct constructions per batch. A zero baseline has no defined percentage.'
+};
+const get = id => document.getElementById(id);
+const format = digits => new Intl.NumberFormat('en-US', {minimumFractionDigits:digits,maximumFractionDigits:digits});
+const decimal = format(2), milliseconds = format(3), integer = format(0);
+const percent = v => v == null ? '—' : (v>0?'+':'')+decimal.format(v)+'%';
+const multiple = v => v == null ? '—' : decimal.format(v)+'×';
+const headings = Array.from(document.querySelectorAll('thead button'));
+let first='web', second='hoot', key='gain', direction=-1;
+
+// changes : number number boolean -> object
+//   Compute throughput relative to the second engine, or savings in the selected quantity.
+function changes(a,b,timed) {
+  const saved = b ? 100*(1-a/b) : null;
+  return {ratio:a ? b/a : null, saved, gain:timed ? 100*(b/a-1) : saved};
+}
+
+// compare : object object -> number
+//   Rank using the original measurements and keep undefined percentages last in either direction.
+function compare(x,y) {
+  const a=x[key], b=y[key];
+  if (a==null || b==null) return (a==null)-(b==null);
+  return direction*(key==='name' ? a.localeCompare(b) : a-b);
+}
+
+// card : string string string string -> void
+//   Add a total or a summary statistic for the current selection.
+function card(title,value,detail,color='') {
+  const box=document.createElement('article');
+  for (const [tag,text] of [['div',title],['strong',value],['small',detail]]) {
+    const node=document.createElement(tag);
+    node.textContent=text;
+    if (tag!=='small') node.className=color;
+    box.append(node);
+  }
+  get('stats').append(box);
+}
+
+// render : () -> void
+//   Keep the selected baseline, headings, ranks and filtered totals consistent.
+function render() {
+  const metric=get('metric').value, timed=metric.endsWith('ms');
+  const unit=timed?'ms':metric==='objects'?'objects':'B';
+  const fmt=v=>(timed?milliseconds:integer).format(v);
+  const title=timed?'% faster':metric==='objects'?'% fewer':'% smaller';
+  const group=new Set(data.groups[get('group').value]);
+  const filter=get('filter').value.toLowerCase().trim();
+  const rows=data.rows.filter(r=>group.has(r.name) && r.name.toLowerCase().includes(filter)).map(r=>{
+    const a=r[first][metric], b=r[second][metric];
+    return {name:r.name,iterations:r.iterations,a,b,...changes(a,b,timed)};
+  });
+  const aName=names[first], bName=names[second];
+  get('subject').textContent=aName;
+  get('subject').className=first;
+  get('baseline').textContent=bName;
+  get('baseline').className=second;
+  const labels={a:aName,b:bName,gain:title};
+  get('order').replaceChildren();
+  for (const button of headings) {
+    const k=button.dataset.key, th=button.parentElement;
+    th.hidden=!timed && (k==='ratio' || k==='saved');
+    if (labels[k]) button.textContent=labels[k];
+    if (k==='a' || k==='b') button.className=k==='a'?first:second;
+    if (key===k) th.setAttribute('aria-sort', direction===1?'ascending':'descending');
+    else th.removeAttribute('aria-sort');
+    if (!th.hidden) {
+      for (const dir of k==='name'?[1,-1]:[-1,1]) {
+        const label=button.textContent+(dir===1?' ↑':' ↓');
+        get('order').add(new Option(label,k+':'+dir));
+      }
+    }
+  }
+  get('order').value=key+':'+direction;
+  rows.sort(compare);
+  const count=rows.length;
+  const sum=k=>rows.reduce((s,r)=>s+r[k],0);
+  const a=sum('a'), b=sum('b'), wins=rows.filter(r=>r.a<r.b).length;
+  const total=count ? changes(a,b,timed) : {};
+  get('stats').replaceChildren();
+  card(aName+' total',count?fmt(a)+' '+unit:'—',get('metric').selectedOptions[0].text,first);
+  card(bName+' total',count?fmt(b)+' '+unit:'—',get('metric').selectedOptions[0].text,second);
+  const speedLabel=total.gain===0 ? 'Same speed as '+bName :
+    decimal.format(Math.abs(total.gain))+'% '+(total.gain>0?'faster':'slower')+' than '+bName;
+  card(timed?'Total speedup':'Total reduction',timed?multiple(total.ratio):percent(total.saved),
+       timed && count ? speedLabel : 'Relative to '+bName);
+  const geomean=timed && count ? multiple(Math.exp(sumLogs(rows)/count))+' geometric mean' : '';
+  card(aName+' wins',wins+' / '+count,geomean || 'Lower values win');
+  get('count').textContent=count+' of '+data.rows.length+' benchmarks';
+  get('note').textContent=timed ? 'Speed of '+aName+' relative to '+bName+' · 2× speed means 100% faster and 50% less time.'
+                               : 'Positive values mean '+aName+' uses less than '+bName+'.';
+  get('method').textContent=descriptions[metric];
+  const body=document.querySelector('tbody');
+  body.replaceChildren();
+  for (const r of rows) {
+    const tr=body.insertRow(), name=document.createElement('th');
+    name.scope='row';
+    name.textContent=r.name;
+    tr.append(name);
+    const cell=(value,style='')=>{
+      const td=tr.insertCell();
+      td.textContent=value;
+      td.className=style;
+      return td;
+    };
+    cell(integer.format(r.iterations),'optional');
+    cell(fmt(r.a),first);
+    cell(fmt(r.b),second);
+    const bars=cell('','bars'), max=Math.max(r.a,r.b);
+    bars.setAttribute('aria-hidden','true');
+    for (const [value,color] of [[r.a,first],[r.b,second]]) {
+      const track=document.createElement('span'), fill=document.createElement('i');
+      track.className='bar '+color;
+      fill.style.width=(max ? 100*value/max : 0)+'%';
+      track.append(fill);
+      bars.append(track);
+    }
+    if (timed) {
+      cell(multiple(r.ratio),'optional');
+      cell(percent(r.saved),'optional');
+    }
+    cell(percent(r.gain),'gain '+(r.gain>0 ? first : r.gain<0 ? second : ''));
+  }
+  get('empty').hidden=count>0;
+  get('scroll').scrollTop=0;
+}
+
+// sumLogs : object[] -> number
+//   Give each visible benchmark equal weight in the geometric mean.
+function sumLogs(rows) {
+  return rows.reduce((s,r)=>s+Math.log(r.ratio),0);
+}
+
+get('meta').textContent=data.date+'  ·  Hoot '+data.hoot+'  ·  Node '+data.node;
+for (const [group,workloads] of Object.entries(data.groups)) {
+  get('group').add(new Option((group==='Total'?'All benchmarks':group)+' ('+workloads.length+')',group));
+}
+get('group').value='Total';
+get('swap').onclick=()=>{ [first,second]=[second,first]; render(); };
+for (const button of headings) {
+  button.onclick=()=>{
+    const k=button.dataset.key;
+    direction=k===key ? -direction : k==='name'?1:-1;
+    key=k;
+    render();
+  };
+}
+get('order').onchange=()=>{
+  const [sort,dir]=get('order').value.split(':');
+  key=sort;
+  direction=Number(dir);
+  render();
+};
+get('metric').onchange=()=>{ key='gain'; direction=-1; render(); };
+get('group').onchange=render;
+get('filter').oninput=render;
+render();
+</script>
+</html>

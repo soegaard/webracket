@@ -115,7 +115,7 @@ def compare(racket, hoot, output):
     for case in cases:
         name = case['name']
         rows[name] = dict(iterations=case['iterations'], language=case['language'],
-                          numeric=case['numeric'])
+                          numeric=case['numeric'], contrast=case['contrast'])
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
@@ -189,8 +189,9 @@ def metadata(report):
 #   Compare the two cohorts from the same run and isolate the two large outliers.
 def groups_for(rows, cases):
     groups = {}
-    # Preserve the 42 + 6 split for older reports and the first48 selection.
-    cohort = 'numeric' if any(c.get('numeric') for c in cases.values()) else 'language'
+    # Keep historical selections grouped by their last addition.
+    cohort = next((key for key in ('contrast', 'numeric')
+                   if any(c.get(key) for c in cases.values())), 'language')
     new = [r for r in rows if cases[r['name']].get(cohort)]
     if new and len(new) < len(rows):
         groups['Previous'] = [r for r in rows if not cases[r['name']].get(cohort)]
@@ -277,6 +278,23 @@ def group_tables(totals):
     return lines
 
 
+# write_hoot_comparison : dict, list, dict, Path -> None
+#   Build a portable two-engine report from the same unrounded measurements.
+def write_hoot_comparison(report, measurements, groups, output):
+    fields = ('ms', 'build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'objects')
+    rows = []
+    for source in measurements:
+        row = dict(name=source['name'], iterations=source['iterations'])
+        for key in ('web', 'hoot'):
+            row[key] = {field: source[key + '_' + field] for field in fields}
+        rows.append(row)
+    data = dict(rows=rows, groups={k: [r['name'] for r in v] for k, v in groups.items()},
+                date=report['date'], hoot=report['hoot_runtime'], node=report['node'])
+    template = (HERE / 'comparison-hoot.html').read_text()
+    payload = json.dumps(data).replace('<', r'\u003c')
+    (output / 'web-vs-hoot.html').write_text(template.replace('/*DATA*/null', payload))
+
+
 # summarize : dict, Path -> None
 #   Aggregate raw metrics before deriving percentages or adding shared runtime sizes.
 def summarize(report, output):
@@ -338,6 +356,7 @@ def summarize(report, output):
     names = {label: [r['name'] for r in members] for label, members in groups.items()}
     payload = json.dumps(dict(rows=rows, groups=names, meta=metadata(report))).replace('<', r'\u003c')
     (output / 'index.html').write_text(template.replace('/*DATA*/null', payload))
+    write_hoot_comparison(report, rows, groups, output)
 
 
 if __name__ == '__main__':

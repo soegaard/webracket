@@ -1,7 +1,7 @@
 # Closure benchmarks
 
-These 54 Scheme programs exercise closure allocation, calling conventions,
-multiple values, recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
+These 59 active Scheme programs exercise closure allocation, calling conventions,
+multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
 
@@ -19,11 +19,15 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 54 |
+| `all` | All 59 active workloads |
+| `contrast` | Six workloads from ack through mbrot-z |
+| `active53` | Previous active set through primes, excluding parsing |
+| `first54` | First 54 workloads from tak through primes |
+| `parsing` | Opt-in indexed string parser |
 | `numeric` | Six workloads from fib through primes |
 | `first48` | First 48 workloads from tak through transducers |
-| `r7rs` | 31 R7RS benchmark families, including local adaptations |
-| `language` | Six workloads from kanren through transducers |
+| `r7rs` | 36 active R7RS benchmark families, including local adaptations |
+| `language` | Five active workloads from kanren through transducers |
 | `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
 | `first36` | First 36 workloads from tak through egcd |
@@ -51,7 +55,7 @@ dispatch with a separate extension to direct calls.
 ## Comparing WebRacket, Hoot and native Racket
 
 The [54-workload comparison](THREE-WAY-54.md) and [CSV](three-way-54.csv)
-cover `all`. The [48-workload comparison](THREE-WAY-48.md) and
+cover `first54`. The [48-workload comparison](THREE-WAY-48.md) and
 [CSV](three-way-48.csv) cover `first48`. The [42-workload Hoot comparison](HOOT-42.md) covers `first42`. To reproduce the
 earlier [three-way measurements](THREE-WAY.md), select `first36`.
 Run the comparison from the repository root.
@@ -71,7 +75,12 @@ directory containing `reflect-js` and `reflect-wasm`. The driver has been
 tested with Hoot 0.10.0 and Guile 3.0.11.
 
 The log gives a fresh directory under `local/closure-benchmarks/`. Open
-`index.html` to filter and sort the measurements. The same directory holds
+`index.html` to filter and sort the three-way measurements. Open
+`web-vs-hoot.html` for the two-engine view, initially sorted by WebRacket's
+percentage speed advantage over Hoot. Click **% faster** to reverse the
+order or **Swap engines** to use WebRacket as the baseline. For fixed work,
+twice the speed means 100% faster and 50% less elapsed time.
+The same directory holds
 `results.md`, `comparison.csv` and the raw `samples.json`. The CSV prefixes
 `web`, `hoot` and `native` refer to WebRacket, Hoot and the selected Racket.
 Percentages use the named reference as denominator. Negative changes mean
@@ -80,11 +89,12 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 48 and the six new workloads using
-the same measurements. Selecting `first48` preserves its original split
-between the first 42 and the six language workloads. The report also
+The full report compares the previous 53 active workloads with the six
+`contrast` additions. Select `active53` for the previous 47 + 6 split.
+Selecting `first54` or `first48` preserves the earlier split between
+the previous workloads and the six additions. The report also
 recomputes totals without `lattice2` and
-without `parsing`, one at a time. These groups overlap. The CSV puts
+without `parsing` when selected, one at a time. These groups overlap. The CSV puts
 their summaries after the individual workloads, with `Total` last.
 Use the rows with a nonempty `iterations` field for custom aggregations.
 The geometric mean of reference time divided by WebRacket time weights
@@ -235,7 +245,10 @@ averages 4×4 samples per pixel on a 16×16 grid.
 
 ### Relational search, symbolic processing, type inference and numerical optimization
 
-Select these six workloads with `CLOSURE_CASES=language`.
+Select the five active workloads with `CLOSURE_CASES=language`.
+The original `parsing` benchmark is excluded from `all`, `language` and
+`r7rs` because indexed string traversal on Hoot 0.10.0 takes quadratic
+time. Select it explicitly or use `first48` or `first54` for historical comparisons.
 
 | Workload | Iterations per batch | What runs inside the clock |
 | --- | ---: | --- |
@@ -270,6 +283,28 @@ keep the exact result in fixnum range. The eager sieve builds its entire
 input on each iteration. The driver checks its result independently by
 trial division outside the timed region. The existing `lazy-sieve` uses
 thunks and a different stopping condition.
+
+### Recursion, structural equality and complex arithmetic
+
+Select these six workloads with `CLOSURE_CASES=contrast`.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| ack | 1 | Evaluate Ackermann(3, 6) with nested and tail calls, returning 509 |
+| diviter | 200 | Take alternate elements of 1 through 1,000 into a reversed list. Return its length and first element (500 999) |
+| divrec | 200 | Take the same elements with a pending cons on each recursive return. Check (500 1) |
+| ntakl | 8 | Repeat takl with explicit conditional branches in the length comparison. Return the suffix (7 6 5 4 3 2 1) |
+| equal | 20 | Construct and compare shared and fresh trees of depth 5, vectors of length 1,024 and improper pairs 256 levels deep. Check a late mismatch too |
+| mbrot-z | 1 | Compute the same 75 × 75 grid as mbrot using complex arithmetic. Sum all escape counts to get 166,564 |
+
+Both list-halving kernels build the same numbered input outside the clock.
+Numbering makes reversal observable. The two Takeuchi kernels share the
+input setup, and the two Mandelbrot kernels share the expected checksum.
+For a focused comparison run
+`CLOSURE_CASES='diviter divrec takl ntakl mbrot mbrot-z'`.
+
+The [deferred unboxed reduction plan](SPARSE-MV.md) records the
+`sparse-mv` prototypes measured against `active53`.
 
 ## Measurement protocol
 
@@ -316,12 +351,19 @@ thunks and a different stopping condition.
 
 ## Sources
 
-The six numeric workloads use the algorithms in the
+The numeric and contrast workloads use algorithms from the
 [R7RS suite](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
 The `r7rs` selection groups counterparts by workload family. It includes
 `lattice2`, `string-grow` and `triangle` for upstream `lattice`, `string`
 and `triangl`. Inputs, repetition counts and result checks follow this
 suite's protocol, so timings are specific to these versions.
+
+The contrast kernels are local versions of `ack`, `diviter`, `divrec`,
+`ntakl`, `equal` and `mbrotZ`. The smaller Ackermann input bounds stack
+depth. The equality workload draws on William Clinger's acyclic structure
+tests and adds comparisons across sharing patterns and unequal leaves.
+The complex Mandelbrot kernel scales integer grid points and adds the
+complex origin. It uses the same full-grid check as the local `mbrot`.
 
 Nboyer adapts the public-domain Boyer benchmark from Racket's common suite.
 Parsing retains William Clinger's scanner, parser and license notice from

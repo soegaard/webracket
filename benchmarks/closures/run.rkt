@@ -52,11 +52,13 @@
         (job 'string-grow 10 '() '(grow-string 13))
         (job 'counters    20 '() '(counters 4096))))
 
+(define takl-setup
+  '((define x18 (listn 18))
+    (define x12 (listn 12))
+    (define x6 (listn 6))))
+
 (define extended-jobs
-  (list (job 'takl         8 '((define x18 (listn 18))
-                               (define x12 (listn 12))
-                               (define x6 (listn 6)))
-             '(mas x18 x12 x6))
+  (list (job 'takl         8 takl-setup '(mas x18 x12 x6))
         (job 'triangle     1 '() '(triangle 22))
         (job 'lazy-sieve  20 '() '(prime-prefix 100))
         (job 'kd-tree     50 '() '(check-index))
@@ -110,6 +112,20 @@
         (job 'array1      1 '() '(array1 1000000))
         (job 'primes     10 '() '(primes 1000))))
 
+;; Number the elements so the driver's result check distinguishes the two orders.
+(define division-setup
+  '((define input
+      (let loop ([i 1000] [xs '()])
+        (if (zero? i) xs (loop (- i 1) (cons i xs)))))))
+
+(define contrast-jobs
+  (list (job 'ack          1 '() '(ack 3 6))
+        (job 'diviter    200 division-setup '(let ([xs (diviter input)]) (list (length xs) (car xs))))
+        (job 'divrec     200 division-setup '(let ([xs (divrec input)]) (list (length xs) (car xs))))
+        (job 'ntakl        8 takl-setup '(mas x18 x12 x6))
+        (job 'equal       20 '() '(check-equality 5))
+        (job 'mbrot-z      1 '() '(complex-mandelbrot 75))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
@@ -159,13 +175,17 @@
     [(cps-fib) (check-equal? answer 17711)]
     [(mperm) (check-equal? answer '(40320 31893))]
     [(stencil) (check-equal? answer 30496)]
-    [(takl)      (check-equal? answer '(7 6 5 4 3 2 1))]
+    [(ack)       (check-equal? answer 509)]
+    [(diviter)   (check-equal? answer '(500 999))]
+    [(divrec)    (check-equal? answer '(500 1))]
+    [(equal)     (check-true answer)]
+    [(takl ntakl) (check-equal? answer '(7 6 5 4 3 2 1))]
     [(triangle)  (check-equal? answer '(0 0 0 0 0 0 0 0 0 0 0 0 775 0 0))]
     [(lazy-sieve) (check-equal? answer '(541 24133))]
     [(pnpoly)    (check-equal? answer #b101010101010)]
     [(graphs)    (check-equal? answer 596)]
     [(paraffins) (check-equal? answer 24894)]
-    [(mbrot)     (check-equal? answer 166564)]
+    [(mbrot mbrot-z) (check-equal? answer 166564)]
     [(string-grow)
      (check-equal? answer '(131062 "5656565656565656" "4545454545454545"))]
     [(counters)  (check-equal? answer (* 4096 4096))]
@@ -198,6 +218,7 @@
   (write-to-file program (build-path work (format "~a.rkt" name)) #:exists 'replace)
   (hash 'name (symbol->string name) 'language (and (memq j language-jobs) #t)
         'numeric (and (memq j numeric-jobs) #t)
+        'contrast (and (memq j contrast-jobs) #t)
         'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
@@ -224,7 +245,11 @@
   (define first36 (append first30 diverse-jobs))
   (define first42 (append first36 advanced-jobs))
   (define first48 (append first42 language-jobs))
-  (define all-jobs (append first48 numeric-jobs))
+  (define first54 (append first48 numeric-jobs))
+  (define all-jobs (append first54 contrast-jobs))
+  ;; active? : job? -> boolean?
+  ;;   Keep the indexed string parser available for historical runs and explicit requests.
+  (define (active? j) (not (eq? (job-name j) 'parsing)))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
@@ -239,9 +264,10 @@
     [(equal? names '(first36)) first36]
     [(equal? names '(advanced)) advanced-jobs]
     [(equal? names '(first42)) first42]
-    [(equal? names '(language)) language-jobs]
+    [(equal? names '(language)) (filter active? language-jobs)]
     [(equal? names '(first48)) first48]
     [(equal? names '(numeric)) numeric-jobs]
+    [(equal? names '(contrast)) contrast-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -249,9 +275,11 @@
        '(tak cpstak lattice2 mazefun deriv nqueens earley fft
          graphs paraffins quicksort mbrot string-grow takl triangle pnpoly
          mperm puzzle peval gcbench ray nboyer parsing dynamic simplex))
-     (append (filter (lambda (j) (memq (job-name j) counterparts)) first48)
-             numeric-jobs)]
-    [(equal? names '(all)) all-jobs]
+     (append (filter (lambda (j) (and (active? j) (memq (job-name j) counterparts))) first48)
+             numeric-jobs contrast-jobs)]
+    [(equal? names '(first54)) first54]
+    [(equal? names '(active53)) (filter active? first54)]
+    [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
        (unless (findf (lambda (j) (eq? name (job-name j))) all-jobs)

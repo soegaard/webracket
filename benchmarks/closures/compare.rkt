@@ -32,6 +32,7 @@
   (define extra
     (case name
       [(fft ray) '((scheme inexact))]
+      [(mbrot-z) '((scheme complex))]
       [(parsing) '((scheme char))]
       [(nqueens) '((scheme write))]
       [else      '()]))
@@ -110,7 +111,7 @@
     (error 'compare! "benchmark verification failed"))
   (define report (call-with-input-file (build-path output "samples.json") read-json))
   (check-equal? (hash-count (hash-ref report 'cases)) (length names))
-  (for ([file '("index.html" "results.md" "comparison.csv")])
+  (for ([file '("index.html" "web-vs-hoot.html" "results.md" "comparison.csv")])
     (check-true (positive? (file-size (build-path output file))) file))
   (for* ([name (in-list names)] [engine '(web hoot native)])
     (define row (hash-ref (hash-ref (hash-ref report 'cases) (string->symbol name)) engine))
