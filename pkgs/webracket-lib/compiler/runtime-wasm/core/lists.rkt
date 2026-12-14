@@ -473,8 +473,9 @@
                   '())
             ;; No pair escapes until return. A future multi-shot continuation
             ;; implementation must isolate this prefix across resumptions.
+            ;; Map requires one value per element. For-each discards any count.
             ,@(if collect?
-                  `((local.set $r ,invoke)
+                  `((local.set $r (call $expect-one-value ,invoke))
                     (local.set $cell (struct.new $Pair (i32.const 0) (local.get $r) (global.get $null)))
                     (if (ref.is_null (local.get $tail))
                         (then (local.set $res (local.get $cell)))
@@ -3225,12 +3226,13 @@
                                 (local.set $i (i32.add (local.get $i) (i32.const 1)))
                                 (br $cars)))
 
-                   ;; (c) Apply f to those cars
+                   ;; (c) Check the result before storing it or invoking f again.
                    (local.set $r
-                              (call_ref $ProcedureInvoker
-                                        (local.get $f)
-                                        (local.get $call)
-                                        (local.get $finv)))
+                              (call $expect-one-value
+                                    (call_ref $ProcedureInvoker
+                                              (local.get $f)
+                                              (local.get $call)
+                                              (local.get $finv))))
 
                    ;; (d) cons the result onto the accumulator
                    (local.set $acc (call $cons (local.get $r) (local.get $acc)))
