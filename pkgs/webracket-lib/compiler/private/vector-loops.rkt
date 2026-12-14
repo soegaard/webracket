@@ -2,7 +2,7 @@
 
 ;; Analyze small scalar workers after direct calls have been resolved. All
 ;; emitted code has a checked entry and retains the original generic path.
-(require racket/list racket/match "wasm-utils.rkt"
+(require racket/list racket/match "wasm-utils.rkt" "flonum-results.rkt"
          (only-in "immediates.rkt" most-positive-fixnum fixnum-shift))
 (provide specialize-vector-loops)
 
@@ -611,6 +611,7 @@
   ;; Bound extra code per module, including when many workers share getters.
   (define budget (if (hash-empty? dots) 0 4))
   (define vector-budget (if (and fresh-name (positive? budget) (not (hash-empty? producers))) 2 0))
+  (define regions (make-hasheq))
   ;; specialize : datum? -> (or/c #f datum?)
   ;;   Share the bounded worker scan and retain the original forms on a miss.
   (define (specialize f)
@@ -627,6 +628,7 @@
                  (append (dot-product-body (car params) (cadr params) n) forms))]
            [(and (positive? vector-budget) (scalarize-vector params body producers dots fresh-name))
             => (lambda (region)
+                 (hash-set! regions name region)
                  (set! vector-budget (sub1 vector-budget))
                  (append region forms))]
            [else #f]))
@@ -634,13 +636,15 @@
             `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
                    ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
       [_ #f]))
-  (if (or loops? (positive? budget))
-      (for/list ([f (in-list fs)])
-        (or (and (small-worker? f)
-                 (or (specialize f)
-                     (and (not (hash-empty? swaps)) (partition-worker f swaps))))
-            f))
-      fs))
+  (define optimized
+    (if (or loops? (positive? budget))
+        (for/list ([f (in-list fs)])
+          (or (and (small-worker? f)
+                   (or (specialize f)
+                       (and (not (hash-empty? swaps)) (partition-worker f swaps))))
+              f))
+        fs))
+  (if (hash-empty? regions) optimized (specialize-flonum-results optimized regions fresh-name)))
 
 (module+ test
   (require rackunit)

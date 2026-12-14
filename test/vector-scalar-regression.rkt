@@ -24,6 +24,11 @@
      (define (project a b c)
        (let ([tmp (offset a b)])
          (projection tmp c)))
+     (define (retain a b c limit)
+       (let ([v (project a b c)])
+         (if (>= v limit) limit (vector v v))))
+     (define (discard a b c limit)
+       (if (< (project a b c) limit) limit #f))
      (define (try a b c)
        (with-handlers ([exn:fail:contract? (lambda (_) 'invalid)]) (project a b c)))
      (define a (vector 3.0 -0.0 0.0 1.0))
@@ -34,6 +39,9 @@
      (define ones (vector 1.0 1.0 1.0 1.0))
      (define t (vector 1 2 3 4))
      (list (distance a b) (project a b c) (project a a a) (project a b a)
+           (retain a b c 50.0) (retain a b c -20.0)
+           (retain t t t 3.0) (retain a b c 1/2)
+           (discard a b c +nan.0) (discard a b c 99.0) (discard t a c 1)
            (try a t c) (try t t t) (try neg zero ones)
            (try (vector #f 0.0 0.0 0.0) a c)
            (try (vector 3.0) b c) (try a (vector 2.0) c) (try a b (vector 1.0))
@@ -110,6 +118,11 @@
     (define wat (file->string (build-path work "vectors.wat")))
     (define regions (length (regexp-match* #rx"block [$]sra.slow" wat)))
     (check-equal? regions (if optimized? 2 0))
+    (when (equal? p (program 3))
+      (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]try-f64 " wat))
+                    (if optimized? 1 0))
+      (when optimized?
+        (check-equal? (length (regexp-match* #rx"[(]call [^ ]+[.]try-f64 " wat)) 3)))
     (define out
       (parameterize ([current-directory work])
         (with-output-to-string
