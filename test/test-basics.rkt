@@ -699,7 +699,7 @@
                     (list "inexact-real?"
                           (and (equal? (inexact-real? 1.0)    #t)
                                (equal? (inexact-real? 1)      #f)
-                               (equal? (inexact-real? +nan.0) #f)
+                               (equal? (inexact-real? +nan.0) #t)
                                (equal? (procedure-arity inexact-real?) 1)))
                     (list "inexact?"
                           (and (equal? (inexact? 1.0) #t)
@@ -9337,9 +9337,10 @@
                          (equal? (print-graph) #t)
                          (void? (print-struct #f))
                          (equal? (print-struct) #f)
-                         (with-handlers ([exn:fail:contract? (lambda (_ex) #t)])
-                           (print-box 'yes)
-                           #f)))
+                         (void? (print-box #f))
+                         (equal? (print-box) #f)
+                         (void? (print-box 'yes))
+                         (equal? (print-box) #t)))
 
               (list "channel/basic"
                     (let ([ch (make-channel)])

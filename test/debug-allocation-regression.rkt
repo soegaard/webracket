@@ -772,13 +772,14 @@
           (regexp-match* #rx"[(]func [$]label[.][0-9]+[.]env([1-3])[.]scalar "
                          wat #:match-select cadr))
         (check-equal? (sort widths string<?) (if (eq? mode 'ordinary) '("1" "2" "3") '()))
-        ;; The ordinary build removes each constructor, including on entry
-        ;; to the deep loop. Debug modes retain the observable allocations.
-        (for ([name '(go again walk)])
+        ;; The returned lambda calls parent directly. It needs no environment
+        ;; for parent itself. Debug modes retain the observable allocations.
+        (for ([name '(go again walk parent)])
           (check-equal? (string-contains? wat (format "(global.get $symbol:~a)" name))
-                        (not (eq? mode 'ordinary))))
-        (for ([name '(leak parent non-tail wrong change four)])
-          (check-true (string-contains? wat (format "(global.get $symbol:~a)" name))))))
+                        (not (eq? mode 'ordinary)) (symbol->string name)))
+        (for ([name '(leak non-tail wrong change four)])
+          (check-true (string-contains? wat (format "(global.get $symbol:~a)" name))
+                      (symbol->string name)))))
 
     (test-case (format "non-escaping callbacks share only compatible tail workers ~a" lane)
       (define source (build-path work "callbacks.rkt"))
