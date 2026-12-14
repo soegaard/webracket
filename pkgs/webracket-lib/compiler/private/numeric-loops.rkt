@@ -459,9 +459,23 @@
       [(? pair?) (map rewrite w)]
       [_ w]))
   (scan body)
+  ;; Try literal-seeded reductions before registering helpers. The cold
+  ;; fallback can use the original calls without pulling in extra functions.
+  (define seeded?
+    (and (not vectors?)
+         (for/or ([store (in-list initial)])
+           (match store
+             [`(local.set ,_ (struct.new $Flonum . ,_)) #t]
+             [_ #f]))))
+  (define seeded
+    (and seeded?
+         (begin
+           (set! private (private-locals))
+           (specialize-flonum-loop body initial private fresh loops))))
   (cond
+    [(and seeded (not (eq? seeded body))) seeded]
     [(or vectors? floats?)
-     (set! private (private-locals))
+     (unless private (set! private (private-locals)))
      (define simplified
        (simplify-straight-lines body (lambda (x) (and floats? (eligible? x))) replacements fresh combined))
      (define len (and vectors? (leading-length simplified assigned)))
@@ -472,7 +486,7 @@
        [len
         `(block ,@(if (equal? (caddr body) '(result (ref eq))) '((result (ref eq))) '())
                 (local.set ,cached ,len) ,ordinary)]
-       [(and floats? (not vectors?) (pair? initial))
+       [(and floats? (not vectors?) (not seeded?) (pair? initial))
         (specialize-flonum-loop ordinary initial private fresh loops)]
        [else ordinary])]
     ;; Prove the counter before registering helpers. Only surviving calls

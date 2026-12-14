@@ -1,13 +1,15 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt" "bounded-induction.rkt")
+(require racket/match "wasm-utils.rkt" "bounded-induction.rkt"
+         (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?))
 (provide specialize-flonum-loop (struct-out scalar-entry))
 
 ;; The boxed loop remains the fallback. Only duplicate small, pure loops with
 ;; a floating-point recurrence. A local has one representation throughout the
 ;; fast path, including every back edge. Never expose a raw value as an object.
 (define arithmetic
-  (hasheq '$loop-fl-add 'f64.add '$loop-fl-sub 'f64.sub '$loop-fl-mul 'f64.mul))
+  (hasheq '$loop-fl-add 'f64.add '$loop-fl-sub 'f64.sub '$loop-fl-mul 'f64.mul
+          '$+/2 'f64.add '$-/2 'f64.sub '$*/2 'f64.mul))
 (define comparisons
   (hasheq '$=/2 'f64.eq '$</2 'f64.lt '$<=/2 'f64.le '$>/2 'f64.gt '$>=/2 'f64.ge
           '$loop-fx-eq 'f64.eq '$loop-fx-lt 'f64.lt '$loop-fx-le 'f64.le
@@ -25,11 +27,23 @@
     ;; decline : -> none/c
     ;;   Retain the ordinary helper calls without adding a fast path.
     (define (decline) (reject loop))
+    (when (or (current-debug-allocations?) (current-debug-procedures?)) (decline))
     (define label (match loop [`(loop ,name (result (ref eq)) . ,_) name] [_ (decline)]))
     (define params (make-hasheq))
     (define kinds (make-hasheq))
     (define defined (hasheq))
     (define inputs '())
+    (define seeds '())
+    (define copies (make-hasheq))
+    (define returned (make-hasheq))
+    ;; check-identity! : symbol? -> void?
+    ;;   Follow copies across all arms and back edges. Arithmetic and local
+    ;;   literals produce fresh boxes, but a caller's box may be observable.
+    (define (check-identity! x)
+      (when (hash-has-key? returned x) (decline))
+      (define next (hash-ref copies x '()))
+      (hash-remove! copies x)
+      (for-each check-identity! next))
     (define updates 0)
     (define operations 0)
     ;; Bound code growth independently of the nesting depth. Each accepted
@@ -94,7 +108,7 @@
       (begin0 (walk form) (set! defined before)))
 
     ;; walk : datum? -> datum?
-    ;;   Accept only structured control, local arithmetic and boxed exits.
+    ;;   Accept only structured control, local arithmetic and single-value exits.
     (define (walk form)
       (set! budget (sub1 budget))
       (when (negative? budget) (decline))
@@ -107,6 +121,9 @@
          (define-values (raw? v) (expression rhs))
          (require-kind! x (if raw? 'f64 'boxed))
          (when raw?
+           (match rhs
+             [`(local.get ,src) (hash-update! copies src (lambda (xs) (cons x xs)) '())]
+             [_ (void)])
            (when param? (set! updates (add1 updates)))
            (set! defined (hash-set defined x #t)))
          `(local.set ,(if raw? (scalar x) x) ,v)]
@@ -115,7 +132,15 @@
          `(if ,@results (ref.eq ,(boxed arg) (global.get $false))
               (then ,(arm a)) (else ,(arm b)))]
         [`(br ,(== label)) form]
-        [`(return ,arg) `(return ,(boxed arg))]
+        [`(return ,arg)
+         (define-values (raw? v) (operand arg))
+         (cond
+           [raw?
+            (match arg
+              [`(local.get ,x) (hash-set! returned x #t)]
+              [_ (void)])
+            `(return (struct.new $Flonum (i32.const 0) ,v))]
+           [else form])]
         [_ (decline)]))
 
     (define names (make-hasheq))
@@ -136,6 +161,10 @@
          (hash-set! params x #t)
          (match rhs
            [`(ref.i31 (i32.const ,_)) (require-kind! x 'boxed)]
+           [`(struct.new $Flonum (i32.const 0) ,(and v (list 'f64.const _)))
+            (require-kind! x 'f64)
+            (set! defined (hash-set defined x #t))
+            (set! seeds (cons (cons x v) seeds))]
            [`(local.get ,source)
             ;; The same input can also occur as an invariant in the body.
             (for ([v (in-list (list x source))])
@@ -144,7 +173,7 @@
             (set! inputs (cons (cons x source) inputs))]
            [_ (decline)])]
         [_ (decline)]))
-    (when (or (null? inputs) (> (length inputs) 4)) (decline))
+    (when (or (and (null? inputs) (null? seeds)) (> (length inputs) 4)) (decline))
     (for ([input (in-list inputs)])
       (when (or (hash-has-key? params (cdr input))
                 (hash-has-key? private (cdr input)))
@@ -158,6 +187,9 @@
            [_ (decline)]))
        (define fast (walk body))
        (unless (and (positive? updates) (>= operations 2)) (decline))
+       (for ([input (in-list inputs)])
+         (check-identity! (car input))
+         (check-identity! (cdr input)))
        (define-values (induction code)
          (lower-bounded-induction (allocate fast) initial private fresh))
        (define guards
@@ -177,12 +209,17 @@
              [else '(nop)])))
        (define kept
          (for/list ([init (in-list prefills)] #:unless (hash-has-key? names (cadr init))) init))
-       (define tail `(,@induction (loop ,label (result (ref eq)) ,@kept ,code)))
+       (define init-seeds
+         (for/list ([seed (in-list seeds)] #:when (hash-has-key? names (car seed)))
+           `(local.set ,(hash-ref names (car seed)) ,(cdr seed))))
+       (define tail `(,@init-seeds ,@induction (loop ,label (result (ref eq)) ,@kept ,code)))
        (define guarded
-         `(if (result (ref eq))
-              ,(foldl (lambda (a b) `(i32.and ,a ,b)) (car guards) (cdr guards))
-              (then ,@(entries #f) ,@tail)
-              (else ,loop)))
+         (if (null? guards)
+             `(block (result (ref eq)) ,@tail)
+             `(if (result (ref eq))
+                  ,(foldl (lambda (a b) `(i32.and ,a ,b)) (car guards) (cdr guards))
+                  (then ,@(entries #f) ,@tail)
+                  (else ,loop))))
        ;; The only non-floating parameter must be independently initialized
        ;; by the induction proof. Require every other boxed local to be private.
        (when (and loops (= (length inputs) 2) (= (length initial) 3) (pair? induction)

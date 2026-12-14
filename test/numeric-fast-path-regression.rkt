@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
-(require racket/file racket/list racket/port racket/runtime-path racket/system rackunit
+(require racket/file racket/list racket/string racket/port racket/runtime-path racket/system rackunit
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/grouped-vector-reads.rkt"
@@ -1001,6 +1001,32 @@
         (rejected init (list compare) (list advance '(local.set $next (local.get $unknown)) update))
         (rejected init (list compare) (list advance update advance update))
         (rejected init (list compare) '((local.set $i (local.get $unknown)))))
+      (test-case "literal flonum seeds and fresh results stay scalar until return"
+        (define program
+          '(let ()
+             (define (reduce n)
+               (let reduce-fp ([i n] [s -0.0])
+                 (if (< i 0.0) s (reduce-fp (- i 1.0) (+ s i)))))
+             (define (scale n)
+               (let scale-fp ([i n] [p 1.5])
+                 (if (> i 0.0) (scale-fp (- i 1.0) (* p i)) p)))
+             (list (reduce 4.25) (reduce 3) (eqv? -0.0 (reduce -1.0))
+                   (scale 3.0) (scale +nan.0))))
+        (define wat (check-program work "reduce-fp" program))
+        (for ([label '("reduce-fp" "scale-fp")])
+          (check-equal? (length (regexp-match* (regexp (string-append "[(]loop [$][$]" label "[.]")) wat)) 2))
+        (check-true (string-contains? wat "(return (struct.new $Flonum (i32.const 0) (local.get"))
+        (check-false (regexp-match? #rx"[(]func [$]loop-fl-" wat)))
+      (test-case "a caller's box forwarded through a back edge cannot be reboxed"
+        (define program
+          '(let ()
+             (define (previous a)
+               (let remember ([x a] [last 0.0])
+                 (if (< x 0.0) last (remember (- (* x 0.5) 1.0) x))))
+             (define x (+ 0.25 0.5))
+             (list (eq? x (previous x)) (previous 5.0))))
+        (define wat (check-program work "returned-input" program))
+        (check-equal? (length (regexp-match* #rx"[(]loop [$][$]remember[.]" wat)) 1))
       (test-case "returned and escaping loop values retain their boxes"
         (define wat (check-program work "observable-state" observable-state))
         (for ([label '("history" "observe")])
