@@ -330,30 +330,75 @@
      (for/first ([i (in-range 4)] #:when (equal? index (Imm i))) i)]
     [_ #f]))
 
-;; dot-product-width : list? symbol? symbol? hash? -> (or/c #f natural?)
-;;   Prove the entire worker reads matching consecutive components, multiplies
-;;   once per component and adds the products in order. Reject reused slots.
-(define (dot-product-width forms a b projections)
+;; constructor-width : datum? -> (or/c #f natural?)
+;;   Recognize a fresh vector made from all parameters in their original order.
+(define (constructor-width f)
+  (match f
+    [`(func ,_ (param ,ps (ref eq)) ... (result (ref eq))
+            (return (struct.new $Vector (i32.const 0) (i32.const 0)
+                                (array.new_fixed $Array ,n (local.get ,xs) ...))))
+     (and (<= 2 n 4) (= n (length ps)) (equal? ps xs) n)]
+    [_ #f]))
+
+;; component-op : symbol? -> (or/c #f symbol?)
+;;   Select the exact operation on two proven flonums.
+(define (component-op op)
+  (case op
+    [($+/2) 'f64.add]
+    [($-/2) 'f64.sub]
+    [($*/2) 'f64.mul]
+    [else #f]))
+
+;; component-summary : list? symbol? symbol? hash? hash? -> (or/c #f natural? list?)
+;;   A dot product yields its width, a vector producer its ordered operations.
+;;   Require consecutive reads, fresh destinations and a complete result proof.
+(define (component-summary forms a b projections constructors)
   (let/ec miss
     (define assigned (make-hasheq))
-    (let loop ([xs forms] [i 0] [sum #f])
+    (let loop ([xs forms] [i 0] [ops '()] [results '()])
       (match xs
         [(list `(return_call $+/2 ,left ,right))
+         #:when (and (>= i 2) (andmap (lambda (op) (eq? op 'f64.mul)) ops))
          ;; N-ary + folds from exact zero, which returns the first flonum
          ;; unchanged. A binary + can also have no initial zero.
-         (and (>= i 2)
-              (or (equal? sum `(call $+/2 ,left ,right))
+         (define sum
+           (for/fold ([s (Imm 0)]) ([z (in-list (reverse results))])
+             `(call $+/2 ,s (local.get ,z))))
+         (and (or (equal? sum `(call $+/2 ,left ,right))
                   (and (= i 2) (equal? sum `(call $+/2 (call $+/2 ,(Imm 0) ,left) ,right))))
               i)]
+        [(list `(return_call ,ctor (local.get ,zs) ...))
+         (and (eqv? i (hash-ref constructors ctor #f))
+              (equal? (reverse results) zs)
+              (reverse ops))]
         [(list* `(local.set ,x (call ,getter (local.get ,(== a))))
                 `(local.set ,y (call ,getter (local.get ,(== b))))
-                `(local.set ,z (call $*/2 (local.get ,x) (local.get ,y))) rest)
-         (unless (and (< i 4) (eqv? (hash-ref projections getter #f) i)) (miss #f))
+                `(local.set ,z (call ,operator (local.get ,x) (local.get ,y))) rest)
+         (define op (component-op operator))
+         (unless (and op (< i 4) (eqv? (hash-ref projections getter #f) i)) (miss #f))
          (for ([slot (in-list (list x y z))])
            (when (or (memq slot (list a b)) (hash-ref assigned slot #f)) (miss #f))
            (hash-set! assigned slot #t))
-         (loop rest (add1 i) `(call $+/2 ,(or sum (Imm 0)) (local.get ,z)))]
+         (loop rest (add1 i) (cons op ops) (cons z results))]
         [_ #f]))))
+
+;; summarize-components : list? hash? hash? -> (values hash? hash?)
+;;   Index exact callees before rewriting any caller, regardless of source order.
+(define (summarize-components fs projections constructors)
+  (define dots      (make-hasheq))
+  (define producers (make-hasheq))
+  (when (>= (hash-count projections) 2)
+    (for ([f (in-list fs)] #:when (small-worker? f))
+      (match f
+        [`(func ,name (param ,a (ref eq)) (param ,b (ref eq)) (result (ref eq))
+                (local ,_ (ref eq)) ... ,forms ...)
+         (define body (skip-prefills (statements forms) (list a b)))
+         (define summary (component-summary body a b projections constructors))
+         (cond
+           [(number? summary) (hash-set! dots name summary)]
+           [summary           (hash-set! producers name summary)])]
+        [_ (void)])))
+  (values dots producers))
 
 ;; dot-product-body : symbol? symbol? natural? -> list?
 ;;   Keep intermediates in f64. On a type or bounds miss, restart the pure
@@ -383,28 +428,30 @@
 ;;   vector projections need not cause a numeric loop helper to be emitted.
 (define (specialize-vector-loops fs used #:dot-products? [products? #f])
   (define loops? (hash-ref used '$vector-ref #f))
-  (define projections (make-hasheq))
-  (define swaps (make-hasheq))
+  (define constructors (make-hasheq))
+  (define projections  (make-hasheq))
+  (define swaps        (make-hasheq))
   (when (or loops? products?)
-    (for ([f (in-list fs)])
-      (when (and loops? (small-worker? f) (swap-worker? f))
+    (for ([f (in-list fs)] #:when (small-worker? f))
+      (when (and loops? (swap-worker? f))
         (hash-set! swaps (cadr f) #t))
-      (cond [(and products? (projection-index f))
-             => (lambda (i) (hash-set! projections (cadr f) i))])))
+      (when products?
+        (cond
+          [(projection-index f) => (lambda (i) (hash-set! projections (cadr f) i))]
+          [(constructor-width f) => (lambda (n) (hash-set! constructors (cadr f) n))]))))
+  (define-values (dots producers) (summarize-components fs projections constructors))
   ;; Bound extra code per module, including when many workers share getters.
-  (define budget (if (>= (hash-count projections) 2) 4 0))
+  (define budget (if (hash-empty? dots) 0 4))
   ;; specialize : datum? -> (or/c #f datum?)
   ;;   Share the bounded worker scan and retain the original forms on a miss.
   (define (specialize f)
     (match f
       [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
               (local ,locals (ref eq)) ... ,forms ...)
-       (define body (skip-prefills (statements forms) params))
        (define fast
          (cond
-           [(and loops? (reduction body params)) => values]
-           [(and (positive? budget) (= (length params) 2)
-                 (dot-product-width body (car params) (cadr params) projections))
+           [(and loops? (reduction (skip-prefills (statements forms) params) params)) => values]
+           [(and (positive? budget) (hash-ref dots name #f))
             => (lambda (n)
                  (set! budget (sub1 budget))
                  (append (dot-product-body (car params) (cadr params) n) forms))]
@@ -420,3 +467,37 @@
                      (and (not (hash-empty? swaps)) (partition-worker f swaps))))
             f))
       fs))
+
+(module+ test
+  (require rackunit)
+  (define projections (hasheq '$x 0 '$y 1))
+  (define constructors (hasheq '$make 2))
+  (define fields
+    '((local.set $x1 (call $x (local.get $a)))
+      (local.set $x2 (call $x (local.get $b)))
+      (local.set $u (call $-/2 (local.get $x1) (local.get $x2)))
+      (local.set $y1 (call $y (local.get $a)))
+      (local.set $y2 (call $y (local.get $b)))
+      (local.set $v (call $+/2 (local.get $y1) (local.get $y2)))))
+  ;; summary : list? datum? -> (or/c #f natural? list?)
+  ;;   Exercise producer and dot proofs with the same component expressions.
+  (define (summary steps result)
+    (component-summary (append steps (list result)) '$a '$b projections constructors))
+  (define make-point '(return_call $make (local.get $u) (local.get $v)))
+  (check-equal? (summary fields make-point) '(f64.sub f64.add))
+  (check-false (summary fields '(return_call $make (local.get $v) (local.get $u))))
+  (check-false (summary fields '(return_call $+/2 (local.get $u) (local.get $v))))
+  (check-false (summary (cons '(drop (call $effect)) fields) make-point))
+  (check-false (summary (append (take fields 3) (take fields 3)) make-point))
+  (check-false (summary (list-set fields 1 '(local.set $x2 (call $y (local.get $b)))) make-point))
+  (check-false (summary (list-set fields 5 '(local.set $v (call $-/2 (local.get $y2) (local.get $y1))))
+                        make-point))
+  ;; width : symbol? symbol? -> (or/c #f natural?)
+  ;;   Require the same argument order in the constructor and backing array.
+  (define (width x y)
+    (constructor-width
+     `(func $make (param $a (ref eq)) (param $b (ref eq)) (result (ref eq))
+            (return (struct.new $Vector (i32.const 0) (i32.const 0)
+                                (array.new_fixed $Array 2 (local.get ,x) (local.get ,y)))))))
+  (check-equal? (width '$a '$b) 2)
+  (check-false (width '$b '$a)))
