@@ -1001,6 +1001,43 @@
         (rejected init (list compare) (list advance '(local.set $next (local.get $unknown)) update))
         (rejected init (list compare) (list advance update advance update))
         (rejected init (list compare) '((local.set $i (local.get $unknown)))))
+      (test-case "branch bounds remove only proven counter checks"
+        (define program
+          '(let ()
+             (define (up start end)
+               (let climb ([i start] [x 0])
+                 (if (< i end) (climb (add1 i) (+ x i)) x)))
+             (define (down start end)
+               (let descend ([i start] [x 0])
+                 (if (>= end i) x (descend (sub1 i) (+ x i)))))
+             (list (up 536870909 536870911) (up 2 5) (up 3 4.5)
+                   (down -536870910 -536870912) (down 3 0) (down 0 0))))
+        (define wat (check-program work "bounded-up-down" program))
+        (check-equal? (length (regexp-match* #rx"block [$]fx[.]slow" wat)) 2)
+        (check-equal? (length (regexp-match* #rx"br_if [$]fx[.]recover" wat)) 2))
+      (test-case "inclusive extreme endpoints still need checked steps"
+        (define program
+          '(let ()
+             (define (up start)
+               (let climb ([i start] [x 0])
+                 (if (<= i 536870911) (climb (add1 i) (+ x 1)) x)))
+             (define (down start)
+               (let descend ([i start] [x 0])
+                 (if (>= i -536870912) (descend (sub1 i) (+ x 1)) x)))
+             (list (up 536870911) (down -536870912))))
+        (define wat (check-program work "inclusive-extremes" program))
+        (check-equal? (length (regexp-match* #rx"br_if [$]fx[.]recover" wat)) 4))
+      (test-case "joint bounds justify narrowing a product and omitting recovery"
+        (define program
+          '(let ()
+             (define (bounded n)
+               (let step ([i n] [x 0])
+                 (if (< i 0) x
+                     (if (< i 100) (step (add1 i) (* i i)) x))))
+             (list (bounded 2) (bounded 100) (bounded -1))))
+        (define wat (check-program work "bounded-product" program))
+        (check-true (string-contains? wat "block $fx.slow"))
+        (check-false (string-contains? wat "$fx.recover")))
       (test-case "checked fixnum loops recover the current iteration on overflow"
         (define program
           '(let ()

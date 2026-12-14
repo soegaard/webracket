@@ -12,6 +12,62 @@
 (struct raw (name type))
 (define wide (raw 'product 'i64))
 
+;; Bounds hold only on the current path through one iteration. Even
+;; literal-seeded loop variables start each iteration with the full range.
+(struct interval (lo hi))
+(struct comparison (op left right))
+(define full (interval most-negative-fixnum most-positive-fixnum))
+
+;; bounds : hash? datum? -> interval?
+;;   Look up an unboxed operand after the entry guards.
+(define (bounds facts v)
+  (match v
+    [`(i32.const ,n) (interval n n)]
+    [`(local.get ,x) (hash-ref facts x full)]))
+
+;; refine : hash? comparison? boolean? -> hash?
+;;   Intersect the counter and limit ranges on one arm. In particular,
+;;   i < limit implies that incrementing i cannot overflow, for any limit.
+(define (refine facts test true?)
+  (match-define (comparison op a b) test)
+  (match-define (interval al ah) (bounds facts a))
+  (match-define (interval bl bh) (bounds facts b))
+  ;; restrict : hash? datum? integer? integer? -> hash?
+  ;;   Ignore impossible arms and constants, which need no further proof.
+  (define (restrict env v lo hi)
+    (if (and (eq? (car v) 'local.get) (<= lo hi))
+        (hash-set env (cadr v) (interval lo hi))
+        env))
+  (define relation
+    (if true? op
+        (case op
+          [($</2) '$>=/2] [($<=/2) '$>/2] [($>/2) '$<=/2] [($>=/2) '$</2]
+          [else #f])))
+  (case relation
+    [($</2 $<=/2)
+     (define gap (if (eq? relation '$</2) 1 0))
+     (restrict (restrict facts a al (min ah (- bh gap))) b (max bl (+ al gap)) bh)]
+    [($>/2 $>=/2)
+     (define gap (if (eq? relation '$>/2) 1 0))
+     (restrict (restrict facts b bl (min bh (- ah gap))) a (max al (+ bl gap)) ah)]
+    [($=/2)
+     (define lo (max al bl))
+     (define hi (min ah bh))
+     (restrict (restrict facts a lo hi) b lo hi)]
+    [else facts]))
+
+;; arithmetic-range : symbol? interval? interval? -> interval?
+;;   Use exact host arithmetic on two bounded operands, without widening loops.
+(define (arithmetic-range op left right)
+  (match-define (interval al ah) left)
+  (match-define (interval bl bh) right)
+  (case op
+    [($+/2) (interval (+ al bl) (+ ah bh))]
+    [($-/2) (interval (- al bh) (- ah bl))]
+    [($*/2)
+     (define products (list (* al bl) (* al bh) (* ah bl) (* ah bh)))
+     (interval (apply min products) (apply max products))]))
+
 ;; specialize-fixnum-loop : datum? list? procedure? procedure? -> (or/c datum? #f)
 ;;   Version small pure tail loops. A failed operation resumes the original
 ;;   iteration with all its parameters intact. No effects can be replayed.
@@ -44,6 +100,8 @@
     (define slots (make-hasheq))
     (define invariants '())
     (define defined (hasheq))
+    (define facts (hasheq))
+    (define recovery? #f)
     (define committing? #f)
     (define operations 0)
     (define jumps 0)
@@ -77,8 +135,16 @@
       (when (> operations 6) (reject))
       (define bias (- most-negative-fixnum))
       (define width (- most-positive-fixnum most-negative-fixnum))
-      (case op
-        [($*/2)
+      (define result (arithmetic-range op (bounds facts a) (bounds facts b)))
+      (define safe?
+        (<= most-negative-fixnum (interval-lo result) (interval-hi result) most-positive-fixnum))
+      (unless safe? (set! recovery? #t))
+      (when safe? (set! facts (hash-set facts dst result)))
+      (cond
+        [safe?
+         (define instr (case op [($+/2) 'i32.add] [($-/2) 'i32.sub] [($*/2) 'i32.mul]))
+         `(local.set ,dst (,instr ,a ,b))]
+        [(eq? op '$*/2)
          `(block
             (local.set ,wide (i64.mul (i64.extend_i32_s ,a) (i64.extend_i32_s ,b)))
             (br_if $fx.recover
@@ -117,19 +183,27 @@
               (cond
                 [(hash-ref comparisons op #f)
                  => (lambda (instr)
-                      (set! kind 'test)
+                      (set! kind (comparison op left right))
                       `(local.set ,dst (,instr ,left ,right)))]
                 [(memq op '($+/2 $-/2 $*/2)) (arithmetic dst op left right)]
                 [else (reject)])]
-             [_ `(local.set ,dst ,(operand rhs))]))
+             [_
+              (define value (operand rhs))
+              (set! facts (hash-set facts dst (bounds facts value)))
+              `(local.set ,dst ,value)]))
          (set! defined (hash-set defined x kind))
          code]))
 
-    ;; arm : datum? -> datum?
+    ;; arm : datum? comparison? boolean? -> datum?
     ;;   Keep branch-local definitions and the final parameter stores local.
-    (define (arm form)
+    (define (arm form test true?)
       (define before defined)
-      (begin0 (walk form #t) (set! defined before) (set! committing? #f)))
+      (define outer facts)
+      (set! facts (refine facts test true?))
+      (begin0 (walk form #t)
+        (set! facts outer)
+        (set! defined before)
+        (set! committing? #f)))
     ;; walk : datum? boolean? -> datum?
     ;;   Require every path to end in a return or a jump to this loop.
     (define (walk form tail?)
@@ -145,9 +219,10 @@
         ['(result (ref eq)) #:when (not tail?) '(nop)]
         [`(local.set ,x ,rhs) #:when (not tail?) (store x rhs)]
         [`(if ,results ... (ref.eq (local.get ,x) (global.get $false)) (then ,a) (else ,b))
-         (unless (and tail? (not committing?) (eq? (hash-ref defined x #f) 'test)
+         (define test (hash-ref defined x #f))
+         (unless (and tail? (not committing?) (comparison? test)
                       (or (null? results) (equal? results '((result (ref eq)))))) (reject))
-         `(if (local.get ,(slot x)) (then ,(arm b)) (else ,(arm a)))]
+         `(if (local.get ,(slot x)) (then ,(arm b test #t)) (else ,(arm a test #f)))]
         [`(br ,(== label)) #:when (and tail? committing?)
          (set! jumps (add1 jumps))
          form]
@@ -177,10 +252,13 @@
         [(pair? w) (map allocate w)]
         [else w]))
     (define keys (map cadr initial))
+    (define hot `(loop ,label ,fast))
     (define guarded
       `(block $fx.slow
          ,@(map entry (append keys invariants))
-         (block $fx.recover (loop ,label ,fast))
-         ,@(for/list ([x (in-list keys)])
-             `(local.set ,x ,(box `(local.get ,(slot x)))))))
+         ,@(if recovery?
+               `((block $fx.recover ,hot)
+                 ,@(for/list ([x (in-list keys)])
+                     `(local.set ,x ,(box `(local.get ,(slot x))))))
+               (list hot))))
     `(block (result (ref eq)) ,(allocate guarded) ,loop)))
