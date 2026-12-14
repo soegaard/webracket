@@ -63,6 +63,31 @@
     (define reader (get c d))
     (list (save c d) (change c d) (send c d observe) calls (eq? (reader) (reader)))))
 
+(define branches
+ '(let ()
+    (define (point x y z) (vector x y z))
+    (define (x p) (vector-ref p 0))
+    (define (y p) (vector-ref p 1))
+    (define (z p) (vector-ref p 2))
+    (define (sub a b) (point (- (x a) (x b)) (- (y a) (y b)) (- (z a) (z b))))
+    (define (inner a b) (+ (* (x a) (x b)) (* (y a) (y b)) (* (z a) (z b))))
+    (define (root a b c k)
+      (let* ([tmp (sub a b)] [v (inner tmp c)] [s (sqrt v)])
+        (+ s k)))
+    (define (choose a b c k)
+      (let* ([tmp (sub a b)] [v (inner tmp c)] [d (- (* v v) (inner tmp tmp))])
+        (if (negative? d) +inf.0
+            (let* ([u (sqrt d)] [r (+ u k)]) (if (positive? r) r v)))))
+    (define a (point 1.0 0.0 0.0))
+    (define b (point 0.0 0.0 0.0))
+    (define c (point -1.0 0.0 0.0))
+    (define d (point 2.0 0.0 0.0))
+    (define bad (point 1.0 0.0 +nan.0))
+    (list (root a b c 3.0) (root a b a 4.0)
+          (choose a b b 1.0) (choose a b a 2.0) (choose a b a -2.0)
+          (choose a b d -5.0) (choose a b c 2)
+          (eqv? +nan.0 (choose a b bad 1.0)) (eqv? +nan.0 (root a b bad 1.0)))))
+
 (module+ test
   (define root (build-path repo "local"))
   (make-directory* root)
@@ -83,7 +108,8 @@
                  "--dest" (path->string work) (path->string source))))
        0))
     (define wat (file->string (build-path work "vectors.wat")))
-    (check-equal? (regexp-match? #rx"block [$]sra.slow" wat) optimized?)
+    (define regions (length (regexp-match* #rx"block [$]sra.slow" wat)))
+    (check-equal? regions (if optimized? 2 0))
     (define out
       (parameterize ([current-directory work])
         (with-output-to-string
@@ -94,6 +120,7 @@
     (lambda ()
       (for ([n (in-range 2 5)]) (run (program n) #t))
       (run escapes #f)
+      (run branches #t)
       (run (program 3) #t "--no-split-runtime")
       (run (program 3) #f "--debug-allocations")
       (run (program 3) #f "--debug-procedures"))

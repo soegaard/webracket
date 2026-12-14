@@ -446,6 +446,7 @@
     (when (memq tmp params) (reject))
     (define width (length ops))
     (define inputs (make-hasheq))
+    (define scalars (make-hasheq))
     (define guards '())
     (define slots '())
     (define calls 0)
@@ -477,7 +478,7 @@
     ;; lanes : symbol? -> list?
     ;;   Read a vector parameter once, after checking representation and bounds.
     (define (lanes p)
-      (unless (memq p params) (reject))
+      (unless (and (memq p params) (not (hash-has-key? scalars p))) (reject))
       (hash-ref! inputs p
         (lambda ()
           (for-each emit (array-guard `(local.get ,p) arr #f '$sra.slow))
@@ -503,33 +504,91 @@
     ;;   Construct the single observable result of a reduction.
     (define (box v) `(struct.new $Flonum (i32.const 0) ,v))
 
-    ;; walk : datum? -> datum?
-    ;;   Permit only pure scalar operations around the dots. Unknown calls,
-    ;;   stores, captures and bare reads of the temporary invalidate the proof.
-    (define (walk w)
+    ;; A scalar parameter needs its own entry guard. Each computed result is
+    ;; private to the remainder of its sequence, including both descendant
+    ;; branches. Never use a definition from a sibling branch or a nested RHS.
+    (define reserved (cons tmp params))
+    ;; operand : symbol? hash? -> datum?
+    ;;   Read a computed scalar or check a numeric parameter exactly once.
+    (define (operand x env)
+      (cond
+        [(memq x params)
+         (when (hash-has-key? inputs x) (reject))
+         (hash-ref! scalars x (lambda () (checked-flonum `(local.get ,x))))]
+        [else `(local.get ,(hash-ref env x reject))]))
+    ;; sequence : list? hash? -> list?
+    ;;   Skip only initializers that cannot change an incoming value.
+    (define (sequence xs env)
+      (skip-prefills (statements xs) (append reserved (hash-keys env))))
+    ;; value : datum? hash? -> datum?
+    ;;   Accept only fresh numeric results. Reboxing an alias of a parameter
+    ;;   could change observable identity. Negative roots need Racket's sqrt.
+    (define (value w env)
       (match w
-        [`(,(and tag (or 'call 'return_call)) ,op (local.get ,x) (local.get ,y))
+        [(or `(block (result (ref eq)) ,xs ...)
+             `(block $anf-rhs-region (result (ref eq)) ,xs ...))
+         (define parts (sequence xs env))
+         (when (null? parts) (reject))
+         (define-values (steps inner)
+           (for/fold ([steps null] [inner env]) ([part (in-list (drop-right parts 1))])
+             (define-values (step next) (assign part inner))
+             (values (cons step steps) next)))
+         (define result (value (last parts) inner))
+         (if (null? steps) result `(block (result f64) ,@(reverse steps) ,result))]
+        [`(call ,op (local.get ,x) (local.get ,y))
          #:when (and (eqv? (hash-ref dots op #f) width) (or (eq? x tmp) (eq? y tmp)))
-         (define v (box (dot x y)))
-         (if (eq? tag 'call) v `(return ,v))]
-        [`(,(and tag (or 'call 'return_call)) ,op ,args ...)
-         #:when (or (component-op op) (memq op '($negative? $positive? $sqrt)))
-         `(,tag ,op ,@(map walk args))]
-        [`(local.set ,x ,rhs)
-         (when (or (eq? x tmp) (memq x params)) (reject))
-         `(local.set ,x ,(walk rhs))]
-        [`(local.get ,x) (if (eq? x tmp) (reject) w)]
-        [(or `(global.get $false) `(ref.i31 (i32.const ,_))
-             `(struct.new $Flonum (i32.const 0) (f64.const ,_)) `(result (ref eq))) w]
-        [`(block $anf-rhs-region ,xs ...) `(block $anf-rhs-region ,@(map walk xs))]
-        [(list* (and op (or 'block 'if 'then 'else 'return 'ref.eq)) xs)
-         (cons op (map walk xs))]
+         (dot x y)]
+        [`(call ,op (local.get ,x) (local.get ,y))
+         #:when (component-op op)
+         `(,(component-op op) ,(operand x env) ,(operand y env))]
+        [`(call $sqrt (local.get ,x))
+         (define v (operand x env))
+         `(block (result f64)
+            (br_if $sra.slow (f64.lt ,v (f64.const 0)))
+            (f64.sqrt ,v))]
         [_ (reject)]))
-    (define fast (map walk (cdr body)))
+    ;; check-destination : symbol? hash? -> void?
+    ;;   Disallow overwriting any value on which the proof depends.
+    (define (check-destination x env)
+      (when (or (memq x reserved) (hash-has-key? env x)) (reject)))
+    ;; assign : datum? hash? -> (values datum? hash?)
+    ;;   Bind the new scalar after translating its RHS in the old environment.
+    (define (assign w env)
+      (match w
+        [`(local.set ,x ,rhs)
+         (check-destination x env)
+         (define r (value rhs env))
+         (define slot (fresh 'f64))
+         (values `(local.set ,slot ,r) (hash-set env x slot))]
+        [_ (reject)]))
+    ;; tail : list? hash? -> list?
+    ;;   Require every path to return a fresh result. The original Wasm
+    ;;   tests against #f, so a true comparison selects its else branch.
+    (define (tail xs env)
+      (match xs
+        [(list `(return (local.get ,x)))
+         `((return ,(box `(local.get ,(hash-ref env x reject)))))]
+        [(list `(return (struct.new $Flonum (i32.const 0) (f64.const ,_)))) xs]
+        [(list `(return_call ,op ,args ...))
+         `((return ,(box (value `(call ,op ,@args) env))))]
+        [(list `(local.set ,t (call ,pred (local.get ,x)))
+               `(if (result (ref eq)) (ref.eq (local.get ,t) (global.get $false))
+                    (then ,ys ...) (else ,zs ...)))
+         #:when (memq pred '($positive? $negative?))
+         (check-destination t env)
+         (define cmp (if (eq? pred '$positive?) 'f64.gt 'f64.lt))
+         `((if (,cmp ,(operand x env) (f64.const 0))
+               (then ,@(tail (sequence zs env) env))
+               (else ,@(tail (sequence ys env) env)))
+           (unreachable))]
+        [(cons x rest)
+         (define-values (step next) (assign x env))
+         (cons step (tail rest next))]
+        [_ (reject)]))
+    (define fast (tail (cdr body) (hasheq)))
     (unless (positive? calls) (reject))
     `(,@(reverse slots)
-      (block $sra.slow ,@(reverse guards)
-             (return (block (result (ref eq)) ,@fast))))))
+      (block $sra.slow ,@(reverse guards) ,@fast))))
 
 ;; specialize-vector-loops : list? hash? [#:dot-products? boolean?] [#:fresh-local (-> symbol?)] -> list?
 ;;   Index the relevant callees once, independently of function order. Direct
@@ -558,8 +617,7 @@
     (match f
       [`(func ,name (param ,params (ref eq)) ... (result (ref eq))
               (local ,locals (ref eq)) ... ,forms ...)
-       (define code (statements forms))
-       (define body (skip-prefills code params))
+       (define body (skip-prefills (statements forms) params))
        (define fast
          (cond
            [(and loops? (reduction body params)) => values]
@@ -570,9 +628,7 @@
            [(and (positive? vector-budget) (scalarize-vector params body producers dots fresh-name))
             => (lambda (region)
                  (set! vector-budget (sub1 vector-budget))
-                 ;; Both paths need the original non-defaultable local initializers.
-                 (define prefills (take code (- (length code) (length body))))
-                 (append (drop-right region 1) prefills (list (last region)) body))]
+                 (append region forms))]
            [else #f]))
        (and fast
             `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
@@ -618,4 +674,36 @@
             (return (struct.new $Vector (i32.const 0) (i32.const 0)
                                 (array.new_fixed $Array 2 (local.get ,x) (local.get ,y)))))))
   (check-equal? (width '$a '$b) 2)
-  (check-false (width '$b '$a)))
+  (check-false (width '$b '$a))
+
+  ;; candidate : list? -> (or/c #f list?)
+  ;;   Check scope, identity and budget limits independently of ANF naming.
+  (define (candidate suffix)
+    (scalarize-vector
+     '($a $b $k)
+     (append '((local.set $tmp (call $offset (local.get $a) (local.get $b)))
+               (local.set $d (call $dot (local.get $tmp) (local.get $tmp))))
+             suffix)
+     (hasheq '$offset '(f64.sub f64.sub)) (hasheq '$dot 2) gensym))
+  (define compute '(local.set $r (call $+/2 (local.get $k) (local.get $d))))
+  (define finish '(return (local.get $r)))
+  ;; branches : list? list? -> list?
+  ;;   Use the same source local in two mutually exclusive branches.
+  (define (branches yes no)
+    `((local.set $t (call $positive? (local.get $d)))
+      (if (result (ref eq)) (ref.eq (local.get $t) (global.get $false))
+          (then ,@no) (else ,@yes))))
+  (define both (list compute finish))
+  (check-not-false (candidate (branches both both)))
+  (check-false (candidate (branches both (list finish))))
+  (check-false (candidate (branches (list finish) both)))
+  (check-false (candidate '((return (local.get $k)))))
+  (check-false (candidate `((local.set $r (local.get $k)) ,finish)))
+  (check-false (candidate `(,compute ,compute ,finish)))
+  (check-false (candidate `((local.set $x (block $anf-rhs-region (result (ref eq))
+                                                 ,compute (call $sqrt (local.get $r))))
+                            ,finish)))
+  (check-false (candidate
+                (append (for/list ([i (in-range 4)])
+                          `(local.set ,(gensym) (call $dot (local.get $tmp) (local.get $a))))
+                        '((return (local.get $d)))))))
