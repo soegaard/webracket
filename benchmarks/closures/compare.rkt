@@ -32,6 +32,7 @@
   (define extra
     (case name
       [(fft ray) '((scheme inexact))]
+      [(parsing) '((scheme char))]
       [(nqueens) '((scheme write))]
       [else      '()]))
   (call-with-output-file (format "~a.scm" name)

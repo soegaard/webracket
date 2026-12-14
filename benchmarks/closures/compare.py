@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
-from statistics import median
+from statistics import geometric_mean, median
 import subprocess
 import sys
 
@@ -86,6 +86,8 @@ def allocations(cases, rows, runtime, hoot, racket):
         counts = profile(case, row['web'])
         if not counts.get('runtime.alloc.struct.$Flonum'):
             raise ValueError(f'Missing opening timer box for {name}')
+        row['web']['closures'] = sum(v for k, v in counts.items() if '.closure.' in k)
+        row['web']['args'] = sum(v for k, v in counts.items() if k.endswith('.Args'))
         row['web']['objects'] = sum(v for k, v in counts.items() if '.alloc.' in k) - 1
         instrument_hoot(name + '.hoot.wasm', 'hoot.probe.wasm', 'main')
         probes = [s['counts'] for s in hoot_run(hoot, case, True)['samples']]
@@ -112,7 +114,7 @@ def compare(racket, hoot, output):
     rows = {}
     for case in cases:
         name = case['name']
-        rows[name] = dict(iterations=case['iterations'])
+        rows[name] = dict(iterations=case['iterations'], language=case['language'])
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
@@ -168,6 +170,9 @@ def summary_row(name, case):
         else:
             row[key + '_v8_ms'] = median(item['v8_ms'])
             row[key + '_objects'] = item['objects']
+    for metric in ('closures', 'args'):
+        if metric in case['web']:
+            row['web_' + metric] = case['web'][metric]
     return row
 
 
@@ -179,61 +184,139 @@ def metadata(report):
             f"· Guile {report['guile']} · Node {report['node']} · {report['platform']}")
 
 
+# groups_for : list, dict -> dict
+#   Compare the two cohorts from the same run and isolate the two large outliers.
+def groups_for(rows, cases):
+    groups = {}
+    new = [r for r in rows if cases[r['name']].get('language')]
+    if new and len(new) < len(rows):
+        groups['Previous'] = [r for r in rows if not cases[r['name']].get('language')]
+        groups['New'] = new
+    for name in ('lattice2', 'parsing'):
+        if name in cases and len(rows) > 1:
+            groups['Without ' + name] = [r for r in rows if r['name'] != name]
+    groups['Total'] = rows
+    return groups
+
+
+# add_comparisons : dict, list, dict -> None
+#   Distinguish ratios of totals from equally weighted execution speedups.
+def add_comparisons(r, members, report):
+    r['workloads'] = len(members)
+    for engine in ('web', 'hoot'):
+        for suffix in ('', '_build'):
+            key = suffix + '_ms'
+            r[engine + '_vs_native' + suffix + '_pct'] = 100 * (r[engine + key] / r['native' + key] - 1)
+        support = report[engine + '_runtime_bytes']
+        main = r[engine + '_bytes']
+        r[engine + '_standalone_bytes'] = main + support * len(members)
+        r[engine + '_shared_bytes'] = main + support
+    r['web_vs_hoot_pct'] = 100 * (r['web_ms'] / r['hoot_ms'] - 1)
+    for metric in ('build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
+        baseline = r['hoot_' + metric]
+        r['web_vs_hoot_' + metric + '_pct'] = (
+            100 * (r['web_' + metric] / baseline - 1) if baseline else None)
+    for ref in ('hoot', 'native'):
+        r['web_vs_' + ref + '_geomean'] = geometric_mean(x[ref + '_ms'] / x['web_ms'] for x in members)
+        r['web_vs_' + ref + '_wins'] = sum(x['web_ms'] < x[ref + '_ms'] for x in members)
+
+
+# allocation_row : dict -> str
+#   Leave a percentage undefined when Hoot allocated no objects.
+def allocation_row(r):
+    pct = r['web_vs_hoot_objects_pct']
+    diff = '—' if pct is None else f'{pct:+.2f}%'
+    closures = format(r['web_closures'], ',') if 'web_closures' in r else '—'
+    args = format(r['web_args'], ',') if 'web_args' in r else '—'
+    return (f"| {r['name']} | {r['web_objects']:,} | {r['hoot_objects']:,} | {diff} | "
+            f"{closures} | {args} | {r['native_allocated_bytes']:,} |")
+
+
+# group_tables : list -> list
+#   Report comparable quantities together and keep native byte estimates separate.
+def group_tables(totals):
+    lines = ['## Group comparisons', '',
+             'Each group uses the same run. Totals sum the unrounded medians. '
+             'Geometric means give each workload equal weight and divide the reference time by '
+             'WebRacket time. A value above 1× favors WebRacket. Percentage changes use the '
+             'named reference as denominator. Negative changes mean less time, fewer bytes or fewer objects.', '',
+             '| Group | Count | WebRacket ms | Hoot ms | Racket ms | vs Hoot | vs Racket | '
+             'Geomean vs Hoot | Geomean vs Racket | Wins vs Hoot | Wins vs Racket |',
+             '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    for r in totals:
+        lines.append(f"| {r['name']} | {r['workloads']} | {r['web_ms']:,.3f} | {r['hoot_ms']:,.3f} | "
+                     f"{r['native_ms']:,.3f} | {r['web_vs_hoot_pct']:+.2f}% | {r['web_vs_native_pct']:+.2f}% | "
+                     f"{r['web_vs_hoot_geomean']:.3f}× | {r['web_vs_native_geomean']:.3f}× | "
+                     f"{r['web_vs_hoot_wins']} | {r['web_vs_native_wins']} |")
+    lines += ['', 'Source compilation uses loaded compilers. V8 compilation measures each program '
+              'with its dependencies in a fresh process.', '',
+              '| Group | WebRacket build ms | Hoot build ms | Racket build ms | vs Hoot | vs Racket | '
+              'WebRacket V8 ms | Hoot V8 ms | vs Hoot |',
+              '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+    for r in totals:
+        lines.append(f"| {r['name']} | {r['web_build_ms']:,.3f} | {r['hoot_build_ms']:,.3f} | "
+                     f"{r['native_build_ms']:,.3f} | {r['web_vs_hoot_build_ms_pct']:+.2f}% | "
+                     f"{r['web_vs_native_build_pct']:+.2f}% | {r['web_v8_ms']:,.3f} | "
+                     f"{r['hoot_v8_ms']:,.3f} | {r['web_vs_hoot_v8_ms_pct']:+.2f}% |")
+    lines += ['', 'All sizes are in bytes. Shared Wasm includes each support module once per group. '
+              'Standalone Wasm includes one copy per program.', '',
+              '| Group | WebRacket main | Hoot main | vs Hoot | WebRacket shared | Hoot shared | vs Hoot | '
+              'WebRacket standalone | Hoot standalone | vs Hoot | Racket .zo |',
+              '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    for r in totals:
+        sizes = ' | '.join(f"{r['web_' + key]:,} | {r['hoot_' + key]:,} | {r['web_vs_hoot_' + key + '_pct']:+.2f}%"
+                           for key in ('bytes', 'shared_bytes', 'standalone_bytes'))
+        lines.append(f"| {r['name']} | {sizes} | {r['native_bytes']:,} |")
+    lines += ['', 'Allocation counts cover one steady batch per workload.', '',
+              '| Group | WebRacket objects | Hoot objects | vs Hoot | WebRacket closures | WebRacket $Args | '
+              'Racket estimated bytes |', '|---|---:|---:|---:|---:|---:|---:|']
+    lines.extend(allocation_row(r) for r in totals)
+    return lines
+
+
 # summarize : dict, Path -> None
-#   Sum unrounded medians. Use native Racket as the timing reference.
+#   Aggregate raw metrics before deriving percentages or adding shared runtime sizes.
 def summarize(report, output):
     rows = [summary_row(k, v) for k, v in report['cases'].items()]
-    total = dict(name='Total', iterations='')
-    for key in list(rows[0])[2:]:
-        total[key] = sum(r[key] for r in rows)
-    # A standalone deployment includes the support modules for each program.
-    # With a shared cache, the whole suite needs just one copy per engine.
-    for r in rows + [total]:
-        for engine in ('web', 'hoot'):
-            r[engine + '_vs_native_pct'] = 100 * (r[engine + '_ms'] / r['native_ms'] - 1)
-            support = report[engine + '_runtime_bytes']
-            main = r[engine + '_bytes']
-            r[engine + '_standalone_bytes'] = main + support * (len(rows) if r is total else 1)
-            r[engine + '_shared_bytes'] = main + support
-        r['web_vs_hoot_pct'] = 100 * (r['web_ms'] / r['hoot_ms'] - 1)
-        for metric in ('build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
-            baseline = r['hoot_' + metric]
-            r['web_vs_hoot_' + metric + '_pct'] = (
-                100 * (r['web_' + metric] / baseline - 1) if baseline else None)
+    groups = groups_for(rows, report['cases'])
+    totals = []
+    metrics = [k for k in rows[0] if k not in ('name', 'iterations')]
+    for label, members in groups.items():
+        group = dict(name=label, iterations='')
+        for key in metrics:
+            group[key] = sum(r[key] for r in members)
+        add_comparisons(group, members, report)
+        totals.append(group)
+    total = totals[-1]
+    for r in rows:
+        add_comparisons(r, [r], report)
     with (output / 'comparison.csv').open('w', newline='') as port:
-        writer = csv.DictWriter(port, fieldnames=rows[0].keys())
+        writer = csv.DictWriter(port, fieldnames=rows[0].keys(), lineterminator='\n')
         writer.writeheader()
-        writer.writerows(rows + [total])
+        writer.writerows(rows + totals)
 
-    lines = [f"# WebRacket, Hoot and native Racket on {len(rows)} closure benchmarks", '',
-             metadata(report), '', '## Execution time per batch', '',
-             'Times are milliseconds. Percentage changes compare elapsed times with native Racket. '
-             'A negative change means faster execution. The total sums the per-workload medians.', '',
-             '| Benchmark | Iterations | WebRacket | Hoot | Racket | WebRacket vs Racket | Hoot vs Racket |',
-             '|---|---:|---:|---:|---:|---:|---:|']
+    title = f"# WebRacket, Hoot and native Racket on {len(rows)} closure benchmark"
+    lines = [title + ('s' if len(rows) != 1 else ''), '',
+             metadata(report), '', *group_tables(totals), '', '## Execution time per batch', '',
+             'Times are milliseconds. A negative change means faster execution.', '',
+             '| Benchmark | Iterations | WebRacket | Hoot | Racket | WebRacket vs Hoot | WebRacket vs Racket | Hoot vs Racket |',
+             '|---|---:|---:|---:|---:|---:|---:|---:|']
     for r in rows + [total]:
         lines.append(f"| {r['name']} | {r['iterations']} | {r['web_ms']:,.3f} | {r['hoot_ms']:,.3f} | "
-                     f"{r['native_ms']:,.3f} | {r['web_vs_native_pct']:+,.2f}% | {r['hoot_vs_native_pct']:+,.2f}% |")
+                     f"{r['native_ms']:,.3f} | {r['web_vs_hoot_pct']:+,.2f}% | "
+                     f"{r['web_vs_native_pct']:+,.2f}% | {r['hoot_vs_native_pct']:+,.2f}% |")
     print('\n'.join(lines))
-    lines += ['', '## Totals', '', '| Metric | WebRacket | Hoot | Racket |', '|---|---:|---:|---:|']
-    for label, suffix, fmt in [('Execution, ms', '_ms', ',.3f'), ('Compilation, ms', '_build_ms', ',.3f'),
-                               ('Main program, bytes', '_bytes', ',')]:
-        lines.append(f'| {label} | ' + ' | '.join(format(total[k + suffix], fmt) for k in ENGINES) + ' |')
-    web = total['web_shared_bytes']
-    hoot = total['hoot_shared_bytes']
-    lines += [f"| Wasm with shared modules counted once, bytes | {web:,} | {hoot:,} | — |",
-              f"| Wasm GC objects | {total['web_objects']:,} | {total['hoot_objects']:,} | — |",
-              f"| Estimated native allocation, bytes | — | — | {total['native_allocated_bytes']:,} |",
-              '', '## Compilation and output size', '',
-              '| Benchmark | WebRacket ms | Hoot ms | Racket ms | WebRacket Wasm B | Hoot Wasm B | Racket .zo B |',
-              '|---|---:|---:|---:|---:|---:|---:|']
+    lines += ['', '## Compilation and main program size', '',
+              '| Benchmark | WebRacket ms | Hoot ms | Racket ms | vs Hoot | WebRacket Wasm B | Hoot Wasm B | vs Hoot | Racket .zo B |',
+              '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
     for r in rows + [total]:
         lines.append(f"| {r['name']} | {r['web_build_ms']:,.3f} | {r['hoot_build_ms']:,.3f} | "
-                     f"{r['native_build_ms']:,.3f} | {r['web_bytes']:,} | {r['hoot_bytes']:,} | {r['native_bytes']:,} |")
+                     f"{r['native_build_ms']:,.3f} | {r['web_vs_hoot_build_ms_pct']:+.2f}% | "
+                     f"{r['web_bytes']:,} | {r['hoot_bytes']:,} | {r['web_vs_hoot_bytes_pct']:+.2f}% | {r['native_bytes']:,} |")
     lines += ['', '## Allocations per batch', '',
-              '| Benchmark | WebRacket objects | Hoot objects | Racket estimated bytes |', '|---|---:|---:|---:|']
-    for r in rows + [total]:
-        lines.append(f"| {r['name']} | {r['web_objects']:,} | {r['hoot_objects']:,} | {r['native_allocated_bytes']:,} |")
+              '| Benchmark | WebRacket objects | Hoot objects | vs Hoot | WebRacket closures | WebRacket $Args | '
+              'Racket estimated bytes |', '|---|---:|---:|---:|---:|---:|---:|']
+    lines.extend(allocation_row(r) for r in rows + [total])
     lines += ['', '## Method', '',
               'Each engine ran the same Scheme kernels and iteration counts in three fresh processes. '
               'Process order rotated across rounds. All five batch results per process were checked against '
@@ -243,12 +326,14 @@ def summarize(report, output):
               'whole programs, and native Racket compiles racket/base modules to .zo files. Sizes exclude '
               'installed engines and JS loaders. Native .zo files depend on the installed Racket runtime.', '',
               'Separate probes count Wasm GC array and struct constructions, including support modules '
-              'and excluding the WebRacket opening clock box. Racket uses the median of the final three '
+              'and excluding the WebRacket opening clock box. Counts use steady batches after lazy metadata '
+              'and symbol initialization. Racket uses the median of the final three '
               "deltas from (current-memory-use 'cumulative). The byte estimates include measurement "
               'overhead. They cannot be compared directly to object counts.']
     (output / 'results.md').write_text('\n'.join(lines) + '\n')
     template = (HERE / 'comparison.html').read_text()
-    payload = json.dumps(dict(rows=rows, meta=metadata(report))).replace('<', r'\u003c')
+    names = {label: [r['name'] for r in members] for label, members in groups.items()}
+    payload = json.dumps(dict(rows=rows, groups=names, meta=metadata(report))).replace('<', r'\u003c')
     (output / 'index.html').write_text(template.replace('/*DATA*/null', payload))
 
 

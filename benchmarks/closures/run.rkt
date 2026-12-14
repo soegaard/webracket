@@ -92,17 +92,39 @@
         (job 'gcbench      1 '() '(gcbench 12))
         (job 'ray          1 '() '(render))))
 
+(define boyer-source (build-path here "kernels" "nboyer.sch"))
+(define language-jobs
+  (list (job 'kanren       1 '() '(search-permutations))
+        (job 'nboyer       1 '((define initialized (setup-boyer))) '(test-boyer 0))
+        (job 'parsing      1 '() '(tree-size (parse-string input)))
+        (job 'dynamic     60 '((define programs (inference-input))) '(infer-programs programs))
+        (job 'simplex    250 '() '(simplex))
+        (job 'transducers 80 '((define data (make-input 512))) '(run-pipelines data))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
   (define name (job-name j))
   (define forms (file->list (build-path here "kernels" (format "~a.sch" name))))
-  (define bindings (append forms (job-setup j)))
+  (define bindings
+    (append forms (job-setup j)
+            (if (eq? name 'parsing)
+                `((define input ,(file->string boyer-source)))
+                '())))
   (define expr (job-expression j))
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
+    [(kanren)      (check-equal? answer '(120 3999960))]
+    [(dynamic)     (check-equal? answer '(number number number boolean pair procedure
+                                                 dynamic dynamic dynamic procedure))]
+    [(simplex)     (check-equal? answer '(4 1 3 2))]
+    [(transducers) (check-equal? answer '(11250432 11316224 11250432))]
+    [(nboyer)      (check-equal? answer 95024)]
+    [(parsing)
+     (check-equal? (eval `(let () ,@bindings (reverse (parse-string input))) (make-base-namespace))
+                   (file->list boyer-source))]
     [(gcbench)     (check-equal? answer '(13 7824 11 #t))]
     [(ray)         (check-equal? answer 1227502.0)]
     [(peval)       (check-true answer)]
@@ -153,7 +175,8 @@
                  (current-inexact-milliseconds)
                  (samples (sub1 left) (cons answer answers))))))))
   (write-to-file program (build-path work (format "~a.rkt" name)) #:exists 'replace)
-  (hash 'name (symbol->string name) 'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
+  (hash 'name (symbol->string name) 'language (and (memq j language-jobs) #t)
+        'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
 ;;   Time one split build with a shared provider cache and a loaded compiler.
@@ -177,7 +200,8 @@
   (define first24 (append first18 extended-jobs))
   (define first30 (append first24 mixed-jobs))
   (define first36 (append first30 diverse-jobs))
-  (define all-jobs (append first36 advanced-jobs))
+  (define first42 (append first36 advanced-jobs))
+  (define all-jobs (append first42 language-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
@@ -191,6 +215,8 @@
     [(equal? names '(diverse)) diverse-jobs]
     [(equal? names '(first36)) first36]
     [(equal? names '(advanced)) advanced-jobs]
+    [(equal? names '(first42)) first42]
+    [(equal? names '(language)) language-jobs]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])

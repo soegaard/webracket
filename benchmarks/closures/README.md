@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 42 Scheme programs exercise closure allocation, calling conventions,
+These 48 Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 42 |
+| `all` | All 48 |
+| `language` | Six workloads from kanren through transducers |
+| `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
 | `first36` | First 36 workloads from tak through egcd |
 | `diverse` | Six workloads from puzzle through egcd |
@@ -45,7 +47,8 @@ dispatch with a separate extension to direct calls.
 
 ## Comparing WebRacket, Hoot and native Racket
 
-The [42-workload Hoot comparison](HOOT-42.md) covers `all`. To reproduce the
+The [48-workload comparison](THREE-WAY-48.md) and [CSV](three-way-48.csv)
+cover `all`. The [42-workload Hoot comparison](HOOT-42.md) covers `first42`. To reproduce the
 earlier [three-way measurements](THREE-WAY.md), select `first36`.
 Run the comparison from the repository root.
 
@@ -72,6 +75,14 @@ less time, fewer bytes or fewer allocations. The CSV leaves the percentage
 blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
+
+The full report compares the previous 42 and the six new workloads using
+the same measurements. It also recomputes totals without `lattice2` and
+without `parsing`, one at a time. These groups overlap. The CSV puts
+their summaries after the individual workloads, with `Total` last.
+Use the rows with a nonempty `iterations` field for custom aggregations.
+The geometric mean of reference time divided by WebRacket time weights
+every workload equally. A value above 1× favors WebRacket.
 
 Each compiler performs a warmup and three measured builds. WebRacket shares
 a cached split runtime, Hoot compiles whole Scheme programs and the selected
@@ -216,6 +227,25 @@ Gcbench uses four-slot vectors for nodes and checks one path per tree as
 well as a retained array entry. Ray builds the scene before timing and
 averages 4×4 samples per pixel on a 16×16 grid.
 
+### Relational search, symbolic processing, type inference and numerical optimization
+
+Select these six workloads with `CLOSURE_CASES=language`.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| kanren | 1 | Unify terms and interleave delayed searches for every permutation of 1 through 5. Check 120 solutions with decimal sum 3,999,960 |
+| nboyer | 1 | Prove the size-zero Boyer theorem using the full lemma database. Check success and 95,024 rewrites |
+| parsing | 1 | Scan and parse the bundled `nboyer.sch` source. Traverse the resulting tree and count all 6,071 pairs and leaves |
+| dynamic | 60 | Infer types for ten small Scheme programs, including 64 nested scopes, recursion, self-application and conflicting types. Check all ten inferred constructors |
+| simplex | 250 | Solve the R7RS linear program with two phases of in-place tableau pivots. Check feasibility, the optimum 17.025 and the final basic variables (4 1 3 2) |
+| transducers | 80 | Compose mapping, filtering and indexed reducers over 512 integers. Reuse a pipeline to check its mutable index resets for each fold |
+
+The driver loads the Boyer source, installs lemmas, builds the inference
+inputs and initializes the vector outside the respective timers. The host
+compares every parsed form with Racket's reader before using the tree
+size as the compact cross-engine check. The parser input is embedded in
+each program, so its storage contributes to the measured file sizes.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -232,8 +262,9 @@ averages 4×4 samples per pixel on a 16×16 grid.
   bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
-  all five batch deltas to agree except for extra lazy `$ProcedureInfo`
-  constructors in the first batch. These are reported as `first_batch_metadata`.
+  all five batch deltas to agree except for lazy `$ProcedureInfo` creation
+  and, in `parsing`, initial symbol interning and table growth. The first
+  batch records these as `first_batch_metadata` and `first_batch_interning`.
   Each receipt reports one steady-state batch. Missing keys have count zero.
 - `alloc.struct.$Type` and `alloc.array.$Type` count Wasm GC constructors by
   type. `allocations` sums those counters and subtracts the one flonum allocated
@@ -259,6 +290,16 @@ averages 4×4 samples per pixel on a 16×16 grid.
   actual closure with exact arity two to procedure dispatch.
 
 ## Sources
+
+Nboyer adapts the public-domain Boyer benchmark from Racket's common suite.
+Parsing retains William Clinger's scanner, parser and license notice from
+[R7RS parsing](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src/parsing.scm).
+Simplex is a local solver for the R7RS input. Kanren and dynamic are
+portable subsets inspired by the corresponding Racket workloads. Kanren
+implements finite-term relational search. Dynamic uses union by rank,
+path compression and propagation of conflicting types to dynamic in a
+unary Scheme subset. It omits the original self-analysis and source
+transformation. Transducers is an original workload.
 
 The original twelve [kernels](kernels/), graphs, paraffins, takl, triangle,
 puzzle, takr2, scheme-c, scheme-i, the peval examples and ray are adapted from Racket's

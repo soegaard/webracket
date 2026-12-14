@@ -39,11 +39,19 @@ def profile(case, row=None):
     initial = samples[0]['counts']
     counts = samples[1]['counts']
     extra = {k: v - counts[k] for k, v in initial.items() if v != counts[k]}
+    # The parser interns identifiers on first use and may grow the symbol
+    # table. Limit that exception to its initial batch, keeping all later
+    # counters (including non-allocation counters) exactly reproducible.
+    interning = {'runtime.alloc.struct.$Symbol', 'runtime.alloc.struct.$SymbolTable',
+                 'runtime.alloc.array.$Array'} if case['name'] == 'parsing' else set()
     if (any(s['counts'] != counts for s in samples[2:]) or
-            any(not k.endswith('.alloc.struct.$ProcedureInfo') or v < 0 for k, v in extra.items())):
-        raise ValueError(f"Unstable counters for {case['name']}")
+            any(v < 0 or (not k.endswith('.alloc.struct.$ProcedureInfo') and k not in interning)
+                for k, v in extra.items())):
+        raise ValueError(f"Unstable counters for {case['name']}, first batch differences {extra}")
     if row is not None:
-        row['first_batch_metadata'] = sum(extra.values())
+        row['first_batch_metadata'] = sum(v for k, v in extra.items() if k not in interning)
+        if interning:
+            row['first_batch_interning'] = {k: v for k, v in extra.items() if k in interning}
     if not any((k.startswith('program.direct.') or k == 'program.loop-jump') and n
                for k, n in counts.items()):
         raise ValueError(f"No direct calls or loop jumps observed in {case['name']}")

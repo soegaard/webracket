@@ -40,10 +40,15 @@ footer { margin-top:22px; font-size:13px }
 <h1>Closure benchmarks</h1>
 <p id="meta"></p>
 <nav>
+<label>Group<select id="group"></select></label>
 <label>Measure<select id="metric">
 <option value="ms">Batch execution · ms</option>
 <option value="build_ms">Source compilation · ms</option>
+<option value="v8_ms">V8 compilation · ms</option>
 <option value="bytes">Program size · bytes</option>
+<option value="standalone_bytes">Standalone Wasm · bytes</option>
+<option value="closures">WebRacket closures</option>
+<option value="args">WebRacket $Args</option>
 <option value="objects">Wasm GC · objects</option>
 <option value="allocated_bytes">Racket allocation · bytes</option>
 </select></label>
@@ -76,7 +81,11 @@ const get = id => document.getElementById(id);
 const notes = {
   ms:'Median execution time per batch. Startup, setup and output formatting are excluded.',
   build_ms:'WebRacket uses a cached split runtime. Hoot compiles a whole program. Racket writes a compiled module.',
+  v8_ms:'Fresh V8 compilation of the program and support modules, excluding instantiation.',
   bytes:'Main Wasm files and native .zo files have different runtime dependencies. Shared modules are excluded.',
+  standalone_bytes:'Main Wasm plus support modules for each individual program.',
+  closures:'WebRacket closure allocations per batch, included in total Wasm GC objects.',
+  args:'WebRacket argument arrays per batch, included in total Wasm GC objects.',
   objects:'Counts of Wasm GC array and struct constructions. Native Racket reports estimated bytes separately.',
   allocated_bytes:'Estimated bytes allocated per batch by native Racket, including measurement overhead.'
 };
@@ -88,7 +97,9 @@ function render() {
   const keys = Object.keys(engines).filter(k => k + '_' + metric in data.rows[0]);
   const fmt = new Intl.NumberFormat('en-US', {maximumFractionDigits:3,
     minimumFractionDigits:metric.endsWith('ms') ? 3 : 0});
-  const rows = data.rows.filter(r => r.name.includes(get('filter').value.toLowerCase().trim()));
+  const names = new Set(data.groups[get('group').value]);
+  const filter = get('filter').value.toLowerCase().trim();
+  const rows = data.rows.filter(r => names.has(r.name) && r.name.includes(filter));
   const value = (r,k) => r[k + '_' + metric];
   const values = r => keys.map(k => value(r,k));
   const spread = r => Math.max(...values(r)) / Math.min(...values(r)) || 1;
@@ -103,14 +114,23 @@ function render() {
   const sum = k => rows.reduce((acc,r) => acc+value(r,k),0);
   get('totals').innerHTML = keys.map(k => {
     let change = rows.length + (rows.length === 1 ? ' workload' : ' workloads');
-    if (rows.length && k !== 'native' && metric.endsWith('ms')) {
+    if (rows.length && k !== 'native' && keys.includes('native') && metric.endsWith('ms')) {
       const diff = (sum(k)/sum('native')-1)*100;
       change = (diff>0?'+':'')+diff.toFixed(2)+'% vs Racket';
+    }
+    if (rows.length && k === 'web' && keys.includes('hoot') && sum('hoot')) {
+      const diff = (sum('web')/sum('hoot')-1)*100;
+      change += ' · '+(diff>0?'+':'')+diff.toFixed(2)+'% vs Hoot';
     }
     return '<article class="'+k+'">'+engines[k]+'<strong>'+fmt.format(sum(k))+
            '</strong><small>'+change+'</small></article>';
   }).join('');
   get('note').textContent = rows.length ? notes[metric] : 'No workloads match this filter.';
+  if (rows.length && metric === 'ms') {
+    const speedup = k => Math.exp(rows.reduce((acc,r) => acc+Math.log(r[k+'_ms']/r.web_ms),0)/rows.length);
+    get('note').textContent += ' WebRacket geometric mean speedup for '+rows.length+
+      ' selected workloads is '+speedup('hoot').toFixed(3)+'× vs Hoot and '+speedup('native').toFixed(3)+'× vs Racket.';
+  }
   const body = document.querySelector('tbody');
   body.replaceChildren();
   for (const r of rows) {
@@ -133,7 +153,14 @@ function render() {
   }
 }
 get('meta').textContent = data.meta;
-for (const id of ['order','metric','filter']) get(id).addEventListener('input',render);
+for (const [label, names] of Object.entries(data.groups)) {
+  get('group').add(new Option(label+' ('+names.length+')', label));
+}
+get('group').value = 'Total';
+for (const option of Array.from(get('metric').options)) {
+  if (!Object.keys(engines).some(k => k+'_'+option.value in data.rows[0])) option.remove();
+}
+for (const id of ['group','order','metric','filter']) get(id).addEventListener('input',render);
 render();
 </script>
 </html>
