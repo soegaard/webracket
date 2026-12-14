@@ -186,10 +186,20 @@ def summarize(report, output):
     total = dict(name='Total', iterations='')
     for key in list(rows[0])[2:]:
         total[key] = sum(r[key] for r in rows)
+    # A standalone deployment includes the support modules for each program.
+    # With a shared cache, the whole suite needs just one copy per engine.
     for r in rows + [total]:
         for engine in ('web', 'hoot'):
             r[engine + '_vs_native_pct'] = 100 * (r[engine + '_ms'] / r['native_ms'] - 1)
+            support = report[engine + '_runtime_bytes']
+            main = r[engine + '_bytes']
+            r[engine + '_standalone_bytes'] = main + support * (len(rows) if r is total else 1)
+            r[engine + '_shared_bytes'] = main + support
         r['web_vs_hoot_pct'] = 100 * (r['web_ms'] / r['hoot_ms'] - 1)
+        for metric in ('build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
+            baseline = r['hoot_' + metric]
+            r['web_vs_hoot_' + metric + '_pct'] = (
+                100 * (r['web_' + metric] / baseline - 1) if baseline else None)
     with (output / 'comparison.csv').open('w', newline='') as port:
         writer = csv.DictWriter(port, fieldnames=rows[0].keys())
         writer.writeheader()
@@ -209,8 +219,8 @@ def summarize(report, output):
     for label, suffix, fmt in [('Execution, ms', '_ms', ',.3f'), ('Compilation, ms', '_build_ms', ',.3f'),
                                ('Main program, bytes', '_bytes', ',')]:
         lines.append(f'| {label} | ' + ' | '.join(format(total[k + suffix], fmt) for k in ENGINES) + ' |')
-    web = total['web_bytes'] + report['web_runtime_bytes']
-    hoot = total['hoot_bytes'] + report['hoot_runtime_bytes']
+    web = total['web_shared_bytes']
+    hoot = total['hoot_shared_bytes']
     lines += [f"| Wasm with shared modules counted once, bytes | {web:,} | {hoot:,} | — |",
               f"| Wasm GC objects | {total['web_objects']:,} | {total['hoot_objects']:,} | — |",
               f"| Estimated native allocation, bytes | — | — | {total['native_allocated_bytes']:,} |",

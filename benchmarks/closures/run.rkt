@@ -79,6 +79,19 @@
         (job 'scheduler    1 '() '(scheduler 64 1024))
         (job 'egcd         2 '() '(egcd 4096 30030))))
 
+(define guest-setup
+  '((define fib-value
+      (evaluate '(lambda (x)
+                   (if (< x 2) 1 (+ (fib (- x 1)) (fib (- x 2)))))))))
+
+(define advanced-jobs
+  (list (job 'takr2        8 '() '(tak 18 12 6))
+        (job 'scheme-c     1 guest-setup '(evaluate '(fib 20)))
+        (job 'scheme-i     1 guest-setup '(evaluate '(fib 20)))
+        (job 'peval       10 '() '(check-peval))
+        (job 'gcbench      1 '() '(gcbench 12))
+        (job 'ray          1 '() '(render))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
@@ -90,6 +103,11 @@
   ;; A failed numerical check must never become the reference answer.
   (case name
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
+    [(gcbench)     (check-equal? answer '(13 7824 11 #t))]
+    [(ray)         (check-equal? answer 1227502.0)]
+    [(peval)       (check-true answer)]
+    [(takr2)       (check-equal? answer 7)]
+    [(scheme-c scheme-i) (check-equal? answer 10946)]
     [(puzzle)      (check-equal? answer 2005)]
     [(fannkuch)    (check-equal? answer '(1616 22))]
     [(combinators) (check-equal? answer 8)]
@@ -158,7 +176,8 @@
   (define first18 (append jobs extra-jobs))
   (define first24 (append first18 extended-jobs))
   (define first30 (append first24 mixed-jobs))
-  (define all-jobs (append first30 diverse-jobs))
+  (define first36 (append first30 diverse-jobs))
+  (define all-jobs (append first36 advanced-jobs))
   (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
   (cond
     [(null? names) jobs]
@@ -170,6 +189,8 @@
     [(equal? names '(mixed)) mixed-jobs]
     [(equal? names '(first30)) first30]
     [(equal? names '(diverse)) diverse-jobs]
+    [(equal? names '(first36)) first36]
+    [(equal? names '(advanced)) advanced-jobs]
     [(equal? names '(all)) all-jobs]
     [else
      (for ([name (in-list names)])

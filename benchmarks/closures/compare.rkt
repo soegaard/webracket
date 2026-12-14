@@ -31,7 +31,7 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
-      [(fft)     '((scheme inexact))]
+      [(fft ray) '((scheme inexact))]
       [(nqueens) '((scheme write))]
       [else      '()]))
   (call-with-output-file (format "~a.scm" name)

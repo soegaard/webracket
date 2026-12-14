@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 36 Scheme programs exercise closure allocation, calling conventions,
+These 42 Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, parsing, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 36 |
+| `all` | All 42 |
+| `advanced` | Six workloads from takr2 through ray |
+| `first36` | First 36 workloads from tak through egcd |
 | `diverse` | Six workloads from puzzle through egcd |
 | `first30` | First 30 workloads from tak through stencil |
 | `mixed` | Six workloads from cps-fib through stencil |
@@ -43,9 +45,9 @@ dispatch with a separate extension to direct calls.
 
 ## Comparing WebRacket, Hoot and native Racket
 
-The [three-way measurements](THREE-WAY.md) cover all 36 workloads.
-To reproduce them with the same inputs, batch sizes and reference checks,
-use the comparison runner from the repository root.
+The [42-workload Hoot comparison](HOOT-42.md) covers `all`. To reproduce the
+earlier [three-way measurements](THREE-WAY.md), select `first36`.
+Run the comparison from the repository root.
 
 ```sh
 CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/compare.rkt
@@ -65,8 +67,11 @@ The log gives a fresh directory under `local/closure-benchmarks/`. Open
 `index.html` to filter and sort the measurements. The same directory holds
 `results.md`, `comparison.csv` and the raw `samples.json`. The CSV prefixes
 `web`, `hoot` and `native` refer to WebRacket, Hoot and the selected Racket.
-Timing percentages are elapsed-time changes relative to the named reference.
-Negative changes mean faster execution.
+Percentages use the named reference as denominator. Negative changes mean
+less time, fewer bytes or fewer allocations. The CSV leaves the percentage
+blank when Hoot allocated zero objects. The `standalone_bytes` total includes
+one copy of the support modules per program. The `shared_bytes` total
+includes one copy for the entire selection.
 
 Each compiler performs a warmup and three measured builds. WebRacket shares
 a cached split runtime, Hoot compiles whole Scheme programs and the selected
@@ -185,6 +190,32 @@ with the same recurrence as stencil. Egcd uses `call-with-values` for both
 the recursive step and the final check, exercising producers and ternary
 consumers on the same input.
 
+### Mutual recursion, language implementation, GC and ray tracing
+
+Select these six workloads with `CLOSURE_CASES=advanced`.
+
+| Workload | Iterations per batch | What runs inside the clock |
+| --- | ---: | --- |
+| takr2 | 8 | Distribute Takeuchi (18, 12, 6) across 100 mutually recursive local functions. Check for 7 |
+| scheme-c | 1 | Compile and execute the call `(fib 20)` with a closure-generating compiler. Check for 10,946 |
+| scheme-i | 1 | Interpret the same call by walking the guest syntax and looking up variables in an association list |
+| peval | 10 | Specialize ten inputs to eight guest programs and check the resulting syntax, including residual recursion |
+| gcbench | 1 | Build a depth-12 stretch tree, then construct trees top-down and bottom-up at depths 4, 6, 8 and 10 while retaining a depth-10 tree and a vector |
+| ray | 1 | Trace 4,096 primary rays and test shadows in a four-level sphere scene. Check the position-weighted pixel sum of 1,227,502 |
+
+Both Scheme evaluators prepare the same guest Fibonacci procedure before
+timing, with both base cases returning one. The guest uses a fixed global
+environment without assignment. The earlier `scheme-c2` and `scheme-i2`
+workloads exercise a different program and different evaluators.
+
+Peval uses a functional specializer for the supplied programs. It folds
+known primitive calls and unfolds recursion on static inputs. It leaves a
+recursive definition when the controlling argument is unknown. This changes
+the allocation pattern from the original evaluator's mutable syntax trees.
+Gcbench uses four-slot vectors for nodes and checks one path per tree as
+well as a retained array entry. Ray builds the scene before timing and
+averages 4×4 samples per pixel on a 16×16 grid.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -229,7 +260,8 @@ consumers on the same input.
 
 ## Sources
 
-The original twelve [kernels](kernels/), graphs, paraffins, takl, triangle and puzzle are adapted from Racket's
+The original twelve [kernels](kernels/), graphs, paraffins, takl, triangle,
+puzzle, takr2, scheme-c, scheme-i, the peval examples and ray are adapted from Racket's
 [common benchmarks](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 under the [MIT license](kernels/LICENSE-MIT.txt). Original notices are
 retained. The driver
@@ -245,7 +277,7 @@ on the first solution. Its padded board size and trial count match the
 R7RS puzzle input.
 
 Graphs materializes the list and returns its length. Paraffins keeps the
-upstream input size. Quicksort, mbrot and string-grow are local implementations
+upstream input size. Quicksort, mbrot, string-grow and gcbench are local implementations
 inspired by the [R7RS benchmarks](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
 Their inputs or checks differ from the upstream drivers. Pnpoly is a local
 implementation using the polygon and probes from that suite. Lazy-sieve
