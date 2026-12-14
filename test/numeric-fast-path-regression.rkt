@@ -335,6 +335,25 @@
         (define wat (check-program work "no-numeric-guards"
                                    '(let () (define (call f) (f 10 5)) (call cons))))
         (check-false (regexp-match? #rx"global.get [$]prim:[+<-][)]" wat)))
+      (test-case "mixed division boxes only the result when the denominator is floatable"
+        (define program
+          '(let ()
+             (define (divide x y) (/ x y))
+             (define (attempt y)
+               (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) 'zero)]
+                               [exn:fail:contract? (lambda (_) 'contract)])
+                 (divide 3.0 y)))
+             (list (divide 6.0 3) (divide 3.0 -2) (divide 3.0 3/2)
+                   (divide 1073741824.0 536870912)
+                   (eqv? (divide 0.0 -3) -0.0) (eqv? (divide -0.0 -2) 0.0)
+                   (= (divide +inf.0 -1) -inf.0) (not (= (divide +nan.0 2) 0))
+                   (attempt 0) (attempt 'bad))))
+        (define wat (check-program work "mixed-division" program #f))
+        (define helper
+          (findf (lambda (s) (regexp-match? #rx"^[$]mixed-flonum-exact-div/2 " s))
+                 (regexp-split #rx"[(]func " wat)))
+        (check-regexp-match #rx"f64.div [(]local.get [$]x[)] [(]call [$]exact-rational->f64 " helper)
+        (check-equal? (length (regexp-match* #rx"struct.new [$]Flonum " helper)) 1))
       (test-case "branch-only identity tests preserve case, short circuit and value results"
         (define program
           '(let ()

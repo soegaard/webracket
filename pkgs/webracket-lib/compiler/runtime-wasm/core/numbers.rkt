@@ -5578,12 +5578,12 @@
                (if (call $exact-rational-floatable?/i32 (local.get $y))
                    (then
                     (return
-                     (call $fl//2
-                           (local.get $x/fl)
-                           (struct.new $Flonum
-                                       (i32.const 0)
-                                       (call $exact-rational->f64
-                                             (local.get $y)))))))
+                     ;; $/2 has already rejected exact zero. Only the
+                     ;; quotient needs a box on this conversion path.
+                     (struct.new $Flonum
+                                 (i32.const 0)
+                                 (f64.div (local.get $x)
+                                          (call $exact-rational->f64 (local.get $y)))))))
                (if (i32.or
                     (call $mixed-f64-nonfinite?/i32 (local.get $x))
                     (f64.eq (local.get $x) (f64.const 0.0)))
