@@ -486,8 +486,16 @@
   `(block $generic
           (br_if $generic (i32.eqz (ref.eq (local.get $rest) (global.get $null))))
           ,@(if collect?
-                `((if (ref.eq (local.get $f) (global.get $prim:cdr))
-                      (then ,@(traverse `(call $cdr ,arg)))))
+                ;; Only these known unary primitives have both the desired ABI
+                ;; and a guaranteed single result. Keep their own contract checks.
+                `((if (i32.or (ref.eq (local.get $f) (global.get $prim:cdr))
+                              (ref.eq (local.get $f) (global.get $prim:cadr)))
+                      (then
+                       (local.set $accessor
+                                  (ref.cast (ref $Prim1)
+                                            (struct.get $PrimitiveProcedure $code
+                                                        (ref.cast (ref $PrimitiveProcedure) (local.get $f)))))
+                       ,@(traverse `(call_ref $Prim1 ,arg (local.get $accessor))))))
                 '())
           (br_if $generic (i32.eqz (ref.test (ref $Closure) (local.get $f))))
           (local.set $clos (ref.cast (ref $Closure) (local.get $f)))
@@ -3109,6 +3117,7 @@
              (local $f      (ref $Procedure))
              (local $clos   (ref $Closure))
              (local $code   (ref func))
+             (local $accessor (ref $Prim1))
              (local $finv   (ref $ProcedureInvoker))
              (local $pair   (ref $Pair))
              (local $nlists i32)
@@ -3518,6 +3527,9 @@
              (local $code   (ref func))
              (local $finv   (ref $ProcedureInvoker))
              (local $pair   (ref $Pair))
+             (local $binary (ref $BinaryClosureCode))
+             (local $ys     (ref eq))
+             (local $q      (ref $Pair))
              (local $nlists i32)
              (local $xss    (ref eq))
 
@@ -3538,6 +3550,40 @@
              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
 
              ,(single-list-loop '$symbol:for-each)
+
+             ;; Two proper lists and an exact binary entry need only local cursors.
+             ;; On a length mismatch, let the generic validator issue the usual
+             ;; diagnostic. There is no fallback after the first callback.
+             (block $binary-fallback
+               (br_if $binary-fallback (i32.eqz (ref.test (ref $Pair) (local.get $rest))))
+               (local.set $q (ref.cast (ref $Pair) (local.get $rest)))
+               (br_if $binary-fallback (i32.eqz (ref.eq (struct.get $Pair $d (local.get $q)) (global.get $null))))
+               (br_if $binary-fallback (i32.eqz (ref.test (ref $Closure) (local.get $f))))
+               (local.set $clos (ref.cast (ref $Closure) (local.get $f)))
+               (local.set $code (struct.get $Closure $code (local.get $clos)))
+               (br_if $binary-fallback (i32.eqz (ref.test (ref $BinaryClosureCode) (local.get $code))))
+               (local.set $binary (ref.cast (ref $BinaryClosureCode) (local.get $code)))
+               (local.set $cur (local.get $xs0))
+               (local.set $ys (struct.get $Pair $a (local.get $q)))
+               (br_if $binary-fallback
+                      (i32.ne (call $list-length/validate/who (global.get $symbol:for-each) (local.get $cur))
+                              (call $list-length/validate/who (global.get $symbol:for-each) (local.get $ys))))
+               (loop $binary
+                 (if (ref.eq (local.get $cur) (global.get $null))
+                     (then (return (global.get $void))))
+                 (local.set $pair (ref.cast (ref $Pair) (local.get $cur)))
+                 (local.set $q (ref.cast (ref $Pair) (local.get $ys)))
+                 ,@(if (current-debug-procedures?)
+                       '((global.set $debug-current-procedure (local.get $f))
+                         (call $debug-invoke-tick))
+                       '())
+                 (drop (call_ref $BinaryClosureCode (local.get $clos)
+                                 (struct.get $Pair $a (local.get $pair))
+                                 (struct.get $Pair $a (local.get $q))
+                                 (local.get $binary)))
+                 (local.set $cur (struct.get $Pair $d (local.get $pair)))
+                 (local.set $ys (struct.get $Pair $d (local.get $q)))
+                 (br $binary)))
 
              ;; 2) Build list-of-lists from first list and rest
              (local.set $xss (struct.new $Pair
