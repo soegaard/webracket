@@ -4,7 +4,7 @@
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
-         "recursive-flonums.rkt"
+         "recursive-flonums.rkt" "captured-flonums.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
@@ -630,6 +630,13 @@
               (define-values (entry worker) (emit-flonum-recurrence f plan))
               (hash-set! flonum-entries name entry)
               (set! flonum-workers (cons worker flonum-workers)))]))
+    (when (and (not self-call?) (not self-tail?) (not instrumented?)
+               (hash-has-key? scalar-prefixes name))
+      (define plan (analyze-captured-flonums f))
+      (when plan
+        (define-values (entry worker) (emit-captured-flonums f plan))
+        (hash-set! flonum-entries name entry)
+        (set! flonum-workers (cons worker flonum-workers))))
     ;; Limit code growth to scalar workers consuming a binary callback.
     (define prefix (and binary-call? (hash-ref scalar-prefixes name #f)))
     (when (and (or identity-test? (and prefix (or eq-call? self-tail?))) (not instrumented?))

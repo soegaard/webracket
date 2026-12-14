@@ -294,6 +294,30 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "captured arithmetic keeps the boxed interface and checks every operand"
+        (define program
+          '(let ()
+             (define (affine a) (lambda (x) (- (* x a) a)))
+             (define (quadratic a b c) (lambda (x) (+ (* (+ (* a x) b) x) c)))
+             (define fs (vector (quadratic 2.0 3.0 -1.0) (quadratic 2 3 4)
+                                (quadratic 0 1.0 2.0) (affine -2.0)))
+             (define (at i x) ((vector-ref fs i) x))
+             (define (bad f x)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (f x)))
+             (list (at 0 1.5) (at 0 3) (at 1 4) (at 1 1/2) (at 2 3.0)
+                   (at 3 -0.0) (eqv? +nan.0 (at 0 +nan.0))
+                   (bad (quadratic 2.0 'bad 4.0) 3.0) (bad (affine 1.5) 'bad))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "leaf" "leaf-full") program split?))
+          (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]capture-f64 " wat)) 2)))
+      (test-case "effects and mutable captured cells stay on the generic path"
+        (define program
+          '(let ()
+             (define (counter a)
+               (lambda (x) (set! a (+ a x)) (* a x)))
+             (define f (counter 1.0))
+             (list (f 2.0) (f 3.0))))
+        (check-false (string-contains? (check-program work "mutable-leaf" program) ".capture-f64")))
       (test-case "recursive f64 workers preserve boxed entry semantics in both module layouts"
         (for ([split? '(#t #f)])
           (define wat
