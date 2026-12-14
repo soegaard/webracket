@@ -4,6 +4,7 @@
 ;; unknown. Keep a non-procedure alternative distinct from no flow.
 ;; Tokens are interned per lifted procedure, primitive or allocation site.
 (provide make-flow flow-node flow-add! flow-link! flow-escape! flow-call!
+         flow-make-vector flow-vector-ref flow-vector-set! flow-guarded-target
          flow-run! flow-targets flow-counts current-flow-observer flow-primitive-arity
          (struct-out flow-procedure))
 
@@ -13,6 +14,8 @@
 ;; Created once per syntactic cons application. Fields are graph nodes,
 ;; so a recursive list never requires recursive expansion of its shape.
 (struct flow-pair (left right))
+;; One summary per allocation site, shared across every index and alias.
+(struct flow-vector (contents))
 (define current-flow-observer (make-parameter #f))
 
 ;; flow-primitive-arity : any/c -> (or/c #f natural?)
@@ -20,7 +23,7 @@
 ;;   Other arities of variadic comparisons still use ordinary dispatch.
 (define (flow-primitive-arity v)
   (case v
-    [(car cdr) 1]
+    [(car cdr even? odd?) 1]
     [(cons < <= > >= =) 2]
     [else #f]))
 
@@ -34,7 +37,7 @@
 (define (flow-counts g)
   (list (graph-nodes g) (graph-edges g) (graph-events g)))
 
-;; flow-node : graph? [symbol? or flow-procedure?] -> cell?
+;; flow-node : graph? [any/c] -> cell?
 ;;   Make a variable, result or constant node.
 (define (flow-node g [initial #f])
   (set-graph-nodes! g (add1 (graph-nodes g)))
@@ -61,6 +64,10 @@
     (when (flow-pair? fact)
       (flow-escape! g (flow-pair-left fact))
       (flow-escape! g (flow-pair-right fact)))
+    (when (flow-vector? fact)
+      ;; An unknown consumer can both read and overwrite any slot. Widening
+      ;; exposes the contents already stored, as well as future writes.
+      (flow-add! g (flow-vector-contents fact) 'unknown))
     (when (flow-procedure? fact)
       (for ([p (in-vector (flow-procedure-formals fact))])
         (flow-add! g p 'unknown))
@@ -91,6 +98,33 @@
 (define (flow-escape! g n)
   (watch! g n (lambda (v) (escape! g v))))
 
+;; flow-make-vector : graph? (or/c cell? #f) -> cell?
+;;   Copy fill facts into a fresh summary so writes cannot change the fill binding.
+(define (flow-make-vector g fill)
+  (define contents (flow-node g (and (not fill) 'vector-default)))
+  (when fill (flow-link! g fill contents))
+  (flow-node g (flow-vector contents)))
+
+;; flow-vector-ref : graph? cell? -> cell?
+;;   Link the read to the contents of each possible source, including later writes.
+(define (flow-vector-ref g src)
+  (define result (flow-node g))
+  (watch! g src
+          (lambda (v)
+            (if (flow-vector? v)
+                (flow-link! g (flow-vector-contents v) result)
+                (flow-add! g result 'unknown))))
+  result)
+
+;; flow-vector-set! : graph? cell? cell? -> void?
+;;   Expose the stored value if any destination is opaque.
+(define (flow-vector-set! g dst value)
+  (watch! g dst
+          (lambda (v)
+            (if (flow-vector? v)
+                (flow-link! g value (flow-vector-contents v))
+                (flow-escape! g value)))))
+
 ;; flow-call! : graph? cell? (listof cell?) cell? -> void?
 ;;   Connect at most two callees. Unknown calls expose their arguments
 ;;   once, without searching for matching procedures in the program.
@@ -103,6 +137,9 @@
                (for ([a (in-list args)] [p (in-vector (flow-procedure-formals v))])
                  (flow-link! g a p))
                (flow-link! g (flow-procedure-result v) result)]
+              ;; The default fill is zero. Applying it cannot return or
+              ;; pass the arguments to an unknown procedure.
+              [(eq? v 'vector-default) (void)]
               [(and (eq? v 'cons) (= argc 2))
                (flow-add! g result (flow-pair (car args) (cadr args)))]
               [(and (memq v '(car cdr)) (= argc 1))
@@ -127,14 +164,21 @@
       ((caar pending) (cdar pending))
       (loop))))
 
+;; flow-guarded-target : (or/c #f list?) -> (or/c #f flow-procedure?)
+;;   Recognize exactly one closure and the non-callable default fill, in either order.
+(define (flow-guarded-target vs)
+  (and (pair? vs) (pair? (cdr vs)) (null? (cddr vs))
+       (memq 'vector-default vs) (findf flow-procedure? vs)))
+
 ;; flow-targets : cell? natural? -> (or/c #f list?)
-;;   Require every alternative to be callable with this exact argument count.
+;;   Require exact arity. Keep the default alongside a closure to force a callability check.
 (define (flow-targets n argc)
   (define vs (cell-facts n))
   (and (pair? vs)
        (for/and ([v (in-list vs)])
          (cond
            [(flow-procedure? v) (= argc (vector-length (flow-procedure-formals v)))]
+           [(eq? v 'vector-default) (flow-guarded-target vs)]
            [(flow-primitive-arity v) => (lambda (arity) (= argc arity))]
            [else #f]))
        vs))
@@ -142,6 +186,11 @@
 (module+ test
   (require rackunit)
   (define g (make-flow))
+  (for ([name '(even? odd?)])
+    (define pred (flow-node g name))
+    (check-equal? (flow-targets pred 1) (list name))
+    (check-false (flow-targets pred 0))
+    (check-false (flow-targets pred 2)))
   (for ([name '(< <= > >= =)])
     (define cmp (flow-node g name))
     (check-equal? (flow-targets cmp 2) (list name))
@@ -183,4 +232,74 @@
   (check-equal? (length (flow-targets out 1)) 2)
   (flow-add! g pairs 'unknown)
   (flow-run! g)
-  (check-false (flow-targets out 1)))
+  (check-false (flow-targets out 1))
+
+  ;; A read subscribed before a write must also see later writes through aliases.
+  (define slots (flow-make-vector g #f))
+  (define alias (flow-node g))
+  (define read-slot (flow-vector-ref g slots))
+  (flow-run! g)
+  (check-false (flow-targets read-slot 1))
+  (flow-vector-set! g alias (flow-node g f))
+  (flow-link! g slots alias)
+  (flow-run! g)
+  (check-eq? (flow-guarded-target (flow-targets read-slot 1)) f)
+  (check-false (flow-targets read-slot 2))
+  (check-false (flow-guarded-target (list f h 'vector-default)))
+  (check-false (flow-guarded-target '(vector-default car)))
+  (flow-vector-set! g slots (flow-node g h))
+  (flow-run! g)
+  (check-false (flow-targets read-slot 1))
+
+  ;; A conditional destination can refer to either vector. Neither write
+  ;; changes the original fill binding.
+  (define fill (flow-node g 'car))
+  (define v1 (flow-make-vector g fill))
+  (define v2 (flow-make-vector g fill))
+  (define dest (flow-node g))
+  (define first-read (flow-vector-ref g v1))
+  (define second-read (flow-vector-ref g v2))
+  (flow-link! g v1 dest)
+  (flow-link! g v2 dest)
+  (flow-vector-set! g dest (flow-node g 'cdr))
+  (flow-run! g)
+  (check-equal? (flow-targets fill 1) '(car))
+  (for ([read (list first-read second-read)])
+    (check-equal? (sort (flow-targets read 1) symbol<?) '(car cdr)))
+  (flow-add! g dest 'unknown)
+  (flow-run! g)
+  (check-false (flow-targets first-read 1))
+  (check-false (flow-targets second-read 1))
+
+  ;; A write through an unknown destination can publish a private vector.
+  (define nested (flow-make-vector g (flow-node g f)))
+  (define nested-read (flow-vector-ref g nested))
+  (flow-run! g)
+  (check-equal? (flow-targets nested-read 1) (list f))
+  (flow-vector-set! g (flow-node g 'unknown) nested)
+  (flow-run! g)
+  (check-false (flow-targets nested-read 1))
+
+  ;; Unknown code can call a stored procedure with arbitrary arguments,
+  ;; including when the store happens after the vector escaped.
+  (for ([late? '(#f #t)])
+    (define param (flow-node g 'car))
+    (define callback (flow-node g (flow-procedure 'callback (vector param) param)))
+    (define v (flow-make-vector g (and (not late?) callback)))
+    (define item (flow-vector-ref g v))
+    (flow-escape! g v)
+    (flow-run! g)
+    (when late? (flow-vector-set! g v callback))
+    (flow-run! g)
+    (check-false (flow-targets param 1))
+    (check-false (flow-targets item 1)))
+
+  ;; Escaping a cycle visits each summary once.
+  (define cycle (flow-make-vector g #f))
+  (define cycle-read (flow-vector-ref g cycle))
+  (flow-vector-set! g cycle cycle)
+  (flow-run! g)
+  (check-equal? (length (cell-facts cycle-read)) 2)
+  (flow-escape! g cycle)
+  (flow-run! g)
+  (check-equal? (cell-facts cycle-read) '(unknown)))

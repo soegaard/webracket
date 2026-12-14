@@ -47,6 +47,41 @@
        (define v (vector (package 2)))
        (vector-set! v 0 (cons 'tag (lambda (x) (* x 3))))
        ((cdr (vector-ref v 0)) 5))
+     ;; kernel : integer? -> procedure?
+     ;;   Share code across different captured environments.
+     (define (kernel offset)
+       (lambda (a b c d e) (+ offset a b c d e)))
+     (define slots (make-vector 3))
+     (define alias slots)
+     ;; sample : integer? -> integer?
+     ;;   Keep the default-slot guard while calling a known five-argument target.
+     (define (sample i)
+       (define vector-known ((vector-ref slots i) 1 2 3 4 5))
+       (add1 vector-known))
+     ;; sample-tail : integer? -> integer?
+     ;;   Use the same guarded target in tail position.
+     (define (sample-tail i) ((vector-ref alias i) 1 2 3 4 5))
+     ;; sample-mixed : boolean? -> integer?
+     ;;   A guarded target can still have multiple return values.
+     (define (sample-mixed flag)
+       (define v (make-vector 2))
+       (vector-set! v 1 (lambda (x y) (if flag (values x y) x)))
+       (define vector-mixed ((vector-ref v 1) 3 4))
+       (add1 vector-mixed))
+     ;; replace : boolean? -> integer?
+     ;;   Mutate an alias that can refer to either allocation site.
+     (define (replace flag)
+       (define v (make-vector 1 (make-adder 2)))
+       (define w (make-vector 1 (make-adder 3)))
+       (vector-set! (if flag v w) 0 (lambda (n) (* n 5)))
+       ((vector-ref v 0) 4))
+     ;; overwrite : procedure? -> integer?
+     ;;   Opaque mutation invalidates both dispatch and the single-result proof.
+     (define (overwrite f)
+       (define v (make-vector 1 (make-adder 4)))
+       (vector-fill! v f)
+       (define vector-opaque ((vector-ref v 0) 9))
+       (add1 vector-opaque))
      (define (both flag x)
        (define f (if flag (lambda (v) (+ v 5)) (lambda (v) (- v 7))))
        (let ([proved (f x)]) (add1 proved)))
@@ -85,18 +120,64 @@
        (define cmp <)
        (when b (set! cmp >=))
        (cmp 1 2))
+     ;; filter-step : procedure? -> procedure?
+     ;;   Capture the predicate through two closures, as in a transducer.
+     (define (filter-step keep?)
+       (lambda (next)
+         (lambda (acc x)
+           (define parity-known (keep? x))
+           (if parity-known (next acc x) acc))))
+     (define step ((filter-step even?) (lambda (acc x) (+ acc x))))
+     ;; via-odd : procedure? -> procedure?
+     ;;   Tail-call a captured predicate.
+     (define (via-odd check) (lambda (x) (check x)))
+     (define check-odd (via-odd odd?))
+     ;; shadow-parity : procedure? -> any/c
+     ;;   Use the lexical binding even when its name matches a primitive.
+     (define (shadow-parity even?) (even? 3))
+     ;; choose-parity : boolean? -> boolean?
+     ;;   Keep both primitive alternatives at the same call site.
+     (define (choose-parity flag) ((if flag even? odd?) 2))
+     ;; change-parity : boolean? -> boolean?
+     ;;   Observe the predicate after a possible assignment.
+     (define (change-parity flag)
+       (define pred even?)
+       (when flag (set! pred odd?))
+       (pred 3))
+     ;; wrong-parity : procedure? -> any/c
+     ;;   Exercise the generic arity check for a known unary primitive.
+     (define (wrong-parity pred) (pred 1 2))
+     ;; mixed-parity : boolean? -> integer?
+     ;;   Require a single result even when another target returns two.
+     (define (mixed-parity flag)
+       (define pred (if flag even? (lambda (x) (values x x))))
+       (define parity-unknown (pred 2))
+       (if parity-unknown 1 0))
      (define order '())
      (define (record x) (set! order (cons x order)) x)
      (define (wrong b)
        (define f (if b (pick #t 1) (lambda (x) x)))
        (f 1 2))
+     (vector-set! slots 1 (kernel 8))
+     (vector-set! alias 2 (kernel 42))
      (list (both #t 8) (both #f 8) (mixed #f 8)
+           (sample 1) (sample 2) (sample-tail 1) (sample-tail 2) (sample-mixed #f)
+           (replace #t) (replace #f) (overwrite (lambda (n) (* n 2)))
            (choose-arity (make-adder 8)) (choose-arity sub1 #t)
            (choose-arity sub1 #f) (shadow-primitive cdr)
            (compare < (record 1) (record 2)) order
            (shadow-compare >) (compare-many <=)
            (choose-compare #t) (choose-compare #f)
            (change-compare #t) (change-compare #f)
+           (step 10 (record -4)) order (step 10 3) (step 10 4.0)
+           (check-odd -3) (check-odd 4.0) (check-odd 1180591620717411303425)
+           (shadow-parity (lambda (_) 'shadow))
+           (choose-parity #t) (choose-parity #f)
+           (change-parity #t) (change-parity #f)
+           (contract (lambda () (wrong-parity even?)))
+           (contract (lambda () (step 0 2.5)))
+           (contract (lambda () (check-odd 'bad)))
+           (mixed-parity #t) (contract (lambda () (mixed-parity #f)))
            (dispatch (pick #t 7) 5) (dispatch (pick #f 12) 5)
            (binary #t 14) (binary #f 18) (binary #t 23)
            (contract (lambda () (unsafe #f))) (contract (lambda () (wrong #f)))
@@ -154,6 +235,24 @@
       (check-not-false (member '(<) observed))
       (check-not-false (member '(>) observed))
       (check-false (member '(<=) observed))
+      (check-not-false (member '(even?) observed))
+      (check-not-false (member '(odd?) observed))
+      (check-true (regexp-match? #px"[(]call [$]even[?] " wat))
+      (check-true (regexp-match? #px"[(]return_call [$]odd[?] " wat))
+      (check-false (regexp-match? #px"expect-one-value [(]local.get [$][$]parity-known[.]" wat))
+      (check-true (regexp-match? #px"expect-one-value [(]local.get [$][$]parity-unknown[.]" wat))
+      (check-true (for/or ([ts (in-list observed)])
+                    (define target (flow-guarded-target ts))
+                    (and target (= 5 (vector-length (flow-procedure-formals target))))))
+      (for ([op '("call" "return_call")])
+        (check-true
+         (regexp-match?
+          (pregexp (string-append "[(]" op " [$]label[.][0-9]+[.]scalar "
+                                  "[(]ref.cast [(]ref [$]Closure[)] [(]local.get [$]app-proc[.]"))
+          wat)))
+      (check-false (regexp-match? #px"expect-one-value [(]local.get [$][$]vector-known[.]" wat))
+      (check-true (regexp-match? #px"expect-one-value [(]local.get [$][$]vector-mixed[.]" wat))
+      (check-true (regexp-match? #px"expect-one-value [(]local.get [$][$]vector-opaque[.]" wat))
       (check-false (regexp-match? #px"expect-one-value [(]local.get [$][$]proved[.]" wat))
       (check-true (regexp-match? #px"expect-one-value [(]local.get [$][$]unproved[.]" wat))
       (define ir (file->string (build-path work "passes" "16-closure-conversion.sexp")))

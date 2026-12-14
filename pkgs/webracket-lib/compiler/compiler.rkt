@@ -18875,6 +18875,9 @@
               (when caller
                 (hash-set! callers key (cons caller (hash-ref callers key '()))))
               (and (hash-has-key? bodies key) (not (hash-ref unsafe key #f)))]
+             ;; The application guard raises on a default slot. Only the
+             ;; accompanying procedure can contribute a normal return.
+             [(eq? t 'vector-default) #t]
              [else (single-valued-primitive? t)]))))
   (for ([(key body) (in-hash bodies)])
     (unless (single-result-expression? body local? (lambda (site) (all-one? site key)))
@@ -18887,6 +18890,25 @@
       (loop)))
   (for/hasheq ([site (in-hash-keys calls)] #:when (all-one? site #f))
     (values site #t)))
+
+;; vector-primitive-flow : graph? symbol? (listof cell?) cell? cell? -> cell?
+;;   Connect vector operations at their supported arities. Keep this dispatch
+;;   outside the recursive visitor to minimize its cost on unrelated programs.
+(define (vector-primitive-flow g name args other unknown)
+  (cond
+    [(and (eq? name 'make-vector) (memv (length args) '(1 2)))
+     (flow-escape! g (car args))
+     (flow-make-vector g (and (pair? (cdr args)) (cadr args)))]
+    [(and (eq? name 'vector-ref) (= (length args) 2))
+     (flow-escape! g (cadr args))
+     (flow-vector-ref g (car args))]
+    [(and (eq? name 'vector-set!) (= (length args) 3))
+     (flow-escape! g (cadr args))
+     (flow-vector-set! g (car args) (caddr args))
+     other]
+    [else
+     (for ([v (in-list args)]) (flow-escape! g v))
+     unknown]))
 
 ;; analyze-procedure-flow : LANF+closure procedure? procedure? -> (values hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
@@ -18987,6 +19009,8 @@
       [(primapp ,s ,pr ,ae ...)
        (define name (primitive-symbol pr))
        (cond
+         [(memq name '(make-vector vector-ref vector-set!))
+          (vector-primitive-flow g name (map sub ae) other unknown)]
          [(memq name '(cons car cdr)) (invoke e (flow-node g name) (map sub ae))]
          [else
           (for ([a (in-list ae)]) (expose! (sub a)))
@@ -20737,16 +20761,16 @@
      (hash-set! application-locals proc-raw proc)
      ;; Key the proof by the fresh application local. The scalar pass checks
      ;; that both entries still exist after outlining and helper conversion.
+     (define targets (hash-ref call-targets ce #f))
      (define binary-labels
        (and (= (length operands) 2)
-            (let ([ts (hash-ref call-targets ce #f)])
-              (and ts (andmap flow-procedure? ts)
-                   (map (lambda (t) (Label (flow-procedure-label t))) ts)))))
+            targets (andmap flow-procedure? targets)
+            (map (lambda (t) (Label (flow-procedure-label t))) targets)))
      (when binary-labels (hash-set! binary-targets proc binary-labels))
      ;; Singleton targets already became direct calls. For other nullary
      ;; calls, use the flow result only to prioritize scalar entries.
      (when (null? operands)
-       (for ([t (in-list (or (hash-ref call-targets ce #f) '()))]
+       (for ([t (in-list (or targets '()))]
              #:when (flow-procedure? t))
          (hash-set! nullary-targets (Label (flow-procedure-label t)) #t)))
 
@@ -20754,6 +20778,13 @@
      (define sig (scalar-signature-for (length operands)))
      (define work
        (cond
+         ;; set-proc still rejects the default fill. Pass the actual closure
+         ;; for its captures and let the scalar pass unpack the direct call.
+         [(flow-guarded-target targets)
+          => (lambda (t)
+               `(,(if tc 'return_call 'call) ,(Label (flow-procedure-label t))
+                 (ref.cast (ref $Closure) (local.get ,proc))
+                 ,(generated-args-array (length operands) operands)))]
          [sig
           (hash-set! dispatch-types (scalar-signature-type sig) #t)
           `(,(if tc 'return_call 'call) ,(scalar-signature-dispatch sig) (local.get ,proc) ,@operands)]

@@ -16,6 +16,7 @@
     (define x (flow-node g))
     (flow-node g (flow-procedure (gensym) (vector x) x)))
   (define shared (identity))
+  (define slots (and (eq? shape 'vector-shared) (flow-make-vector g seed)))
   (define result
     (for/fold ([prev seed]) ([i (in-range n)])
       (define out (flow-node g))
@@ -37,6 +38,13 @@
          (flow-call! g choices (list prev) out)]
         [(unknown)
          (flow-call! g (flow-node g 'unknown) (list (identity) shared) out)]
+        [(vector-shared)
+         ;; A separate edge from every write to every read would be quadratic.
+         (flow-vector-set! g slots prev)
+         (flow-link! g (flow-vector-ref g slots) out)]
+        [(vector-chain)
+         (define slot (flow-make-vector g prev))
+         (flow-link! g (flow-vector-ref g slot) out)]
         [(pairs)
          (define p (flow-node g))
          (flow-call! g (flow-node g 'cons) (list p prev) p)
@@ -46,7 +54,8 @@
   (values (flow-counts g) (flow-targets result 1)))
 
 (module+ test
-  (for ([shape '(alias cycle nested mutual independent shared overflow unknown pairs)])
+  (for ([shape '(alias cycle nested mutual independent shared overflow unknown pairs
+                       vector-shared vector-chain)])
     (define previous #f)
     (for ([n '(128 256 512 1024 2048 4096 8192)])
       (define rows
