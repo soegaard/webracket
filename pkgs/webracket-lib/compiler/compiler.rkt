@@ -19393,13 +19393,21 @@
         [(let-values ,s ([(,x) (if ,s0 ,x0 ,e1 ,e2)]) ,e) (id=? tmp x0)]
         [else #f]))
 
-    ;; emit-if : datum? Expr Expr destination context -> datum?
-    ;;   Deliver both branches to the same destination, preserving tail position.
-    (define (emit-if test consequent alternative dd cd)
-      `(if ,@(if (eq? dd <value>) '((result (ref eq))) '())
+    ;; emit-if : datum? Expr Expr destination context [(or/c #f variable?)] -> datum?
+    ;;   Preserve a tested boolean binding in each arm, including in tail position.
+    (define (emit-if test consequent alternative dd cd [binding #f])
+      (define result (if (eq? dd <value>) '((result (ref eq))) '()))
+      ;; arm : Expr symbol? -> datum?
+      ;;   The predicate ran once. Its value is known on this edge.
+      (define (arm e value)
+        (define body (Expr e dd cd))
+        (if binding
+            `(block ,@result ,(Store! binding `(global.get ,value)) ,body)
+            body))
+      `(if ,@result
            ,test
-           (then ,(Expr consequent dd cd))
-           (else ,(Expr alternative dd cd))))
+           (then ,(arm consequent '$true))
+           (else ,(arm alternative '$false))))
 
     (define (Expr e dd cd)           (Expr2 e dd cd #f))
     (define (AExpr2 ae [dd #f])      (AExpr3 ae dd))                    ; destination dd
@@ -20008,7 +20016,7 @@
     [(quote-syntax ,s ,d)
      (raise-syntax-error 'generate-code "quote-syntax gone at this point")])
 
-  (CExpr2 : CExpr (ce dd cd null-operand) -> * ()
+  (CExpr2 : CExpr (ce dd cd direct-test) -> * ()
     ;; All Complex Expressions are translated to statements
     [,ae
      (match dd
@@ -20029,9 +20037,9 @@
        [x (Store! x (AExpr2 ae <value>))])]
 
     [(if ,s ,ae0 ,e1 ,e2)
-     (if null-operand
-         (emit-if `(ref.eq ,(AExpr null-operand) (global.get $null)) e1 e2 dd cd)
-         (emit-if `(ref.eq ,(AExpr2 ae0 <expr>) (global.get $false)) e2 e1 dd cd))]
+     (match direct-test
+       [(cons test binding) (emit-if test e1 e2 dd cd binding)]
+       [#f (emit-if `(ref.eq ,(AExpr2 ae0 <expr>) (global.get $false)) e2 e1 dd cd)])]
     
     [(set! ,s ,x ,ae)         (match dd
                                 ['<effect>  (Store! x (AExpr2 ae dd))]
@@ -21169,16 +21177,19 @@
                (:= ,_tc ,#'old_tc)
                ,leave))                      ; remove frame  (in non-tail position)
          ,return-it))])                               ; return the result                
-  (Expr2 : Expr (e dd cd null-operand) -> * ()
-    [,ce (CExpr2 ce dd cd null-operand)]
+  (Expr2 : Expr (e dd cd direct-test) -> * ()
+    [,ce (CExpr2 ce dd cd direct-test)]
 
-    ;; Expr/name marks fresh, single-use operands. A user binding of the
-    ;; predicate result may also be read by either branch and must survive.
+    ;; Only Expr/name marks a temporary as single-use. An expanded or, for example,
+    ;; tests the binding and also returns it on the true path.
     [(let-values ,s ([(,x) (primapp ,s0 ,pr ,ae)]) ,e)
-     (guard (and (syntax? s) (syntax-property s operand-temp-key)
-                 (eq? (primitive-symbol pr) 'null?) (not (ffi-primitive? 'null?))
+     (guard (and (eq? (primitive-symbol pr) 'null?) (not (ffi-primitive? 'null?))
+                 (local-variable? x)
                  (immediate-test? x e)))
-     (Expr2 e dd cd ae)]
+     (define single-use? (and (syntax? s) (syntax-property s operand-temp-key)))
+     (define binding (and (not single-use?) x))
+     (when binding (emit-local binding))
+     (Expr2 e dd cd (cons `(ref.eq ,(AExpr ae) (global.get $null)) binding))]
 
     [(let-values ,s (((,x** ...) ,ce*) ...) ,e)
      (let ()
@@ -21194,7 +21205,7 @@
              ; A single target accepts either one ordinary value or a $Values bundle
              ; of length 1. Anything else must raise a value-count error.
              [(list x)
-              (define raw-store (CExpr2 ce x <stat> null-operand))
+              (define raw-store (CExpr2 ce x <stat> direct-test))
               (cond
                 [(known-single-result? ce) `(block ,raw-store)]
                 [else

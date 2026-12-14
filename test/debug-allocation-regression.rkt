@@ -207,7 +207,7 @@
                  functions)
      '()))
 
-  (test-case "only a single-use null? condition branches on the empty list directly"
+  (test-case "null? branches directly for single-use and reused predicate results"
     (define functions
       (parameterize ([current-enable-simplify? #f]
                      [current-frontend-cache-enabled? #f])
@@ -215,6 +215,7 @@
          (comp #'(lambda (x)
                    (list (if (null? x) 1 2)
                          (let ([b (null? x)]) (if b b x))
+                         (or (null? x) 'other)
                          (null? x)))))))
     (check-equal?
      (length (find-forms (lambda (form)
@@ -223,8 +224,9 @@
                                    (then ,_) (else ,_)) #t]
                              [_ #f]))
                          functions))
-     1)
-    (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 2))
+     3)
+    ;; The standalone predicate is still a value-producing call.
+    (check-equal? (length (find-forms (lambda (x) (eq? x '$null?)) functions)) 1))
 
   (test-case "negated null? conditions use direct branches, including in operand position"
     (define functions
@@ -1135,7 +1137,24 @@
              (if (null? xs) n (loop (cdr xs) (add1 n))))
            (define (negated-loop xs n)
              (if (not (null? xs)) (negated-loop (cdr xs) (add1 n)) n))
+           (define (choose x)
+             (or (null? (mark x)) (mark 'fallback)))
+           (define (capture x)
+             (let ([b (null? x)])
+               (if b (lambda () (list b x)) (lambda () (list x b)))))
+           (define (reuse x)
+             (let ([b (null? x)])
+               (let ([v (if b (mark 'yes) (mark 'no))])
+                 (list v b))))
+           (define (shorter? xs ys)
+             (and (not (null? ys))
+                  (or (null? xs) (shorter? (cdr xs) (cdr ys)))))
            (list (probe '()) (probe '(a)) (probe #f) (probe 0)
+                 (choose '()) (choose 0)
+                 ((capture '())) ((capture 0))
+                 (reuse '()) (reuse '(a))
+                 (shorter? '(a) '(a b)) (shorter? '(a b) '(a))
+                 (let ([null? (lambda (x) 'truthy)]) (or (null? 1) 'other))
                  (negated '()) (negated '(a)) (negated #f) (negated 0)
                  (if (not (not (mark 17))) 'truthy 'false)
                  (if (not (mark #f)) 'yes 'no)
