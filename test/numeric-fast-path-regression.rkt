@@ -527,16 +527,54 @@
         (define out (specialize-late-arithmetic forms used))
         (check-equal? (map cadr out) '($loop-fx-inc $loop-fx-dec $f))
         (check-equal? (last out) '(func $f (return_call $loop-fx-dec (call $loop-fx-inc (call $read))))))
+      (test-case "checked binary sums and differences preserve order and both range limits"
+        (define program
+          '(let ()
+             (define seen '())
+             (define (record x) (set! seen (cons x seen)) x)
+             (define (calc x y)
+               (list (+ x 1) (+ x y) (- x y) (- (record x) (record y))))
+             (list (calc -536870912 1) (calc 536870911 1) (calc 536870911 -536870912)
+                   (calc -536870912 536870911) (calc 1/2 4) (calc 1+2i 2.0)
+                   (calc -0.0 0) (calc 536870912 1) seen)))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "binary-steps" "binary-steps-core") program split?))
+          (for ([op '("add" "sub")])
+            (check-regexp-match (regexp (string-append "call [$]loop-fx-" op " ")) wat))))
+      (test-case "multiple-result stores can take their operands from the stack"
+        (define forms
+          '((func $f (call $values) (local.set $y) (local.set $x)
+                  (return_call $+/2 (local.get $x) (ref.i31 (i32.const 4))))))
+        (define used (make-hasheq))
+        (define fs (specialize-recursive-arithmetic forms used))
+        (check-equal? (last (specialize-late-arithmetic fs used))
+                      '(func $f (call $values) (local.set $y) (local.set $x)
+                             (return_call $loop-fx-add (local.get $x) (ref.i31 (i32.const 4))))))
+      (test-case "an integer consumer selects its own sum inside a mixed worker"
+        (define used (make-hasheq))
+        (define x '(local.get $x))
+        (define y '(local.get $y))
+        (define init '(local.set $z (struct.new $Flonum (i32.const 0) (f64.const 0.5))))
+        (define step '(call $loop-fx-inc (local.get $s)))
+        (define mixed `(call $+/2 (local.get $z) ,x))
+        (define tail `(return_call $-/2 (local.get $s) ,x))
+        (define forms `((func $f ,init (local.set $s (call $+/2 ,x ,y)) ,step ,mixed ,tail)))
+        (define fs (specialize-recursive-arithmetic forms used))
+        (define out (specialize-late-arithmetic fs used))
+        (check-equal? (map cadr out) '($loop-fx-add $loop-fx-sub $f))
+        (check-equal? (last out)
+                      `(func $f ,init (local.set $s (call $loop-fx-add ,x ,y)) ,step ,mixed
+                             (return_call $loop-fx-sub (local.get $s) ,x))))
       (test-case "late increments preserve tail calls and protected fallback trees"
         (define one '(ref.i31 (i32.const 2)))
         (define x '(local.get $x))
         (define add `(call $+/2 ,x ,one))
         (define tail `(return_call $+/2 ,x ,one))
         (define protected (list 'call '$+/2 x one))
-        (define other `(call $+/2 ,x (ref.i31 (i32.const 4))))
+        (define other '(call $+/2 (local.get $a) (local.get $b)))
         (define body `((func $f ,add ,protected ,other ,tail) (func $g ,add)))
         (define used (make-hasheq))
-        (hash-set! used 'late-arithmetic (hasheq '$f #t))
+        (hash-set! used 'late-arithmetic (hasheq '$f 'binary))
         (hash-set! used 'numeric-fallbacks (hasheq protected #t))
         (define fresh (specialize-late-arithmetic body used))
         (check-equal? (map cadr fresh) '($loop-fx-inc $f $g))
@@ -1099,8 +1137,9 @@
         (define wat (check-program work "recursive-decrement" program))
         (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
         (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 2)
-        (check-regexp-match #rx"[(]return_call [$]-/2 " wat)
-        (check-regexp-match #rx"[(]call [$]-/2 " wat))
+        ;; The non-unit subtraction has its own checked binary fallback.
+        (check-equal? (length (regexp-match* #rx"[(]return_call [$]-/2 " wat)) 2)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-sub " wat)) 1))
       (test-case "grouped reads check each length and keep the original ordered fallback"
         ;; read-slot : symbol? natural? symbol? -> datum?
         ;;   Build one captured vector read in a worker's entry block.
@@ -1244,7 +1283,10 @@
         (check-equal? (length (regexp-match* #rx"[(]call [$]mul-literal-left " wat)) 3)
         (check-equal? (length (regexp-match* #rx"[(](return_)?call [$][*]/2 " wat)) 4)
         (check-equal? (length (regexp-match* #rx"[(]return_call [$][*]/2 [(]struct.new [$]Flonum " wat)) 1)
-        (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 4)
+        ;; The integer seed feeds two checked additions. The floating seed
+        ;; keeps both generic calls, plus one fallback in the checked helper.
+        (check-equal? (length (regexp-match* #rx"call [$]loop-fx-add " wat)) 2)
+        (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 3)
         (void (check-program work "literal-seeds-full" program #f)))
       (test-case "short products guard a local first operand and keep the checked fallback"
         (define program

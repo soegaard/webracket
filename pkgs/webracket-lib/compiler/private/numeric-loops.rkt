@@ -165,6 +165,87 @@
      '$mul-literal-right]
     [_ #f]))
 
+;; integer-source? : datum? -> boolean?
+;;   Recognize cheap evidence for guarded arithmetic, never a type proof.
+(define (integer-source? x)
+  (match x
+    [(list 'ref.i31 (list 'i32.const (? exact-integer? n))) (even? n)]
+    [(list* 'call (or '$quotient '$remainder '$modulo '$length '$vector-length
+                      '$bytes-length '$string-length '$loop-fx-inc '$loop-fx-dec
+                      '$loop-fx-add '$loop-fx-sub) _) #t]
+    [_ #f]))
+
+;; floating-source? : datum? -> boolean?
+;;   Avoid a second guard on values already produced by floating arithmetic.
+(define (floating-source? x)
+  (match x
+    [(list* 'struct.new '$Flonum _) #t]
+    [(list* 'call (or '$loop-fl-add '$loop-fl-sub '$loop-fl-mul
+                      '$mul-literal-left '$mul-literal-right '$sqrt '$/2) _) #t]
+    [_ #f]))
+
+;; arithmetic-hints : datum? -> hash?
+;;   Collect local producer and consumer hints in one pass. A competing float
+;;   hint wins regardless of traversal order. Reassignment is safe because
+;;   helpers still check both actual arguments and the result range.
+(define (arithmetic-hints f)
+  (define hints (make-hasheq))
+  ;; note! : symbol? symbol? -> void?
+  ;;   Associate a local name with a likely representation.
+  (define (note! name kind)
+    (unless (eq? (hash-ref hints name #f) 'float)
+      (hash-set! hints name kind)))
+  ;; operand! : datum? -> void?
+  ;;   Record the local used as an index or integer operand.
+  (define (operand! x)
+    (match x
+      [`(local.get ,name) (note! name 'integer)]
+      [_ (void)]))
+  (let scan ([w f])
+    (when (pair? w)
+      (case (car w)
+        [(local.set local.tee)
+         ;; Multiple-result stores can pop a value from the Wasm stack.
+         (when (pair? (cddr w))
+           (define rhs (caddr w))
+           (cond
+             [(integer-source? rhs) (note! (cadr w) 'integer)]
+             [(floating-source? rhs) (note! (cadr w) 'float)]))]
+        [(call return_call)
+         (case (cadr w)
+           [($loop-fx-inc $loop-fx-dec $loop-fx-twice) (operand! (caddr w))]
+           [($vector-ref $loop-vector-ref $vector-set! $loop-vector-set! $bytes-ref $bytes-set!)
+            (operand! (cadddr w))]
+           [($quotient $remainder $modulo)
+            (operand! (caddr w))
+            (operand! (cadddr w))]
+           [($+/2 $-/2 $=/2 $</2 $<=/2 $>/2 $>=/2)
+            (when (integer-source? (caddr w)) (operand! (cadddr w)))
+            (when (integer-source? (cadddr w)) (operand! (caddr w)))])])
+      (for-each scan (cdr w))))
+  hints)
+
+;; binary-fixnum-target : symbol? datum? datum? (or/c #f symbol?) hash? hash? -> (or/c #f symbol?)
+;;   Select a shared checked operation from evidence about either operand
+;;   or the result. An index calculation can live in a mixed numeric worker.
+(define (binary-fixnum-target op a b dest hints used)
+  ;; hint : datum? -> (or/c #f symbol?)
+  ;;   Inspect only the immediate operand, keeping nested sums linear.
+  (define (hint w)
+    (cond
+      [(eq? (car w) 'local.get) (hash-ref hints (cadr w) #f)]
+      [(integer-source? w) 'integer]
+      [(floating-source? w) 'float]
+      [else #f]))
+  (define left   (hint a))
+  (define right  (hint b))
+  (define result (hash-ref hints dest #f))
+  (define helper (if (eq? op '$+/2) '$loop-fx-add '$loop-fx-sub))
+  (and (not (or (eq? left 'float) (eq? right 'float) (eq? result 'float)))
+       (or (eq? left 'integer) (eq? right 'integer) (eq? result 'integer)
+           (hash-ref used helper #f))
+       helper))
+
 ;; specialize-late-arithmetic : list? hash? -> list?
 ;;   Recheck flagged workers after unboxing and emit only surviving helpers.
 (define (specialize-late-arithmetic functions used)
@@ -189,19 +270,32 @@
                 (list kind target (cadddr a) b)
                 (list kind target a (cadddr b))))]
       [else (map rewrite w)]))
-  ;; rewrite-fixnums : datum? -> datum?
+  ;; rewrite-fixnums : datum? symbol? -> datum?
   ;;   Visit surviving calls only after unboxing has seen the original operators.
   ;;   The enclosing compiler has already emitted the earlier loop helpers.
-  (define (rewrite-fixnums w)
-    (cond
-      [(or (not (pair? w)) (and fallbacks (hash-has-key? fallbacks w))) w]
-      [else
-       (match w
-         [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2)) x (== one))
-          (define helper (if (eq? op '$+/2) '$loop-fx-inc '$loop-fx-dec))
-          (unless (hash-ref used helper #f) (hash-set! requested helper #t))
-          (list kind helper (rewrite-fixnums x))]
-         [_ (map rewrite-fixnums w)])]))
+  (define (rewrite-fixnums body mode)
+    (define hints (if (eq? mode 'binary) (arithmetic-hints body) (hasheq)))
+    ;; walk : datum? [(or/c #f symbol?)] -> datum?
+    ;;   Retain the destination only for the immediate right-hand side.
+    (define (walk w [dest #f])
+      (cond
+        [(or (not (pair? w)) (and fallbacks (hash-has-key? fallbacks w))) w]
+        [else
+         (match w
+           [(list (and store (or 'local.set 'local.tee)) name rhs)
+            (list store name (walk rhs name))]
+           [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2)) x y)
+            (define a (walk x))
+            (define b (walk y))
+            (define step? (equal? b one))
+            (define helper
+              (if step?
+                  (if (eq? op '$+/2) '$loop-fx-inc '$loop-fx-dec)
+                  (binary-fixnum-target op a b dest hints used)))
+            (when (and helper (not (hash-ref used helper #f))) (hash-set! requested helper #t))
+            (if step? (list kind helper a) (list kind (or helper op) a b))]
+           [_ (map walk w)])]))
+    (walk body))
   (cond
     [(not (or pending updates late)) functions]
     [else
@@ -215,7 +309,8 @@
              [(and updates (hash-ref updates name #f))
               (specialize-intermediates f (or fallbacks (hasheq)))]
              [else f]))
-         (if (and late (hash-ref late name #f)) (rewrite-fixnums body) body)))
+         (define mode (and late (hash-ref late name #f)))
+         (if mode (rewrite-fixnums body mode) body)))
      (append (for/list ([name '($mul-literal-left $mul-literal-right)]
                         #:when (hash-ref requested name #f))
                (literal-product-helper name))
@@ -834,14 +929,15 @@
     (define flonum-seed? #f)
     (define shared-reads 0)
     (define indexed-reads 0)
+    (define late-mode #f)
     (let scan ([x f])
       (when (pair? x)
         ;; Rewriting here would hide arithmetic from later loop optimizations.
         (when (and (memq (car x) '(call return_call)) (not instrumented?))
           (when (literal-product-target x)
             (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
-          (when (and (memq (cadr x) '($+/2 $-/2)) (equal? (cadddr x) one))
-            (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name #t)))
+          (when (and (not (eq? late-mode 'binary)) (memq (cadr x) '($+/2 $-/2)))
+            (set! late-mode (if (equal? (cadddr x) one) 'steps 'binary))))
         (case (car x)
           [(local.set)
            (when (match x [`(local.set ,_ (struct.new $Flonum (i32.const 0) (f64.const ,_))) #t]
@@ -888,6 +984,8 @@
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
     ;; Defer until loop transformations have had their opportunity.
+    (when late-mode
+      (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name late-mode))
     (when (and local-product? flonum-seed? (not instrumented?))
       (hash-set! (hash-ref! used 'product-updates make-hasheq) name #t))
     ;; Direct-call specialization can already have redirected some reads
