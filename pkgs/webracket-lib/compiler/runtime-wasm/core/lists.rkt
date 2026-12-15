@@ -484,26 +484,32 @@
                   `((drop ,invoke)))
             (local.set $cur (struct.get $Pair $d (local.get $pair)))
             (br $single))))
+  ;; closure-loop : symbol? -> (listof datum?)
+  ;;   Try an ordinary closure first. Only map has another unary entry to try.
+  (define (closure-loop otherwise)
+    `((br_if ,otherwise (i32.eqz (ref.test (ref $Closure) (local.get $f))))
+      (local.set $clos (ref.cast (ref $Closure) (local.get $f)))
+      (local.set $code (struct.get $Closure $code (local.get $clos)))
+      (br_if $generic (i32.eqz (ref.test (ref $UnaryClosureCode) (local.get $code))))
+      ,@(traverse `(call_ref $UnaryClosureCode (local.get $clos) ,arg
+                             (ref.cast (ref $UnaryClosureCode) (local.get $code))))))
   `(block $generic
           (br_if $generic (i32.eqz (ref.eq (local.get $rest) (global.get $null))))
           ,@(if collect?
-                ;; Only these known unary primitives have both the desired ABI
-                ;; and a guaranteed single result. Keep their own contract checks.
-                `((if (i32.or (ref.eq (local.get $f) (global.get $prim:cdr))
-                              (ref.eq (local.get $f) (global.get $prim:cadr)))
-                      (then
-                       (local.set $accessor
-                                  (ref.cast (ref $Prim1)
-                                            (struct.get $PrimitiveProcedure $code
-                                                        (ref.cast (ref $PrimitiveProcedure) (local.get $f)))))
-                       ,@(traverse `(call_ref $Prim1 ,arg (local.get $accessor))))))
-                '())
-          (br_if $generic (i32.eqz (ref.test (ref $Closure) (local.get $f))))
-          (local.set $clos (ref.cast (ref $Closure) (local.get $f)))
-          (local.set $code (struct.get $Closure $code (local.get $clos)))
-          (br_if $generic (i32.eqz (ref.test (ref $UnaryClosureCode) (local.get $code))))
-          ,@(traverse `(call_ref $UnaryClosureCode (local.get $clos) ,arg
-                                 (ref.cast (ref $UnaryClosureCode) (local.get $code))))))
+                `((block $try-primitive ,@(closure-loop '$try-primitive))
+                  ;; Exact unary primitives use shape-1. Check public arity too:
+                  ;; a rest-list entry can have the same Wasm signature as $Prim1.
+                  (br_if $generic (i32.eqz (ref.test (ref $PrimitiveProcedure) (local.get $f))))
+                  (br_if $generic
+                         (i32.eqz (ref.eq (struct.get $ProcedureInfo $arity
+                                                      (struct.get $Procedure $info (local.get $f)))
+                                         ,(Imm 1))))
+                  (local.set $entry (struct.get $PrimitiveProcedure $code
+                                                (ref.cast (ref $PrimitiveProcedure) (local.get $f))))
+                  (br_if $generic (i32.eqz (ref.test (ref $Prim1) (local.get $entry))))
+                  (local.set $unary (ref.cast (ref $Prim1) (local.get $entry)))
+                  ,@(traverse `(call_ref $Prim1 ,arg (local.get $unary))))
+                (closure-loop '$generic))))
 
 ;; member-runtime-helper : symbol? symbol? boolean? any/c -> core-runtime-helper?
 ;;   Build a member-family helper with an optional comparator procedure.
@@ -3118,7 +3124,8 @@
              (local $f      (ref $Procedure))
              (local $clos   (ref $Closure))
              (local $code   (ref func))
-             (local $accessor (ref $Prim1))
+             (local $entry  (ref null func))
+             (local $unary  (ref $Prim1))
              (local $finv   (ref $ProcedureInvoker))
              (local $pair   (ref $Pair))
              (local $nlists i32)

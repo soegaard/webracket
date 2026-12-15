@@ -15,6 +15,10 @@
          "../pkgs/webracket-lib/compiler/cli-lib.rkt"
          (only-in "../pkgs/webracket-lib/compiler/compiler.rkt" comp current-pass-dump-dir)
          "../pkgs/webracket-lib/compiler/private/parameters.rkt"
+         (only-in "../pkgs/webracket-lib/compiler/private/primitive-inventory.rkt"
+                  core-primitive-registration-names)
+         (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/runtime-primitives.rkt"
+                  runtime-described-primitives runtime-primitive-initializer-forms)
          (only-in "../pkgs/webracket-lib/compiler/runtime-wasm/core-runtime.rkt"
                   generate-core-runtime))
 
@@ -147,6 +151,26 @@
                         [`(func ,(? symbol? name) ,_ ...) (regexp-match? #rx"^\\$label[.]" (symbol->string name))]
                         [_ #f]))
       form))
+
+  (test-case "exact unary primitive objects use the invoker bypassed by map"
+    (define initializers
+      (runtime-primitive-initializer-forms
+       (runtime-described-primitives core-primitive-registration-names)))
+    (define unary
+      (for/list ([init (in-list initializers)]
+                 #:do [(define entry
+                         (match init
+                           [`(global.set ,name
+                              (struct.new $PrimitiveProcedure ,_ ,_
+                                (struct.new $ProcedureInfo (ref.i31 (i32.const 2)) ,_ (ref.func ,invoker))
+                                ,_ ,_))
+                            (cons name invoker)]
+                           [_ #f]))]
+                 #:when entry)
+        entry))
+    (check-not-false (assq '$prim:list->vector unary))
+    (for ([entry (in-list unary)])
+      (check-eq? (cdr entry) '$primitive-invoke:shape-1 (symbol->string (car entry)))))
 
   (test-case "repeated closure conversion preserves lifted function order"
     (define source
@@ -1013,6 +1037,38 @@
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((2 3 4 5 1) (1 2 3 4 5 6 7 8) (9 1) wrong)))
+
+    (test-case (format "map dispatches exact unary primitives without argument arrays ~a" lane)
+      (define source (build-path work "map-primitive.rkt"))
+      (write-program source
+        '(let ()
+           (define (use f xs) (map f xs))
+           (define rows '((1 2) () (3) (3)))
+           (webracket-debug-allocation-budget! 1000)
+           (webracket-debug-invoke-budget! 1000)
+           (let* ([vectors (map list->vector rows)]
+                  [counts (webracket-debug-allocation-counters)])
+             (webracket-debug-invoke-budget! 0)
+             (vector-set! (caddr vectors) 0 42)
+             (list counts vectors (use list->vector '()) (use add1 '(1 2))
+                   (use list '(1 2)) (use + '(1 2)) (use make-vector '(0))
+                   (let ([list->vector (lambda (x) (car x))])
+                     (map list->vector '((a) (b))))
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'bad-row)])
+                     (use list->vector '((ok) 5)))
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'improper)])
+                     (use list->vector '((ok) . 5)))
+                   (with-handlers ([exn:fail:contract:arity? (lambda (_) 'wrong)])
+                     (map list->vector '((1)) '((2))))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "map-primitive-~a" lane))
+                         cache lane #t #:extra-flags '("--debug-procedures")))
+      (check-equal? status 0 stderr)
+      (match-define (cons counts results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-equal? (second (assq 'invocations counts)) 4)
+      (check-equal? results '((#(1 2) #() #(42) #(3)) () (2 3) ((1) (2)) (1 2) (#())
+                             (a b) bad-row improper wrong)))
 
     (test-case (format "map requires exactly one result per callback ~a" lane)
       (define source (build-path work "map-values.rkt"))
