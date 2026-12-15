@@ -18550,7 +18550,8 @@
          "private/unboxed-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
-         "private/bitwise.rkt"
+         (only-in "private/bitwise.rkt" specialize-bitwise)
+         "private/byte-access.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
@@ -20773,10 +20774,13 @@
                         `(call ,(Prim pr) ,@(primitive-direct-call-args sym aes))
                         (primapp-arity-error sym aes)))])])])]))
      (define work
-       (if (and operand-bounds
-                (memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not)))
-           (specialize-bitwise generic-work operand-bounds)
-           generic-work))
+       (cond
+         [(not operand-bounds) generic-work]
+         [(memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not))
+          (specialize-bitwise generic-work operand-bounds)]
+         [(and (memq sym '(bytes-ref bytes-set!)) (not (hash-empty? loop-parameters)))
+          (specialize-byte-access generic-work operand-bounds)]
+         [else generic-work]))
      (record-used-primitives-in-wat! work)
 
      (define (tail-call-work work)

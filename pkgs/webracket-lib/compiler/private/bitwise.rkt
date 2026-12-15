@@ -4,7 +4,7 @@
          (only-in "bounded-induction.rkt" fixnum-literal)
          (only-in "immediates.rkt" fixnum-mask fixnum-shift most-positive-fixnum))
 
-(provide specialize-bitwise)
+(provide specialize-bitwise operand-limit (rename-out [tagged tagged-fixnum]))
 
 (define payload-bits (integer-length most-positive-fixnum))
 

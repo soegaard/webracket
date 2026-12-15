@@ -4,6 +4,7 @@
 (require racket/file racket/list racket/string racket/port racket/runtime-path racket/system rackunit
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/bitwise.rkt"
+         "../pkgs/webracket-lib/compiler/private/byte-access.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/grouped-vector-reads.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
@@ -90,6 +91,18 @@
            (bitwise-and (bytes-ref #"a" (mark 0)) (mark 7))
            (bitwise-xor (mark 536870912) 1)
            history)))
+
+(define byte-loop
+  '(let ()
+     (define (clear a mask)
+       (let loop ([i 0])
+         (if (= i 2)
+             (bytes-ref a 1)
+             (begin
+               (bytes-set! a i (bitwise-and (bytes-ref a i) mask))
+               (loop (+ i 1))))))
+     (map (lambda (m) (clear (make-bytes 2 255) m))
+          '(-1099511627777 -1 0 128 255 256 1099511627777))))
 
 (define integer-shifts
   '(let ()
@@ -1142,6 +1155,37 @@
                       (call $bitwise-ior/2 (local.get $x) (ref.i31 (i32.const 31)))
                       (call $arithmetic-shift (local.get $x) (ref.i31 (i32.const 2))))])
           (check-equal? (specialize-bitwise form (hasheq)) form)))
+      (test-case "byte loops check the array and index but reuse a masked byte proof"
+        (define wat (check-program work "byte-loop" byte-loop))
+        (check-equal? (length (regexp-match* #rx"block [$]byte-ok " wat)) 3)
+        (check-regexp-match #rx"array.get_u [$]I8Array " wat)
+        (check-regexp-match #rx"array.set [$]I8Array " wat)
+        (check-regexp-match #rx"struct.get [$]Bytes [$]immutable " wat)
+        (check-false (regexp-match? #rx"br_if [$]byte-slow [(]i32.gt_u " wat)))
+      (test-case "byte access guards preserve effects, mutable bindings and unsigned byte values"
+        (define program
+          '(let ()
+             (define history '())
+             (define (mark id v) (set! history (cons id history)) v)
+             (define (fill a x)
+               (let loop ([i 0] [r 0])
+                 (if (= i 2)
+                     (list r history)
+                     (begin
+                       (bytes-set! (mark 1 a) (mark 2 i) (mark 3 x))
+                       (let ([v (bytes-ref a i)])
+                         (set! a (make-bytes 2 0))
+                         (loop (+ i 1) (+ r v)))))))
+             (map (lambda (x) (fill (make-bytes 2 0) x)) '(0 127 128 255))))
+        (define wat (check-program work "byte-effects" program))
+        (check-regexp-match #rx"br_if [$]byte-slow [(]i32.gt_u " wat)
+        (check-regexp-match #rx"call [$]bytes-set! " wat))
+      (test-case "byte guards keep the runtime call for unstable or invalid operands"
+        (for ([form '((call $bytes-ref (call $get) (local.get $i))
+                      (call $bytes-ref (local.get $b) (ref.i31 (i32.const -2)))
+                      (call $bytes-set! (local.get $b) (local.get $i) (call $get))
+                      (call $bytes-set! (local.get $b) (local.get $i) (ref.i31 (i32.const 512))))])
+          (check-equal? (specialize-byte-access form (hasheq)) form)))
       (test-case "arithmetic shifts saturate right counts and promote left overflow"
         (void (check-program work "integer-shifts" integer-shifts)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
@@ -1534,5 +1578,6 @@
                                                       ,affine-values ,(affine-calls 3.0 +inf.0)
                                                       ,butterflies ,countdown-loop
                                                       ,bitwise-integers ,integer-shifts
-                                                      ,bounded-shifts ,unbounded-shifts ,guarded-bits) #f))))
+                                                      ,bounded-shifts ,unbounded-shifts ,guarded-bits
+                                                      ,byte-loop) #f))))
     (lambda () (delete-directory/files work))))
