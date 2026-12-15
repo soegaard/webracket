@@ -22660,7 +22660,10 @@
       (λ ()
         (defer-private-undefined-diagnostics (list dls tms entry-body)
                                              diagnostic-symbols symbol-constants))))
-  (match-define (list dls* tms* entry-body*) diagnostic-forms)
+  (match-define (list diagnostic-dls tms* entry-body*) diagnostic-forms)
+  (define dls*
+    (time-gen "uniform-fixnum-operands"
+      (λ () (specialize-uniform-fixnums diagnostic-dls tms* entry-body*))))
   (when (pair? diagnostic-helpers) (record-used-primitive! 'string->symbol))
 
   (define primitives-also-declared-as-variables-at-top-level

@@ -9,7 +9,7 @@
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
-         specialize-late-arithmetic)
+         specialize-late-arithmetic specialize-uniform-fixnums)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -37,23 +37,44 @@
     [(list 'ref.i31 (list 'i32.const (? exact-integer? n))) (even? n)]
     [_ #f]))
 
-;; comparison-helper : hash? symbol? symbol? symbol? symbol? -> datum?
+;; fixnum-literal? : datum? -> boolean?
+;;   Require the canonical signed encoding. Other i31 immediates have odd tags.
+(define (fixnum-literal? x)
+  (match x
+    [`(ref.i31 (i32.const ,(? exact-integer? n)))
+     (and (even? n) (<= (imm most-negative-fixnum) n (imm most-positive-fixnum)))]
+    [_ #f]))
+
+;; fixnum-tags : (or/c #f 'left 'right) -> datum?
+;;   Check the low bit of each operand whose tag is unknown.
+(define (fixnum-tags known)
+  (case known
+    [(left)  '(local.get $y/tag)]
+    [(right) '(local.get $x/tag)]
+    [else    '(i32.or (local.get $x/tag) (local.get $y/tag))]))
+
+;; comparison-helper : hash? symbol? symbol? symbol? symbol? [(or/c #f 'left 'right)] -> datum?
 ;;   Signed order is preserved by tagging. Check both low bits since other
 ;;   immediates, including booleans and characters, also inhabit i31.
-(define (comparison-helper used target name op float-op)
+(define (comparison-helper used target name op float-op [known #f])
   (define x '(local.get $x))
   (define y '(local.get $y))
+  (define test-x `(ref.test (ref i31) ,x))
+  (define test-y `(ref.test (ref i31) ,y))
+  (define test (case known
+                 [(left)  test-y]
+                 [(right) test-x]
+                 [else    `(i32.and ,test-x ,test-y)]))
   `(func ,name (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
      (local $x/tag i32) (local $y/tag i32)
-     (if (i32.and (ref.test (ref i31) (local.get $x))
-                  (ref.test (ref i31) (local.get $y)))
+     (if ,test
          (then
           (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
           (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
-          (if (i32.eqz (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+          (if (i32.eqz (i32.and ,(fixnum-tags known) (i32.const 1)))
               (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
                                     (,op (local.get $x/tag) (local.get $y/tag))))))))
-     ,@(if (hash-ref used float-op #f)
+     ,@(if (and (not known) (hash-ref used float-op #f))
            `((if ,(flonum-pair-test x y)
                  (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
                                        (,float-op ,(flonum-payload x) ,(flonum-payload y)))))))
@@ -95,19 +116,24 @@
        (br $done (ref.i31 (,op ,tag (i32.const ,(imm 1))))))
      (call ,fallback ,x ,one)))
 
-;; fixnum-product-helper : -> datum?
+;; fixnum-guards : (or/c #f 'left 'right) -> list?
+;;   Keep both casts for the reference signature and short-circuit unknown inputs.
+(define (fixnum-guards known)
+  `(,@(for/list ([name '($x $y)] [side '(left right)] #:unless (eq? side known))
+        `(br_if $slow (i32.eqz (ref.test (ref i31) (local.get ,name)))))
+    (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+    (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+    (br_if $slow (i32.and ,(fixnum-tags known) (i32.const 1)))))
+
+;; fixnum-product-helper : [(or/c #f 'left 'right)] -> datum?
 ;;   Multiply one tagged and one untagged operand in i64. The product is
 ;;   already tagged, so check the full signed i31 range before narrowing.
-(define (fixnum-product-helper)
+(define (fixnum-product-helper [known #f])
   (define bias (- (imm most-negative-fixnum)))
   `(func $loop-fx-mul (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
      (local $x/tag i32) (local $y/tag i32) (local $product/tag i64)
      (block $slow
-       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $x))))
-       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $y))))
-       (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
-       (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
-       (br_if $slow (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+       ,@(fixnum-guards known)
        (local.set $product/tag
          (i64.mul (i64.extend_i32_s (local.get $x/tag))
                   (i64.extend_i32_s (i32.shr_s (local.get $y/tag) (i32.const 1)))))
@@ -392,12 +418,78 @@
              (numeric-loop-helpers requested)
              out)]))
 
+(define fixnum-sums '(($loop-fx-add i32.add $+/2) ($loop-fx-sub i32.sub $-/2)))
+
+(define uniform-helpers
+  (make-immutable-hasheq
+   (append
+    (list (cons '$loop-fx-mul fixnum-product-helper))
+    (for/list ([spec (in-list fixnum-sums)])
+      (match-define (list name op fallback) spec)
+      (cons name (lambda (side) (recursive-fixnum-helper name op fallback side))))
+    (for/list ([spec (in-list comparisons)])
+      (match-define (list target name op float-op) spec)
+      (cons name (lambda (side) (comparison-helper (hasheq) target name op float-op side)))))))
+
+;; specialize-uniform-fixnums : list? list? list? -> list?
+;;   Intersect the literal positions of every surviving direct call, including
+;;   initializers and tail calls. Only replace private helpers in their own slots.
+(define (specialize-uniform-fixnums functions modules entry)
+  (define candidates (make-hasheq))
+  (define live (make-hasheq))
+  (define left  1)
+  (define right 2)
+  ;; scan : datum? boolean? -> void?
+  ;;   Fused slow paths constrain the proof but cannot justify a rewrite alone.
+  (define (scan w slow?)
+    (when (pair? w)
+      (case (car w)
+        [(call return_call)
+         (define name (cadr w))
+         (define mask (hash-ref candidates name #f))
+         (when mask
+           (define common
+             (match w
+               [(list _ _ x y)
+                (bitwise-and mask (bitwise-ior (if (fixnum-literal? x) left 0)
+                                               (if (fixnum-literal? y) right 0)))]
+               [_ 0]))
+           (cond
+             [(zero? common) (hash-remove! candidates name)]
+             [else
+              (hash-set! candidates name common)
+              (unless slow? (hash-set! live name #t))]))]
+        [(ref.func) (hash-remove! candidates (cadr w))])
+      (define fallback?
+        (or slow? (and (eq? (car w) 'block) (pair? (cdr w)) (eq? (cadr w) '$fx.done))))
+      (for ([child (in-list w)] #:when (pair? child)) (scan child fallback?))))
+  (unless (or (current-debug-allocations?) (current-debug-procedures?))
+    (for ([f (in-list functions)])
+      (when (and (eq? (car f) 'func)
+                 (hash-has-key? uniform-helpers (cadr f)))
+        (hash-set! candidates (cadr f) (bitwise-ior left right)))))
+  (unless (hash-empty? candidates)
+    (scan functions #f)
+    (scan modules #f)
+    (scan entry #f))
+  (cond
+    [(or (hash-empty? candidates) (hash-empty? live)) functions]
+    [else
+     (for/list ([f (in-list functions)])
+       (define name (and (eq? (car f) 'func) (cadr f)))
+       (define mask (and (hash-ref live name #f) (hash-ref candidates name #f)))
+       (cond
+         [mask
+          (define generate (hash-ref uniform-helpers name))
+          (generate (if (zero? (bitwise-and mask left)) 'right 'left))]
+         [else f]))]))
+
 ;; numeric-loop-helpers : hash? -> (listof datum?)
 ;;   Emit each requested helper once, in stable order. Failed guards retain
 ;;   the runtime primitive's full numerical and contract behavior.
 (define (numeric-loop-helpers used)
   (append
-   (for/list ([spec (in-list '(($loop-fx-add i32.add $+/2) ($loop-fx-sub i32.sub $-/2)))]
+   (for/list ([spec (in-list fixnum-sums)]
               #:when (hash-ref used (car spec) #f))
      (apply recursive-fixnum-helper spec))
    (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
@@ -912,18 +1004,14 @@
     [(or increments? countdowns?) (rewrite body)]
     [else body]))
 
-;; recursive-fixnum-helper : symbol? symbol? symbol? -> datum?
+;; recursive-fixnum-helper : symbol? symbol? symbol? [(or/c #f 'left 'right)] -> datum?
 ;;   Add or subtract tagged fixnums. Their sum/difference fits i32, but
 ;;   must round-trip through signed i31 before it can be returned.
-(define (recursive-fixnum-helper name op fallback)
+(define (recursive-fixnum-helper name op fallback [known #f])
   `(func ,name (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
      (local $x/tag i32) (local $y/tag i32) (local $result/tag i32)
      (block $slow
-       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $x))))
-       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $y))))
-       (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
-       (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
-       (br_if $slow (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+       ,@(fixnum-guards known)
        (local.set $result/tag (,op (local.get $x/tag) (local.get $y/tag)))
        (br_if $slow (i32.ne (local.get $result/tag) (i31.get_s (ref.i31 (local.get $result/tag)))))
        (return (ref.i31 (local.get $result/tag))))
@@ -938,9 +1026,7 @@
   (define (tagged v)
     (match v
       [`(local.get ,_) `(i31.get_s (ref.cast (ref i31) ,v))]
-      [`(ref.i31 (i32.const ,(? exact-integer? n)))
-       (and (even? n) (<= (imm most-negative-fixnum) n (imm most-positive-fixnum))
-            (cadr v))]
+      [(? fixnum-literal?) (cadr v)]
       [_ #f]))
   (define x (tagged a))
   (define y (tagged b))
