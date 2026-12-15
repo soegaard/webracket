@@ -389,6 +389,16 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "mixed arithmetic keeps operand order, exact zero and signed zero"
+        (define program
+          '(let ()
+             (define (both x y)
+               (list (+ x y) (+ y x) (- x y) (- y x) (* x y) (* y x)))
+             (define (sample n)
+               (list (both n -0.75) (both n -0.0) (both n +inf.0) (both n +nan.0)))
+             (map sample '(0 -1 1 -536870912 536870911 -536870913 536870912 1/2))))
+        (for ([split? '(#t #f)])
+          (void (check-program work (if split? "mixed-ops" "mixed-ops-core") program split?))))
       (test-case "numeric reductions hoist invariant captures and preserve guard failures"
         (define program
           '(let ()

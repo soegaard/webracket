@@ -5617,8 +5617,18 @@
              ;;   Untag a checked fixnum local before widening its signed payload.
              (define (fixnum-as-i64 name)
                `(i64.extend_i32_s ,(Half `(i31.get_s (ref.cast (ref i31) (local.get ,name))))))
+
+             ;; checked-mixed : symbol? boolean? -> datum?
+             ;;   Both operands have passed validation and the exact zero cases.
+             ;;   Every signed 30-bit fixnum converts exactly. Box only the result.
+             (define (checked-mixed op left?)
+               (define fx (if left? '(local.get $x) '(local.get $y)))
+               (define fl (flonum-payload (if left? '(local.get $y) '(local.get $x))))
+               (define raw `(f64.convert_i32_s ,(Half `(i31.get_s (ref.cast (ref i31) ,fx)))))
+               `(struct.new $Flonum (i32.const 0) (,op ,(if left? raw fl) ,(if left? fl raw))))
              (define (binop $op $who $flop $intop $ratop $complexop
                             $exact-flop $fl-exactop [zero-mode #f])
+               (define fl-op (case zero-mode [(add) 'f64.add] [(sub) 'f64.sub] [(mul) 'f64.mul]))
                (define fx-op (case zero-mode [(add) 'i32.add] [(sub) 'i32.sub] [else #f]))
                `(func ,$op (type $Prim2)
                       (param $x (ref eq))
@@ -5647,8 +5657,7 @@
                                    (return (call ,$intop (local.get $x) (local.get $y))))))
                             '())
                       ;; Keep flonums first for multiplication.
-                      ,(flonum-binary-fast-path
-                        (case zero-mode [(add) 'f64.add] [(sub) 'f64.sub] [(mul) 'f64.mul]))
+                      ,(flonum-binary-fast-path fl-op)
                       ;; Two signed 30-bit operands always multiply within i64.
                       ;; Normalize the product even when it needs a bignum.
                       ,@(if (eq? zero-mode 'mul)
@@ -5744,8 +5753,7 @@
                                     (else (if (result (ref eq))
                                               (call $fl?/i32 (local.get $y))
                                               ; x fixnum, y flonum
-                                              (then (call ,$flop
-                                                          (call $fx->fl/precise (local.get $x)) (local.get $y)))
+                                              (then ,(checked-mixed fl-op #t))
                                               ; x fixnum, y maybe bignum
                                               (else (if (result (ref eq))
                                                         (ref.test (ref $Bignum) (local.get $y))
@@ -5770,8 +5778,7 @@
                                               (else (if (result (ref eq))
                                                         (call $fx?/i32 (local.get $y))
                                                         ; x flonum, y fixnum
-                                                        (then (call ,$flop
-                                                                    (local.get $x) (call $fx->fl/precise (local.get $y))))
+                                                        (then ,(checked-mixed fl-op #f))
                                                         ; x flonum, y maybe bignum
                                                         (else (if (result (ref eq))
                                                                   (ref.test (ref $Bignum) (local.get $y))
@@ -9569,6 +9576,13 @@
   (check-equal?
    (map form-name (generic-arithmetic-runtime-helper-forms number-helper-index))
    generic-arithmetic-runtime-only-helper-names)
+
+  (test-case "mixed arithmetic converts each operand directly in its checked branch"
+    (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))
+    (for ([name '($+/2 $-/2 $*/2)])
+      (define code (flatten (findf (lambda (f) (eq? (form-name f) name)) forms)))
+      (check-false (memq '$fx->fl/precise code))
+      (check-equal? (count (lambda (op) (eq? op 'f64.convert_i32_s)) code) 2)))
 
   (check-equal?
    (map form-name (generic-bitwise-runtime-helper-forms number-helper-index))
