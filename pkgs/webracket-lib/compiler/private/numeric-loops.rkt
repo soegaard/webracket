@@ -24,6 +24,7 @@
     ($>=/2 $loop-fx-ge i32.ge_s f64.ge)))
 
 (define one (Imm 1))
+(define two (Imm 2))
 
 ;; fixnum-candidate? : datum? -> boolean?
 ;;   Accept simple variable reads and tagged integer literals. In particular,
@@ -74,6 +75,24 @@
               (then (return (ref.i31 (,op (local.get $x/tag) (i32.const ,(imm 1)))))))))
      (return_call ,fallback (local.get $x) ,one)))
 
+;; twice-helper : -> datum?
+;;   Double a tagged fixnum only when the product still fits. The signed
+;;   tag already equals twice the integer, so test it against the untagged
+;;   fixnum bounds with one biased unsigned comparison.
+(define (twice-helper)
+  (define bias (- most-negative-fixnum))
+  (define span (+ bias most-positive-fixnum 1))
+  `(func $loop-fx-twice (param $x (ref eq)) (result (ref eq))
+     (local $x/tag i32)
+     (if (ref.test (ref i31) (local.get $x))
+         (then
+          (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+          (if (i32.and (i32.eqz (i32.and (local.get $x/tag) (i32.const 1)))
+                       (i32.lt_u (i32.add (local.get $x/tag) (i32.const ,bias))
+                                 (i32.const ,span)))
+              (then (return (ref.i31 (i32.add (local.get $x/tag) (local.get $x/tag))))))))
+     (return_call $*/2 ,two (local.get $x))))
+
 ;; guarded-zero-helper : -> datum?
 ;;   Test tagged fixnums directly and let the runtime handle all other inputs.
 (define (guarded-zero-helper)
@@ -104,6 +123,7 @@
      (apply recursive-fixnum-helper spec))
    (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
      (unit-step-helper name))
+   (if (hash-ref used '$loop-fx-twice #f) (list (twice-helper)) '())
    (if (hash-ref used '$loop-zero #f) (list (guarded-zero-helper)) '())
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
      (apply comparison-helper used spec))
@@ -658,6 +678,7 @@
   (define selected (make-hasheq))
   (define lt-counts (make-hasheq))
   (define control (make-hasheq))
+  (define indexed-tail (make-hasheq))
   (define vector-workers (make-hasheq))
   (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
   (define flonum-workers '())
@@ -686,6 +707,8 @@
     (define eq-call? #f)
     (define self-tail? #f)
     (define self-call? #f)
+    (define increment? #f)
+    (define shared-reads 0)
     (define indexed-reads 0)
     (let scan ([x f])
       (when (pair? x)
@@ -693,10 +716,15 @@
           [(call)
            (record-builder! x)
            (when (eq? (cadr x) name) (set! self-call? #t))
-           (when (eq? (cadr x) '$vector-ref)
-             (match x
-               [`(call $vector-ref ,_ (local.get ,_)) (set! indexed-reads (add1 indexed-reads))]
-               [_ (void)]))
+           (case (cadr x)
+             [($+/2)
+              (when (match x [`(call ,_ (local.get ,_) ,(== one)) #t] [_ #f])
+                (set! increment? #t))]
+             [($vector-ref $loop-vector-ref)
+              (match x
+                [`(call $vector-ref ,_ (local.get ,_)) (set! indexed-reads (add1 indexed-reads))]
+                [`(call $loop-vector-ref ,_ (local.get ,_)) (set! shared-reads (add1 shared-reads))]
+                [_ (void)])])
            (when (eq? (cadr x) '$eq?) (set! eq-call? #t))
            (when (eq? (cadr x) '$</2)
              (hash-update! lt-counts name add1 0))]
@@ -722,6 +750,11 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
+    ;; Direct-call specialization can already have redirected some reads
+    ;; to shared vector helpers. Count both kinds for this profitability test.
+    (when (and self-tail? increment? (>= (+ indexed-reads shared-reads) 2)
+               (not instrumented?) (hash-has-key? scalar-prefixes name))
+      (hash-set! indexed-tail name #t))
     ;; A recursive worker may do its reads before the local loop that calls it.
     ;; Require repeated dynamic indices to justify adding a module-local helper.
     (when (and self-call? (not instrumented?) (hash-has-key? scalar-prefixes name))
@@ -780,6 +813,23 @@
           `(call ,helper ,(rewrite a) ,(rewrite b))])]
       [(? pair?) (map rewrite x)]
       [_ x]))
+  ;; rewrite-indexed : datum? -> datum?
+  ;;   Share guarded arithmetic across the step and its index calculations.
+  ;;   Only stable local reads and exact literals change calling convention.
+  (define (rewrite-indexed w)
+    (match w
+      [`(call $+/2 (local.get ,x) ,(== one))
+       (hash-set! used '$loop-fx-inc #t)
+       `(call $loop-fx-inc (local.get ,x))]
+      [`(call $*/2 ,(== two) (local.get ,x))
+       (hash-set! used '$loop-fx-twice #t)
+       `(call $loop-fx-twice (local.get ,x))]
+      [`(call ,(and op (or '$</2 '$>=/2)) (local.get ,x) (local.get ,y))
+       (hash-set! used op #t)
+       (when (eq? op '$</2) (hash-set! used 'f64.lt #t))
+       `(call ,(if (eq? op '$</2) '$loop-fx-lt '$loop-fx-ge) (local.get ,x) (local.get ,y))]
+      [(? pair?) (map rewrite-indexed w)]
+      [_ w]))
   ;; rewrite-worker : datum? -> datum?
   ;;   Share the checked loop helper and leave its runtime fallback untouched.
   (define (rewrite-worker x)
@@ -793,7 +843,8 @@
       [(? pair?) (map rewrite-worker x)]
       [_ x]))
   (cond
-    [(and (null? roots) (hash-empty? control) (hash-empty? vector-workers) (null? flonum-workers))
+    [(and (null? roots) (hash-empty? control) (hash-empty? vector-workers)
+          (hash-empty? indexed-tail) (null? flonum-workers))
      functions]
     [else
      (append
@@ -810,7 +861,10 @@
                  (simplify-scalar-control f (hash-ref control name))
                  f))
            (cond
-             [(hash-has-key? vector-workers name) (group-vector-reads (rewrite-worker body))]
+             [(hash-has-key? vector-workers name)
+              (define indexed (if (hash-has-key? indexed-tail name) (rewrite-indexed body) body))
+              (group-vector-reads (rewrite-worker indexed))]
+             [(hash-has-key? indexed-tail name) (rewrite-indexed body)]
              [(and (not (hash-empty? leaves)) (hash-has-key? scalar-prefixes name))
               (specialize-flonum-reduction body leaves)]
              [else body])])))]))
