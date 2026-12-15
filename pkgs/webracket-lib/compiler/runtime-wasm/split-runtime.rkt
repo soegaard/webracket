@@ -1767,8 +1767,13 @@
             tag-import-forms))
   (define-values (prefix rest)
     (splitf-at forms-without-core-tags import-insertion-prefix-form?))
+  ;; Moving global initializers into the core can remove the only declaration
+  ;; of an imported helper still used by ref.func in the program.
+  (define supplemental-forms
+    (supplemental-declare-elem-forms
+     rest (direct-ref-func-names rest (form-function-name-set helper-import-forms))))
   (define program-forms
-    (append prefix import-forms rest))
+    (append prefix import-forms rest supplemental-forms))
   (record-split-program-metrics! program-forms
                                  (append (map core-runtime-helper-name selected-helpers)
                                          imported-global-names
@@ -1776,7 +1781,9 @@
                                  import-forms)
   (split-runtime-modules
    effective-core-module
-   (share-procedure-info `(module ,@program-forms))
+   ;; The full module already has shared procedure descriptors. Rewriting
+   ;; their getters again would emit a second set of $procedure-info globals.
+   `(module ,@program-forms)
    (append (map core-runtime-helper-name selected-helpers)
            imported-global-names
            imported-tag-names)
@@ -2252,6 +2259,7 @@
        (type $SampleId (func (param i32) (result i32)))
        ,@(core-runtime-helper-forms sample-helpers)
        (func $probe (export "probe") (result i32)
+             (drop (ref.func $sample-id))
              (call $sample-add
                    (call $sample-id (i32.const 10))
                    (i32.const 32)))))
@@ -2263,6 +2271,7 @@
      #:core-module '(module)))
   (define sample-program-forms
     (module-forms (split-runtime-modules-program sample-split)))
+  (check-not-false (member '(elem declare funcref (ref.func $sample-id)) sample-program-forms))
   (check-equal? (split-runtime-modules-imported-names sample-split)
                 '($sample-add $sample-id))
   (check-false
@@ -2958,6 +2967,7 @@
 
   (define core-link-split (split-core-runtime-module core-link-probe-module))
   (define core-link-program (split-runtime-modules-program core-link-split))
+  (check-false (memq '$primitive-invoke (split-runtime-modules-imported-names core-link-split)))
   (check-equal? (length (split-runtime-modules-import-forms core-link-split))
                 (length core-runtime-helpers))
   (for ([name (in-list (split-runtime-modules-imported-names core-link-split))])

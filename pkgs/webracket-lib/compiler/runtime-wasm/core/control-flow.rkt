@@ -1,6 +1,7 @@
 #lang racket
 
-(provide multiple-value-runtime-helper-forms
+(provide multiple-value-global-forms
+         multiple-value-runtime-helper-forms
          value-expectation-runtime-helper-forms
          continuation-runtime-helper-forms
          continuation-mark-runtime-helper-forms
@@ -25,6 +26,11 @@
     (value-result-arity-error:start
      "result arity mismatch;\n expected number of values not received\n  expected: ")
     (value-result-arity-error:received "\n  received: ")))
+
+;; multiple-value-global-forms : (listof datum?)
+;;   Share an empty argument array for zero-argument call-with-values producers.
+(define multiple-value-global-forms
+  '((global $cwv-empty-args (ref $Args) (array.new_fixed $Args 0))))
 
 ;; multiple-value-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for multiple-value helpers.

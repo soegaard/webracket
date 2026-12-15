@@ -461,6 +461,7 @@
 ;;   Enumerate stable globals declared by the standalone core runtime.
 (define core-runtime-global-names
   (append singleton-global-names
+          (map second multiple-value-global-forms)
           core-runtime-program-import-constant-global-names
           core-runtime-program-import-global-names
           thread-current-core-global-names))
@@ -513,6 +514,7 @@
      ,@impersonator-primitive-global-forms
      ,@closure-core-global-forms
      ,@procedure-global-forms
+     ,@multiple-value-global-forms
      ,@list-higher-order-primitive-global-forms
      ,@syntax-global-forms
      ,@port-state-global-forms

@@ -171,7 +171,15 @@
    (runtime-ffi-primitive-initializer-bindings active-ffi-foreigns)))
 
 (module+ test
-  (require rackunit)
+  (require rackunit
+           (only-in "../private/primitive-inventory.rkt" core-primitive-registration-names)
+           (only-in "core/procedures.rkt" primitive-arity->shape primitive-shapes))
+
+  ;; Every primitive exposed as a procedure needs a specialized invoker.
+  (for ([name (in-list (runtime-described-primitives core-primitive-registration-names))])
+    (define arity (core-primitive-arity name))
+    (check-not-false (memv (primitive-arity->shape name arity) primitive-shapes)
+                     (format "~a: missing primitive invoker for ~s" name arity)))
 
   (define sample-foreigns
     (list (foreign 'ffi-a 'host 'a '(i32) '())

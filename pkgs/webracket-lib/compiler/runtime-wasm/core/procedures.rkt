@@ -34,7 +34,6 @@
          procedure-invoker-core-runtime-helper-forms
          procedure-case-lambda-core-runtime-helper-forms
          procedure-primitive-error-core-runtime-helper-forms
-         procedure-primitive-dispatch-core-runtime-helper-forms
          procedure-primitive-invoker-core-runtime-helper-forms
          procedure-rest-argument-core-runtime-helper-forms
          procedure-bootstrap-runtime-helper-forms
@@ -76,8 +75,6 @@
      "primitive procedure has no code pointer")
     (primitive-invoke:code-type-mismatch
      "primitive procedure code does not match its arity shape")
-    (primitive-invoke:unhandled-shape
-     "primitive procedure has unsupported arity shape")
     (arity-error:generic
      "arity mismatch;\n the expected number of arguments does not match the given number")
     (application:not-procedure
@@ -245,7 +242,7 @@
                                  ,@(for/list ([m (in-list ms)])
                                      `(i32.const ,m))))]))
 
-;; See $primitive-invoke for an explanation of shapes.
+;; Each shape selects a calling convention implemented by primitive-invoker-tail.
 
 ;; arity->shape : any/c [#:padded? boolean?] -> (or/c exact-nonnegative-integer? #f)
 ;;   Select an invoker for a reflected arity. Wide optional ranges require a declared convention.
@@ -400,7 +397,7 @@
     [42 'primitive-invoke:shape-42]
     [43 'primitive-invoke:shape-43]
     [44 'primitive-invoke:shape-44]
-    [_  'primitive-invoke]))
+    [_  (error 'shape->invoker "unknown primitive shape: ~s" shape)]))
 
 ;; procedure-primitive-global-forms : (listof symbol?) -> (listof datum?)
 ;;   Declare globals that hold primitive procedure values.
@@ -421,6 +418,9 @@
     (define pr           (first entry))
     (define ar           (second entry))
     (define shape        (primitive-arity->shape pr ar))
+    (unless shape
+      (error 'procedure-primitive-initializer-forms
+             "~a: no primitive invoker for arity ~s" pr ar))
     (define $name ($ (string->symbol (~a "symbol:" pr))))
     `(global.set ,($ (prim: pr))
                  (struct.new $PrimitiveProcedure
@@ -1423,20 +1423,6 @@
                                    (global.get $string:primitive-invoke:code-type-mismatch))
                          (call $current-continuation-marks (global.get $missing)))
                    (global.get $true))
-             (unreachable))))
-
-   ;; raise-primitive-invoke:unhandled-shape : -> none
-   ;;   Raise a catchable internal error for a primitive shape unsupported by the generic dispatcher.
-   (core-runtime-helper
-    '$raise-primitive-invoke:unhandled-shape
-    "$raise-primitive-invoke:unhandled-shape"
-    (lambda ()
-      `(func $raise-primitive-invoke:unhandled-shape
-             (call $raise
-                   (call $exn:fail:contract/make
-                         (global.get $string:primitive-invoke:unhandled-shape)
-                         (call $current-continuation-marks (global.get $missing)))
-                   (global.get $true))
              (unreachable))))))
 
 ;; procedure-invocation-debug-form? : datum? -> boolean?
@@ -1444,20 +1430,6 @@
 (define (procedure-invocation-debug-form? form)
   (or (equal? form '(global.set $debug-current-procedure (local.get $proc)))
       (equal? form '(call $debug-invoke-tick))))
-
-;; primitive-invoke-core-form : datum? -> datum?
-;;   Return the generic primitive dispatcher without program-side debug probes.
-(define (primitive-invoke-core-form form)
-  (match form
-    [`(func $primitive-invoke ,parts ...)
-     `(func $primitive-invoke
-            ,@(for/list ([part (in-list parts)]
-                         #:unless (procedure-invocation-debug-form? part))
-                part))]
-    [_
-     (error 'primitive-invoke-core-form
-            "expected $primitive-invoke function form, got: ~s"
-            form)]))
 
 ;; invoke-closure-core-form : datum? -> datum?
 ;;   Return the closure invoker without program-side debug probes.
@@ -1494,8 +1466,7 @@
     $procedure-arity-field->expected-string
     $primitive-invoke:raise-arity-error
     $raise-no-code
-    $raise-code-type-mismatch
-    $raise-primitive-invoke:unhandled-shape))
+    $raise-code-type-mismatch))
 
 ;; procedure-basic-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for basic procedure helpers.
@@ -2344,413 +2315,21 @@
                           (local.get $message)
                           (call $current-continuation-marks (global.get $missing)))
                     (global.get $true))
-              (unreachable))
-
-        (func $raise-primitive-invoke:unhandled-shape
-              (call $raise
-                    (call $exn:fail:contract/make
-                          (global.get $string:primitive-invoke:unhandled-shape)
-                          (call $current-continuation-marks (global.get $missing)))
-                    (global.get $true))
-              (unreachable))
-     ))
+              (unreachable))))
    procedure-primitive-error-core-runtime-helper-names))
 
-;; primitive-dispatch-all-runtime-helper-names : (listof symbol?)
-;;   Preserve the runtime emission order for primitive dispatch helpers.
-(define primitive-dispatch-all-runtime-helper-names
-  '($primitive-invoke
-    $raise-arity-error:exactly
+;; primitive-dispatch-runtime-only-helper-names : (listof symbol?)
+;;   Preserve the runtime emission order for the remaining arity error helpers.
+(define primitive-dispatch-runtime-only-helper-names
+  '($raise-arity-error:exactly
     $raise-arity-error:at-least))
 
-;; primitive-dispatch-core-runtime-helper-names : (listof symbol?)
-;;   Name primitive dispatch helpers available in the standalone core runtime.
-(define primitive-dispatch-core-runtime-helper-names
-  '($primitive-invoke))
-
-;; primitive-dispatch-runtime-only-helper-names : (listof symbol?)
-;;   Preserve the runtime-only primitive dispatch helper emission order.
-(define primitive-dispatch-runtime-only-helper-names
-  (remove* primitive-dispatch-core-runtime-helper-names
-           primitive-dispatch-all-runtime-helper-names))
-
-;; primitive-dispatch-all-runtime-helpers : (listof core-runtime-helper?)
-;;   Enumerate all primitive dispatch helpers.
-(define primitive-dispatch-all-runtime-helpers
+;; primitive-dispatch-runtime-only-helpers : (listof core-runtime-helper?)
+;;   Enumerate the runtime-only arity error helpers.
+(define primitive-dispatch-runtime-only-helpers
   (function-forms->runtime-helpers
-   'primitive-dispatch-all-runtime-helpers
+   'primitive-dispatch-runtime-only-helpers
    '(
-        ;; Shape codes:
-        ;;   0: exact 0
-        ;;   1: exact 1
-        ;;   2: exact 2
-        ;;   3: exact 3
-        ;;   4: exact 4
-        ;;   5: exact 5
-        ;;   6: at least 0
-        ;;   7: at least 1
-        ;;   8: at least 2
-        ;;   9: at least >=3
-        ;;  10-13: like 6-9 but pass rest arguments as $Args arrays
-        ;;  14: between 2 and 3 arguments (3rd optional)
-        ;;  15: between 3 and 4 arguments (4th optional)
-        ;;  16: between 0 and 1 arguments
-        ;;  17: between 0 and 2 arguments
-        ;;  18: between 1 and 2 arguments
-        ;;  19: between 1 and 3 arguments
-        ;;  20: between 1 and 4 arguments
-        ;;  21: between 1 and 5 arguments
-        ;;  22: between 2 and 4 arguments
-        ;;  23: between 2 and 5 arguments
-        ;;  24: between 3 and 5 arguments
-        ;;  25: between 6 and 7 arguments
-
-        (func $primitive-invoke (type $ProcedureInvoker)
-              (param $proc (ref $Procedure))
-              (param $args (ref $Args))
-              (result      (ref eq))
-
-              (local $pproc (ref $PrimitiveProcedure))
-              (local $code  (ref null func))
-
-              (local $arity/tag i32)
-              (local $arity     i32)
-              (local $shape     i32)
-              (local $k         i32)
-              (local $argc      i32)
-
-              (local $a0   (ref eq))
-              (local $a1   (ref eq))
-              (local $a2   (ref eq))
-              (local $a3   (ref eq))
-              (local $a4   (ref eq))
-              (local $rest (ref eq))
-
-              (global.set $debug-current-procedure (local.get $proc))
-              (call $debug-invoke-tick)
-              (local.set $a0 (global.get $null))
-              (local.set $a1 (global.get $null))
-              (local.set $a2 (global.get $null))
-              ; (local.set $a3 (global.get $null))
-              ; (local.set $a4 (global.get $null))
-              (local.set $rest (global.get $null))
-
-              ;; Proc -> PrimitiveProcedure
-              (local.set $pproc
-                         (ref.cast (ref $PrimitiveProcedure) (local.get $proc)))
-
-              ;; Fetch code
-              (local.set $code
-                         (struct.get $PrimitiveProcedure $code (local.get $pproc)))
-
-              ;; Ensure non-null
-              (if (ref.is_null (local.get $code))
-                  (then (return (call $raise-no-code (local.get $pproc)))))
-
-              ;; argc
-              (local.set $argc (array.len (local.get $args)))
-
-              ;; Decode arity fixnum: i31 -> i32, then >> 1
-              (local.set $arity/tag
-                         (i31.get_s  ; signed due to negative arities
-                          (ref.cast (ref i31)
-                                    (struct.get $ProcedureInfo $arity (struct.get $Procedure $info (local.get $pproc))))))
-              (local.set $arity
-                         (i32.shr_s (local.get $arity/tag) (i32.const 1)))
-
-              ;; Compute shape (and k for "at least k")
-              (if (i32.ge_s (local.get $arity) (i32.const 0))
-                  (then
-                   ;; exact: shape = min(arity, 5), except for 6 -> 26
-                   (local.set $shape (local.get $arity))
-                   (if (i32.gt_u (local.get $shape) (i32.const 5))
-                       (then (if (i32.eq (local.get $shape) (i32.const 6))
-                                 (then (local.set $shape (i32.const 26)))
-                                 (else (local.set $shape (i32.const 5)))))))
-                  (else
-                   ;; at least: k = -arity - 1; shape = 6 + min(k, 3)
-                   (local.set $k
-                              (i32.sub (i32.const -1) (local.get $arity)))
-                   (local.set $shape (local.get $k))
-                   (if (i32.gt_u (local.get $shape) (i32.const 3))
-                       (then (local.set $shape (i32.const 3))))
-                   (local.set $shape (i32.add (i32.const 6) (local.get $shape)))))
-
-              ;; Debug: log argc, arity, shape
-              ;; (drop (call $js-log (call $i32->string (local.get $argc))))
-              ;; (drop (call $js-log (call $i32->string (local.get $arity))))
-              ;; (drop (call $js-log (call $i32->string (local.get $shape))))
-
-              ;; Preload first five args when available
-              (if (i32.gt_u (local.get $argc) (i32.const 0))
-                  (then
-                   (local.set $a0
-                              (array.get $Args (local.get $args) (i32.const 0)))))
-              (if (i32.gt_u (local.get $argc) (i32.const 1))
-                  (then
-                   (local.set $a1
-                              (array.get $Args (local.get $args) (i32.const 1)))))
-              (if (i32.gt_u (local.get $argc) (i32.const 2))
-                  (then
-                   (local.set $a2
-                              (array.get $Args (local.get $args) (i32.const 2)))))
-
-              #;(if (i32.gt_u (local.get $argc) (i32.const 3))
-                  (then
-                   (local.set $a3
-                              (array.get $Args (local.get $args) (i32.const 3)))))
-              #;(if (i32.gt_u (local.get $argc) (i32.const 4))
-                  (then
-                   (local.set $a4
-                              (array.get $Args (local.get $args) (i32.const 4)))))
-
-              ;; br_table dispatch by shape
-              (block $default
-                (block $L13
-                  (block $L12
-                    (block $L11
-                      (block $L10
-                        (block $L9
-                          (block $L8
-                            (block $L7
-                              (block $L6
-                                (block $L5
-                                  (block $L4
-                                    (block $L3
-                                      (block $L2
-                                        (block $L1
-                                          (block $L0
-                                            (br_table $L0 $L1 $L2 $L3 $L4 $L5 $L6 $L7 $L8 $L9 $L10 $L11 $L12 $L13 $default (local.get $shape))
-                                          ) ;; end $L0
-                                          ;; shape 0: exact 0
-                                          #;(drop (call $js-log (call $i32->string (i32.const 0))))
-                                          (if (i32.eqz (local.get $argc))
-                                              (then
-                                               (if (ref.test (ref $Prim0) (local.get $code))
-                                                   (then
-                                                    (return_call_ref $Prim0
-                                                                     (ref.cast (ref $Prim0) (local.get $code))))
-                                                   (else
-                                                    (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                                              (else
-                                               (return (call $primitive-invoke:raise-arity-error
-                                                                 (local.get $pproc) (local.get $argc)))))
-                                        )) ;; end $L1
-                                        ;; shape 1: exact 1
-                                        #;(drop (call $js-log (call $i32->string (i32.const 1))))
-                                        (if (i32.eq (local.get $argc) (i32.const 1))
-                                            (then
-                                             (if (ref.test (ref $Prim1) (local.get $code))
-                                                 (then
-                                                  (return_call_ref $Prim1
-                                                                   (local.get $a0)
-                                                                   (ref.cast (ref $Prim1) (local.get $code))))
-                                                 (else
-                                                  (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                                            (else
-                                             (return (call $primitive-invoke:raise-arity-error
-                                                           (local.get $pproc) (local.get $argc)))))
-                                      )) ;; end $L2
-                                      ;; shape 2: exact 2
-                                      #;(drop (call $js-log (call $i32->string (i32.const 2))))
-                                      (if (i32.eq (local.get $argc) (i32.const 2))
-                                          (then
-                                           (if (ref.test (ref $Prim2) (local.get $code))
-                                               (then
-                                                (return_call_ref $Prim2
-                                                                 (local.get $a0)
-                                                                 (local.get $a1)
-                                                                 (ref.cast (ref $Prim2) (local.get $code))))
-                                               (else
-                                                (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                                          (else
-                                           (return (call $primitive-invoke:raise-arity-error
-                                                         (local.get $pproc) (local.get $argc)))))
-                                    )) ;; end $L3
-                                    ;; shape 3: exact 3
-                                    #;(drop (call $js-log (call $i32->string (i32.const 3))))
-                                    (if (i32.eq (local.get $argc) (i32.const 3))
-                                        (then
-                                         (if (ref.test (ref $Prim3) (local.get $code))
-                                             (then
-                                              (return_call_ref $Prim3
-                                                               (local.get $a0)
-                                                               (local.get $a1)
-                                                               (local.get $a2)
-                                                               (ref.cast (ref $Prim3) (local.get $code))))
-                                             (else
-                                              (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                                        (else
-                                         (return (call $primitive-invoke:raise-arity-error
-                                                       (local.get $pproc) (local.get $argc)))))
-                                  )) ;; end $L4
-                                  ;; shape 4: exact 4
-                                  #;(drop (call $js-log (call $i32->string (i32.const 4))))
-                                  (if (i32.eq (local.get $argc) (i32.const 4))
-                                      (then (if (ref.test (ref $Prim4) (local.get $code))
-                                                (then (return_call_ref $Prim4
-                                                                       (local.get $a0)
-                                                                       (local.get $a1)
-                                                                       (local.get $a2)
-                                                                       (array.get $Args (local.get $args) (i32.const 3))
-                                                                       (ref.cast (ref $Prim4) (local.get $code))))
-                                                (else
-                                                 (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                                      (else (return (call $primitive-invoke:raise-arity-error
-                                                          (local.get $pproc) (local.get $argc))))
-                                )) ;; end $L5
-                                ;; shape 5: exact 5
-                                #;(drop (call $js-log (call $i32->string (i32.const 5))))
-                                (if (i32.eq (local.get $argc) (i32.const 5))
-                                    (then (if (ref.test (ref $Prim5) (local.get $code))
-                                              (then (return_call_ref $Prim5
-                                                                     (local.get $a0)
-                                                                     (local.get $a1)
-                                                                     (local.get $a2)
-                                                                     (array.get $Args (local.get $args) (i32.const 3))
-                                                                     (array.get $Args (local.get $args) (i32.const 4))
-                                                                     (ref.cast (ref $Prim5) (local.get $code))))
-                                              (else
-                                               (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                                    (else (return (call $primitive-invoke:raise-arity-error
-                                                        (local.get $pproc) (local.get $argc))))
-                              )) ;; end $L6
-                              ;; shape 6: at least 0 (rest list)
-                              (if (ref.test (ref $Prim>=0) (local.get $code))
-                                  (then (local.set $rest
-                                                   (call $rest-arguments->list
-                                                         (local.get $args)
-                                                         (i32.const 0)))
-                                        (return_call_ref $Prim>=0
-                                                         (local.get $rest)
-                                                         (ref.cast (ref $Prim>=0) (local.get $code))))
-                                  (else
-                                   (return (call $raise-code-type-mismatch (local.get $pproc))))
-                            )) ;; end $L7
-                            ;; shape 7: at least 1 (rest list)
-                            (if (i32.ge_u (local.get $argc) (i32.const 1))
-                                (then (if (ref.test (ref $Prim>=1) (local.get $code))
-                                          (then (local.set $rest
-                                                           (call $rest-arguments->list
-                                                                 (local.get $args)
-                                                                 (i32.const 1)))
-                                                (return_call_ref $Prim>=1
-                                                                 (local.get $a0)
-                                                                 (local.get $rest)
-                                                                 (ref.cast (ref $Prim>=1) (local.get $code))))
-                                          (else (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                                (else (return (call $primitive-invoke:raise-arity-error
-                                                    (local.get $pproc) (local.get $argc))))
-                          )) ;; end $L8
-                          ;; shape 8: at least 2 (rest list)
-                          (if (i32.ge_u (local.get $argc) (i32.const 2))
-                              (then (if (ref.test (ref $Prim>=2) (local.get $code))
-                                        (then (local.set $rest
-                                                         (call $rest-arguments->list
-                                                               (local.get $args)
-                                                               (i32.const 2)))
-                                              (return_call_ref $Prim>=2
-                                                               (local.get $a0)
-                                                               (local.get $a1)
-                                                               (local.get $rest)
-                                                               (ref.cast (ref $Prim>=2) (local.get $code))))
-                                        (else (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                              (else (return (call $primitive-invoke:raise-arity-error
-                                                  (local.get $pproc) (local.get $argc))))
-                        )) ;; end $L9
-                        ;; shape 9: at least 3 (rest list)
-                        (if (i32.ge_u (local.get $argc) (i32.const 3))
-                            (then (if (ref.test (ref $Prim>=3) (local.get $code))
-                                      (then (local.set $rest
-                                                       (call $rest-arguments->list
-                                                             (local.get $args)
-                                                             (i32.const 3)))
-                                            (return_call_ref $Prim>=3
-                                                             (local.get $a0)
-                                                             (local.get $a1)
-                                                             (local.get $a2)
-                                                             (local.get $rest)
-                                                             (ref.cast (ref $Prim>=3) (local.get $code))))
-                                      (else (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                            (else (return (call $primitive-invoke:raise-arity-error
-                                                    (local.get $pproc) (local.get $argc))))
-                      )) ;; end $L10
-                      ;; shape 10: at least 0 (rest $Args)
-                       (if (ref.test (ref $Prim>=0) (local.get $code))
-                           (then (return_call_ref $Prim>=0
-                                                  (local.get $args)
-                                                  (ref.cast (ref $Prim>=0) (local.get $code))))
-                           (else (return (call $raise-code-type-mismatch (local.get $pproc))))
-                    )) ;; end $L11
-                    ;; shape 11: at least 1 (rest $Args)
-                    (if (i32.ge_u (local.get $argc) (i32.const 1))
-                        (then
-                         (if (ref.test (ref $Prim>=1) (local.get $code))
-                             (then (return_call_ref $Prim>=1
-                                                    (local.get $a0)
-                                                    (call $rest-arguments->args
-                                                          (local.get $args)
-                                                          (i32.const 1))
-                                                    (ref.cast (ref $Prim>=1) (local.get $code))))
-                             (else (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                        (else
-                         (return (call $primitive-invoke:raise-arity-error
-                                       (local.get $pproc) (local.get $argc))))
-                  )) ;; end $L12
-                  ;; shape 12: at least 2 (rest $Args)
-                  (if (i32.ge_u (local.get $argc) (i32.const 2))
-                      (then
-                       (if (ref.test (ref $Prim>=2) (local.get $code))
-                           (then (return_call_ref $Prim>=2
-                                                  (local.get $a0)
-                                                  (local.get $a1)
-                                                  (call $rest-arguments->args
-                                                        (local.get $args)
-                                                        (i32.const 2))
-                                                  (ref.cast (ref $Prim>=2) (local.get $code))))
-                           (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                       (else
-                       (return (call $primitive-invoke:raise-arity-error
-                                     (local.get $pproc) (local.get $argc)))))
-                )) ;; end $L13
-                ;; shape 13: at least 3 (rest $Args)
-                (if (i32.ge_u (local.get $argc) (i32.const 3))
-                    (then
-                     (if (ref.test (ref $Prim>=3) (local.get $code))
-                         (then (return_call_ref $Prim>=3
-                                                (local.get $a0)
-                                                (local.get $a1)
-                                                (local.get $a2)
-                                                (call $rest-arguments->args
-                                                      (local.get $args)
-                                                      (i32.const 3))
-                                                (ref.cast (ref $Prim>=3) (local.get $code))))
-                         (else (return (call $raise-code-type-mismatch (local.get $pproc)))))
-                     (else
-                      (return (call $primitive-invoke:raise-arity-error
-                                    (local.get $pproc) (local.get $argc)))))
-              )) ;; end $default
-              (if (i32.eq (local.get $shape) (i32.const 26))
-                  (then (if (i32.eq (local.get $argc) (i32.const 6))
-                            (then (if (ref.test (ref $Prim6) (local.get $code))
-                                      (then (return_call_ref $Prim6
-                                                             (local.get $a0)
-                                                             (local.get $a1)
-                                                             (local.get $a2)
-                                                             (array.get $Args (local.get $args) (i32.const 3))
-                                                             (array.get $Args (local.get $args) (i32.const 4))
-                                                             (array.get $Args (local.get $args) (i32.const 5))
-                                                             (ref.cast (ref $Prim6) (local.get $code))))
-                                      (else (return (call $raise-code-type-mismatch (local.get $pproc))))))
-                            (else (return (call $primitive-invoke:raise-arity-error
-                                                (local.get $pproc) (local.get $argc)))))
-                        (unreachable))
-                  (else (nop)))
-              #;(drop (call $js-log (call $i32->string (i32.const 10))))
-              (call $raise-primitive-invoke:unhandled-shape)
-              (unreachable))
-
-        ;; Unused stubs kept for now; safe to remove later.
         (func $raise-arity-error:exactly
               (call $raise
                     (call $exn:fail:contract:arity/make
@@ -2765,26 +2344,7 @@
                           (global.get $string:arity-error:generic)
                           (call $current-continuation-marks (global.get $missing)))
                     (global.get $true))
-              (unreachable))
-     )))
-
-;; primitive-dispatch-core-runtime-helpers : (listof core-runtime-helper?)
-;;   Register primitive dispatch helpers available in the standalone core runtime.
-(define primitive-dispatch-core-runtime-helpers
-  (for/list ([helper (in-list
-                      (select-runtime-helpers primitive-dispatch-all-runtime-helpers
-                                              primitive-dispatch-core-runtime-helper-names))])
-    (core-runtime-helper
-     (core-runtime-helper-name helper)
-     (core-runtime-helper-export-name helper)
-     (lambda ()
-       (primitive-invoke-core-form (core-runtime-helper->form helper))))))
-
-;; primitive-dispatch-runtime-only-helpers : (listof core-runtime-helper?)
-;;   Register primitive dispatch helpers that still depend on monolithic runtime definitions.
-(define primitive-dispatch-runtime-only-helpers
-  (remove-runtime-helpers primitive-dispatch-all-runtime-helpers
-                          primitive-dispatch-core-runtime-helper-names))
+              (unreachable)))))
 
 ;; procedure-case-lambda-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate all procedure case-lambda helpers.
@@ -4357,7 +3917,6 @@
 ;;   Enumerate procedure-call helpers that can be emitted in core runtime.
 (define procedure-core-runtime-helpers
   (append procedure-base-core-runtime-helpers
-          primitive-dispatch-core-runtime-helpers
           procedure-primitive-invoker-core-runtime-helpers
           procedure-invocation-error-core-runtime-helpers
           procedure-invoker-core-runtime-helpers
@@ -4394,11 +3953,6 @@
 ;;   Render case-lambda helpers that are shared with core runtime.
 (define (procedure-case-lambda-core-runtime-helper-forms helper-index)
   (procedure-helper-forms helper-index procedure-case-lambda-core-runtime-helper-names))
-
-;; procedure-primitive-dispatch-core-runtime-helper-forms : hasheq? -> (listof datum?)
-;;   Render primitive dispatch helpers from the shared core helper registry.
-(define (procedure-primitive-dispatch-core-runtime-helper-forms helper-index)
-  (procedure-helper-forms helper-index primitive-dispatch-core-runtime-helper-names))
 
 ;; procedure-primitive-invoker-core-runtime-helper-forms : hasheq? -> (listof datum?)
 ;;   Render primitive shape invokers from the shared core helper registry.
@@ -4588,19 +4142,10 @@
         (procedure-case-lambda-core-runtime-helper-forms procedure-core-helper-index))
    procedure-case-lambda-core-runtime-helper-names)
 
-  (check-equal?
-   (map form-name
-        (procedure-primitive-dispatch-core-runtime-helper-forms procedure-core-helper-index))
-   primitive-dispatch-core-runtime-helper-names)
-
-  (check-false
-   (tree-member? '(call $debug-invoke-tick)
-                 (first (procedure-primitive-dispatch-core-runtime-helper-forms
-                         procedure-core-helper-index))))
-  (check-false
-   (tree-member? '(global.set $debug-current-procedure (local.get $proc))
-                 (first (procedure-primitive-dispatch-core-runtime-helper-forms
-                         procedure-core-helper-index))))
+  (check-false (hash-has-key? procedure-helper-index '$primitive-invoke))
+  (check-exn #rx"unknown primitive shape: 99" (lambda () (shape->invoker 99)))
+  (check-exn #rx"foo: no primitive invoker for arity"
+             (lambda () (procedure-primitive-initializer-forms '((foo (0 2))))))
 
   (define invoke-closure-form
     (core-runtime-helper-form procedure-core-helper-index '$invoke-closure))

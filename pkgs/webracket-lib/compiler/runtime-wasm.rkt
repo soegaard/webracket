@@ -122,6 +122,7 @@
          (only-in "runtime-wasm/core/control-flow.rkt"
                   continuation-mark-runtime-helper-forms
                   continuation-runtime-helper-forms
+                  multiple-value-global-forms
                   multiple-value-runtime-helper-forms
                   value-expectation-runtime-helper-forms)
          (only-in "runtime-wasm/core/equality.rkt"
@@ -340,7 +341,6 @@
                   procedure-invoker-core-runtime-helper-forms
                   procedure-main-runtime-helper-forms
                   procedure-post-primitive-invoker-runtime-helper-forms
-                  procedure-primitive-dispatch-core-runtime-helper-forms
                   procedure-primitive-error-core-runtime-helper-forms
                   procedure-primitive-invoker-core-runtime-helper-forms
                   procedure-rest-argument-core-runtime-helper-forms
@@ -981,7 +981,6 @@
          ;;   Implemented in runtime-wasm/core/procedures.rkt.
          ,@(procedure-primitive-error-core-runtime-helper-forms core-runtime-helper-index)
          ,@(procedure-invocation-error-core-runtime-helper-forms core-runtime-helper-index)
-         ,@(procedure-primitive-dispatch-core-runtime-helper-forms core-runtime-helper-index)
          ,@(procedure-invoker-core-runtime-helper-forms core-runtime-helper-index)
          ,@(procedure-bootstrap-runtime-helper-forms runtime-helper-index)
 
@@ -1865,8 +1864,7 @@
          ;; 10.1 Multiple Values
 
          ;;   Implemented in runtime-wasm/core/control-flow.rkt.
-         ;; A producer takes no arguments. No slot can be mutated or retained.
-         (global $cwv-empty-args (ref $Args) (array.new_fixed $Args 0))
+         ,@multiple-value-global-forms
          ,@(multiple-value-runtime-helper-forms runtime-helper-index
                                                 core-runtime-helper-index)
 

@@ -4145,7 +4145,7 @@
                                   (equal? (procedure-arity cddddr) 1))))))
 
 
-              ; The test of map need to test all shapes (see $primitive-invoke)
+              ; Exercise the specialized primitive invokers through map.
               (list "map"
                       (and
                        ; fixed 1
