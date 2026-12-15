@@ -18550,7 +18550,7 @@
          "private/unboxed-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
-         (only-in "private/bitwise.rkt" specialize-bitwise)
+         (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact)
          "private/byte-access.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
@@ -18881,7 +18881,10 @@
              ;; accompanying procedure can contribute a normal return.
              [(eq? t 'vector-default) #t]
              [else (single-valued-primitive? t)]))))
-  (for ([(key body) (in-hash bodies)])
+  (for ([(key cab) (in-hash bodies)])
+    (define body
+      (nanopass-case (LANF+closure ConvertedAbstraction) cab
+        [(λ ,s ,ar ,f ,e) e]))
     (unless (single-result-expression? body local? (lambda (site) (all-one? site key)))
       (reject! key)))
   (let loop ()
@@ -18912,7 +18915,7 @@
      (for ([v (in-list args)]) (flow-escape! g v))
      unknown]))
 
-;; analyze-procedure-flow : LANF+closure procedure? procedure? -> (values hasheq? hasheq?)
+;; analyze-procedure-flow : LANF+closure procedure? procedure? -> (values hasheq? hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
 ;;   Opaque consumers include globals, mutation, imports and unsupported calls.
 (define (analyze-procedure-flow tree local? primitive-reference?)
@@ -19042,7 +19045,7 @@
            [(formals (,x ...)) (map binding x)]
            [(formals (,x0 ,x1 ... . ,xd)) (map binding (list* x0 xd x1))]
            [(formals ,x) (list (binding x))]))
-       (hash-set! bodies (syntax-e (variable-id l)) e)
+       (hash-set! bodies (syntax-e (variable-id l)) cab)
        (define out (visit e op))
        (cond
          [(negative? ar)
@@ -19088,7 +19091,7 @@
       (values site ts)))
   (when observer
     (observer (- (current-inexact-monotonic-milliseconds) start) (flow-counts g) indirect))
-  (values indirect single))
+  (values indirect single bodies))
 
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
@@ -19166,31 +19169,77 @@
            (not (current-debug-allocations?)) (not (current-debug-procedures?))
            (make-hasheq)))
 
-    ;; operand-bound : LANF+closure-CExpr -> (or/c #f exact-nonnegative-integer?)
-    ;;   Prove an inclusive nonnegative fixnum bound on normal return.
-    (define (operand-bound rhs)
+    ;; integer-argument : AExpr procedure? -> (or/c #f 'signed-fixnum natural?)
+    ;;   A natural denotes an inclusive upper bound and also proves nonnegativity.
+    (define (integer-argument a lookup)
+      (nanopass-case (LANF+closure AExpr) a
+        [(quote ,s ,d)
+         (define n (datum-value d))
+         (and (wr-signed-fixnum? n) (if (negative? n) 'signed-fixnum n))]
+        [,x (lookup x)]
+        [else #f]))
+
+    ;; primitive-fact : CExpr procedure? -> (or/c #f 'signed-fixnum natural?)
+    ;;   Consult only primitive applications with the expected arity.
+    (define (primitive-fact rhs lookup)
       (nanopass-case (LANF+closure CExpr) rhs
+        [(primapp ,s ,pr ,ae)
+         (and (eq? (primitive-symbol pr) 'bitwise-not)
+              (integer-argument ae lookup) 'signed-fixnum)]
         [(primapp ,s ,pr ,ae0 ,ae1)
-         (case (primitive-symbol pr)
+         (define op (primitive-symbol pr))
+         (case op
            [(bytes-ref) 255]
-           [(bitwise-and)
-            ;; AND cannot set bits absent from either operand. Either
-            ;; nonnegative bound suffices, even if the other input was a
-            ;; bignum. The exact-integer fallback normalizes its result.
-            (for/fold ([best #f]) ([arg (in-list (list ae0 ae1))])
-              (define upper
-                (nanopass-case (LANF+closure AExpr) arg
-                  [(quote ,s ,d)
-                   (define n (datum-value d))
-                   (and (wr-signed-fixnum? n) (>= n 0) n)]
-                  [,x (and (local-variable? x) (hash-ref operand-bounds (LocalVar x) #f))]
-                  [else #f]))
-              (cond
-                [(not upper) best]
-                [best        (min upper best)]
-                [else        upper]))]
+           [(bitwise-and bitwise-ior bitwise-xor arithmetic-shift)
+            (integer-result-fact op (integer-argument ae0 lookup)
+                                    (integer-argument ae1 lookup))]
            [else #f])]
         [else #f]))
+
+    (define leaf-facts (make-hasheq))
+    ;; leaf-bound : variable? natural? -> (or/c #f 'signed-fixnum natural?)
+    ;;   Cache both successes and misses. Follow at most eight straight-line
+    ;;   expressions per fixed-arity label, never recursive call edges.
+    (define (leaf-bound label argc)
+      (define key (syntax-e (variable-id label)))
+      (define cab (hash-ref flow-bodies key #f))
+      (and cab
+           (nanopass-case (LANF+closure ConvertedAbstraction) cab
+             [(λ ,s ,ar ,f ,e)
+              (and (= ar argc) (>= ar 0)
+                   (hash-ref! leaf-facts key (lambda () (leaf-body-bound e))))])))
+
+    ;; leaf-body-bound : Expr -> (or/c #f 'signed-fixnum natural?)
+    ;;   Keep leaf-local facts separate from the caller's lexical environment.
+    (define (leaf-body-bound body)
+      (define env (make-hasheq))
+      ;; lookup : variable? -> (or/c #f 'signed-fixnum natural?)
+      ;;   Full alpha renaming gives each binding a distinct identifier.
+      (define (lookup x) (hash-ref env (syntax-e (variable-id x)) #f))
+      (let walk ([e body] [left 8])
+        (and (positive? left)
+             (nanopass-case (LANF+closure Expr) e
+               [(let-values ,s (((,x) ,ce)) ,e0)
+                (define fact (primitive-fact ce lookup))
+                (and fact
+                     (begin
+                       (hash-set! env (syntax-e (variable-id x)) fact)
+                       (walk e0 (sub1 left))))]
+               [(primapp ,s ,pr ,ae ...) (primitive-fact e lookup)]
+               [else #f]))))
+
+    ;; operand-bound : CExpr -> (or/c #f 'signed-fixnum natural?)
+    ;;   Prove the result representation on normal return, preserving the call.
+    (define (operand-bound rhs)
+      (nanopass-case (LANF+closure CExpr) rhs
+        [(directapp ,s ,l ,ar ,ae0 ,ae1 ...) (leaf-bound l ar)]
+        [(known1app ,s ,l ,ar ,ae0 ,ae1 ...) (leaf-bound l ar)]
+        [(known0app ,s ,l ,ar ,ae1 ...) (leaf-bound l ar)]
+        [(direct0app ,s ,l ,ar ,ae1 ...) (leaf-bound l ar)]
+        [else
+         (primitive-fact rhs (lambda (x)
+                               (and (local-variable? x)
+                                    (hash-ref operand-bounds (LocalVar x) #f))))]))
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -19316,12 +19365,12 @@
     ;;   Exclude global and module bindings even when they have a primitive name.
     (define (primitive-reference? x)
       (and (not (top-variable? x)) (not (module-variable? x)) (compiler-primitive? x)))
-    (define-values (call-targets single-calls)
+    (define-values (call-targets single-calls flow-bodies)
       (if (and (eq? (α-rename-mode) 'full)
                (not (current-debug-procedures?)) (not (current-debug-allocations?)))
           (time-gen "procedure-flow"
             (lambda () (analyze-procedure-flow T local-variable? primitive-reference?)))
-          (values (hasheq) (hasheq))))
+          (values (hasheq) (hasheq) (hasheq))))
     (define diagnostic-symbols (make-hasheq))
     ;; top-reference-symbol-expr : variable? -> datum?
     ;;   Record the original binding symbol for undefined-reference diagnostics.
@@ -20776,6 +20825,13 @@
      (define work
        (cond
          [(not operand-bounds) generic-work]
+         [(eq? sym 'zero?)
+          (match generic-work
+            [`(call $zero? (local.get ,id))
+             #:when (hash-ref operand-bounds id #f)
+             `(select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+                      (ref.eq (local.get ,id) ,(Imm 0)))]
+            [_ generic-work])]
          [(memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not))
           (specialize-bitwise generic-work operand-bounds)]
          [(and (memq sym '(bytes-ref bytes-set!)) (not (hash-empty? loop-parameters)))

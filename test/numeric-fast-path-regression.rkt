@@ -1146,6 +1146,32 @@
              (map bits '(-1099511627777 -1 0 7 255 256 536870913))))
         (define wat (check-program work "bounded-and" program))
         (check-false (regexp-match? #rx"call [$]arithmetic-shift " wat)))
+      (test-case "bounded leaf results justify zero tests and signed complements"
+        (define program
+          '(let ()
+             (define (flag n) (arithmetic-shift 2 (bitwise-and n 3)))
+             (define (bits n)
+               (list (zero? (bitwise-and 8 (flag n)))
+                     (zero? (bitwise-not (flag n)))
+                     (bitwise-and (bitwise-not (flag n)) 255)
+                     (arithmetic-shift 16 (bitwise-not (flag n)))))
+             (list (bits -1) (bits 536870912) (bits 2)
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (bits #f)))))
+        (define wat (check-program work "bounded-leaf" program))
+        (check-false (regexp-match? #rx"call [$]zero[?] " wat))
+        (check-false (regexp-match? #rx"call [$]bitwise-not " wat))
+        (check-regexp-match #rx"call [$]arithmetic-shift " wat))
+      (test-case "unknown returns and out-of-range shifts preserve generic zero tests"
+        (define wat
+          (check-program work "unknown-leaf"
+            '(let ()
+               (define (big n) (arithmetic-shift 1 (bitwise-and n 31)))
+               (define (mixed x) (if x (bitwise-and x 7) 0.0))
+               (list (zero? (big 29)) (zero? (mixed #f)) (zero? (mixed 42))))))
+        (check-regexp-match #rx"call [$]zero[?] " wat)
+        (check-false (integer-result-fact 'arithmetic-shift 1 29))
+        (check-equal? (integer-result-fact 'arithmetic-shift 1 28) 268435456)
+        (check-false (operand-limit '(local.get $x) (hasheq '$x 'signed-fixnum))))
       (test-case "unproven shifts retain overflow, sign and mutation semantics"
         (define wat (check-program work "unbounded-shifts" unbounded-shifts))
         (check-equal? (length (regexp-match* #rx"call [$]arithmetic-shift " wat)) 5))

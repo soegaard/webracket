@@ -4,16 +4,39 @@
          (only-in "bounded-induction.rkt" fixnum-literal)
          (only-in "immediates.rkt" fixnum-mask fixnum-shift most-positive-fixnum))
 
-(provide specialize-bitwise operand-limit (rename-out [tagged tagged-fixnum]))
+(provide specialize-bitwise operand-limit integer-result-fact (rename-out [tagged tagged-fixnum]))
 
 (define payload-bits (integer-length most-positive-fixnum))
+
+;; integer-result-fact : symbol? fact fact -> (or/c #f 'signed-fixnum natural?)
+;;   Bound the normal result. AND cannot set bits absent from either input,
+;;   even when the other input takes the exact-integer fallback.
+(define (integer-result-fact op x y)
+  (case op
+    [(bitwise-and)
+     (cond
+       [(and (exact-nonnegative-integer? x) (exact-nonnegative-integer? y)) (min x y)]
+       [(exact-nonnegative-integer? x) x]
+       [(exact-nonnegative-integer? y) y]
+       [else (and x y 'signed-fixnum)])]
+    [(bitwise-ior bitwise-xor) (and x y 'signed-fixnum)]
+    [(arithmetic-shift)
+     (and (exact-nonnegative-integer? x) (exact-nonnegative-integer? y)
+          (<= y (- payload-bits (integer-length x))) (arithmetic-shift x y))]
+    [else #f]))
+
+;; operand-fact : datum? hash? -> (or/c #f 'signed-fixnum exact-integer?)
+;;   Keep literal shift counts distinct from unknown signed fixnums.
+(define (operand-fact arg bounds)
+  (match arg
+    [`(local.get ,id) (hash-ref bounds id #f)]
+    [_ (fixnum-literal arg)]))
 
 ;; operand-limit : datum? hash? -> (or/c #f exact-integer?)
 ;;   Return an exact literal or the upper bound of a nonnegative local.
 (define (operand-limit arg bounds)
-  (match arg
-    [`(local.get ,id) (hash-ref bounds id #f)]
-    [_ (fixnum-literal arg)]))
+  (define fact (operand-fact arg bounds))
+  (and (exact-integer? fact) fact))
 
 ;; tagged : datum? -> datum?
 ;;   Keep the zero tag bit on a proven fixnum.
@@ -27,7 +50,7 @@
 ;;   with its argument order intact, including odd i31 immediates.
 (define (with-fixnum arg bounds bits fallback)
   (cond
-    [(operand-limit arg bounds) `(ref.i31 ,bits)]
+    [(operand-fact arg bounds) `(ref.i31 ,bits)]
     [else
      (match arg
        [`(local.get ,_)
@@ -52,9 +75,9 @@
                     [($bitwise-ior/2) 'i32.or]
                     [($bitwise-xor/2) 'i32.xor]))
      (cond
-       [(operand-limit x bounds)
+       [(operand-fact x bounds)
         (with-fixnum y bounds `(,inst ,(tagged x) ,(tagged y)) call)]
-       [(operand-limit y bounds)
+       [(operand-fact y bounds)
         (with-fixnum x bounds `(,inst ,(tagged x) ,(tagged y)) call)]
        [else call])]
     [`(call $arithmetic-shift ,x ,y)
