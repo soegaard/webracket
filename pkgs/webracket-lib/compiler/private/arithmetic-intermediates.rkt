@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
+(require racket/match "wasm-utils.rkt" "carried-sums.rkt")
 (provide specialize-intermediates)
 
 ;; head-store : datum? -> (or/c #f list?)
@@ -150,7 +150,7 @@
                           (br $product.done))
                         (local.set ,p ,mul)
                         (local.set ,dest ,rhs))
-                     tail result?)))]
+                     tail result? (product-site acc dest x y p mul rhs instr left?))))]
        [_ #f])]
     [_ #f]))
 
@@ -158,6 +158,9 @@
 ;;   Count uses once per candidate function. Bound speculative work and
 ;;   duplicated code independently of the size of the function.
 (define (specialize-intermediates f fallbacks)
+  (define sites (make-hasheq))
+  (define locals null)
+  (define declared (make-hasheq))
   (define seeds (make-hasheq))
   (define reads (make-hasheq))
   (define writes (make-hasheq))
@@ -174,7 +177,9 @@
             (hash-update! writes x add1 0)]
            [`(local.set ,_ ,(== (Undefined))) (void)]
            [_ (hash-update! writes (cadr w) add1 0)])]
-        [(param local) (when (eq? (cadr w) '$mixed.value) (set! limit 0))])
+        [(param local)
+         (hash-set! declared (cadr w) #t)
+         (when (eq? (cadr w) '$mixed.value) (set! limit 0))])
       (for-each scan (cdr w))))
   ;; private? : symbol? -> boolean?
   ;;   Only discard a store when its sole read is the adjacent consumer.
@@ -188,7 +193,8 @@
       [(or (zero? limit) (not (pair? w)) (hash-ref fallbacks w #f)) w]
       [(and store (product-update store private? seeds fallbacks))
        => (lambda (plan)
-            (match-define (list code tail result?) plan)
+            (match-define (list code tail result? data) plan)
+            (hash-set! sites code data)
             (set! limit (sub1 limit))
             `(block ,@(if result? '((result (ref eq))) null) ,code ,(walk tail)))]
       [(and store
@@ -203,7 +209,15 @@
             (set! limit (sub1 limit))
             (when (cadr plan) (set! scratch? #t))
             (car plan))]
-      [else (map walk w)]))
+      [else
+       (define out (map walk w))
+       (cond
+         [(and (eq? (car w) 'block) (positive? (hash-count sites))
+               (carry-loop out sites reads writes declared))
+          => (lambda (plan)
+               (set! locals (append (cadr plan) locals))
+               (car plan))]
+         [else out])]))
   ;; literal-product? : datum? -> boolean?
   ;;   Recognize the late helper in a nested operand.
   (define (literal-product? x)
@@ -212,9 +226,9 @@
       [_ #f]))
   (define out (walk f))
   (cond
-    [scratch?
+    [(or scratch? (pair? locals))
      (match out
        [`(func ,name ,head ... (result (ref eq)) ,body ...)
-        `(func ,name ,@head (result (ref eq)) (local $mixed.value f64) ,@body)]
+        `(func ,name ,@head (result (ref eq)) ,@locals ,@(if scratch? '((local $mixed.value f64)) null) ,@body)]
        [_ f])]
     [else out]))

@@ -389,6 +389,69 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "a private accumulator materializes even when its loop runs zero times"
+        (define program
+          '(let ()
+             (define (dot xs ys) (reduce (vector-length xs) xs ys))
+             (define (reduce n xs ys)
+               (let loop ([i 0] [s -0.0])
+                 (if (= i n) s
+                     (loop (+ i 1) (+ s (* (vector-ref xs i) (vector-ref ys i)))))))
+             (list (dot (vector) (vector))
+                   (dot (vector -0.0) (vector 1.0))
+                   (dot (vector 3.0 -2.0 0 1.5) (vector 2.0 0.5 +nan.0 1.25))
+                   (dot (vector +inf.0) (vector 0.0))
+                   (dot (vector 3.0 1/2 4.0 1+2i -2.0) (vector 2.0 0.25 -1.0 4 3.0)))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "raw" "raw-core") program split?))
+          (check-true (string-contains? wat "$carry.slow"))))
+      (test-case "a hoisted vector length between initialization and the loop uses the original path"
+        (define program
+          '(let ()
+             (define (dot xs ys)
+               (let loop ([i 0] [s -0.0])
+                 (if (= i (vector-length xs)) s
+                     (loop (+ i 1) (+ s (* (vector-ref xs i) (vector-ref ys i)))))))
+             (list (dot (vector) (vector))
+                   (dot (vector -0.0) (vector 1.0))
+                   (dot (vector 3.0 -2.0 0 1.5) (vector 2.0 0.5 +nan.0 1.25))
+                   (dot (vector +inf.0) (vector 0.0))
+                   (dot (vector 3.0 1/2 4.0 1+2i -2.0) (vector 2.0 0.25 -1.0 4 3.0)))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "hoist" "hoist-core") program split?))
+          (check-true (string-contains? wat "$product.slow"))))
+      (test-case "two accumulators fall back independently without replaying callbacks"
+        (define program
+          '(let ()
+             (define (work xs ys)
+               (define calls 0)
+               (define (read k)
+                 (set! calls (+ calls 1))
+                 (vector-ref xs k))
+               (define (run f)
+                 (let loop ([i 0] [a 0.0] [b 1.0])
+                   (if (= i (vector-length ys)) (list a b calls)
+                       (let ([x (f i)] [y (vector-ref ys i)])
+                         (loop (+ i 1) (+ a (* x y)) (- (* y y) b))))))
+               (run read))
+             (list (work (vector 2.0 1/2 4.0) (vector 2.0 0.25 -1.0))
+                   (work (vector 3.0 -2 1.0) (vector 3.0 0 5.0)))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "two" "two-core") program split?))
+          (check-true (>= (length (regexp-match* #rx"[(]block [$]carry[.]slow" wat)) 2))))
+      (test-case "an extra use of a running sum defeats carrying it raw"
+        (define program
+          '(let ()
+             (define seen (make-vector 3))
+             (define (loop-sums xs)
+               (let loop ([i 0] [s 2.0])
+                 (if (= i 3) s
+                     (let ([x (vector-ref xs i)])
+                       (vector-set! seen i s)
+                       (loop (+ i 1) (+ s (* x x)))))))
+             (list (loop-sums (vector 1.0 2.0 3.0)) seen)))
+        (define wat (check-program work "published" program))
+        (check-false (string-contains? wat "$carry.slow")))
       (test-case "single-use intermediates retain exact zero, fallback and operand order"
         (define program
           '(let ()
@@ -441,7 +504,7 @@
                    (run (lambda (k) 1.0) (vector -0.0 -1.0 2 3/4 1.25)))))
         (for ([split? '(#t #f)])
           (define wat (check-program work (if split? "update" "update-core") program split?))
-          (check-true (string-contains? wat "$product.slow"))))
+          (check-true (regexp-match? #rx"[$](product|carry)[.]slow" wat))))
       (test-case "product updates preserve both subtraction orders"
         (define program
           '(let ()
@@ -454,7 +517,7 @@
              (list (differences (vector 2.0) (vector 3.0))
                    (differences (vector 2.0 0 1.0 -0.0) (vector 3.0 +inf.0 7/2 4.0)))))
         (define wat (check-program work "product-sub" program))
-        (check-true (string-contains? wat "$product.slow")))
+        (check-true (regexp-match? #rx"[$](product|carry)[.]slow" wat)))
       (test-case "shared temporaries and intervening effects terminate a region"
         ;; sample : list? datum? -> datum?
         ;;   Put a possible effect or an extra read beside the product.
