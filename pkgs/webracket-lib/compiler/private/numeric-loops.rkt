@@ -60,13 +60,17 @@
            '())
      (return_call ,target (local.get $x) (local.get $y))))
 
+;; unit-step-spec : symbol? -> (values symbol? symbol? exact-integer? symbol?)
+;;   Share the operation, safe range and generic fallback across both forms.
+(define (unit-step-spec name)
+  (case name
+    [($loop-fx-inc) (values 'i32.add 'i32.lt_s most-positive-fixnum '$+/2)]
+    [($loop-fx-dec) (values 'i32.sub 'i32.gt_s most-negative-fixnum '$-/2)]))
+
 ;; unit-step-helper : symbol? -> datum?
 ;;   Keep binary arithmetic for non-fixnums and the overflowing endpoint.
 (define (unit-step-helper name)
-  (define-values (op safe? limit fallback)
-    (case name
-      [($loop-fx-inc) (values 'i32.add 'i32.lt_s most-positive-fixnum '$+/2)]
-      [($loop-fx-dec) (values 'i32.sub 'i32.gt_s most-negative-fixnum '$-/2)]))
+  (define-values (op safe? limit fallback) (unit-step-spec name))
   `(func ,name (param $x (ref eq)) (result (ref eq))
      (local $x/tag i32)
      (if (ref.test (ref i31) (local.get $x))
@@ -76,6 +80,20 @@
                        (,safe? (local.get $x/tag) (i32.const ,(imm limit))))
               (then (return (ref.i31 (,op (local.get $x/tag) (i32.const ,(imm 1)))))))))
      (return_call ,fallback (local.get $x) ,one)))
+
+;; inline-unit-step : symbol? datum? -> datum?
+;;   Re-read only a local. No operation on the fast path can change it.
+(define (inline-unit-step name x)
+  (define-values (op _safe? limit fallback) (unit-step-spec name))
+  (define tag `(i31.get_s (ref.cast (ref i31) ,x)))
+  `(block $done (result (ref eq))
+     (block $slow
+       (br_if $slow (i32.eqz (ref.test (ref i31) ,x)))
+       (br_if $slow (i32.and ,tag (i32.const 1)))
+       ;; Only one endpoint can overflow when stepping by one.
+       (br_if $slow (i32.eq ,tag (i32.const ,(imm limit))))
+       (br $done (ref.i31 (,op ,tag (i32.const ,(imm 1))))))
+     (call ,fallback ,x ,one)))
 
 ;; fixnum-product-helper : -> datum?
 ;;   Multiply one tagged and one untagged operand in i64. The product is
@@ -339,8 +357,14 @@
               (if step?
                   (if (eq? op '$+/2) '$loop-fx-inc '$loop-fx-dec)
                   (binary-fixnum-target op a b dest hints used)))
-            (when (and helper (not (hash-ref used helper #f))) (hash-set! requested helper #t))
-            (if step? (list kind helper a) (list kind (or helper op) a b))]
+            (define fresh? (and helper (not (hash-ref used helper #f))))
+            (cond
+              [(and step? fresh? (eq? kind 'call) (match a [`(local.get ,_) #t] [_ #f])
+                    (hash-ref used (if (eq? op '$+/2) 'inline-inc 'inline-dec) #f))
+               (inline-unit-step helper a)]
+              [else
+               (when fresh? (hash-set! requested helper #t))
+               (if step? (list kind helper a) (list kind (or helper op) a b))])]
            [_ (map walk w)])]))
     (walk body))
   (cond
@@ -942,6 +966,10 @@
   (define edges (make-hasheq))
   (define selected (make-hasheq))
   (define lt-counts (make-hasheq))
+  ;; Count ordinary and tail sites together, even across workers. An earlier
+  ;; optimization may consume a site, so this can conservatively miss a win.
+  (define increments 0)
+  (define decrements 0)
   (define control (make-hasheq))
   (define indexed-tail (make-hasheq))
   (define vector-workers (make-hasheq))
@@ -984,10 +1012,16 @@
         (when (and (memq (car x) '(call return_call)) (not instrumented?))
           (when (literal-product-target x)
             (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
-          (unless (eq? late-mode 'binary)
-            (case (cadr x)
-              [($+/2 $-/2) (set! late-mode (if (equal? (cadddr x) one) 'steps 'binary))]
-              [($*/2) (set! late-mode 'binary)])))
+          (case (cadr x)
+            [($+/2 $-/2)
+             (cond
+               [(equal? (cadddr x) one)
+                (if (eq? (cadr x) '$+/2)
+                    (set! increments (add1 increments))
+                    (set! decrements (add1 decrements)))
+                (unless late-mode (set! late-mode 'steps))]
+               [else (set! late-mode 'binary)])]
+            [($*/2) (set! late-mode 'binary)]))
         (case (car x)
           [(local.set)
            (when (match x [`(local.set ,_ (struct.new $Flonum (i32.const 0) (f64.const ,_))) #t]
@@ -1063,6 +1097,8 @@
       (hash-set! control name prefix))
     (when (pair? refs) (hash-set! edges name refs))
     (when (and recursive? invokes?) (set! roots (cons name roots))))
+  (when (= increments 1) (hash-set! used 'inline-inc #t))
+  (when (= decrements 1) (hash-set! used 'inline-dec #t))
   ;; Resolve uses independently of definition order, emitting in source order.
   (for ([candidate (in-list (reverse pending-leaves))])
     (define f (car candidate))

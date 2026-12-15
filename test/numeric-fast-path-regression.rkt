@@ -512,6 +512,41 @@
           (define helper (string-append "[$]loop-fx-" suffix " "))
           (check-equal? (length (regexp-match* (regexp (string-append "func " helper)) wat)) 1)
           (check-regexp-match (regexp (string-append "return_call " helper)) wat)))
+      (test-case "single local steps inline independently and preserve generic fallbacks"
+        (define program
+          '(let ()
+             (define (steps x y) (list (+ x 1) (- y 1)))
+             (define (try x y)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (steps x y)))
+             (list (map (lambda (x) (steps x x))
+                        '(-536870913 -536870912 -536870911 0 536870910 536870911
+                          536870912 1/2 -1.5 1+2i))
+                   (try #f 0) (try 0 #f) (try 'bad 0) (try 0 'bad))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "inline-steps" "inline-steps-core") program split?))
+          (check-false (regexp-match? #rx"[$]loop-fx-(inc|dec) " wat))
+          (check-regexp-match #rx"[(]br [$]done [(]ref.i31 [(]i32.add [(]i31.get_s " wat)
+          (check-regexp-match #rx"[(]br [$]done [(]ref.i31 [(]i32.sub [(]i31.get_s " wat)))
+      (test-case "late unit steps share across workers and retain existing helpers and tail calls"
+        (define one '(ref.i31 (i32.const 2)))
+        (define add `(call $+/2 (local.get $x) ,one))
+        (define sub `(call $-/2 (local.get $x) ,one))
+        ;; lower : list? [hash?] -> list?
+        ;;   Run discovery before testing the surviving step calls.
+        (define (lower forms [used (make-hasheq)])
+          (specialize-late-arithmetic (specialize-recursive-arithmetic forms used) used))
+        (define existing (make-hasheq))
+        (hash-set! existing '$loop-fx-dec #t)
+        (check-equal? (lower `((func $f ,sub)) existing)
+                      '((func $f (call $loop-fx-dec (local.get $x)))))
+        (define shared
+          (lower `((func $f ,add) (func $g (return_call $+/2 (local.get $y) ,one)))))
+        (check-equal? (map cadr shared) '($loop-fx-inc $f $g))
+        (check-equal? (cdr shared) '((func $f (call $loop-fx-inc (local.get $x)))
+                                     (func $g (return_call $loop-fx-inc (local.get $y)))))
+        (define tail (lower `((func $f (return_call $-/2 (local.get $x) ,one)))))
+        (check-equal? (map cadr tail) '($loop-fx-dec $f))
+        (check-equal? (last tail) '(func $f (return_call $loop-fx-dec (local.get $x)))))
       (test-case "late steps respect instrumentation and visit only surviving calls"
         (define used (make-hasheq))
         (define step '(return_call $-/2 (call $+/2 (call $read) (ref.i31 (i32.const 2)))
