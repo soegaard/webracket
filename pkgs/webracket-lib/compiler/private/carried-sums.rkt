@@ -129,9 +129,17 @@
       (hash-set! replace block
                  `(block $carry.done
                     (block $carry.slow
-                      (br_if $carry.slow (i32.eqz ,raw?))
                       ,@(for/list ([v (if (equal? x y) (list x) (list x y))])
                           `(br_if $carry.slow (i32.eqz (ref.test (ref $Flonum) ,v))))
+                      ;; A previous miss may have produced a boxed flonum.
+                      ;; Only take its payload when both factors have passed
+                      ;; and this update will produce a fresh flonum. Until
+                      ;; then, retain the exact boxed value for exit or reuse.
+                      (if (i32.eqz ,raw?)
+                          (then
+                           (br_if $carry.slow (i32.eqz (ref.test (ref $Flonum) (local.get ,acc))))
+                           (local.set ,raw ,(flonum-payload `(local.get ,acc)))
+                           (local.set ,acc (global.get $false))))
                       (local.set ,raw ,value)
                       (br $carry.done))
                     ,materialize

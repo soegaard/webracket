@@ -439,6 +439,22 @@
         (for ([split? '(#t #f)])
           (define wat (check-program work (if split? "two" "two-core") program split?))
           (check-true (>= (length (regexp-match* #rx"[(]block [$]carry[.]slow" wat)) 2))))
+      (test-case "a boxed sum can reenter a flonum update only after all guards succeed"
+        (define program
+          '(let ()
+             (define (reduce n xs ys)
+               (let loop ([i 0] [s -0.0])
+                 (if (= i n) s
+                     (loop (+ i 1) (+ s (* (vector-ref xs i) (vector-ref ys i)))))))
+             (define ys (vector 1.0 2.0 3.0 4.0 5.0))
+             (list (reduce 5 (vector 0 1.0 1/2 4.0 5.0) ys)
+                   (reduce 5 (vector 1.0 1+2i 2.0 4.0 5.0) ys)
+                   (reduce 5 (vector 1.0 2.0 0 1/2 1.0) ys)
+                   (reduce 1 (vector 0) ys))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "resume" "resume-core") program split?))
+          ;; The recovery store extracts a payload directly into the raw sum.
+          (check-true (regexp-match? #rx"[(]local.set [$]carry[.][^ ]+ [(]struct.get [$]Flonum " wat))))
       (test-case "an extra use of a running sum defeats carrying it raw"
         (define program
           '(let ()
