@@ -393,6 +393,17 @@
   (define reads (make-hasheq))
   (define assigned (make-hasheq))
   (define numeric-results (make-hasheq))
+  ;; A use in another branch is a cost hint, never a proof. The helper
+  ;; still checks both current operands and the signed i31 result.
+  (define integer-uses #f)
+  ;; note-integer! : datum? -> void?
+  ;;   Record only direct local reads at exact-integer argument positions.
+  (define (note-integer! arg)
+    (match arg
+      [`(local.get ,name)
+       (unless integer-uses (set! integer-uses (make-hasheq)))
+       (hash-set! integer-uses name #t)]
+      [_ (void)]))
   (define replacements (make-hasheq))
   (define private #f)
   (define tree-budget 2)
@@ -427,14 +438,22 @@
          (record-use! name 'step)]
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
-        [(list* (or 'call 'return_call) (or '$vector-ref '$vector-set!) _) (set! vectors? #t)]
+        [(list* (or 'call 'return_call) (or '$vector-ref '$vector-set!) _ index _)
+         (set! vectors? #t)
+         (note-integer! index)]
+        [(list* (or 'call 'return_call) (or '$bytes-ref '$bytes-set!) _ index _)
+         (note-integer! index)]
+        [(list* (or 'call 'return_call)
+                (or '$arithmetic-shift '$bitwise-and/2 '$bitwise-ior/2 '$bitwise-xor/2 '$bitwise-not)
+                args)
+         (for-each note-integer! args)]
         [(list (or 'call 'return_call) '$+/2 (? fixnum-candidate?) (== one))
          (set! increments? #t)]
         [_ (void)])
       (for-each scan w)))
-  ;; rewrite : datum? -> datum?
+  ;; rewrite : datum? [symbol?] -> datum?
   ;;   Request helpers only for calls that survive the product rewrite.
-  (define (rewrite w)
+  (define (rewrite w [destination #f])
     (match w
       [(? (lambda (x) (hash-has-key? replacements x))) (hash-ref replacements w)]
       [`(block (block (local.set ,_ (call ,(or '$+/2 '$-/2 '$*/2 '$/2) ,_ ,_))) ,_)
@@ -455,6 +474,8 @@
          (set! affine-budget (sub1 affine-budget))
          (when (and producers (eligible? dst)) (hash-set! producers specialized #t)))
        `(local.set ,dst ,specialized)]
+      [`(local.set ,dst ,rhs)
+       `(local.set ,dst ,(rewrite rhs dst))]
       [(list 'call '$modulo (and v (list 'local.get name))
              (list 'ref.i31 (and divisor/tag (list 'i32.const (? exact-integer? p)))))
        ;; Limit code growth to sums reduced by a positive literal fixnum.
@@ -484,6 +505,15 @@
       [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
        (hash-set! used '$loop-fx-inc #t)
        (list kind '$loop-fx-inc x)]
+      [(list (and kind (or 'call 'return_call)) '$+/2
+             (and x (list 'local.get a)) (and y (list 'local.get b)))
+       #:when (and integer-uses (not floats?) (not flonum-seed?)
+                   (or (and destination (hash-ref integer-uses destination #f)
+                            (= (hash-ref assigned destination 0) 1))
+                       (and (hash-ref integer-uses a #f) (hash-ref integer-uses b #f)))
+                   (not (current-debug-allocations?)) (not (current-debug-procedures?)))
+       (hash-set! used '$loop-fx-add #t)
+       (list kind '$loop-fx-add x y)]
       [(list* (and kind (or 'call 'return_call)) target args)
        (define spec (assq target helpers))
        (define cmp (and (or vectors? increments?) (assq target comparisons)))
@@ -512,12 +542,12 @@
          (for/or ([use (in-hash-values countdown-uses)]) (eq? use 'both))))
   ;; Try literal-seeded reductions before registering helpers. The cold
   ;; fallback can use the original calls without pulling in extra functions.
-  (define seeded?
-    (and (not vectors?)
-         (for/or ([store (in-list initial)])
-           (match store
-             [`(local.set ,_ (struct.new $Flonum . ,_)) #t]
-             [_ #f]))))
+  (define flonum-seed?
+    (for/or ([store (in-list initial)])
+      (match store
+        [`(local.set ,_ (struct.new $Flonum . ,_)) #t]
+        [_ #f])))
+  (define seeded? (and (not vectors?) flonum-seed?))
   (define seeded
     (and seeded?
          (begin

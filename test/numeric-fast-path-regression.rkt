@@ -1225,6 +1225,49 @@
           (define pattern (regexp (string-append "[(]func [$]loop-fx-" name " ")))
           (check-equal? (length (regexp-match* pattern wat)) 1 name))
         (check-equal? (length (regexp-match* #rx"call [$]loop-fx-inc " wat)) 2))
+      (test-case "only integer uses of the sum or both operands justify guarded addition"
+        ;; guarded? : datum? ... -> boolean?
+        ;;   Check both the selected call and demand for the shared helper.
+        (define (guarded? . body)
+          (define used (make-hasheq))
+          (define wat
+            (optimize-numeric-loop
+             `(loop $l (call $vector-ref (local.get $v) (local.get $i)) ,@body)
+             used make-hasheq gensym))
+          (define found? (regexp-match? #rx"call [$]loop-fx-add " (format "~s" wat)))
+          (check-equal? found? (hash-has-key? used '$loop-fx-add))
+          found?)
+        (define sum '(local.set $s (call $+/2 (local.get $i) (local.get $j))))
+        (define read '(call $vector-ref (local.get $v) (local.get $s)))
+        (define shift '(call $arithmetic-shift (local.get $j) (ref.i31 (i32.const -6))))
+        (check-true (guarded? sum read))
+        (check-true (guarded? sum shift))
+        (check-true (guarded? shift '(return_call $+/2 (local.get $j) (local.get $i))))
+        (check-false (guarded? sum))
+        (check-false (guarded? sum '(call $vector-set! (local.get $v) (local.get $i) (local.get $s))))
+        (check-false (guarded? sum '(local.set $s (local.get $k)) read))
+        (check-false (guarded? '(local.set $s (call $+/2 (local.get $i) (call $effect))) read))
+        (parameterize ([current-debug-allocations? #t]) (check-false (guarded? sum read)))
+        (parameterize ([current-debug-procedures? #t]) (check-false (guarded? sum shift))))
+      (test-case "an optional index use keeps generic addition on overflow and type misses"
+        (define program
+          '(let ()
+             (define (sum x y index?)
+               (let loop ([i 0] [a x])
+                 (if (= i 2) a
+                     (let ([s (+ a y)])
+                       (loop (+ i 1) (if index? (vector-ref '#(2 1 0) s) s))))))
+             (define (probe x y index?)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (sum x y index?)))
+             (list (probe 0 1 #t) (probe 0 4 #t) (probe 10 -3 #f)
+                   (probe 536870911 1 #f) (probe -536870912 -1 #f)
+                   (probe 1152921504606846976 2 #f) (probe 1/2 3 #f)
+                   (probe 1.5 2 #f) (probe #f 2 #f) (probe 1 'bad #f))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "sum-index" "sum-index-full") program split?))
+          (check-regexp-match #rx"call [$]loop-fx-add " wat)
+          (check-equal? (length (regexp-match* #rx"func [$]loop-fx-add " wat)) 1)))
       (test-case "multiple back edges share a checked decrement with overflow fallback"
         (define wat (check-program work "countdown" countdown-loop))
         (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
