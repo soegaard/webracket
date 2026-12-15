@@ -2,7 +2,7 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require "arithmetic-intermediates.rkt"
+(require "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
          racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
@@ -319,6 +319,7 @@
   (define fallbacks (hash-ref used 'numeric-fallbacks #f))
   (define requested (make-hasheq))
   (define late (hash-ref used 'late-arithmetic #f))
+  (define regions (hash-ref used 'fixnum-regions #f))
   ;; rewrite : datum? -> datum?
   ;;   Keep the original argument positions and the tail-call convention.
   (define (rewrite w)
@@ -368,7 +369,7 @@
            [_ (map walk w)])]))
     (walk body))
   (cond
-    [(not (or pending updates late)) functions]
+    [(not (or pending updates late regions)) functions]
     [else
      (define out
        (for/list ([f (in-list functions)])
@@ -381,7 +382,10 @@
               (specialize-intermediates f (or fallbacks (hasheq)))]
              [else f]))
          (define mode (and late (hash-ref late name #f)))
-         (if mode (rewrite-fixnums body mode) body)))
+         (define result (if mode (rewrite-fixnums body mode) body))
+         (if (and regions (hash-ref regions name #f))
+             (fuse-fixnum-regions result (or fallbacks (hasheq)))
+             result)))
      (append (for/list ([name '($mul-literal-left $mul-literal-right)]
                         #:when (hash-ref requested name #f))
                (literal-product-helper name))
@@ -1006,10 +1010,15 @@
     (define shared-reads 0)
     (define indexed-reads 0)
     (define late-mode #f)
+    (define arithmetic-sites 0)
     (let scan ([x f])
       (when (pair? x)
         ;; Rewriting here would hide arithmetic from later loop optimizations.
         (when (and (memq (car x) '(call return_call)) (not instrumented?))
+          ;; Reuse discovery to skip workers that cannot form a chain.
+          (when (memq (cadr x) '($+/2 $-/2 $*/2 $loop-fx-add $loop-fx-sub
+                                 $loop-fx-mul $loop-fx-inc $loop-fx-dec))
+            (set! arithmetic-sites (add1 arithmetic-sites)))
           (when (literal-product-target x)
             (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
           (case (cadr x)
@@ -1068,6 +1077,8 @@
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
     ;; Defer until loop transformations have had their opportunity.
+    (when (and (>= arithmetic-sites 2) (member '(result (ref eq)) (cddr f)))
+      (hash-set! (hash-ref! used 'fixnum-regions make-hasheq) name #t))
     (when late-mode
       (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name late-mode))
     (when (and local-product? flonum-seed? (not instrumented?))

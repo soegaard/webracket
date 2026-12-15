@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/match "wasm-utils.rkt" "carried-sums.rkt")
-(provide specialize-intermediates)
+(provide specialize-intermediates head-store)
 
 ;; head-store : datum? -> (or/c #f list?)
 ;;   Expose a single ANF assignment without crossing a named block or a branch.

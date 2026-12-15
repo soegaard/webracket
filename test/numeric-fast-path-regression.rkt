@@ -5,6 +5,7 @@
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
          "../pkgs/webracket-lib/compiler/private/bitwise.rkt"
          "../pkgs/webracket-lib/compiler/private/byte-access.rkt"
+         "../pkgs/webracket-lib/compiler/private/fixnum-regions.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/grouped-vector-reads.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
@@ -655,6 +656,79 @@
                       `((func $f (call $loop-fx-inc ,x) ,protected ,other
                                (return_call $loop-fx-inc ,x))
                         (func $g ,add))))
+      (test-case "checked fixnum regions retain overflow, numeric fallback and effect order"
+        (define program
+          '(let ()
+             (define (product x z)
+               (let loop ([i 1] [a x])
+                 (if (= i 0) a (loop (- i 1) (+ (* a 2) z)))))
+             (define (sum x z)
+               (let loop ([i 1] [a x])
+                 (if (= i 0) a (loop (- i 1) (+ a 3 z)))))
+             (define (difference x y)
+               (let loop ([i 1] [a x])
+                 (if (= i 0) a (loop (- i 1) (- a (* y 3))))))
+             (define seen 0)
+             (define (effect x)
+               (let loop ([i 1] [a x])
+                 (if (= i 0) a (loop (- i 1) (+ (* a 2) (begin (set! seen (+ 1 seen)) 1))))))
+             (list (product 13 -6) (product 268435456 -1) (product -268435456 -1)
+                   (product -536870912 536870912) (product 536870911 1)
+                   (sum 536870911 -3) (sum -536870912 -4) (sum 536870911 1)
+                   (difference -536870912 1) (difference 536870911 -1)
+                   (difference 536870911 268435456)
+                   (product 1/2 3) (product 0.25 1) (sum 0.25 1)
+                   (effect 0.25) (effect 268435456) seen)))
+        (define wat (check-program work "fixnum-regions" program))
+        (check-equal? (length (regexp-match* #rx"block [$]fx.done " wat)) 3))
+      (test-case "fixnum regions require adjacent private stores and retain tail fallbacks"
+        (define product '(call $loop-fx-mul (local.get $x) (ref.i31 (i32.const 6))))
+        (define tail '(return_call $loop-fx-add (local.get $t) (local.get $x)))
+        ;; lower : datum? [hash?] -> string?
+        ;;   Run discovery and late lowering with optional protected subtrees.
+        (define (lower body [protected (hasheq)])
+          (define used (make-hasheq))
+          (hash-set! used 'numeric-fallbacks protected)
+          (define fs (specialize-recursive-arithmetic `((func $f (result (ref eq)) ,body)) used))
+          (format "~s" (last (specialize-late-arithmetic fs used))))
+        ;; store : datum? -> datum?
+        ;;   Put the product immediately before its possible consumer.
+        (define (store rest)
+          `(block (result (ref eq)) (block (local.set $t ,product)) ,rest))
+        (define out (lower (store tail)))
+        (check-equal? (length (regexp-match* #rx"ref.test" out)) 1)
+        (for ([text '("$fx.done" "i64.ge_u" "i32.ne" "(return (ref.i31" "return_call $loop-fx-add")])
+          (check-true (string-contains? out text)))
+        (for ([other (list '(return_call $loop-fx-add (local.get $t) (local.get $t))
+                           '(return_call $loop-fx-add (local.get $t) (call $read))
+                           `(block (result (ref eq)) (call $tick) ,tail)
+                           `(block (result (ref eq)) (block (local.set $t (local.get $x))) ,tail)
+                           `(block (result (ref eq)) (block (local.set $t)) ,tail))])
+          (check-false (string-contains? (lower (store other)) "$fx.done")))
+        (for ([protected (list product tail)])
+          (check-false (string-contains? (lower (store tail) (hasheq protected #t)) "$fx.done")))
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t])
+            (check-false (string-contains? (lower (store tail)) "$fx.done")))))
+      (test-case "fixnum regions accept only known capture loads and bounded chains"
+        ;; lower : datum? [list?] -> string?
+        ;;   Feed already lowered arithmetic to the region pass.
+        (define (lower expr [locals null])
+          (format "~s" (fuse-fixnum-regions `(func $f (result (ref eq)) ,@locals ,expr) (hasheq))))
+        ;; chain : datum? integer? -> datum?
+        ;;   Form a left-associated chain with a known fixnum operand.
+        (define (chain x n)
+          (for/fold ([v x]) ([_ (in-range n)]) `(call $loop-fx-add ,v (ref.i31 (i32.const 4)))))
+        (for ([leaf '((array.get $Free (local.get $free) (i32.const 0))
+                      (struct.get $Closure2 $free1 (ref.cast (ref $Closure2) (local.get $clos))))])
+          (check-true (string-contains? (lower (chain leaf 2)) "$fx.done")))
+        (for ([leaf '((ref.i31 (i32.const 79))
+                      (array.get $Free (local.get $free) (local.get $i))
+                      (struct.get $Closure1 $free0 (ref.cast (ref $Closure2) (local.get $clos))))])
+          (check-false (string-contains? (lower (chain leaf 2)) "$fx.done")))
+        (define x '(local.get $x))
+        (check-false (string-contains? (lower (chain x 2) '((local $fx.i32.0 i32))) "$fx.done"))
+        (check-equal? (length (regexp-match* #rx"i32.ne" (lower (chain x 50)))) 10))
       (test-case "mixed arithmetic requires private temporaries and pure adjacent consumers"
         (define product '(call $*/2 (local.get $x) (struct.new $Flonum (i32.const 0) (f64.const -0.5))))
         ;; lower : datum? -> datum?
