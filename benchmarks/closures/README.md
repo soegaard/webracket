@@ -399,7 +399,10 @@ on the flonum index when inferring the bounds of `sqrt`.
   reads Node's monotonic clock. The WebRacket runner checks all 36 batches in
   each process and records them in `batches_ms`. Short-run time uses batches
   3–5 (`run_ms`, nine samples). Sustained time uses batches 25–36
-  (`sustained_ms`, 36 samples). Each column reports the pooled median.
+  (`sustained_ms`, 36 samples). Both columns report the pooled median.
+  The **First 5 ms** column reports cumulative execution time. It sums
+  batches 1–5 within each process, including warmup, then takes the median
+  of the three sums (`cumulative_ms`). Totals add the per-program medians.
   The cross-engine runner retains its five-batch protocol. Sizes are raw
   binary bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of

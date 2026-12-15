@@ -70,7 +70,7 @@ def main(output):
         name = case['name']
         rows[name] = dict(iterations=case['iterations'], build_ms=config['builds'][name],
                           wasm_bytes=Path(name + '.wasm').stat().st_size,
-                          engine_ms=[], batches_ms=[], run_ms=[], sustained_ms=[])
+                          engine_ms=[], batches_ms=[], run_ms=[], cumulative_ms=[], sustained_ms=[])
     for round_no in range(3):
         offset = round_no % len(cases)
         for case in cases[offset:] + cases[:offset]:
@@ -81,15 +81,17 @@ def main(output):
             row['engine_ms'].append(program)
             times = [s['ms'] for s in data['samples']]
             if len(times) != 36:
-                raise ValueError(f"{case['name']} needs 36 batches for both timing windows")
+                raise ValueError(f"{case['name']} needs 36 batches for the timing windows")
             row['batches_ms'].append(times)
             row['run_ms'].extend(times[2:5])
+            # Keep growth and warmup costs in the process where they occurred.
+            row['cumulative_ms'].append(sum(times[:5]))
             row['sustained_ms'].extend(times[24:36])
         print('Timing round', round_no + 1, 'checked', flush=True)
 
     instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
-    print('Workload     Build ms    V8 ms  Short ms  Sustained ms    Wasm B   Closures       Free        Args       Pairs   All allocs')
-    totals = [0] * 10
+    print('Workload     Build ms    V8 ms  Short ms  First 5 ms  Sustained ms    Wasm B   Closures       Free        Args       Pairs   All allocs')
+    totals = [0] * 11
     for case in cases:
         name = case['name']
         row = rows[name]
@@ -106,7 +108,8 @@ def main(output):
             raise ValueError(f'Incomplete allocation counts for {name}')
         row['allocations'] = allocations
         values = [median(row['build_ms']), median(row['engine_ms']), median(row['run_ms']),
-                  median(row['sustained_ms']), row['wasm_bytes'], closures, free, args, pairs, allocations]
+                  median(row['cumulative_ms']), median(row['sustained_ms']), row['wasm_bytes'],
+                  closures, free, args, pairs, allocations]
         totals = [a + b for a, b in zip(totals, values)]
         print_row(name, values)
 
@@ -122,8 +125,8 @@ def main(output):
 # print_row : str, list -> None
 #   Show the same units for a single program and the sum of program medians.
 def print_row(name, values):
-    build, engine, run, sustained, size, closures, free, args, pairs, allocations = values
-    print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {sustained:13.2f} {size:9} "
+    build, engine, run, cumulative, sustained, size, closures, free, args, pairs, allocations = values
+    print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {cumulative:11.2f} {sustained:13.2f} {size:9} "
           f"{closures:10} {free:10} {args:11} {pairs:11} {allocations:12}", flush=True)
 
 
