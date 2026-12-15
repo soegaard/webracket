@@ -360,6 +360,22 @@
   (define vectors? #f)
   (define increments? #f)
   (define unary-step? #f)
+  (define outer-label (match body [(list* 'loop label _) label] [_ #f]))
+  (define nested? #f)
+  (define back-edges 0)
+  (define countdown-uses #f)
+  ;; record-use! : symbol? (or/c 'test 'step) -> void?
+  ;;   Record the two uses in either order during the existing loop scan.
+  (define (record-use! name use)
+    (unless countdown-uses (set! countdown-uses (make-hasheq)))
+    (define previous (hash-ref countdown-uses name #f))
+    (cond
+      [(not previous) (hash-set! countdown-uses name use)]
+      [(not (eq? previous use)) (hash-set! countdown-uses name 'both)]))
+  ;; countdown? : symbol? -> boolean?
+  ;;   Sharing a local is a cost hint. The helper must check its current value.
+  (define (countdown? name)
+    (and countdowns? (eq? (hash-ref countdown-uses name #f) 'both)))
   (define reads (make-hasheq))
   (define assigned (make-hasheq))
   (define numeric-results (make-hasheq))
@@ -387,6 +403,14 @@
             (hash-set! numeric-results dst op)]
            [(list 'call (or '$add1 '$sub1) _) (set! unary-step? #t)]
            [_ (void)])]
+        [(list* 'loop _)
+         (unless (eq? w body) (set! nested? #t))]
+        [(list 'br label)
+         (when (eq? label outer-label) (set! back-edges (add1 back-edges)))]
+        [(list 'call '$zero? (list 'local.get name))
+         (record-use! name 'test)]
+        [(list 'call '$-/2 (list 'local.get name) (== one))
+         (record-use! name 'step)]
         [(list 'local.get x) (hash-update! reads x add1 0)]
         [(list* 'struct.new '$Flonum _) (set! floats? #t)]
         [(list* (or 'call 'return_call) (or '$vector-ref '$vector-set!) _) (set! vectors? #t)]
@@ -437,6 +461,9 @@
                                      (local.get ,rem/tag)
                                      (i32.lt_s (local.get ,rem/tag) (i32.const 0))))))
           ,w)]
+      [(list 'call '$-/2 (and x (list 'local.get (? countdown?))) (== one))
+       (hash-set! used '$loop-fx-dec #t)
+       (list 'call '$loop-fx-dec x)]
       [(list (and kind (or 'call 'return_call)) '$+/2 (? fixnum-candidate? x) (== one))
        (hash-set! used '$loop-fx-inc #t)
        (list kind '$loop-fx-inc x)]
@@ -462,6 +489,10 @@
       [(? pair?) (map rewrite w)]
       [_ w]))
   (scan body)
+  ;; Keep simple loops small, even when another optimization requests a rewrite.
+  (define countdowns?
+    (and outer-label (or nested? (> back-edges 1)) countdown-uses
+         (for/or ([use (in-hash-values countdown-uses)]) (eq? use 'both))))
   ;; Try literal-seeded reductions before registering helpers. The cold
   ;; fallback can use the original calls without pulling in extra functions.
   (define seeded?
@@ -509,7 +540,7 @@
      (if (null? prep)
          (rewrite body)
          `(block ,@prep (loop ,label ,@(map rewrite (cdr fast)))))]
-    [increments? (rewrite body)]
+    [(or increments? countdowns?) (rewrite body)]
     [else body]))
 
 ;; recursive-fixnum-helper : symbol? symbol? symbol? -> datum?

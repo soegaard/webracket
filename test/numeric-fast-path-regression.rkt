@@ -81,6 +81,19 @@
            (inspect -3 -3) (inspect 536870912 536870911)
            (inspect 1/2 0.5) (inspect -0.0 0) (inspect +nan.0 1))))
 
+(define countdown-loop
+  '(let ()
+     (define (walk x)
+       (let loop ([n x] [remaining 2])
+         (cond
+           [(zero? n) (list 'end n)]
+           [(equal? remaining 2) (loop n 1)]
+           [(equal? remaining 0) (list 'cutoff n)]
+           [else (loop (- n 1) (sub1 remaining))])))
+     (list (walk 0) (walk 1) (walk -1)
+           (walk -536870912) (walk -536870913) (walk 536870912)
+           (walk 2.0) (walk 3/2))))
+
 (define numeric-loop
   '(let ()
      (define (update v limit)
@@ -971,6 +984,30 @@
           (define pattern (regexp (string-append "[(]func [$]loop-fx-" name " ")))
           (check-equal? (length (regexp-match* pattern wat)) 1 name))
         (check-equal? (length (regexp-match* #rx"call [$]loop-fx-inc " wat)) 2))
+      (test-case "multiple back edges share a checked decrement with overflow fallback"
+        (define wat (check-program work "countdown" countdown-loop))
+        (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 1))
+      (test-case "nested imperative and functional loops share one decrement helper"
+        (define kernel (file->list (build-path repo "benchmarks/closures/kernels/nestedloop.sch")))
+        (define wat
+          (check-program work "nested-countdown"
+            `(let () ,@kernel (list (imperative-loops 3) (functional-loops 3)))))
+        (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 12))
+      (test-case "countdown specialization requires a shared local and enough loop control flow"
+        (define test '(call $zero? (local.get $n)))
+        (define step '(call $-/2 (local.get $n) (ref.i31 (i32.const 2))))
+        (for ([body (in-list
+                     `((loop $l ,test ,step (br $l))
+                       (loop $l ,test ,step (block $exit (br $exit)) (br $l))
+                       (loop $l ,test ,step (call $+/2 (local.get $i) (ref.i31 (i32.const 2))) (br $l))
+                       (loop $l (call $zero? (local.get $i)) ,step (loop $inner (br $inner)))
+                       (loop $l ,test (call $-/2 (local.get $n) (ref.i31 (i32.const 4)))
+                             (loop $inner (br $inner)))))])
+          (define used (make-hasheq))
+          (optimize-numeric-loop body used make-hasheq gensym)
+          (check-false (hash-has-key? used '$loop-fx-dec))))
       (test-case "a plain comparison alone does not request an integer helper"
         (define body '(return_call $=/2 (local.get $x) (local.get $y)))
         (define used (make-hasheq))
