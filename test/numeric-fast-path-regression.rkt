@@ -1339,7 +1339,32 @@
         (for ([split? '(#t #f)])
           (define wat (check-program work (if split? "mask-loop" "mask-full") program split?))
           (check-regexp-match #rx"loop [$]stride[.]next" wat)
-          (check-regexp-match #rx"array[.]set [$]I8Array" wat)))
+          (define hot (regexp-match #px"loop [$]stride[.]next.*?br [$]stride[.]next" wat))
+          (check-not-false hot)
+          (check-regexp-match #rx"array[.]set [$]I8Array" (car hot))
+          (check-equal? (length (regexp-match* #rx"array[.]len" (car hot))) 1)
+          (check-false (regexp-match? #rx"ref[.]test|[$]immutable|i31[.]get|i32[.]gt_u" (car hot)))))
+      (test-case "distinct buffers and indices keep independent bounds checks"
+        (define wat
+          (check-program work "distinct-checks"
+            '(let ()
+               (define (copy! src dst n)
+                 (let loop ([i 0])
+                   (when (< i n)
+                     (bytes-set! dst i (bitwise-xor (bytes-ref src i) (bytes-ref src (+ i 1))))
+                     (loop (+ i 1)))))
+               (define (probe src dst n)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                   (copy! src dst n) 'ok))
+               (define a (bytes 2 4 8 16))
+               (define b (bytes 0 0))
+               (list (probe a b 3) (bytes-ref b 0) (bytes-ref b 1)
+                     (probe a a 4) (bytes-ref a 2) (bytes-ref a 3)
+                     (probe #"abcd" b 2) (probe a #"ab" 2)
+                     (probe 'unused 'unused 0)))))
+        (define hot (regexp-match #px"loop [$]stride[.]next.*?br [$]stride[.]next" wat))
+        (check-not-false hot)
+        (check-equal? (length (regexp-match* #rx"array[.]len" (car hot))) 3))
       (test-case "a failed guard retries only the current iteration before the store"
         (define wat
           (check-program work "retry-byte"

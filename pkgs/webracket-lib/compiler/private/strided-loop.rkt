@@ -10,19 +10,22 @@
 ;;   boxed locals alone. On success resume the original loop at its exit
 ;;   test so the existing code still handles the result and continuation.
 (define (strided-prefix counter limit stride fresh ops)
-  ;; operand : (or/c natural? symbol?) -> (values list? datum?)
+  ;; operand : (or/c natural? symbol?) [boolean?] -> (values list? datum?)
   ;;   Only decode validated, nonnegative fixnums. Literal bounds and
   ;;   strides have already been checked by the caller.
-  (define (operand x)
+  (define (operand x [cache? #t])
     (cond
       [(exact-integer? x) (values '() `(i32.const ,x))]
       [else
        (define bits `(i31.get_s (ref.cast (ref i31) (local.get ,x))))
        (define sign-or-tag (bitwise-ior (- (expt 2 31)) fixnum-mask))
+       (define raw (and cache? (fresh 'i32)))
+       (define value `(i32.shr_u ,bits (i32.const ,fixnum-shift)))
        (values `((br_if $stride.slow (i32.eqz (ref.test (ref i31) (local.get ,x))))
-                 (br_if $stride.slow (i32.and ,bits (i32.const ,sign-or-tag))))
-               `(i32.shr_u ,bits (i32.const ,fixnum-shift)))]))
-  (define-values (check-start start) (operand counter))
+                 (br_if $stride.slow (i32.and ,bits (i32.const ,sign-or-tag)))
+                 ,@(if raw `((local.set ,raw ,value)) '()))
+               (if raw `(local.get ,raw) value))]))
+  (define-values (check-start start) (operand counter #f))
   (define-values (check-limit end)   (operand limit))
   (define-values (check-step step)   (operand stride))
   (define index (fresh 'i32))
@@ -68,28 +71,53 @@
                          (local.set ,raw (i32.shr_s ,bits (i32.const ,fixnum-shift))))
                        guards))
            `(local.get ,raw)))]))
+  (define arrays (make-hasheq))
+  (define checked (make-hash))
+  ;; storage : symbol? -> datum?
+  ;;   No call or rebinding can replace the storage in this region. A failed
+  ;;   preflight simply runs the ordinary loop, even if it takes zero steps.
+  (define (storage name)
+    (hash-ref! arrays name
+      (lambda ()
+        (define b   `(local.get ,name))
+        (define arr (fresh '(ref $I8Array)))
+        (set! guards
+              (cons `((br_if $stride.slow (i32.eqz (ref.test (ref $Bytes) ,b)))
+                      (local.set ,arr (struct.get $Bytes $bs (ref.cast (ref $Bytes) ,b))))
+                    guards))
+        `(local.get ,arr))))
+  ;; check-index : list? datum? datum? -> list?
+  ;;   Share only the same storage and index definition. Each check executes
+  ;;   on every iteration, before the first matching memory access.
+  (define (check-index key arr idx)
+    (cond
+      [(hash-ref checked key #f) '()]
+      [else
+       (hash-set! checked key #t)
+       `((br_if $stride.resume (i32.ge_u ,idx (array.len ,arr))))]))
   ;; emit : list? -> list?
   ;;   No fallible instruction may follow the final store.
   (define (emit instruction)
-    (match-define (list slot op args) instruction)
+    (match-define (list slot op args bound) instruction)
     (define dst (and (not (eq? op 'bytes-set!)) (fresh 'i32)))
     (define result `(local.get ,dst))
     (when dst (hash-set! words slot result))
     (case op
       [(bytes-ref bytes-set!)
-       (define b   `(local.get ,(car args)))
-       (define bs  `(ref.cast (ref $Bytes) ,b))
-       (define arr `(struct.get $Bytes $bs ,bs))
-       (define idx (word (cadr args)))
-       `((br_if $stride.resume (i32.eqz (ref.test (ref $Bytes) ,b)))
-         (br_if $stride.resume (i32.ge_u ,idx (array.len ,arr)))
-         ,@(cond
-             [dst `((local.set ,dst (array.get_u $I8Array ,arr ,idx)))]
-             [else
-              (define v (word (caddr args)))
-              `((br_if $stride.resume (struct.get $Bytes $immutable ,bs))
-                (br_if $stride.resume (i32.gt_u ,v (i32.const 255)))
-                (array.set $I8Array ,arr ,idx ,v))]))]
+       (define name (car args))
+       (define arr  (storage name))
+       (define idx  (word (cadr args)))
+       (define test (check-index (list name (cadr args)) arr idx))
+       (cond
+         [dst `(,@test (local.set ,dst (array.get_u $I8Array ,arr ,idx)))]
+         [else
+          (define v (word (caddr args)))
+          (define bs `(ref.cast (ref $Bytes) (local.get ,name)))
+          (set! guards (cons `((br_if $stride.slow (struct.get $Bytes $immutable ,bs))) guards))
+          `(,@test
+            ,@(if (and (exact-nonnegative-integer? bound) (<= bound 255)) '()
+                  `((br_if $stride.resume (i32.gt_u ,v (i32.const 255)))))
+            (array.set $I8Array ,arr ,idx ,v))])]
       [(bitwise-not) `((local.set ,dst (i32.xor ,(word (car args)) (i32.const -1))))]
       [(arithmetic-shift)
        (define x (word (car args)))

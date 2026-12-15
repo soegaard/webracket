@@ -19457,11 +19457,12 @@
                       (reject #f))]
                  [(or (list 'bytes-ref b _) (list 'bytes-set! b _ _))
                   (when (or leaf? (not (symbol? b)) (hash-has-key? bounds b)) (reject #f))
-                  255]
+                  ;; For a store, retain the bound of its input value.
+                  (if store? (fact (caddr args)) 255)]
                  [_ (reject #f)]))
              (define slot (gensym))
              (hash-set! bounds slot result)
-             (set! ops (cons (list slot op args) ops))
+             (set! ops (cons (list slot op args result) ops))
              slot]
             [else (reject #f)]))
         (walk body (hasheq) #f #t)
