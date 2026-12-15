@@ -172,6 +172,7 @@
   (define updates (hash-ref used 'product-updates #f))
   (define fallbacks (hash-ref used 'numeric-fallbacks #f))
   (define requested (make-hasheq))
+  (define reuse-inc? (hash-ref used '$loop-fx-inc #f))
   ;; rewrite : datum? -> datum?
   ;;   Keep the original argument positions and the tail-call convention.
   (define (rewrite w)
@@ -180,6 +181,13 @@
       ;; Only skip the actual subtrees retained by earlier optimizations.
       ;; If an intervening pass rebuilt one, the usual checked rewrite is safe.
       [(and fallbacks (hash-has-key? fallbacks w)) w]
+      ;; Loop helpers have already been emitted. Reuse an existing increment
+      ;; that falls back to binary addition on overflow or a non-fixnum.
+      [(and reuse-inc?
+            (match w
+              [(list (and kind (or 'call 'return_call)) '$+/2 (and x (list 'local.get _)) (== one))
+               (list kind '$loop-fx-inc x)]
+              [_ #f])) => values]
       [(literal-product-target w)
        => (lambda (target)
             (hash-set! requested target #t)

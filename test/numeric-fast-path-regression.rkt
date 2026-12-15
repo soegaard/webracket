@@ -480,6 +480,41 @@
         (for ([split? '(#t #f)])
           (define wat (check-program work (if split? "chain" "chain-core") program split?))
           (check-true (string-contains? wat "$mixed.slow"))))
+      (test-case "literal product workers reuse an existing checked increment"
+        (define program
+          '(let ()
+             (define (scale x)
+               (define next (+ x 1))
+               (* 0.5 next))
+             (define (try x)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (scale x)))
+             (define (collect xs n)
+               (let loop ([i 0] [out '()])
+                 (if (= i n) out
+                     (loop (+ i 1) (cons (try (vector-ref xs i)) out)))))
+             (define xs (vector -536870912 -1 536870910 536870911 536870912 1/2 -1.5 #f 'bad))
+             (collect xs (vector-length xs))))
+        (define wat (check-program work "shared-increment" program))
+        (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-inc " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-inc " wat)) 2))
+      (test-case "late increments preserve tail calls and protected fallback trees"
+        (define one '(ref.i31 (i32.const 2)))
+        (define x '(local.get $x))
+        (define add `(call $+/2 ,x ,one))
+        (define tail `(return_call $+/2 ,x ,one))
+        (define protected (list 'call '$+/2 x one))
+        (define other `(call $+/2 ,x (ref.i31 (i32.const 4))))
+        (define body `((func $f ,add ,protected ,other ,tail) (func $g ,add)))
+        (define used (make-hasheq))
+        (hash-set! used 'literal-products (hasheq '$f #t))
+        (hash-set! used 'numeric-fallbacks (hasheq protected #t))
+        (check-equal? (specialize-literal-products body used) body)
+        (check-false (hash-has-key? used '$loop-fx-inc))
+        (hash-set! used '$loop-fx-inc #t)
+        (check-equal? (specialize-literal-products body used)
+                      `((func $f (call $loop-fx-inc ,x) ,protected ,other
+                               (return_call $loop-fx-inc ,x))
+                        (func $g ,add))))
       (test-case "mixed arithmetic requires private temporaries and pure adjacent consumers"
         (define product '(call $*/2 (local.get $x) (struct.new $Flonum (i32.const 0) (f64.const -0.5))))
         ;; lower : datum? -> datum?
