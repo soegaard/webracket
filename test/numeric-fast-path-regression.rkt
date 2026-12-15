@@ -104,6 +104,16 @@
      (map (lambda (m) (clear (make-bytes 2 255) m))
           '(-1099511627777 -1 0 128 255 256 1099511627777))))
 
+(define many-byte-accesses
+  `(let ([a (make-bytes 2 255)])
+     (let loop ([i 0])
+       (if (= i 2)
+           (bytes-ref a 0)
+           (begin
+             ,@(for/list ([k (in-range 16)])
+                 `(bytes-set! a i (bitwise-and (bytes-ref a i) ,(+ 128 k))))
+             (loop (+ i 1)))))))
+
 (define integer-shifts
   '(let ()
      (define (shifts x)
@@ -1185,7 +1195,26 @@
                       (call $bytes-ref (local.get $b) (ref.i31 (i32.const -2)))
                       (call $bytes-set! (local.get $b) (local.get $i) (call $get))
                       (call $bytes-set! (local.get $b) (local.get $i) (ref.i31 (i32.const 512))))])
-          (check-equal? (specialize-byte-access form (hasheq)) form)))
+          (check-equal? (specialize-byte-access form (hasheq) (make-hasheq) form) form)))
+      (test-case "the byte access limit counts distinct sites and keeps helpers generic"
+        (define used (make-hasheq))
+        (define read '(call $bytes-ref (local.get $b) (local.get $i)))
+        (define write '(call $bytes-set! (local.get $b) (local.get $i) (local.get $v)))
+        (define bounds (hasheq '$i 7 '$v 255))
+        (for* ([pass (in-range 2)] [site '(first second third)])
+          (check-equal? (car (specialize-byte-access read bounds used site)) 'block))
+        (check-equal? (byte-access-helpers used) '())
+        (check-equal? (cadr (specialize-byte-access write bounds used 'fourth)) '$byte-write)
+        (define helpers (byte-access-helpers used))
+        (check-equal? (map cadr helpers) '($byte-write))
+        (check-regexp-match #rx"i32.gt_u " (format "~s" helpers))
+        (check-regexp-match #rx"ref.test [(]ref i31[)] [(]local.get [$]i[)]" (format "~s" helpers)))
+      (test-case "many byte accesses share one checked reader and writer"
+        (define wat (check-program work "shared-bytes" many-byte-accesses))
+        (check-equal? (length (regexp-match* #rx"block [$]byte-ok " wat)) 5)
+        (for ([name '("byte-read" "byte-write")])
+          (check-equal? (length (regexp-match* (regexp (string-append "func [$]" name " ")) wat)) 1)
+          (check-regexp-match (regexp (string-append "call [$]" name " ")) wat)))
       (test-case "arithmetic shifts saturate right counts and promote left overflow"
         (void (check-program work "integer-shifts" integer-shifts)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
@@ -1579,5 +1608,5 @@
                                                       ,butterflies ,countdown-loop
                                                       ,bitwise-integers ,integer-shifts
                                                       ,bounded-shifts ,unbounded-shifts ,guarded-bits
-                                                      ,byte-loop) #f))))
+                                                      ,byte-loop ,many-byte-accesses) #f))))
     (lambda () (delete-directory/files work))))

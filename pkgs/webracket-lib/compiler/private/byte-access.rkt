@@ -5,7 +5,7 @@
          (only-in "immediates.rkt" fixnum-mask fixnum-shift)
          (only-in "wasm-utils.rkt" imm))
 
-(provide specialize-byte-access)
+(provide specialize-byte-access byte-access-helpers)
 
 ;; A signed i31 read extends the sign into bit 31. Test it together with
 ;; the low tag bit before shifting an index to the right.
@@ -41,9 +41,26 @@
                                              (i32.const ,fixnum-shift)))))]))
      ,call))
 
-;; specialize-byte-access : datum? hash? -> datum?
-;;   Duplicate only local reads and valid literal indexes or bytes.
-(define (specialize-byte-access call bounds)
+;; Limit repeated guards in large modules. Count IR nodes by identity
+;; because lowering can visit the same application more than once.
+(define inline-site-limit 3)
+
+;; specialize-byte-access : datum? hash? hash? any/c -> datum?
+;;   Inline the first few eligible sites and share subsequent checked paths.
+(define (specialize-byte-access call bounds used site)
+  ;; lower : datum? datum? (or/c datum? #f) -> datum?
+  ;;   Share code without carrying site-specific range facts into the helper.
+  (define (lower b i v)
+    (define sites (hash-ref! used 'byte-sites make-hasheq))
+    (cond
+      [(or (< (hash-count sites) inline-site-limit) (hash-has-key? sites site))
+       (hash-set! sites site #t)
+       (byte-access call b i v bounds)]
+      [else
+       (define helper (if v '$byte-write '$byte-read))
+       (hash-set! used helper #t)
+       `(call ,helper ,@(cddr call))]))
+
   ;; eligible? : datum? (or/c #f exact-nonnegative-integer?) -> boolean?
   ;;   Reject nonlocal expressions and literals known to require the runtime.
   (define (eligible? arg maximum)
@@ -54,8 +71,21 @@
   (match call
     [`(call $bytes-ref ,(and b `(local.get ,_)) ,i)
      #:when (eligible? i #f)
-     (byte-access call b i #f bounds)]
+     (lower b i #f)]
     [`(call $bytes-set! ,(and b `(local.get ,_)) ,i ,v)
      #:when (and (eligible? i #f) (eligible? v 255))
-     (byte-access call b i v bounds)]
+     (lower b i v)]
     [_ call]))
+
+;; byte-access-helpers : hash? -> (listof datum?)
+;;   Emit at most one checked reader and writer per module, in stable order.
+(define (byte-access-helpers used)
+  (for/list ([name '($byte-read $byte-write)] #:when (hash-ref used name #f))
+    (define write? (eq? name '$byte-write))
+    (define args   (if write? '($b $i $v) '($b $i)))
+    (define call   `(call ,(if write? '$bytes-set! '$bytes-ref)
+                         ,@(for/list ([a args]) `(local.get ,a))))
+    `(func ,name ,@(for/list ([a args]) `(param ,a (ref eq)))
+           (result (ref eq))
+           ,(byte-access call '(local.get $b) '(local.get $i)
+                         (and write? '(local.get $v)) (hasheq)))))

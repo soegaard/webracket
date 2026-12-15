@@ -20779,7 +20779,7 @@
          [(memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not))
           (specialize-bitwise generic-work operand-bounds)]
          [(and (memq sym '(bytes-ref bytes-set!)) (not (hash-empty? loop-parameters)))
-          (specialize-byte-access generic-work operand-bounds)]
+          (specialize-byte-access generic-work operand-bounds used-loop-helpers ce)]
          [else generic-work]))
      (record-used-primitives-in-wat! work)
 
@@ -22207,6 +22207,7 @@
                                      (scalar-signature-params sig)))
                 (if needs-literal-division? (list (literal-division-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
+                (byte-access-helpers used-loop-helpers)
                 (specialize-vector-loops
                  (specialize-arithmetic-calls
                   (specialize-affine-calls recursive-functions affine-producers scalar-loops)
