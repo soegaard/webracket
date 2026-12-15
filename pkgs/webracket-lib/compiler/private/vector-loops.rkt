@@ -75,7 +75,10 @@
                          [`(local.get ,src) (consume src)]
                          [`(call $loop-fx-inc (local.get ,src)) `(inc ,(consume src))]
                          [`(call ,op (local.get ,a) (local.get ,b))
-                          `(,op ,(consume a) ,(consume b))]
+                          ;; Both entries have generic addition semantics.
+                          ;; Normalize only the reduction summary, preserving the fallback.
+                          (define operation (if (eq? op '$loop-fx-add) '$+/2 op))
+                          `(,operation ,(consume a) ,(consume b))]
                          [_ (reject #f)]))]
            [_ (reject #f)]))
        (define update (consume next))
@@ -648,6 +651,29 @@
 
 (module+ test
   (require rackunit)
+  (test-case "guarded additions preserve strided reduction recognition and fallback"
+    (define loop
+      '(loop $again (result (ref eq))
+         (local.set $done (call $loop-fx-eq (local.get $k) (local.get $n)))
+         (if (result (ref eq)) (ref.eq (local.get $done) (global.get $false))
+             (then
+              (local.set $next (call $loop-fx-inc (local.get $k)))
+              (local.set $idx (call $loop-fx-add (local.get $base) (local.get $k)))
+              (local.set $x (call $loop-vector-ref (local.get $a) (local.get $idx)))
+              (local.set $y (call $loop-vector-ref (local.get $b) (local.get $k)))
+              (local.set $p (call $*/2 (local.get $x) (local.get $y)))
+              (local.set $r (call $loop-fx-add (local.get $sum) (local.get $p)))
+              (local.set $k (local.get $next))
+              (local.set $sum (local.get $r))
+              (br $again))
+             (else (return (local.get $sum))))))
+    (define result
+      (reduction `((local.set $k ,(Imm 0))
+                   (local.set $sum (struct.new $Flonum (i32.const 0) (f64.const 0.0)))
+                   ,loop)
+                 '($a $b $n $base)))
+    (check-regexp-match #rx"loop [$]range[.]reduce" (format "~s" result))
+    (check-equal? (last result) loop))
   (define projections (hasheq '$x 0 '$y 1))
   (define constructors (hasheq '$make 2))
   (define fields
