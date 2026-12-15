@@ -19397,15 +19397,95 @@
               (id=? x1 label) (id=? x x2) (strided-operand ae counter))]
         [else #f]))
 
+    ;; strided-effect : Expr -> (or/c #f list?)
+    ;;   Build a bounded sequence of scalar operations ending in one byte
+    ;;   store. All guards can then retry this iteration without replaying
+    ;;   a write. Each helper has a separate environment and cannot call out.
+    (define (strided-effect body)
+      (let/ec reject
+        (define left 16)
+        (define ops '())
+        (define bounds (make-hasheq))
+        ;; fact : datum? -> (or/c natural? 'signed-fixnum)
+        ;;   External numeric operands will be guarded on entry.
+        (define (fact v)
+          (if (exact-nonnegative-integer? v) v (hash-ref bounds v 'signed-fixnum)))
+        ;; walk : Expr hash? boolean? boolean? -> symbol?
+        ;;   Preserve the evaluation order of every intermediate operation.
+        (define (walk e env leaf? store?)
+          (when (zero? left) (reject #f))
+          (set! left (sub1 left))
+          ;; arg : AExpr -> (or/c symbol? integer?)
+          ;;   Do not substitute any caller locals into a helper except its argument.
+          (define (arg a)
+            (nanopass-case (LANF+closure AExpr) a
+              [(quote ,s ,d)
+               (define n (datum-value d))
+               (if (wr-signed-fixnum? n) n (reject #f))]
+              [,x
+               (define name (LocalVar x))
+               (or (hash-ref env name #f)
+                   (and (not leaf?) (local-variable? x) (eq? (classify x) 'local) name)
+                   (reject #f))]
+              [else (reject #f)]))
+          (nanopass-case (LANF+closure Expr) e
+            [(let-values ,s (((,x) ,ce)) ,e0)
+             (define value (walk ce env leaf? #f))
+             (walk e0 (hash-set env (LocalVar x) value) leaf? store?)]
+            [(known0app ,s ,l ,ar ,ae)
+             (when (or store? leaf? (not (= ar 1))) (reject #f))
+             (define cab (hash-ref flow-bodies (syntax-e (variable-id l)) #f))
+             (unless cab (reject #f))
+             (nanopass-case (LANF+closure ConvertedAbstraction) cab
+               [(λ ,s0 ,ar0 (formals (,x)) ,e0)
+                (unless (= ar0 1) (reject #f))
+                (walk e0 (hasheq (LocalVar x) (arg ae)) #t #f)]
+               [else (reject #f)])]
+            [(primapp ,s ,pr ,ae ...)
+             (define op (primitive-symbol pr))
+             (unless (eq? store? (eq? op 'bytes-set!)) (reject #f))
+             (define args (map arg ae))
+             (define result
+               (match (cons op args)
+                 [(list 'bitwise-not _) 'signed-fixnum]
+                 [(list (or '+ '-) _ _) 'signed-fixnum]
+                 [(list (or 'bitwise-and 'bitwise-ior 'bitwise-xor) x y)
+                  (integer-result-fact op (fact x) (fact y))]
+                 [(list 'arithmetic-shift x y)
+                  (or (and (exact-integer? y) (negative? y) 'signed-fixnum)
+                      (integer-result-fact op (fact x) (fact y))
+                      (reject #f))]
+                 [(or (list 'bytes-ref b _) (list 'bytes-set! b _ _))
+                  (when (or leaf? (not (symbol? b)) (hash-has-key? bounds b)) (reject #f))
+                  255]
+                 [_ (reject #f)]))
+             (define slot (gensym))
+             (hash-set! bounds slot result)
+             (set! ops (cons (list slot op args) ops))
+             slot]
+            [else (reject #f)]))
+        (walk body (hasheq) #f #t)
+        (reverse ops)))
+
     ;; strided-body : Expr variable? variable? AExpr procedure? -> (or/c #f datum?)
     ;;   Only the continuing arm is specialized. A failed proof emits nothing.
     (define (strided-body body label counter bound fresh)
       (define limit (strided-operand bound counter))
-      (define stride (strided-step body label counter))
-      (and limit stride (not (equal? stride 0))
-           (begin
-             (set! stride-budget (sub1 stride-budget))
-             (strided-prefix (LocalVar counter) limit stride fresh))))
+      ;; try : (or/c #f Expr) Expr -> (or/c #f datum?)
+      ;;   Check the recurrence before inspecting any side effects.
+      (define (try effect next)
+        (define stride (strided-step next label counter))
+        (and limit stride (not (equal? stride 0))
+             (let ([ops (if effect (strided-effect effect) '())])
+               (and ops
+                    (begin
+                      (set! stride-budget (sub1 stride-budget))
+                      (strided-prefix (LocalVar counter) limit stride fresh ops))))))
+      (let unwrap ([e body])
+        (nanopass-case (LANF+closure Expr) e
+          [(let-values ,s () ,e0) (unwrap e0)]
+          [(begin ,s ,e0 ,e1) (try e0 e1)]
+          [else (try #f e)])))
 
     ;; strided-loop : Expr variable? variable? procedure? -> (or/c #f datum?)
     ;;   Match a strict upper limit dominating a single back edge. Variables

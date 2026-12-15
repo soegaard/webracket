@@ -1322,6 +1322,57 @@
         (define wat (check-program work "strided-end" program))
         (check-regexp-match #rx"loop [$]stride[.]next" wat)
         (check-regexp-match #rx"call [$][+]/2 " wat))
+      (test-case "unboxed byte loops accept pure leaves and signed masks"
+        (define program
+          '(let ()
+             (define (flag bit) (arithmetic-shift 1 (bitwise-and bit 7)))
+             (define (clear a start n step)
+               (let loop ([i start])
+                 (when (< i n)
+                   (let ([k (arithmetic-shift i -3)])
+                     (bytes-set! a k (bitwise-and (bytes-ref a k) (bitwise-not (flag i)))))
+                   (loop (+ i step)))))
+             (define b (make-bytes 4 255))
+             (clear #f 4 4 #f)
+             (clear b 1 32 3)
+             (list (bytes-ref b 0) (bytes-ref b 1) (bytes-ref b 2) (bytes-ref b 3))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "mask-loop" "mask-full") program split?))
+          (check-regexp-match #rx"loop [$]stride[.]next" wat)
+          (check-regexp-match #rx"array[.]set [$]I8Array" wat)))
+      (test-case "a failed guard retries only the current iteration before the store"
+        (define wat
+          (check-program work "retry-byte"
+            '(let ()
+               (define (add! b n delta)
+                 (let loop ([i 0])
+                   (if (>= i n) i
+                       (begin
+                         (bytes-set! b i (+ (bytes-ref b i) delta))
+                         (loop (+ i 1))))))
+               (define (update b n delta)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                   (add! b n delta)))
+               (define b (bytes 8 9 10))
+               (list (update b 4 1) (bytes-ref b 0) (bytes-ref b 2)
+                     (update b 3 246) (bytes-ref b 0) (bytes-ref b 1)
+                     (update b 1 536870911) (update b 2 -300)
+                     (update b 2 #f) (update #f 2 1) (update #"abc" 2 1)
+                     (update #f 0 #f)))))
+        (check-regexp-match #rx"loop [$]stride[.]next" wat))
+      (test-case "a helper with observable effects stays on the ordinary path"
+        (define wat
+          (check-program work "effectful-byte"
+            '(let ()
+               (define b (make-bytes 4))
+               (define calls 0)
+               (define (value i) (set! calls (+ calls 1)) (bitwise-and i 7))
+               (let loop ([i 0])
+                 (when (< i 4)
+                   (bytes-set! b i (value i))
+                   (loop (+ i 1))))
+               (list calls (bytes-ref b 3)))))
+        (check-false (regexp-match? #rx"loop [$]stride[.]next" wat)))
       (test-case "a changing stride must not be hoisted"
         (define wat
           (check-program work "changing-step"
