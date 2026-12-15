@@ -507,7 +507,9 @@
        (list kind '$loop-fx-inc x)]
       [(list (and kind (or 'call 'return_call)) '$+/2
              (and x (list 'local.get a)) (and y (list 'local.get b)))
-       #:when (and integer-uses (not floats?) (not flonum-seed?)
+       #:when (and integer-uses (not floats?)
+                   (not (hash-has-key? flonum-seeds a))
+                   (not (hash-has-key? flonum-seeds b))
                    (or (and destination (hash-ref integer-uses destination #f)
                             (= (hash-ref assigned destination 0) 1))
                        (and (hash-ref integer-uses a #f) (hash-ref integer-uses b #f)))
@@ -540,14 +542,16 @@
   (define countdowns?
     (and outer-label (or nested? (> back-edges 1)) countdown-uses
          (for/or ([use (in-hash-values countdown-uses)]) (eq? use 'both))))
+  ;; A vector loop can have an integer index and a flonum accumulator.
+  ;; Keep the index eligible even when both occur in the same reduction.
+  (define flonum-seeds (make-hasheq))
+  (for ([store (in-list initial)])
+    (match store
+      [`(local.set ,name (struct.new $Flonum . ,_)) (hash-set! flonum-seeds name #t)]
+      [_ (void)]))
   ;; Try literal-seeded reductions before registering helpers. The cold
   ;; fallback can use the original calls without pulling in extra functions.
-  (define flonum-seed?
-    (for/or ([store (in-list initial)])
-      (match store
-        [`(local.set ,_ (struct.new $Flonum . ,_)) #t]
-        [_ #f])))
-  (define seeded? (and (not vectors?) flonum-seed?))
+  (define seeded? (and (not vectors?) (not (hash-empty? flonum-seeds))))
   (define seeded
     (and seeded?
          (begin

@@ -1078,6 +1078,8 @@
                      (probe v v 2 1 -1) (probe v v 10 0 536870911)
                      (probe v v 2 #t 1) (probe 'bad v 2 0 1)))))
         (check-regexp-match #rx"loop [$]range[.]reduce" wat)
+        ;; The fallback still specializes the strided index, never the sum.
+        (check-equal? (length (regexp-match* #rx"call [$]loop-fx-add " wat)) 1)
         (check-regexp-match #rx"i64[.]mul " wat))
       (test-case "partition handles self-swaps, duplicate keys, mixed keys and failing writes"
         (define kernel (file->list (build-path repo "benchmarks/closures/kernels/quicksort.sch")))
@@ -1249,6 +1251,17 @@
         (check-false (guarded? '(local.set $s (call $+/2 (local.get $i) (call $effect))) read))
         (parameterize ([current-debug-allocations? #t]) (check-false (guarded? sum read)))
         (parameterize ([current-debug-procedures? #t]) (check-false (guarded? sum shift))))
+      (test-case "flonum seeds override index hints on either operand in vector loops"
+        (for ([seed '($a $b $unrelated)])
+          (define used (make-hasheq))
+          (define body
+            '(loop $again
+               (local.set $s (call $+/2 (local.get $a) (local.get $b)))
+               (call $vector-ref (local.get $v) (local.get $s))))
+          (define initial
+            `((local.set ,seed (struct.new $Flonum (i32.const 0) (f64.const 0.0)))))
+          (optimize-numeric-loop body used make-hasheq gensym initial)
+          (check-equal? (hash-has-key? used '$loop-fx-add) (eq? seed '$unrelated))))
       (test-case "an optional index use keeps generic addition on overflow and type misses"
         (define program
           '(let ()
