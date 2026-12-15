@@ -18550,6 +18550,7 @@
          "private/unboxed-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
+         "private/bitwise.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
@@ -19156,6 +19157,32 @@
     (define binary-targets (make-hasheq))
     (define nullary-targets (make-hasheq))
     (define dispatch-types (make-hasheq))
+
+    ;; A generated operand has one definition and one use. Index bounds by
+    ;; the unique Wasm local only while lowering the operand's lexical body.
+    (define operand-bounds
+      (and (eq? (α-rename-mode) 'full)
+           (not (current-debug-allocations?)) (not (current-debug-procedures?))
+           (make-hasheq)))
+
+    ;; operand-bound : LANF+closure-CExpr -> (or/c #f exact-nonnegative-integer?)
+    ;;   Prove an inclusive nonnegative fixnum bound on normal return.
+    (define (operand-bound rhs)
+      (nanopass-case (LANF+closure CExpr) rhs
+        [(primapp ,s ,pr ,ae0 ,ae1)
+         (case (primitive-symbol pr)
+           [(bytes-ref) 255]
+           [(bitwise-and)
+            ;; The exact-integer fallback normalizes its result even when
+            ;; the unmasked input was a bignum.
+            (for/or ([arg (in-list (list ae0 ae1))])
+              (nanopass-case (LANF+closure AExpr) arg
+                [(quote ,s ,d)
+                 (define n (datum-value d))
+                 (and (wr-signed-fixnum? n) (>= n 0) n)]
+                [else #f]))]
+           [else #f])]
+        [else #f]))
 
     ;; register-handler-cache! : variable? LANF+closure-CExpr LANF+closure-Expr -> void?
     ;;   Recognize a singleton handler list immediately consumed by the catch* primitive.
@@ -20378,7 +20405,7 @@
                      (i32.const ,(length aes)))))
 
      (define spec (primitive-inline-spec-ref sym))
-     (define work
+     (define generic-work
        (cond
         [(syntax-property (variable-id pr) 'webracket-literal-pair)
          (inline-prim/fixed 'cons ae1 2)]
@@ -20738,6 +20765,10 @@
                     (if (primitive-arity-accepts? sym n)
                         `(call ,(Prim pr) ,@(primitive-direct-call-args sym aes))
                         (primapp-arity-error sym aes)))])])])]))
+     (define work
+       (if (and operand-bounds (eq? sym 'arithmetic-shift))
+           (specialize-bitwise generic-work operand-bounds)
+           generic-work))
      (record-used-primitives-in-wat! work)
 
      (define (tail-call-work work)
@@ -21236,7 +21267,8 @@
 
     [(let-values ,s (((,x** ...) ,ce*) ...) ,e)
      (let ()
-       (when (and (syntax? s) (syntax-property s operand-temp-key))
+       (define operand? (and (syntax? s) (syntax-property s operand-temp-key)))
+       (when operand?
          (register-handler-cache! (caar x**) (car ce*) e))
        (define initialize
          (for/list ([x* x**] [ce ce*])
@@ -21276,9 +21308,11 @@
                                 `(block
                                   ,(CExpr ce t <stat>)
                                   (drop (call $expect-zero-values ,(Reference t))))])))
-       (let* ([xs (map Var (append* x**))]            
-              [e  (Expr e dd cd)])
-         ; (displayln (list 'letv 'dd dd 'cd cd))
+       (define upper (and operand? operand-bounds (operand-bound (car ce*))))
+       (define key   (and upper (local-variable? (caar x**)) (LocalVar (caar x**))))
+       (when key (hash-set! operand-bounds key upper))
+       (let ([e (Expr e dd cd)])
+         (when key (hash-remove! operand-bounds key))
          `(block ,@(case cd
                      [(<stat>)          '()]
                      [(<expr> <return>) '((result (ref eq)))]

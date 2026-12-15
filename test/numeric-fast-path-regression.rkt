@@ -54,6 +54,27 @@
            (bits 1099511627776 -1099511627777)
            (apply bitwise-xor '(536870911 -1 255)))))
 
+(define bounded-shifts
+  '(let ()
+     (define (bits x)
+       (list (arithmetic-shift 1 (bitwise-and x 28))
+             (arithmetic-shift -1 (bitwise-and 29 x))
+             (arithmetic-shift -2 (bitwise-and x 0))))
+     (list (map bits '(0 28 29 -1 536870913 -1099511627777))
+           (arithmetic-shift (bytes-ref #"\377" 0) 21))))
+
+(define unbounded-shifts
+  '(let ()
+     (define (bits x)
+       (define y (bitwise-and x 7))
+       (set! y x)
+       (list (arithmetic-shift 1 y)
+             (arithmetic-shift 1 (bitwise-and x 29))
+             (arithmetic-shift -2 (bitwise-and 29 x))
+             (arithmetic-shift 1 (bitwise-and -1 x))))
+     (list (map bits '(-3 29 31 32))
+           (arithmetic-shift (bytes-ref #"\377" 0) 22))))
+
 (define integer-shifts
   '(let ()
      (define (shifts x)
@@ -1069,6 +1090,13 @@
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"
         (void (check-program work "bitwise-integers" bitwise-integers)))
+      (test-case "nonnegative mask and byte bounds prove signed shifts fit"
+        (define wat (check-program work "bounded-shifts" bounded-shifts))
+        (check-regexp-match #rx"i32.shl [(]i32.const 2[)] [(]i32.shr_u " wat)
+        (check-false (regexp-match? #rx"call [$]arithmetic-shift " wat)))
+      (test-case "unproven shifts retain overflow, sign and mutation semantics"
+        (define wat (check-program work "unbounded-shifts" unbounded-shifts))
+        (check-equal? (length (regexp-match* #rx"call [$]arithmetic-shift " wat)) 5))
       (test-case "arithmetic shifts saturate right counts and promote left overflow"
         (void (check-program work "integer-shifts" integer-shifts)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
@@ -1460,5 +1488,6 @@
         (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state
                                                       ,affine-values ,(affine-calls 3.0 +inf.0)
                                                       ,butterflies ,countdown-loop
-                                                      ,bitwise-integers ,integer-shifts) #f))))
+                                                      ,bitwise-integers ,integer-shifts
+                                                      ,bounded-shifts ,unbounded-shifts) #f))))
     (lambda () (delete-directory/files work))))
