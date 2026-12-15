@@ -20454,25 +20454,30 @@
           ;; on the general path, and evaluate both operands in source order.
           `(select (result (ref eq)) (global.get $true) (global.get $false)
                    (ref.eq ,@(AExpr* ae1)))]
-         [(or (and (eq? sym '+) (<= 3 (length ae1) 5))
-              (and (eq? sym '*) (= (length ae1) 3)))
-          ;; Match the runtime's left fold, including its exact identity.
-          ;; A later operand can move past a numeric check only if it cannot
-          ;; raise or have effects. Restrict products to three plain locals.
+         [(and (memq sym '(+ *)) (<= 3 (length ae1) 5))
+          ;; The first operand still runs before the first arithmetic check.
+          ;; Only subsequent operands need to be safe to move across a check.
           (define sum? (eq? sym '+))
           (define args (AExpr* ae1))
+          ;; Keep products led by fixnum literals on the variadic path.
+          ;; Folding them slowed down the integer range-query workload.
+          (define fold-first?
+            (or sum?
+                (nanopass-case (LANF+closure AExpr) (car ae1)
+                  [(quote ,s ,d) (flonum? (datum-value d))]
+                  [else #t])))
           ;; fold-operand? : datum? -> boolean?
-          ;;   Allow sums to use immediates and initialized captures as well.
+          ;;   Accept inert reads of locals, immediates and initialized captures.
           (define (fold-operand? arg)
             (match arg
               [`(local.get ,_) #t]
-              [`(ref.i31 (i32.const ,_)) sum?]
-              [`(array.get $Free (local.get $free) (i32.const ,_)) sum?]
+              [`(ref.i31 (i32.const ,_)) #t]
+              [`(array.get $Free (local.get $free) (i32.const ,_)) #t]
               [`(struct.get ,type ,_ (ref.cast (ref ,type) (local.get $clos)))
-               (and sum? (memq type '($Closure1 $Closure2 $Closure3)) #t)]
+               (and (memq type '($Closure1 $Closure2 $Closure3)) #t)]
               [_ #f]))
           (cond
-            [(andmap fold-operand? args)
+            [(and fold-first? (andmap fold-operand? (cdr args)))
              (define helper (if sum? '$+/2 '$*/2))
              (for/fold ([acc (Imm (if sum? 0 1))]) ([arg (in-list args)])
                `(call ,helper ,acc ,arg))]

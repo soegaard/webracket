@@ -753,14 +753,35 @@
                        (product (record 'bad) (record 2) (record 3)))))))
         (check-regexp-match #rx"call [$][*]/2 " wat)
         (check-false (regexp-match? #rx"call [$][*] " wat)))
-      (test-case "products with literals and wider products keep the variadic path"
+      (test-case "short products fold a leading flonum, locals and both capture layouts"
+        (define wat
+          (check-program work "short-products"
+            '(let ()
+               (define (scale a b) (* 0.5 a b))
+               (define (four a b c d) (* a b c d))
+               (define (small x) (lambda (a) (* a x 2)))
+               (define (large x y z w) (lambda (a) (* x y z w a)))
+               (list (scale 3 4) (scale 1/2 4) (scale 3+4i 2)
+                     (four 536870911 3 -2 1/2)
+                     ((small 7) 10) ((large 1 2 3 4) 5)))))
+        (check-regexp-match #rx"struct.new [$]ArrayClosure " wat)
+        (check-regexp-match #rx"call [$][*]/2 " wat)
+        (check-false (regexp-match? #rx"call [$][*] " wat)))
+      (test-case "short products evaluate later operands once in source order"
+        (check-program work "product-order"
+          '(let ([seen '()])
+             (define (record v) (set! seen (cons v seen)) v)
+             (define result (* 0.5 (record 2) (record 3) (record 4)))
+             (list result seen))))
+      (test-case "leading fixnums, later allocations and long products keep the variadic path"
         (define wat
           (check-program work "other-products"
             '(let ()
                (define (scale a b) (* 2 a b))
-               (define (four a b c d) (* a b c d))
-               (list (scale 3 4) (four 1 2 3 4)))))
-        (check-equal? (length (regexp-match* #rx"call [$][*] " wat)) 2))
+               (define (late a b) (* a 0.5 b))
+               (define (six a b c d e f) (* a b c d e f))
+               (list (scale 3 4) (late 3 4) (six 1 2 3 4 5 6)))))
+        (check-equal? (length (regexp-match* #rx"call [$][*] " wat)) 3))
       (test-case "loop sums use signed modulo with a guarded numeric fallback"
         (define program
           '(let ()
