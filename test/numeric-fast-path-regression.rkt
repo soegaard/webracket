@@ -729,6 +729,45 @@
         (define x '(local.get $x))
         (check-false (string-contains? (lower (chain x 2) '((local $fx.i32.0 i32))) "$fx.done"))
         (check-equal? (length (regexp-match* #rx"i32.ne" (lower (chain x 50)))) 10))
+      (test-case "fixnum fusion needs two saved validations and evidence of integer use"
+        ;; lower : datum? -> string?
+        ;;   Check the policy after helper selection.
+        (define (lower body)
+          (format "~s" (fuse-fixnum-regions `(func $f (result (ref eq)) ,body) (hasheq))))
+        (define x '(local.get $x))
+        (define y '(local.get $y))
+        (define product `(call $loop-fx-mul ,x ,y))
+        (define sum `(call $loop-fx-add (call $loop-fx-add (ref.i31 (i32.const 0)) ,x) ,y))
+        (define chain `(call $loop-fx-add ,product ,x))
+        ;; Each independent condition must hold, even for nested calls.
+        (for ([body (list sum chain `(call $loop-fx-inc ,product)
+                          `(call $loop-fx-add ,x (ref.i31 (i32.const 6))))])
+          (check-false (string-contains? (lower body) "$fx.done")))
+        (define early `(return_call $loop-fx-add ,x (ref.i31 (i32.const 6))))
+        (check-false (string-contains? (lower `(call $loop-fx-sub ,early ,x)) "$fx.done"))
+        (for ([op '($modulo $quotient $remainder)])
+          (define tail `(return_call ,op (local.get $t) (ref.i31 (i32.const 10))))
+          ;; store : datum? -> datum?
+          ;;   Place the result immediately before its integer consumer.
+          (define (store expr) `(block (result (ref eq)) (block (local.set $t ,expr)) ,tail))
+          (check-true (string-contains? (lower (store chain)) "$fx.done"))
+          (check-false (string-contains? (lower (store `(call $loop-fx-inc ,product))) "$fx.done")))
+        (check-true (string-contains? (lower `(call $loop-fx-sub ,product (ref.i31 (i32.const 6))))
+                                      "$fx.done")))
+      (test-case "fixnum code growth is bounded per function, including nested operations"
+        ;; repeat : integer? -> string?
+        ;;   Give one worker six independent regions of the same size.
+        (define (repeat size)
+          (define chain
+            (for/fold ([v '(ref.i31 (i32.const 6))]) ([i (in-range size)])
+              `(call $loop-fx-add ,v (local.get ,(string->symbol (format "$x~a" i))))))
+          (define body (append (make-list 5 `(drop ,chain)) (list chain)))
+          (format "~s" (fuse-fixnum-regions `(func $f (result (ref eq)) ,@body) (hasheq))))
+        (check-equal? (length (regexp-match* #rx"block [$]fx.done" (repeat 2))) 4)
+        (define large (repeat 10))
+        (define checks (length (regexp-match* #rx"i32.ne" large)))
+        (check-true (<= 10 checks 15))
+        (check-equal? (length (regexp-match* #rx"call [$]loop-fx-add " large)) 60))
       (test-case "mixed arithmetic requires private temporaries and pure adjacent consumers"
         (define product '(call $*/2 (local.get $x) (struct.new $Flonum (i32.const 0) (f64.const -0.5))))
         ;; lower : datum? -> datum?

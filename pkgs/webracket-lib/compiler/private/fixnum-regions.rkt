@@ -29,6 +29,23 @@
        [else #f])]
     [_ #f]))
 
+;; integer-use? : (or/c #f list?) -> boolean?
+;;   Use an immediate integer consumer as a hint only. All inputs are
+;;   still guarded, even in a region feeding modulo or quotient.
+(define (integer-use? store)
+  (match store
+    [(list id _ (list (or 'call 'return_call) (or '$modulo '$quotient '$remainder)
+                      (list 'local.get id) _) _) #t]
+    [_ #f]))
+
+;; instruction-cost : datum? -> exact-nonnegative-integer?
+;;   Count folded instructions in a bounded fast path. Counting type
+;;   annotations too gives a conservative allowance for reference tests.
+(define (instruction-cost w)
+  (cond
+    [(pair? w) (add1 (for/sum ([v (in-list (cdr w))]) (instruction-cost v)))]
+    [else 0]))
+
 ;; fuse-fixnum-regions : list? hash? -> list?
 ;;   Keep tagged intermediates in locals until the first failed guard.
 ;;   Only successful, effect-free operations can precede a failure, so
@@ -40,6 +57,9 @@
   (define locals   (make-hasheq))
   (define region-limit 4)
   (define remaining region-limit)
+  ;; Allow one full ten-operation region or several smaller ones.
+  ;; The original checked calls already exist and cost no extra space.
+  (define budget 320)
   ;; Count even uses in protected subtrees and stack-consuming writes.
   (let scan ([w f])
     (when (pair? w)
@@ -60,6 +80,8 @@
   (define (attempt start)
     (let/ec miss
       (define steps   0)
+      (define inputs  0)
+      (define nonzero-literal? #f)
       (define pending (make-hasheq))
       (define checked (make-hash))
       (define temps   null)
@@ -105,14 +127,16 @@
            (define tag (save! 'i32 `(,instr ,a ,b)))
            (guard! `(i32.ne ,tag (i31.get_s (ref.i31 ,tag))))
            tag]))
-      ;; operand : datum? -> datum?
+      ;; operand : datum? [boolean?] -> datum?
       ;;   Compute a signed tagged i32 or abandon the candidate.
-      (define (operand v)
+      (define (operand v [tail? #f])
         (when (hash-ref fallbacks v #f) (miss #f))
         (match v
           [`(ref.i31 (i32.const ,(? exact-integer? n)))
            (unless (and (even? n) (<= (imm most-negative-fixnum) n (imm most-positive-fixnum)))
              (miss #f))
+           ;; A leading zero in an n-ary sum says nothing about its inputs.
+           (unless (zero? n) (set! nonzero-literal? #t))
            `(i32.const ,n)]
           [`(local.get ,x)
            (cond
@@ -120,8 +144,11 @@
              [else (leaf v)])]
           [(? capture?) (leaf v)]
           [(? arithmetic?)
+           ;; A nested return_call exits the worker before its consumer.
+           (when (and (eq? (car v) 'return_call) (not tail?)) (miss #f))
            (set! steps (add1 steps))
            (when (> steps 10) (miss #f))
+           (set! inputs (+ inputs (if (pair? (cdddr v)) 2 1)))
            (define a (operand (caddr v)))
            (define b (if (pair? (cdddr v)) (operand (cadddr v)) `(i32.const ,(imm 1))))
            (combine (cadr v) a b)]
@@ -131,16 +158,26 @@
         (define store (head-store w))
         (define rhs   (if store (cadr store) w))
         (unless (arithmetic? rhs) (miss #f))
-        (define raw (operand rhs))
+        (define raw (operand rhs (not store)))
         (cond
           [(and (>= steps 2) (hash-empty? pending))
+           ;; Require two fewer operand validations on the successful
+           ;; path. Unit steps have just one input and no literal hint.
+           (unless (and (>= (- inputs (hash-count checked)) 2)
+                        (or nonzero-literal? (integer-use? store)))
+             (miss #f))
            (define exit
              (if (eq? (car rhs) 'return_call)
                  `(return (ref.i31 ,raw))
                  `(br $fx.done (ref.i31 ,raw))))
+           (define fast `(block $fx.slow ,@(reverse code) ,exit))
+           ;; Charge both block ends and the outer block as well.
+           (define cost (+ 3 (instruction-cost fast)))
+           (when (> cost budget) (miss #f))
+           (set! budget (- budget cost))
            (define result
              `(block $fx.done (result (ref eq))
-                (block $fx.slow ,@(reverse code) ,exit)
+                ,fast
                 ,@(reverse saved) ,rhs))
            (for ([t (in-list temps)]) (hash-set! locals (cadr t) t))
            (set! remaining (sub1 remaining))
