@@ -77,6 +77,27 @@
               (then (return (ref.i31 (,op (local.get $x/tag) (i32.const ,(imm 1)))))))))
      (return_call ,fallback (local.get $x) ,one)))
 
+;; fixnum-product-helper : -> datum?
+;;   Multiply one tagged and one untagged operand in i64. The product is
+;;   already tagged, so check the full signed i31 range before narrowing.
+(define (fixnum-product-helper)
+  (define bias (- (imm most-negative-fixnum)))
+  `(func $loop-fx-mul (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+     (local $x/tag i32) (local $y/tag i32) (local $product/tag i64)
+     (block $slow
+       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $x))))
+       (br_if $slow (i32.eqz (ref.test (ref i31) (local.get $y))))
+       (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+       (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+       (br_if $slow (i32.and (i32.or (local.get $x/tag) (local.get $y/tag)) (i32.const 1)))
+       (local.set $product/tag
+         (i64.mul (i64.extend_i32_s (local.get $x/tag))
+                  (i64.extend_i32_s (i32.shr_s (local.get $y/tag) (i32.const 1)))))
+       (br_if $slow (i64.ge_u (i64.add (local.get $product/tag) (i64.const ,bias))
+                              (i64.const ,(* 2 bias))))
+       (return (ref.i31 (i32.wrap_i64 (local.get $product/tag)))))
+     (return_call $*/2 (local.get $x) (local.get $y))))
+
 ;; twice-helper : -> datum?
 ;;   Double a tagged fixnum only when the product still fits. The signed
 ;;   tag already equals twice the integer, so test it against the untagged
@@ -190,6 +211,15 @@
 ;;   helpers still check both actual arguments and the result range.
 (define (arithmetic-hints f)
   (define hints (make-hasheq))
+  (define products '())
+  (define consumers (make-hasheq))
+  (define floating? #f)
+  ;; consume! : datum? -> void?
+  ;;   Mark inputs to a non-unit sum, difference, or integer operation.
+  (define (consume! x)
+    (match x
+      [`(local.get ,name) (hash-set! consumers name #t)]
+      [_ (void)]))
   ;; note! : symbol? symbol? -> void?
   ;;   Associate a local name with a likely representation.
   (define (note! name kind)
@@ -209,20 +239,36 @@
          (when (pair? (cddr w))
            (define rhs (caddr w))
            (cond
+             [(and (pair? rhs) (eq? (car rhs) 'call) (eq? (cadr rhs) '$*/2))
+              (set! products (cons (cadr w) products))]
              [(integer-source? rhs) (note! (cadr w) 'integer)]
              [(floating-source? rhs) (note! (cadr w) 'float)]))]
+        [(f64.const f64.add f64.sub f64.mul f64.div) (set! floating? #t)]
         [(call return_call)
          (case (cadr w)
            [($loop-fx-inc $loop-fx-dec $loop-fx-twice) (operand! (caddr w))]
            [($vector-ref $loop-vector-ref $vector-set! $loop-vector-set! $bytes-ref $bytes-set!)
-            (operand! (cadddr w))]
+            (operand! (cadddr w))
+            (consume! (cadddr w))]
            [($quotient $remainder $modulo)
             (operand! (caddr w))
-            (operand! (cadddr w))]
+            (operand! (cadddr w))
+            (consume! (caddr w))
+            (consume! (cadddr w))]
            [($+/2 $-/2 $=/2 $</2 $<=/2 $>/2 $>=/2)
+            (when (and (memq (cadr w) '($+/2 $-/2)) (not (equal? (cadddr w) one)))
+              (consume! (caddr w))
+              (consume! (cadddr w)))
             (when (integer-source? (caddr w)) (operand! (cadddr w)))
             (when (integer-source? (cadddr w)) (operand! (caddr w)))])])
       (for-each scan (cdr w))))
+  ;; The wide multiply costs more than a unit step. Limit it to products
+  ;; feeding other arithmetic or indices in workers with integer evidence.
+  ;; In particular, a lone increment of a product is insufficient.
+  (when (and (pair? products) (not floating?)
+             (for/or ([hint (in-hash-values hints)]) (eq? hint 'integer)))
+    (for ([name (in-list products)] #:when (hash-ref consumers name #f))
+      (note! name 'product)))
   hints)
 
 ;; binary-fixnum-target : symbol? datum? datum? (or/c #f symbol?) hash? hash? -> (or/c #f symbol?)
@@ -240,11 +286,12 @@
   (define left   (hint a))
   (define right  (hint b))
   (define result (hash-ref hints dest #f))
-  (define helper (if (eq? op '$+/2) '$loop-fx-add '$loop-fx-sub))
-  (and (not (or (eq? left 'float) (eq? right 'float) (eq? result 'float)))
-       (or (eq? left 'integer) (eq? right 'integer) (eq? result 'integer)
-           (hash-ref used helper #f))
-       helper))
+  (cond
+    [(or (eq? left 'float) (eq? right 'float) (eq? result 'float)) #f]
+    [(eq? op '$*/2) (and (eq? result 'product) '$loop-fx-mul)]
+    [else
+     (define helper (if (eq? op '$+/2) '$loop-fx-add '$loop-fx-sub))
+     (and (or left right result (hash-ref used helper #f)) helper)]))
 
 ;; specialize-late-arithmetic : list? hash? -> list?
 ;;   Recheck flagged workers after unboxing and emit only surviving helpers.
@@ -284,10 +331,10 @@
          (match w
            [(list (and store (or 'local.set 'local.tee)) name rhs)
             (list store name (walk rhs name))]
-           [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2)) x y)
+           [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2 '$*/2)) x y)
             (define a (walk x))
             (define b (walk y))
-            (define step? (equal? b one))
+            (define step? (and (not (eq? op '$*/2)) (equal? b one)))
             (define helper
               (if step?
                   (if (eq? op '$+/2) '$loop-fx-inc '$loop-fx-dec)
@@ -327,6 +374,7 @@
      (apply recursive-fixnum-helper spec))
    (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
      (unit-step-helper name))
+   (if (hash-ref used '$loop-fx-mul #f) (list (fixnum-product-helper)) '())
    (if (hash-ref used '$loop-fl-lt #f) (list (flonum-lt-helper)) '())
    (if (hash-ref used '$loop-fx-twice #f) (list (twice-helper)) '())
    (if (hash-ref used '$loop-zero #f) (list (guarded-zero-helper)) '())
@@ -936,8 +984,10 @@
         (when (and (memq (car x) '(call return_call)) (not instrumented?))
           (when (literal-product-target x)
             (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
-          (when (and (not (eq? late-mode 'binary)) (memq (cadr x) '($+/2 $-/2)))
-            (set! late-mode (if (equal? (cadddr x) one) 'steps 'binary))))
+          (unless (eq? late-mode 'binary)
+            (case (cadr x)
+              [($+/2 $-/2) (set! late-mode (if (equal? (cadddr x) one) 'steps 'binary))]
+              [($*/2) (set! late-mode 'binary)])))
         (case (car x)
           [(local.set)
            (when (match x [`(local.set ,_ (struct.new $Flonum (i32.const 0) (f64.const ,_))) #t]
