@@ -143,11 +143,32 @@
         (job 'spectralnorm 1 '() '(< (abs (- (spectral-norm 64) 1.274209131298)) 1e-9))
         (job 'nbody        1 '() '(check-orbits))))
 
+(define representation-jobs
+  (list (job 'sboyer      1 '((define initialized (setup-boyer))) '(test-boyer 0))
+        (job 'conform     1 '() '(conform 'a 'b "c" "d"))
+        (job 'nsieve      1 '() '(sieve 160000))
+        (job 'nsievebits  1 '() '(sieve 160000))
+        (job 'partialsums 1 '() '(check-series))
+        (job 'pidigits    1 '() '(pidigits 100))))
+
+;; kernel-forms : symbol? -> list?
+;;   Share the Boyer database and prover, replacing only the two rewriting procedures.
+(define (kernel-forms name)
+  (define forms (file->list (build-path here "kernels" (format "~a.sch" name))))
+  (cond
+    [(eq? name 'sboyer)
+     (append (filter (lambda (form)
+                       (not (and (eq? (car form) 'define) (pair? (cadr form))
+                                 (memq (caadr form) '(rewrite rewrite-args)))))
+                     (file->list boyer-source))
+             forms)]
+    [else forms]))
+
 ;; prepare! : job? path? [#:emit procedure?] [#:batches exact-positive-integer?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void] #:batches [batches 5])
   (define name (job-name j))
-  (define forms (file->list (build-path here "kernels" (format "~a.sch" name))))
+  (define forms (kernel-forms name))
   (define bindings
     (append forms (job-setup j)
             (if (eq? name 'parsing)
@@ -175,7 +196,49 @@
                                                  dynamic dynamic dynamic procedure))]
     [(simplex)     (check-equal? answer '(4 1 3 2))]
     [(transducers) (check-equal? answer '(11250432 11316224 11250432))]
-    [(nboyer)      (check-equal? answer 95024)]
+    [(nboyer sboyer) (check-equal? answer 95024)]
+    [(conform)
+     ;; The complete ordered lattice from the R7RS input.
+     (check-equal? answer
+                   '("(((b v d) ^ a) v c)"
+                     "(c ^ d)"
+                     "(b v (a ^ d))"
+                     "((a v d) ^ b)"
+                     "(b v d)"
+                     "(b ^ (a v c))"
+                     "(a v (c ^ d))"
+                     "((b v d) ^ a)"
+                     "(c v (a v d))"
+                     "(a v c)"
+                     "(d v (b ^ (a v c)))"
+                     "(d ^ (a v c))"
+                     "((a ^ d) v c)"
+                     "((a ^ b) v d)"
+                     "(((a v d) ^ b) v (a ^ d))"
+                     "(b ^ d)"
+                     "(b v (a v d))"
+                     "(a ^ c)"
+                     "(b ^ (c v d))"
+                     "(a ^ b)"
+                     "(a v b)"
+                     "((a ^ d) ^ b)"
+                     "(a ^ d)"
+                     "(a v d)"
+                     "d"
+                     "(c v d)"
+                     "a"
+                     "b"
+                     "c"
+                     "any"
+                     "none"))]
+    [(nsieve nsievebits) (check-equal? answer 14683)]
+    [(partialsums) (check-true answer)]
+    [(pidigits)
+     (check-equal? answer
+                   (map (lambda (ch) (- (char->integer ch) (char->integer #\0)))
+                        (string->list
+                         (string-append "31415926535897932384626433832795028841971693993751"
+                                        "05820974944592307816406286208998628034825342117067"))))]
     [(parsing)
      (check-equal? (eval `(let () ,@bindings (reverse (parse-string input))) (make-base-namespace))
                    (file->list boyer-source))]
@@ -252,6 +315,7 @@
         'contrast (and (memq j contrast-jobs) #t)
         'classic (and (memq j classic-jobs) #t)
         'shootout (and (memq j shootout-jobs) #t)
+        'representations (and (memq j representation-jobs) #t)
         'batches batches 'iterations (job-iterations j)
         'expected (format "~s" (make-list batches answer))))
 
@@ -282,7 +346,8 @@
   (define first54 (append first48 numeric-jobs))
   (define first60 (append first54 contrast-jobs))
   (define first66 (append first60 classic-jobs))
-  (define all-jobs (append first66 shootout-jobs))
+  (define first72 (append first66 shootout-jobs))
+  (define all-jobs (append first72 representation-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -306,6 +371,7 @@
     [(equal? names '(contrast)) contrast-jobs]
     [(equal? names '(classic)) classic-jobs]
     [(equal? names '(shootout)) shootout-jobs]
+    [(equal? names '(representations)) representation-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -313,7 +379,7 @@
        '(tak cpstak lattice2 mazefun deriv nqueens earley fft
          graphs paraffins quicksort mbrot string-grow takl triangle pnpoly
          mperm puzzle peval gcbench ray nboyer parsing dynamic simplex
-         browse destruc matrix))
+         browse destruc matrix sboyer conform))
      (filter (lambda (j) (and (active? j)
                               (or (memq (job-name j) counterparts)
                                   (memq j numeric-jobs) (memq j contrast-jobs))))
@@ -322,6 +388,7 @@
     [(equal? names '(active53)) (filter active? first54)]
     [(equal? names '(active59)) (filter active? first60)]
     [(equal? names '(active65)) (filter active? first66)]
+    [(equal? names '(active71)) (filter active? first72)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
@@ -362,9 +429,28 @@
 
 (module+ test
   (define active (selected-jobs "all"))
-  (check-equal? active (append (selected-jobs "active65") (selected-jobs "shootout")))
-  (check-equal? (length (remove-duplicates (map job-name active))) 71)
+  (define previous (selected-jobs "active71"))
+  (check-equal? previous (append (selected-jobs "active65") (selected-jobs "shootout")))
+  (check-equal? (length previous) 71)
+  (check-equal? (length (selected-jobs "r7rs")) 41)
+  (check-equal? active (append previous (selected-jobs "representations")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 77)
   (check-false (memq 'parsing (map job-name active)))
+  ;; Both provers return the same rewrite count. Check that only Sboyer
+  ;; reuses the input spine when the arguments are already in normal form.
+  (for ([name '(nboyer sboyer)])
+    (check-equal?
+     (eval `(let ()
+              ,@(kernel-forms name)
+              (define args (list 'a 'b))
+              (eq? args (rewrite-args args)))
+           (make-base-namespace))
+     (eq? name 'sboyer)))
+  ;; Include a prime in the last partial byte and check the exclusive bound.
+  (for ([name '(nsieve nsievebits)])
+    (check-equal? (eval `(let () ,@(kernel-forms name) (map sieve '(2 3 8 17 18)))
+                        (make-base-namespace))
+                  '(0 1 4 6 7)))
   (define dir (simplify-path (build-path root "local" "closure-benchmarks")))
   (make-directory* dir)
   (define work (make-temporary-file "build-~a" 'directory dir))

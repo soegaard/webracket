@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 71 active Scheme programs exercise closure allocation, calling conventions,
+These 77 active Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 71 active workloads |
+| `all` | All 77 active workloads |
+| `representations` | Six workloads from sboyer through pidigits |
+| `active71` | Previous active set through nbody, excluding parsing |
 | `shootout` | Six workloads from binarytrees through nbody |
 | `active65` | Previous active set through nestedloop, excluding parsing |
 | `classic` | Six workloads from browse through nestedloop |
@@ -30,7 +32,7 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 | `parsing` | Opt-in indexed string parser |
 | `numeric` | Six workloads from fib through primes |
 | `first48` | First 48 workloads from tak through transducers |
-| `r7rs` | 39 active R7RS benchmark families, including local adaptations |
+| `r7rs` | 41 active R7RS benchmark families, including local adaptations |
 | `language` | Five active workloads from kanren through transducers |
 | `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
@@ -93,8 +95,9 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 65 active workloads with the six
-`shootout` additions. Select `active65` for the 59 + 6 split,
+The full report compares the previous 71 active workloads with the six
+`representations` additions. Select `active71` for the 65 + 6 split,
+`active65` for the 59 + 6 split,
 `active59` for the 53 + 6 split or
 `active53` for the 47 + 6 split.
 Selecting `first54` or `first48` preserves the earlier split between
@@ -358,6 +361,30 @@ before timing. The first three statistics are exactly representable and
 checked for equality. The remaining statistics, norm and energies use
 an absolute error below 10⁻⁹. Each batch builds fresh mutable state.
 
+### Structural sharing, type graphs, sieves and arithmetic
+
+Select these workloads with `CLOSURE_CASES=representations`. Each batch
+runs once. Use `CLOSURE_CASES='nboyer sboyer nsieve nsievebits'` for
+the two paired comparisons.
+
+| Workload | What runs inside the clock | Checked result |
+| --- | --- | --- |
+| sboyer | Prove the same theorem as nboyer, reusing a pair when both fields survive rewriting unchanged | Theorem holds after 95,024 rewrites |
+| conform | Build a type graph and close it under meet and join, merging equivalent types after each pass | All 31 names in the order given by the R7RS fixture |
+| nsieve | Sieve the integers below 160,000 using one vector entry per flag | 14,683 primes |
+| nsievebits | Visit the same multiples with eight flags per byte | 14,683 primes |
+| partialsums | Accumulate nine series together over 10,000 terms, including sine, cosine and square root | All nine sums within 10⁻⁹ of their references |
+| pidigits | Refine a linear fractional transformation with exact integers, passing four coefficients as multiple values | All 100 digits of π, including the leading 3 |
+
+Sboyer uses the existing Boyer definitions and replaces only the two
+rewriting procedures, adding Henry Baker's sharing cons. Both versions
+install lemmas before timing. Conform uses association lists and mutable
+vectors for the memo tables. Both sieves start clearing at twice each
+prime. Hoot imports the corresponding bytevector and bitwise operations
+under their Racket names. Partialsums uses an integer loop index and
+flonum accumulators on all engines. Guile 3.0.11's type analysis failed
+on the flonum index when inferring the bounds of `sqrt`.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -406,7 +433,8 @@ an absolute error below 10⁻⁹. Each batch builds fresh mutable state.
 
 ## Sources
 
-The numeric and contrast workloads, plus `browse`, `destruc` and `matrix`,
+The numeric and contrast workloads, plus `browse`, `destruc`, `matrix`,
+`sboyer` and Jim Miller's `conform`,
 use algorithms from the
 [R7RS suite](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
 The `r7rs` selection groups counterparts by workload family. It includes
@@ -421,11 +449,12 @@ random tree. `collatz` follows `collatz-q` and checks all cycle lengths
 through their sum and maximum. `nestedloop` runs both forms with a smaller
 loop bound.
 
-The six Shootout kernels adapt the algorithms in Racket's
+Ten kernels adapt the algorithms in Racket's
 [Shootout suite](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout).
 The reference programs are `binarytrees-normal.rkt`, `lists.rkt`,
-`heapsort.rkt`, `moments.rkt`, `spectralnorm-generic.rkt` and
-`nbody-vec-generic.rkt`. The local versions use deterministic in-memory
+`heapsort.rkt`, `moments.rkt`, `spectralnorm-generic.rkt`,
+`nbody-vec-generic.rkt`, `nsieve.rkt`, `nsievebits.rkt`, `partialsums.rkt`
+and `pidigits.rkt`. The local versions use deterministic in-memory
 inputs and check results in place of printing formatted output.
 
 The contrast kernels are local versions of `ack`, `diviter`, `divrec`,

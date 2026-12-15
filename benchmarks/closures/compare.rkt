@@ -31,7 +31,13 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
-      [(fft ray moments spectralnorm nbody) '((scheme inexact))]
+      [(fft ray moments spectralnorm nbody partialsums) '((scheme inexact))]
+      [(nsievebits)
+       '((rename (only (scheme base) make-bytevector bytevector-u8-ref bytevector-u8-set!)
+                 (make-bytevector make-bytes) (bytevector-u8-ref bytes-ref)
+                 (bytevector-u8-set! bytes-set!))
+         (rename (only (hoot bitwise) logand lognot ash)
+                 (logand bitwise-and) (lognot bitwise-not) (ash arithmetic-shift)))]
       [(mbrot-z) '((scheme complex))]
       [(parsing) '((scheme char))]
       [(nqueens) '((scheme write))]
