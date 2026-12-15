@@ -2064,10 +2064,16 @@
           (check-equal? (length (lower body)) 1)))
       (test-case "affine arithmetic preserves exact zero and signed fixnum conversion"
         (define wat (check-program work "affine" affine-values))
-        ;; Count the three original conversions separately from the helper's.
-        (check-equal? (length (regexp-match* #rx"[(]func [$]mul-literal-right " wat)) 1)
-        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s [(]i32.shr_s [(]local.get [$]y/tag[)]" wat)) 1)
-        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 4))
+        (check-false (regexp-match? #rx"[$]mul-literal-" wat))
+        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 3))
+      (test-case "a user branch next to an affine fallback still specializes"
+        (define program
+          `(let ()
+             (define (select flag x) (if flag x (* 1.25 x)))
+             (list (select #f 4) (select #t 0) ,affine-values)))
+        (define wat (check-program work "affine-and-literal" program))
+        (check-true (regexp-match? #rx"call [$]mul-literal-left " wat))
+        (check-false (regexp-match? #rx"[$]mul-literal-right " wat)))
       (test-case "a shared or non-private product must remain boxed"
         (define rhs
           '(block $anf-rhs-region (result (ref eq))
@@ -2083,6 +2089,9 @@
                  (make-hasheq) (lambda () private) (lambda (_) (fail "unexpected affine local"))))))
       (test-case "one shared f64 worker serves direct and checked entries"
         (define wat (check-program work "affine-calls" (affine-calls -0.5 0.125)))
+        ;; Both the affine coordinates and the original boxed recurrence
+        ;; contain literal products, all behind compiler-generated guards.
+        (check-false (regexp-match? #rx"[$]mul-literal-" wat))
         (check-equal? (length (regexp-match* #rx"[(]func [^ ]+[.]scalar[.]f64 " wat)) 1)
         (check-equal? (length (regexp-match* #rx"[(]call [^ ]+[.]scalar[.]f64 " wat)) 1)
         (check-equal? (length (regexp-match* #rx"[(]return_call [^ ]+[.]scalar[.]f64 " wat)) 1)

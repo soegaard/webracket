@@ -168,12 +168,16 @@
 ;;   Recheck flagged workers after unboxing and emit only surviving helpers.
 (define (specialize-literal-products functions used)
   (define pending (hash-ref used 'literal-products #f))
+  (define fallbacks (hash-ref used 'numeric-fallbacks #f))
   (define requested (make-hasheq))
   ;; rewrite : datum? -> datum?
   ;;   Keep the original argument positions and the tail-call convention.
   (define (rewrite w)
     (cond
       [(not (pair? w)) w]
+      ;; Only skip the actual subtrees retained by earlier optimizations.
+      ;; If an intervening pass rebuilt one, the usual checked rewrite is safe.
+      [(and fallbacks (hash-has-key? fallbacks w)) w]
       [(literal-product-target w)
        => (lambda (target)
             (hash-set! requested target #t)
@@ -507,6 +511,17 @@
       [_ (void)]))
   (define replacements (make-hasheq))
   (define private #f)
+  ;; record-fallback! : datum? -> void?
+  ;;   Keep boxed fallback code out of the late literal multiplication pass.
+  (define (record-fallback! original)
+    (hash-set! (hash-ref! used 'numeric-fallbacks make-hasheq) original #t))
+  ;; specialize-loop : datum? -> datum?
+  ;;   Only guarded scalar loops retain the original boxed loop.
+  (define (specialize-loop original)
+    (define result (specialize-flonum-loop original initial private fresh loops))
+    (when (and (not (eq? result original)) (eq? (car result) 'if))
+      (record-fallback! original))
+    result)
   (define tree-budget 2)
   ;; private-use? : symbol? -> boolean?
   ;;   Exclude reassigned temporaries, shared results and loop parameters.
@@ -572,6 +587,7 @@
              (specialize-affine-rhs ordinary eligible? fresh)
              ordinary))
        (unless (eq? ordinary specialized)
+         (record-fallback! ordinary)
          (set! affine-budget (sub1 affine-budget))
          (when (and producers (eligible? dst)) (hash-set! producers specialized #t)))
        `(local.set ,dst ,specialized)]
@@ -657,7 +673,7 @@
     (and seeded?
          (begin
            (set! private (private-locals))
-           (specialize-flonum-loop body initial private fresh loops))))
+           (specialize-loop body))))
   (cond
     [(and seeded (not (eq? seeded body))) seeded]
     [(and seeded? increments? (not nested?) (= back-edges 1)
@@ -681,7 +697,7 @@
         `(block ,@(if (equal? (caddr body) '(result (ref eq))) '((result (ref eq))) '())
                 (local.set ,cached ,len) ,ordinary)]
        [(and floats? (not vectors?) (not seeded?) (pair? initial))
-        (specialize-flonum-loop ordinary initial private fresh loops)]
+        (specialize-loop ordinary)]
        [else ordinary])]
     ;; Prove the counter before registering helpers. Only surviving calls
     ;; request declarations, including calls from other loops in this module.
