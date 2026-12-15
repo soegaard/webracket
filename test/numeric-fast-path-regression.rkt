@@ -1795,6 +1795,45 @@
              (list (count 5) calls)))
         (define wat (check-program work "count-effects" program))
         (check-false (string-contains? wat "block $fx.recover")))
+      (test-case "independent accumulators retain generic calls and box only at the exit"
+        (define program
+          '(let loop ([i 1] [sign -0.0] [sum 0.0] [roots 0.0] [power 0.0])
+             (if (> i 5)
+                 (list i (eqv? sign 0.0) sum roots power (eq? sum sum))
+                 (let ([x (* i 1.0)])
+                   (loop (+ i 1) (- sign) (+ sum (/ sign x))
+                         (+ roots (/ 1.0 (sqrt i))) (+ power (expt 2.0 x)))))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "mixed-split" "mixed-core") program split?))
+          (check-regexp-match #rx"f64.sqrt [(]f64.convert_i32_s" wat)
+          (check-regexp-match #rx"f64.neg [(]local.get [$][$]product" wat)
+          (check-regexp-match #rx"call [$]expt " wat)
+          (check-equal? (length (regexp-match* #rx"[(]loop [$][$]loop[.]" wat)) 1)))
+      (test-case "exact roots, aliased updates and shared exits remain observable"
+        (define program
+          '(let loop ([i 1] [x 0.0] [y 1.0] [sum 0.0] [root 0.0])
+             (if (>= i 5)
+                 (list x y (eq? x y) sum root (exact? root))
+                 (let ([next (+ x 0.5)])
+                   (loop (+ i 1) next next (+ sum (/ 1.0 i)) (sqrt i))))))
+        (define wat (check-program work "shared-state" program))
+        (check-regexp-match #rx"call [$]sqrt " wat)
+        (check-regexp-match #rx"f64.div [(]f64.const 1.0[)] [(]f64.convert_i32_s" wat))
+      (test-case "loop proofs preserve exact zero, overflow, signed zeros and errors"
+        (define program
+          '(let ()
+             (define (attempt f)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (f)))
+             (list (let zeros ([i 0] [s 1.0])
+                     (if (> i 0) (exact? s) (zeros (+ i 1) (* s i))))
+                   (let overflow ([i 536870911] [s 0.0])
+                     (if (> i 536870911) (list i s) (overflow (+ i 1) (+ s (/ 1.0 i)))))
+                   (let signs ([i 1] [s 0.0] [d -0.0])
+                     (if (< i 2) (signs (+ i 1) (+ s (/ 1.0 d)) (- d)) (list s d)))
+                   (attempt (lambda ()
+                              (let fail ([i 1] [s 0.0] [d 1.0])
+                                (if (= i 3) s (fail (+ i 1) (+ s (/ 1.0 d)) (- i i)))))))))
+        (void (check-program work "mixed-boundaries" program)))
       (test-case "literal flonum seeds and fresh results stay scalar until return"
         (define program
           '(let ()

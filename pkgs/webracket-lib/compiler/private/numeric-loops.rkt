@@ -2,7 +2,7 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "scalar-control.rkt"
+(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
@@ -559,6 +559,11 @@
            (specialize-flonum-loop body initial private fresh loops))))
   (cond
     [(and seeded (not (eq? seeded body))) seeded]
+    [(and seeded? increments? (not nested?) (= back-edges 1)
+          (<= (length initial) 16) (<= (hash-count private) 96)
+          (not (current-debug-allocations?)) (not (current-debug-procedures?))
+          (let ([mixed (specialize-mixed-loop body initial private reads assigned fresh)])
+            (and (not (eq? mixed body)) mixed))) => values]
     [(and (not floats?) (not vectors?) (not seeded?)
           (or unary-step? (>= (hash-count numeric-results) 2))
           (specialize-fixnum-loop body initial private-locals fresh)) => values]
