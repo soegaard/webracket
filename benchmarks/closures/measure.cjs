@@ -47,6 +47,8 @@ WebAssembly.instantiate = async (module, imports) => {
   return instance;
 };
 
-process.once('exit', () => {
+// A 36-batch allocation report can exceed the pipe capacity. Keep the
+// event loop alive until Node finishes writing the entire JSON record.
+process.once('beforeExit', () => {
   console.error('BENCH ' + JSON.stringify({compileMs, samples}));
 });

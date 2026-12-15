@@ -143,9 +143,9 @@
         (job 'spectralnorm 1 '() '(< (abs (- (spectral-norm 64) 1.274209131298)) 1e-9))
         (job 'nbody        1 '() '(check-orbits))))
 
-;; prepare! : job? path? [#:emit procedure?] -> hash?
+;; prepare! : job? path? [#:emit procedure?] [#:batches exact-positive-integer?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
-(define (prepare! j work #:emit [emit void])
+(define (prepare! j work #:emit [emit void] #:batches [batches 5])
   (define name (job-name j))
   (define forms (file->list (build-path here "kernels" (format "~a.sch" name))))
   (define bindings
@@ -238,7 +238,7 @@
   (define program
     `(let ()
        ,@bindings
-       (let samples ([left 5] [answers '()])
+       (let samples ([left ,batches] [answers '()])
          (if (zero? left)
              (format "~s" answers)
              (begin
@@ -252,7 +252,8 @@
         'contrast (and (memq j contrast-jobs) #t)
         'classic (and (memq j classic-jobs) #t)
         'shootout (and (memq j shootout-jobs) #t)
-        'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
+        'batches batches 'iterations (job-iterations j)
+        'expected (format "~s" (make-list batches answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
 ;;   Time one split build with a shared provider cache and a loaded compiler.
@@ -332,7 +333,7 @@
 ;;   Warm the compiler once, rotate build order and run the verified Node measurements.
 (define (benchmark! work output)
   (define selected (selected-jobs))
-  (define cases (for/list ([j (in-list selected)]) (prepare! j work)))
+  (define cases (for/list ([j (in-list selected)]) (prepare! j work #:batches 36)))
   (define builds (make-hash))
   (compile! work (job-name (first selected)))
   (for ([round (in-range 3)])
@@ -351,7 +352,12 @@
   (for ([j (in-list selected)])
     (define row (hash-ref (hash-ref report 'cases) (job-name j)))
     (check-equal? (hash-ref row 'iterations) (job-iterations j))
-    (check-equal? (length (hash-ref row 'run_ms)) 9)
+    (define samples (hash-ref row 'batches_ms))
+    (check-equal? (map length samples) '(36 36 36))
+    (check-equal? (hash-ref row 'run_ms)
+                  (append-map (lambda (xs) (take (drop xs 2) 3)) samples))
+    (check-equal? (hash-ref row 'sustained_ms)
+                  (append-map (lambda (xs) (drop xs 24)) samples))
     (check-equal? (length (hash-ref row 'build_ms)) 3)))
 
 (module+ test

@@ -12,7 +12,7 @@ from profile_wat import instrument
 
 
 # execute : dict, bool -> dict
-#   Check all five answers against Racket, including the two warmups.
+#   Check every answer, including warmups and intermediate batches.
 def execute(case, probe=False):
     env = os.environ.copy()
     env['BENCH_PROBE'] = '1' if probe else ''
@@ -24,7 +24,7 @@ def execute(case, probe=False):
                          f"got {result.stdout} {result.stderr[:1200]}")
     line, = [s for s in result.stderr.splitlines() if s.startswith('BENCH ')]
     data = json.loads(line.removeprefix('BENCH '))
-    if len(data['compileMs']) != 2 or len(data['samples']) != 5:
+    if len(data['compileMs']) != 2 or len(data['samples']) != case.get('batches', 5):
         raise ValueError(f"Unexpected compilation or clock markers for {case['name']}")
     if any(bool(sample['counts']) != probe for sample in data['samples']):
         raise ValueError('Timing and profiling builds must be separate')
@@ -70,7 +70,7 @@ def main(output):
         name = case['name']
         rows[name] = dict(iterations=case['iterations'], build_ms=config['builds'][name],
                           wasm_bytes=Path(name + '.wasm').stat().st_size,
-                          engine_ms=[], run_ms=[])
+                          engine_ms=[], batches_ms=[], run_ms=[], sustained_ms=[])
     for round_no in range(3):
         offset = round_no % len(cases)
         for case in cases[offset:] + cases[:offset]:
@@ -79,12 +79,17 @@ def main(output):
             core, program = data['compileMs']
             core_ms.append(core)
             row['engine_ms'].append(program)
-            row['run_ms'].extend(s['ms'] for s in data['samples'][2:])
+            times = [s['ms'] for s in data['samples']]
+            if len(times) != 36:
+                raise ValueError(f"{case['name']} needs 36 batches for both timing windows")
+            row['batches_ms'].append(times)
+            row['run_ms'].extend(times[2:5])
+            row['sustained_ms'].extend(times[24:36])
         print('Timing round', round_no + 1, 'checked', flush=True)
 
     instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
-    print('Workload     Build ms    V8 ms    Run ms    Wasm B   Closures       Free        Args       Pairs   All allocs')
-    totals = [0] * 9
+    print('Workload     Build ms    V8 ms  Short ms  Sustained ms    Wasm B   Closures       Free        Args       Pairs   All allocs')
+    totals = [0] * 10
     for case in cases:
         name = case['name']
         row = rows[name]
@@ -101,7 +106,7 @@ def main(output):
             raise ValueError(f'Incomplete allocation counts for {name}')
         row['allocations'] = allocations
         values = [median(row['build_ms']), median(row['engine_ms']), median(row['run_ms']),
-                  row['wasm_bytes'], closures, free, args, pairs, allocations]
+                  median(row['sustained_ms']), row['wasm_bytes'], closures, free, args, pairs, allocations]
         totals = [a + b for a, b in zip(totals, values)]
         print_row(name, values)
 
@@ -117,8 +122,8 @@ def main(output):
 # print_row : str, list -> None
 #   Show the same units for a single program and the sum of program medians.
 def print_row(name, values):
-    build, engine, run, size, closures, free, args, pairs, allocations = values
-    print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {size:9} "
+    build, engine, run, sustained, size, closures, free, args, pairs, allocations = values
+    print(f"{name:12} {build:8.2f} {engine:8.3f} {run:9.2f} {sustained:13.2f} {size:9} "
           f"{closures:10} {free:10} {args:11} {pairs:11} {allocations:12}", flush=True)
 
 

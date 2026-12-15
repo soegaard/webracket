@@ -369,12 +369,15 @@ an absolute error below 10⁻⁹. Each batch builds fresh mutable state.
   and program. `runtime_engine_ms` and `engine_ms` measure the two
   `WebAssembly.compile` calls separately. They exclude instantiation and later JIT work.
 - [measure.cjs](measure.cjs) uses two clock imports to delimit a batch and
-  reads Node's monotonic clock. Discard two warmups per process and retain
-  three samples each, giving nine `run_ms` observations. Sizes are raw binary
-  bytes from the ordinary build. Count the shared runtime once.
+  reads Node's monotonic clock. The WebRacket runner checks all 36 batches in
+  each process and records them in `batches_ms`. Short-run time uses batches
+  3–5 (`run_ms`, nine samples). Sustained time uses batches 25–36
+  (`sustained_ms`, 36 samples). Each column reports the pooled median.
+  The cross-engine runner retains its five-batch protocol. Sizes are raw
+  binary bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
-  all five batch deltas to agree except for lazy `$ProcedureInfo` creation
+  all batch deltas to agree except for lazy `$ProcedureInfo` creation
   and, in `parsing`, initial symbol interning and table growth. The first
   batch records these as `first_batch_metadata` and `first_batch_interning`.
   Each receipt reports one steady-state batch. Missing keys have count zero.
