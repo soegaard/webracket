@@ -18550,6 +18550,7 @@
          "private/unboxed-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
+         "private/strided-loop.rkt"
          (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact)
          "private/byte-access.rkt"
          "private/continuation-records.rkt"
@@ -19371,6 +19372,56 @@
           (time-gen "procedure-flow"
             (lambda () (analyze-procedure-flow T local-variable? primitive-reference?)))
           (values (hasheq) (hasheq) (hasheq))))
+    ;; Keep a module-wide limit on extra loop bodies. Spend the budget
+    ;; only after the control-flow and operand checks succeed.
+    (define stride-budget 4)
+
+    ;; strided-operand : AExpr variable? -> (or/c #f symbol? natural?)
+    ;;   Require a literal or an invariant, directly readable local.
+    (define (strided-operand a counter)
+      (nanopass-case (LANF+closure AExpr) a
+        [(quote ,s ,d)
+         (define n (datum-value d))
+         (and (wr-signed-fixnum? n) (>= n 0) n)]
+        [,x (and (not (id=? counter x)) (local-variable? x)
+                 (eq? (classify x) 'local) (LocalVar x))]
+        [else #f]))
+
+    ;; strided-step : Expr variable? variable? -> (or/c #f symbol? natural?)
+    ;;   Accept a single addition immediately transferred to the same loop.
+    (define (strided-step e label counter)
+      (nanopass-case (LANF+closure Expr) e
+        [(let-values ,s () ,e0) (strided-step e0 label counter)]
+        [(let-values ,s (((,x) (primapp ,s0 ,pr ,x0 ,ae))) (loop-jump ,s1 ,x1 ,x2))
+         (and (eq? (primitive-symbol pr) '+) (id=? counter x0)
+              (id=? x1 label) (id=? x x2) (strided-operand ae counter))]
+        [else #f]))
+
+    ;; strided-body : Expr variable? variable? AExpr procedure? -> (or/c #f datum?)
+    ;;   Only the continuing arm is specialized. A failed proof emits nothing.
+    (define (strided-body body label counter bound fresh)
+      (define limit (strided-operand bound counter))
+      (define stride (strided-step body label counter))
+      (and limit stride (not (equal? stride 0))
+           (begin
+             (set! stride-budget (sub1 stride-budget))
+             (strided-prefix (LocalVar counter) limit stride fresh))))
+
+    ;; strided-loop : Expr variable? variable? procedure? -> (or/c #f datum?)
+    ;;   Match a strict upper limit dominating a single back edge. Variables
+    ;;   must be fully renamed so lexical names cannot alias each other.
+    (define (strided-loop e label counter fresh)
+      (nanopass-case (LANF+closure Expr) e
+        [(let-values ,s (((,x) (primapp ,s0 ,pr ,x0 ,ae))) (if ,s1 ,x1 ,e1 ,e2))
+         ;; A user-bound comparison result could also be read as a stride.
+         (and (syntax? s) (syntax-property s operand-temp-key)
+              (id=? x x1) (id=? x0 counter)
+              (case (primitive-symbol pr)
+                [(<)  (strided-body e1 label counter ae fresh)]
+                [(>=) (strided-body e2 label counter ae fresh)]
+                [else #f]))]
+        [else #f]))
+
     (define diagnostic-symbols (make-hasheq))
     ;; top-reference-symbol-expr : variable? -> datum?
     ;;   Record the original binding symbol for undefined-reference diagnostics.
@@ -20182,8 +20233,12 @@
      ;; fresh-scalar : symbol? -> symbol?
      ;;   Declare a flag or f64 payload in the enclosing Wasm function.
      (define (fresh-scalar type) (LocalVar (emit-fresh-local 'product type)))
+     (define prefix
+       (and operand-bounds (positive? stride-budget) (pair? x1) (null? (cdr x1))
+            (strided-loop e x (car x1) fresh-scalar)))
      `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
              ,@initial
+             ,@(if prefix (list prefix) null)
              ,(if (hash-empty? loop-parameters)
                   (optimize-numeric-loop loop-body used-loop-helpers private-locals fresh-scalar
                                          initial affine-producers scalar-loops combined-products)

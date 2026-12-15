@@ -1307,6 +1307,26 @@
           (define wat (check-program work (if split? "sum-index" "sum-index-full") program split?))
           (check-regexp-match #rx"call [$]loop-fx-add " wat)
           (check-equal? (length (regexp-match* #rx"func [$]loop-fx-add " wat)) 1)))
+      (test-case "strided counters preserve the final value and overflowing last step"
+        (define program
+          '(let ()
+             (define (end start limit step)
+               (let loop ([i start])
+                 (if (< i limit) (loop (+ i step)) i)))
+             (define (probe a b c)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (end a b c)))
+             (list (end 2 17 4) (end 0 1 5) (end 2 2 0)
+                   (end 536870910 536870911 7) (end 536870909 536870911 1)
+                   (end -10 3 2) (end 1 8 1/2) (end 1.5 2.5 2.0)
+                   (end 8 5 'unused) (probe 0 1 #f) (probe #f 4 1) (probe 0 #f 1))))
+        (define wat (check-program work "strided-end" program))
+        (check-regexp-match #rx"loop [$]stride[.]next" wat)
+        (check-regexp-match #rx"call [$][+]/2 " wat))
+      (test-case "a changing stride must not be hoisted"
+        (define wat
+          (check-program work "changing-step"
+            '(let loop ([i 1]) (if (< i 12) (loop (+ i i)) i))))
+        (check-false (regexp-match? #rx"loop [$]stride[.]next" wat)))
       (test-case "multiple back edges share a checked decrement with overflow fallback"
         (define wat (check-program work "countdown" countdown-loop))
         (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
