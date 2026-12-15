@@ -96,11 +96,19 @@
       [else
        (hash-set! checked key #t)
        `((br_if $stride.resume (i32.ge_u ,idx (array.len ,arr))))]))
+  ;; vector-element : (or/c boolean? integer? symbol?) -> datum?
+  ;;   Preserve a boxed value directly. Re-tag the current counter and
+  ;;   computed integers, whose boxed locals are stale on the fast path.
+  (define (vector-element x)
+    (cond
+      [(boolean? x) `(global.get ,(if x '$true '$false))]
+      [(and (symbol? x) (not (hash-has-key? words x))) `(local.get ,x)]
+      [else `(ref.i31 (i32.shl ,(word x) (i32.const ,fixnum-shift)))]))
   ;; emit : list? -> list?
   ;;   No fallible instruction may follow the final store.
   (define (emit instruction)
     (match-define (list slot op args bound) instruction)
-    (define dst (and (not (memq op '(bytes-set! advance-true advance-false))) (fresh 'i32)))
+    (define dst (and (not (memq op '(bytes-set! vector-set! advance-true advance-false))) (fresh 'i32)))
     (define result `(local.get ,dst))
     (when dst (hash-set! words slot result))
     (case op
@@ -109,17 +117,23 @@
        (define hit (if (eq? op 'advance-true) `(i32.eqz ,truth) truth))
        `((if ,hit (then ,restore (br $scan.found))))]
       [(zero?) `((local.set ,dst (i32.eqz ,(word (car args)))))]
-      [(vector-ref)
-       ;; In test position only the singleton #f is false.
+      [(vector-ref vector-set!)
        (define v   `(local.get ,(car args)))
+       (define vec `(ref.cast (ref $Vector) ,v))
        (define raw (fresh '(ref $Array)))
        (define arr `(local.get ,raw))
        (define idx (word (cadr args)))
-       (set! guards (cons `((br_if $stride.slow (i32.eqz (ref.test (ref $Vector) ,v)))
-                            (local.set ,raw (struct.get $Vector $arr (ref.cast (ref $Vector) ,v))))
-                          guards))
+       (define write? (eq? op 'vector-set!))
+       (set! guards
+             (cons `((br_if $stride.slow (i32.eqz (ref.test (ref $Vector) ,v)))
+                     ,@(if write? `((br_if $stride.slow (struct.get $Vector $immutable ,vec))) '())
+                     (local.set ,raw (struct.get $Vector $arr ,vec)))
+                   guards))
        `((br_if $stride.resume (i32.ge_u ,idx (array.len ,arr)))
-         (local.set ,dst (i32.eqz (ref.eq (array.get $Array ,arr ,idx) (global.get $false)))))]
+         ,(if write?
+              `(array.set $Array ,arr ,idx ,(vector-element (caddr args)))
+              ;; In test position only the singleton #f is false.
+              `(local.set ,dst (i32.eqz (ref.eq (array.get $Array ,arr ,idx) (global.get $false))))))]
       [(bytes-ref bytes-set!)
        (define name (car args))
        (define arr  (storage name))

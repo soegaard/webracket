@@ -19417,8 +19417,8 @@
         [else #f]))
 
     ;; stride-operations : Expr [procedure?] -> (or/c #f list?)
-    ;;   Build a bounded sequence of scalar operations ending in a test or a byte
-    ;;   store. All guards can then retry this iteration without replaying
+    ;;   Build a bounded sequence of scalar operations ending in a test or
+    ;;   a single store. All guards can then retry this iteration without replaying
     ;;   a write. Each helper has a separate environment and cannot call out.
     (define (stride-operations body [scan-edge #f])
       (let/ec reject
@@ -19479,17 +19479,31 @@
              (define op (primitive-symbol pr))
              (unless (case mode
                        [(test)  (memq op '(zero? vector-ref))]
-                       [(store) (eq? op 'bytes-set!)]
-                       [(word)  (not (memq op '(zero? vector-ref bytes-set!)))]
+                       [(store) (memq op '(bytes-set! vector-set!))]
+                       [(word)  (not (memq op '(zero? vector-ref bytes-set! vector-set!)))]
                        [else #f])
                (reject #f))
-             (define args (map arg ae))
+             ;; Vector elements may be arbitrary boxed locals, integer
+             ;; results, or boolean literals. All indices still use arg.
+             (define args
+               (match (cons op ae)
+                 [(list 'vector-set! v index value)
+                  (define element
+                    (nanopass-case (LANF+closure AExpr) value
+                      [(quote ,s0 ,d)
+                       (define n (datum-value d))
+                       (if (boolean? n) n (arg value))]
+                      [else (arg value)]))
+                  (list (arg v) (arg index) element)]
+                 [_ (map arg ae)]))
              (define result
                (match (cons op args)
                  [(list 'zero? _) 1]
-                 [(list 'vector-ref (? symbol? b) _)
+                 [(or (list 'vector-ref (? symbol? b) _)
+                      (list 'vector-set! (? symbol? b) _ _))
                   (when (hash-has-key? bounds b) (reject #f))
-                  1]
+                  ;; Reads occur only as tests, writes end the region.
+                  (and (eq? mode 'test) 1)]
                  [(list 'bitwise-not _) 'signed-fixnum]
                  [(list (or '+ '-) _ _) 'signed-fixnum]
                  [(list (or 'bitwise-and 'bitwise-ior 'bitwise-xor) x y)
@@ -22256,6 +22270,9 @@
               ,@(procedure-entry-probes l '(local.get $clos))
               ,@(watched-label-entry-probe l)
               (return_call ,(known1-code-label l) ,env0 (local.get $args))))
+     ;; A direct-only label discards the ordinary entry below. Charge the
+     ;; loop budget only for regions in the entry that actually gets emitted.
+     (define budget-before-base stride-budget)
      (define base-func
        (if (and (known1-direct-label? l)
                 (not (known1-only-direct-label? l)))
@@ -22266,6 +22283,8 @@
                                  [current-known-direct-env-arity #f])
                     (convert-closure))])
              (converted->func (Label l) '$ClosureCode (~a (syntax-e (variable-id l))) base-converted))))
+     (when (or (known0-only-direct-label? l) (known1-only-direct-label? l))
+       (set! stride-budget budget-before-base))
      (cond
        [(known0-only-direct-label? l)
        (let* ([known0-converted

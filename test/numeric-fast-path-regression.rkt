@@ -1466,6 +1466,58 @@
                        (if (zero? (tick i)) (loop (+ i 1) k) (loop (+ i 1) (+ k 1))))))
                (list (collect (bytes 0 3 0 5) 4) (run 6) calls))))
         (check-false (regexp-match? #rx"block [$]scan[.]found" wat)))
+      (test-case "guarded vector writes preserve identity and committed stores on a miss"
+        (define program
+          '(let ()
+             (define (fill v start end step value)
+               (let loop ([i start])
+                 (if (>= i end) i
+                     (begin
+                       (vector-set! v i value)
+                       (loop (+ i step))))))
+             (define (probe v start end step value)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (fill v start end step value)))
+             (define v (make-vector 5 'old))
+             (define obj (vector 42))
+             (list (probe v 0 7 2 obj) (eq? (vector-ref v 4) obj)
+                   (eq? (vector-ref v 0) obj) (vector-ref v 1)
+                   (probe v 1 4 #f 'new) (vector-ref v 1)
+                   (probe v 2 4 536870911 'big) (vector-ref v 2)
+                   (probe '#(a b) 0 2 1 'bad) (probe 'bad 0 2 1 #t)
+                   (probe v -1 2 1 #t) (probe v 1/2 4 1 #t)
+                   (probe 'bad 4 4 #f #f) (probe '#() 3 0 0 #f))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "fill" "fill-full") program split?))
+          (define hot (regexp-match #px"loop [$]stride[.]next.*?br [$]stride[.]next" wat))
+          (check-not-false hot)
+          (check-regexp-match #rx"array[.]set [$]Array" (car hot))
+          (check-false (regexp-match? #rx"call |ref[.]test|[$]immutable" (car hot)))))
+      (test-case "vector stores re-tag the advancing counter and computed signed words"
+        (define wat
+          (check-program work "store-words"
+            '(let ()
+               (define (indices v n)
+                 (let loop ([i 0])
+                   (when (< i n)
+                     (vector-set! v i i)
+                     (loop (+ i 1)))))
+               (define (negative v n)
+                 (let loop ([i 1])
+                   (when (< i n)
+                     (vector-set! v i (bitwise-not i))
+                     (loop (+ i 2)))))
+               (define (clear v n)
+                 (let loop ([i 0])
+                   (when (< i n)
+                     (vector-set! v i #f)
+                     (loop (+ i 3)))))
+               (define v (make-vector 9))
+               (indices v 9)
+               (negative v 9)
+               (clear v 9)
+               v)))
+        (check-equal? (length (regexp-match* #rx"loop [$]stride[.]next" wat)) 3))
       (test-case "a changing stride must not be hoisted"
         (define wat
           (check-program work "changing-step"
