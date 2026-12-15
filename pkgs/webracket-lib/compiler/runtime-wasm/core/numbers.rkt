@@ -2836,6 +2836,23 @@
                (local $f64 f64)
                (local $cmp/i32 i32)
 
+               ;; Test before exact-rational?/i32, which includes fixnums.
+               ;; Binary64 represents all fixnums exactly. Even at the upper
+               ;; bound a nonsquare root is > 1e-5 from the nearest integer,
+               ;; far more than one ulp. Negative inputs still need complex sqrt.
+               (if (call $fx?/i32 (local.get $x))
+                   (then
+                    (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $x))))
+                    (if (i32.ge_s (local.get $bits) (i32.const 0))
+                        (then
+                         (local.set $f64
+                                    (f64.sqrt (f64.convert_i32_s
+                                               (i32.shr_s (local.get $bits) (i32.const 1)))))
+                         (if (f64.eq (f64.floor (local.get $f64)) (local.get $f64))
+                             (then
+                              (return (ref.i31 (i32.shl (i32.trunc_f64_s (local.get $f64)) (i32.const 1))))))
+                         (return (struct.new $Flonum (i32.const 0) (local.get $f64)))))))
+
                ;; Exact rational case
                (if (call $exact-rational?/i32 (local.get $x))
                    (then
@@ -2854,27 +2871,6 @@
                     (return
                      (call $exact-rational-sqrt/real
                            (local.get $x)))))
-
-               ;; If x is a fixnum, compute sqrt and return fixnum if integral
-               (if (ref.test (ref i31) (local.get $x))
-                   (then
-                    (local.set $bits (i31.get_s (ref.cast (ref i31) (local.get $x))))
-                    (if (i32.eqz (i32.and (local.get $bits) (i32.const 1)))
-                        (then
-                         (local.set $f64
-                                    (call $js-raw-math-sqrt
-                                          (f64.convert_i32_s
-                                           (i32.shr_s (local.get $bits) (i32.const 1)))))
-                         (if (f64.eq (f64.floor (local.get $f64)) (local.get $f64))
-                             (then
-                              (local.set $bits (i32.trunc_f64_s (local.get $f64)))
-                              (return (ref.i31 (i32.shl (local.get $bits) (i32.const 1)))))
-                             (else
-                              (return (struct.new $Flonum (i32.const 0) (local.get $f64))))))
-                        (else (call $raise-expected-number/who
-                                    (global.get $symbol:sqrt)
-                                    (local.get $x))
-                              (unreachable)))))
 
                ;; If x is a flonum, compute sqrt and box
                (if (ref.test (ref $Flonum) (local.get $x))

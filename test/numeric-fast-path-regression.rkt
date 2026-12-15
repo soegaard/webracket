@@ -1127,6 +1127,20 @@
                ,@(cdr kernel)
                (list (check-sort 21) calls))))
         (check-false (regexp-match? #rx"loop [$]range[.]partition" wat)))
+      (test-case "sqrt handles nonnegative fixnums before exact rational dispatch"
+        (define program
+          '(let ()
+             (define (root x)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (define r (sqrt x))
+                 (list (exact? r) (if (exact? r) r (eqv? r (sqrt (* 1.0 x)))))))
+             (list (map root '(0 1 2 3 4 5 536848899 536848900 536848901 536870911
+                               1073741824 9/16 -4 -1/4 #f bad))
+                   (eqv? (sqrt -0.0) -0.0) (eqv? (sqrt +nan.0) +nan.0))))
+        (define wat (check-program work "sqrt-dispatch" program #f))
+        (define start (caar (regexp-match-positions #rx"[(]func [$]sqrt " wat)))
+        (define body (substring wat start (+ start 1500)))
+        (check-regexp-match #rx"f64[.]sqrt .*call [$]exact-rational[?]/i32" body))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"
