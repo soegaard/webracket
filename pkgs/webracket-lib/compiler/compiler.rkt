@@ -19094,6 +19094,35 @@
     (observer (- (current-inexact-monotonic-milliseconds) start) (flow-counts g) indirect))
   (values indirect single bodies))
 
+;; loop-advance-stride : Expr variable? variable? (listof variable?) -> (or/c #f AExpr)
+;;   Recognize a single addition transferred directly to the same loop.
+;;   Every other argument must preserve its binding and position.
+(define (loop-advance-stride body label counter carried)
+  (nanopass-case (LANF+closure Expr) body
+    [(let-values ,s () ,e) (loop-advance-stride e label counter carried)]
+    [(let-values ,s (((,x) (primapp ,s0 ,pr ,x0 ,ae))) (loop-jump ,s1 ,x1 ,x2 ,x3 ...))
+     (and (eq? (primitive-symbol pr) '+) (id=? counter x0)
+          (id=? x1 label) (id=? x x2)
+          (= (length carried) (length x3)) (andmap id=? carried x3)
+          ae)]
+    [else #f]))
+
+;; scan-direction : Expr Expr variable? variable? (listof variable?) -> (or/c #f symbol?)
+;;   Identify the unit-step edge. Its opposite will execute ordinary code.
+(define (scan-direction consequent alternative label counter carried)
+  ;; advance? : Expr -> boolean?
+  ;;   A strict upper bound guarantees that a unit step cannot overflow.
+  (define (advance? body)
+    (define stride (loop-advance-stride body label counter carried))
+    (and stride
+         (nanopass-case (LANF+closure AExpr) stride
+           [(quote ,s ,d) (equal? 1 (datum-value d))]
+           [else #f])))
+  (cond
+    [(advance? consequent)  'advance-true]
+    [(advance? alternative) 'advance-false]
+    [else #f]))
+
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
 ;;;
@@ -19387,16 +19416,6 @@
                  (eq? (classify x) 'local) (LocalVar x))]
         [else #f]))
 
-    ;; strided-step : Expr variable? variable? -> (or/c #f symbol? natural?)
-    ;;   Accept a single addition immediately transferred to the same loop.
-    (define (strided-step e label counter)
-      (nanopass-case (LANF+closure Expr) e
-        [(let-values ,s () ,e0) (strided-step e0 label counter)]
-        [(let-values ,s (((,x) (primapp ,s0 ,pr ,x0 ,ae))) (loop-jump ,s1 ,x1 ,x2))
-         (and (eq? (primitive-symbol pr) '+) (id=? counter x0)
-              (id=? x1 label) (id=? x x2) (strided-operand ae counter))]
-        [else #f]))
-
     ;; strided-effect : Expr -> (or/c #f list?)
     ;;   Build a bounded sequence of scalar operations ending in one byte
     ;;   store. All guards can then retry this iteration without replaying
@@ -19475,7 +19494,8 @@
       ;; try : (or/c #f Expr) Expr -> (or/c #f datum?)
       ;;   Check the recurrence before inspecting any side effects.
       (define (try effect next)
-        (define stride (strided-step next label counter))
+        (define step   (loop-advance-stride next label counter '()))
+        (define stride (and step (strided-operand step counter)))
         (and limit stride (not (equal? stride 0))
              (let ([ops (if effect (strided-effect effect) '())])
                (and ops
