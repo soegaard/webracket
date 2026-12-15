@@ -93,6 +93,17 @@
               (then (return (ref.i31 (i32.add (local.get $x/tag) (local.get $x/tag))))))))
      (return_call $*/2 ,two (local.get $x))))
 
+;; flonum-lt-helper : -> datum?
+;;   Compare two flonums directly and defer all other operands to the runtime.
+(define (flonum-lt-helper)
+  (define x '(local.get $x))
+  (define y '(local.get $y))
+  `(func $loop-fl-lt (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+     (if ,(flonum-pair-test x y)
+         (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+                               (f64.lt ,(flonum-payload x) ,(flonum-payload y))))))
+     (return_call $</2 ,x ,y)))
+
 ;; guarded-zero-helper : -> datum?
 ;;   Test tagged fixnums directly and let the runtime handle all other inputs.
 (define (guarded-zero-helper)
@@ -123,6 +134,7 @@
      (apply recursive-fixnum-helper spec))
    (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
      (unit-step-helper name))
+   (if (hash-ref used '$loop-fl-lt #f) (list (flonum-lt-helper)) '())
    (if (hash-ref used '$loop-fx-twice #f) (list (twice-helper)) '())
    (if (hash-ref used '$loop-zero #f) (list (guarded-zero-helper)) '())
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
@@ -816,20 +828,30 @@
   ;; rewrite-indexed : datum? -> datum?
   ;;   Share guarded arithmetic across the step and its index calculations.
   ;;   Only stable local reads and exact literals change calling convention.
-  (define (rewrite-indexed w)
-    (match w
-      [`(call $+/2 (local.get ,x) ,(== one))
-       (hash-set! used '$loop-fx-inc #t)
-       `(call $loop-fx-inc (local.get ,x))]
-      [`(call $*/2 ,(== two) (local.get ,x))
-       (hash-set! used '$loop-fx-twice #t)
-       `(call $loop-fx-twice (local.get ,x))]
-      [`(call ,(and op (or '$</2 '$>=/2)) (local.get ,x) (local.get ,y))
-       (hash-set! used op #t)
-       (when (eq? op '$</2) (hash-set! used 'f64.lt #t))
-       `(call ,(if (eq? op '$</2) '$loop-fx-lt '$loop-fx-ge) (local.get ,x) (local.get ,y))]
-      [(? pair?) (map rewrite-indexed w)]
-      [_ w]))
+  (define (rewrite-indexed body)
+    ;; A read is a per-worker cost hint only. Branches or a later assignment
+    ;; can change either operand, so the helper checks both actual tags.
+    (define elements (make-hasheq))
+    (let walk ([w body])
+      (match w
+        [`(local.set ,x (call ,(or '$vector-ref '$loop-vector-ref) ,_ ,_))
+         (hash-set! elements x #t)
+         (map walk w)]
+        [`(call $+/2 (local.get ,x) ,(== one))
+         (hash-set! used '$loop-fx-inc #t)
+         `(call $loop-fx-inc (local.get ,x))]
+        [`(call $*/2 ,(== two) (local.get ,x))
+         (hash-set! used '$loop-fx-twice #t)
+         `(call $loop-fx-twice (local.get ,x))]
+        [`(call $</2 (local.get ,x) (local.get ,y))
+         #:when (or (hash-ref elements x #f) (hash-ref elements y #f))
+         (hash-set! used '$loop-fl-lt #t)
+         `(call $loop-fl-lt (local.get ,x) (local.get ,y))]
+        [`(call ,(and op (or '$</2 '$>=/2)) (local.get ,x) (local.get ,y))
+         (hash-set! used op #t)
+         `(call ,(if (eq? op '$</2) '$loop-fx-lt '$loop-fx-ge) (local.get ,x) (local.get ,y))]
+        [(? pair?) (map walk w)]
+        [_ w])))
   ;; rewrite-worker : datum? -> datum?
   ;;   Share the checked loop helper and leave its runtime fallback untouched.
   (define (rewrite-worker x)

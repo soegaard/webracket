@@ -768,6 +768,43 @@
                               (call $loop-fx-twice (local.get $i)) ,effect (return_call $step))
                         ,@(cdr forms)))
         (check-equal? (map cadr (numeric-loop-helpers used)) '($loop-fx-inc $loop-fx-twice)))
+      (test-case "recursive element comparisons guard both operands and preserve errors"
+        (define program
+          '(let ()
+             (define (step v i x)
+               (define a (vector-ref v i))
+               (define b (vector-ref v (+ i 1)))
+               (if (< i 1)
+                   (step v (+ i 1) x)
+                   (list (< a b) (< x a) (< a x) (< x b))))
+             (define (try a b x)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (step (vector #f a b) 0 x)))
+             (list (try 0.25 0.5 0.75) (try -0.0 0.0 0)
+                   (try +nan.0 1.0 -inf.0) (try -inf.0 +inf.0 +nan.0)
+                   (try 0 0.25 -1/2) (try 0.25 0 1/2)
+                   (try 536870912 536870913 1.0)
+                   (try #f 1.0 0) (try 1.0 'bad 0) (try 0.25 0.5 #f))))
+        (for ([split? '(#t #f)])
+          (define wat
+            (check-program work (if split? "element-lt" "element-lt-core") program split?))
+          (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fl-lt " wat)) 1)
+          ;; Only a is bound directly to a read. The block computing b's
+          ;; index leaves (< x b) on the guarded integer comparison path.
+          (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-lt " wat)) 1)
+          (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fl-lt " wat)) 3)))
+      (test-case "comparison hints stay local to the worker and keep index checks distinct"
+        (define read '(call $loop-vector-ref (local.get $v) (local.get $i)))
+        (define inc '(call $+/2 (local.get $i) (ref.i31 (i32.const 2))))
+        (define cmp '(call $</2 (local.get $x) (local.get $y)))
+        (define forms
+          `((func $first (local.set $x ,read) ,read ,inc ,cmp (return_call $first))
+            (func $second ,read ,read ,inc ,cmp (return_call $second))))
+        (define used (make-hasheq))
+        (define result (specialize-recursive-arithmetic forms used (hasheq '$first 0 '$second 0)))
+        (check-equal? (cadr (sixth (first result))) '$loop-fl-lt)
+        (check-equal? (cadr (sixth (second result))) '$loop-fx-lt)
+        (check-false (hash-has-key? used 'f64.lt)))
       (test-case "unit decrements preserve overflow, fractions and inexact results"
         (define program
           '(let ()
