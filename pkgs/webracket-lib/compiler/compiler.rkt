@@ -19173,14 +19173,21 @@
          (case (primitive-symbol pr)
            [(bytes-ref) 255]
            [(bitwise-and)
-            ;; The exact-integer fallback normalizes its result even when
-            ;; the unmasked input was a bignum.
-            (for/or ([arg (in-list (list ae0 ae1))])
-              (nanopass-case (LANF+closure AExpr) arg
-                [(quote ,s ,d)
-                 (define n (datum-value d))
-                 (and (wr-signed-fixnum? n) (>= n 0) n)]
-                [else #f]))]
+            ;; AND cannot set bits absent from either operand. Either
+            ;; nonnegative bound suffices, even if the other input was a
+            ;; bignum. The exact-integer fallback normalizes its result.
+            (for/fold ([best #f]) ([arg (in-list (list ae0 ae1))])
+              (define upper
+                (nanopass-case (LANF+closure AExpr) arg
+                  [(quote ,s ,d)
+                   (define n (datum-value d))
+                   (and (wr-signed-fixnum? n) (>= n 0) n)]
+                  [,x (and (local-variable? x) (hash-ref operand-bounds (LocalVar x) #f))]
+                  [else #f]))
+              (cond
+                [(not upper) best]
+                [best        (min upper best)]
+                [else        upper]))]
            [else #f])]
         [else #f]))
 

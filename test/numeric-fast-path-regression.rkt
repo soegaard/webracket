@@ -1110,6 +1110,17 @@
         (define wat (check-program work "bounded-shifts" bounded-shifts))
         (check-regexp-match #rx"i32.shl [(]i32.const 2[)] [(]i32.shr_u " wat)
         (check-false (regexp-match? #rx"call [$]arithmetic-shift " wat)))
+      (test-case "AND takes the tighter bound of either operand temporary"
+        (define program
+          '(let ()
+             (define (bits x)
+               (list (arithmetic-shift (bitwise-and x (bytes-ref #"\377" 0)) 21)
+                     (arithmetic-shift (bitwise-and (bytes-ref #"\377" 0) x) 21)
+                     (arithmetic-shift 1 (bitwise-and (bytes-ref #"a" 0) (bitwise-and x 7)))
+                     (arithmetic-shift 1 (bitwise-and (bitwise-and x 0) (bytes-ref #"a" 0)))))
+             (map bits '(-1099511627777 -1 0 7 255 256 536870913))))
+        (define wat (check-program work "bounded-and" program))
+        (check-false (regexp-match? #rx"call [$]arithmetic-shift " wat)))
       (test-case "unproven shifts retain overflow, sign and mutation semantics"
         (define wat (check-program work "unbounded-shifts" unbounded-shifts))
         (check-equal? (length (regexp-match* #rx"call [$]arithmetic-shift " wat)) 5))
