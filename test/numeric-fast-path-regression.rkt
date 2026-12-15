@@ -90,9 +90,12 @@
            [(equal? remaining 2) (loop n 1)]
            [(equal? remaining 0) (list 'cutoff n)]
            [else (loop (- n 1) (sub1 remaining))])))
+     (define (attempt x)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (walk x)))
      (list (walk 0) (walk 1) (walk -1)
            (walk -536870912) (walk -536870913) (walk 536870912)
-           (walk 2.0) (walk 3/2))))
+           (walk 0.0) (walk -0.0) (walk 1.0) (walk 2.0) (walk 3/2)
+           (attempt #f) (attempt #t) (attempt #\a) (attempt '(a b)))))
 
 (define numeric-loop
   '(let ()
@@ -987,14 +990,30 @@
       (test-case "multiple back edges share a checked decrement with overflow fallback"
         (define wat (check-program work "countdown" countdown-loop))
         (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
-        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 1))
-      (test-case "nested imperative and functional loops share one decrement helper"
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-zero " wat)) 1))
+      (test-case "nested imperative and functional loops share their countdown helpers"
         (define kernel (file->list (build-path repo "benchmarks/closures/kernels/nestedloop.sch")))
         (define wat
           (check-program work "nested-countdown"
             `(let () ,@kernel (list (imperative-loops 3) (functional-loops 3)))))
         (check-equal? (length (regexp-match* #rx"[(]func [$]loop-fx-dec " wat)) 1)
-        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 12))
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-fx-dec " wat)) 12)
+        (check-equal? (length (regexp-match* #rx"[(]func [$]loop-zero " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]call [$]loop-zero " wat)) 12))
+      (test-case "countdown guards check each new value independently"
+        (define wat
+          (check-program work "countdown-change"
+            '(let ()
+               (define (run next)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                   (let loop ([n 2] [first? #t])
+                     (cond
+                       [(zero? n) n]
+                       [first? (loop next #f)]
+                       [else (loop (- n 1) #f)]))))
+               (list (run 3) (run 2.0) (run -0.0) (run #f)))))
+        (check-regexp-match #rx"[(]call [$]loop-zero " wat))
       (test-case "countdown specialization requires a shared local and enough loop control flow"
         (define test '(call $zero? (local.get $n)))
         (define step '(call $-/2 (local.get $n) (ref.i31 (i32.const 2))))
@@ -1007,7 +1026,8 @@
                              (loop $inner (br $inner)))))])
           (define used (make-hasheq))
           (optimize-numeric-loop body used make-hasheq gensym)
-          (check-false (hash-has-key? used '$loop-fx-dec))))
+          (check-false (hash-has-key? used '$loop-fx-dec))
+          (check-false (hash-has-key? used '$loop-zero))))
       (test-case "a plain comparison alone does not request an integer helper"
         (define body '(return_call $=/2 (local.get $x) (local.get $y)))
         (define used (make-hasheq))
@@ -1347,5 +1367,5 @@
       (test-case "local fast paths also link in a standalone module"
         (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state
                                                       ,affine-values ,(affine-calls 3.0 +inf.0)
-                                                      ,butterflies) #f))))
+                                                      ,butterflies ,countdown-loop) #f))))
     (lambda () (delete-directory/files work))))

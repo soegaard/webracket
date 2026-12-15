@@ -74,6 +74,19 @@
               (then (return (ref.i31 (,op (local.get $x/tag) (i32.const ,(imm 1)))))))))
      (return_call ,fallback (local.get $x) ,one)))
 
+;; guarded-zero-helper : -> datum?
+;;   Test tagged fixnums directly and let the runtime handle all other inputs.
+(define (guarded-zero-helper)
+  `(func $loop-zero (param $x (ref eq)) (result (ref eq))
+     (local $x/tag i32)
+     (if (ref.test (ref i31) (local.get $x))
+         (then
+          (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+          (if (i32.eqz (i32.and (local.get $x/tag) (i32.const 1)))
+              (then (return (select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+                                    (i32.eqz (local.get $x/tag))))))))
+     (return_call $zero? (local.get $x))))
+
 ;; shared-vector-helpers : hash? -> hash?
 ;;   Redirect other direct accesses only when a loop already pays for the
 ;;   checked helper. Keep its own runtime fallback outside this rewrite.
@@ -91,6 +104,7 @@
      (apply recursive-fixnum-helper spec))
    (for/list ([name '($loop-fx-inc $loop-fx-dec)] #:when (hash-ref used name #f))
      (unit-step-helper name))
+   (if (hash-ref used '$loop-zero #f) (list (guarded-zero-helper)) '())
    (for/list ([spec (in-list comparisons)] #:when (hash-ref used (car spec) #f))
      (apply comparison-helper used spec))
    (arithmetic-and-vector-helpers used)))
@@ -461,6 +475,9 @@
                                      (local.get ,rem/tag)
                                      (i32.lt_s (local.get ,rem/tag) (i32.const 0))))))
           ,w)]
+      [(list 'call '$zero? (and x (list 'local.get (? countdown?))))
+       (hash-set! used '$loop-zero #t)
+       (list 'call '$loop-zero x)]
       [(list 'call '$-/2 (and x (list 'local.get (? countdown?))) (== one))
        (hash-set! used '$loop-fx-dec #t)
        (list 'call '$loop-fx-dec x)]
