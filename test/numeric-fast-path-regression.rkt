@@ -423,6 +423,61 @@
         (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
           (parameterize ([debug? #t])
             (check-false (string-contains? (lower (sample tail)) "$mixed.slow")))))
+      (test-case "products round before summing and effects run once even on guard misses"
+        (define program
+          '(let ()
+             (define (run f xs)
+               (define calls 0)
+               (define (read k)
+                 (set! calls (+ calls 1))
+                 (f k))
+               (define result
+                 (let next ([i 0] [sum -1.0])
+                   (if (= i (vector-length xs)) sum
+                       (next (+ i 1) (+ sum (* (read i) (vector-ref xs i)))))))
+               (list result calls))
+             (list (run (lambda (k) 1.0000000000000002) (vector 0.9999999999999998))
+                   (run (lambda (k) (if (= k 1) 0 +inf.0)) (vector 1.0 +nan.0))
+                   (run (lambda (k) 1.0) (vector -0.0 -1.0 2 3/4 1.25)))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "update" "update-core") program split?))
+          (check-true (string-contains? wat "$product.slow"))))
+      (test-case "product updates preserve both subtraction orders"
+        (define program
+          '(let ()
+             (define (differences xs ys)
+               (let loop ([i 0] [a 1.0] [b 1.0])
+                 (if (= i (vector-length xs))
+                     (list a b)
+                     (let ([x (vector-ref xs i)] [y (vector-ref ys i)])
+                       (loop (+ i 1) (- a (* x y)) (- (* y x) b))))))
+             (list (differences (vector 2.0) (vector 3.0))
+                   (differences (vector 2.0 0 1.0 -0.0) (vector 3.0 +inf.0 7/2 4.0)))))
+        (define wat (check-program work "product-sub" program))
+        (check-true (string-contains? wat "$product.slow")))
+      (test-case "shared temporaries and intervening effects terminate a region"
+        ;; sample : list? datum? -> datum?
+        ;;   Put a possible effect or an extra read beside the product.
+        (define (sample gap last)
+          `((func $f (result (ref eq))
+                  (local.set $s (struct.new $Flonum (i32.const 0) (f64.const 0.0)))
+                  (block (block (local.set $p (call $*/2 (local.get $x) (local.get $y))))
+                         ,@gap
+                         (block (block (local.set $s (call $+/2 (local.get $s) (local.get $p))))
+                                (return ,last))))))
+        ;; rewrite : list? -> list?
+        ;;   Run discovery and the late arithmetic pass.
+        (define (rewrite x)
+          (define used (make-hasheq))
+          (specialize-literal-products (specialize-recursive-arithmetic x used) used))
+        (define ok (sample '() '(local.get $s)))
+        (check-true (string-contains? (format "~s" (rewrite ok)) "$product.slow"))
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t]) (check-equal? (rewrite ok) ok)))
+        (for ([stop (list (sample '((call $tick)) '(local.get $s))
+                          (sample '() '(local.get $p))
+                          (sample '() '(local.tee $p (local.get $s))))])
+          (check-equal? (rewrite stop) stop)))
       (test-case "mixed arithmetic keeps operand order, exact zero and signed zero"
         (define program
           '(let ()

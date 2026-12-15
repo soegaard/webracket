@@ -169,6 +169,7 @@
 ;;   Recheck flagged workers after unboxing and emit only surviving helpers.
 (define (specialize-literal-products functions used)
   (define pending (hash-ref used 'literal-products #f))
+  (define updates (hash-ref used 'product-updates #f))
   (define fallbacks (hash-ref used 'numeric-fallbacks #f))
   (define requested (make-hasheq))
   ;; rewrite : datum? -> datum?
@@ -188,13 +189,17 @@
                 (list kind target a (cadddr b))))]
       [else (map rewrite w)]))
   (cond
-    [(not pending) functions]
+    [(not (or pending updates)) functions]
     [else
      (define out
        (for/list ([f (in-list functions)])
-         (if (and (eq? (car f) 'func) (hash-has-key? pending (cadr f)))
-             (specialize-intermediates (rewrite f) (or fallbacks (hasheq)))
-             f)))
+         (define name (and (eq? (car f) 'func) (cadr f)))
+         (cond
+           [(and pending (hash-ref pending name #f))
+            (specialize-intermediates (rewrite f) (or fallbacks (hasheq)))]
+           [(and updates (hash-ref updates name #f))
+            (specialize-intermediates f (or fallbacks (hasheq)))]
+           [else f])))
      (append (for/list ([name '($mul-literal-left $mul-literal-right)]
                         #:when (hash-ref requested name #f))
                (literal-product-helper name))
@@ -808,6 +813,8 @@
     (define self-tail? #f)
     (define self-call? #f)
     (define increment? #f)
+    (define local-product? #f)
+    (define flonum-seed? #f)
     (define shared-reads 0)
     (define indexed-reads 0)
     (let scan ([x f])
@@ -817,10 +824,17 @@
                    (literal-product-target x))
           (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
         (case (car x)
+          [(local.set)
+           (when (match x [`(local.set ,_ (struct.new $Flonum (i32.const 0) (f64.const ,_))) #t]
+                          [_ #f])
+             (set! flonum-seed? #t))]
           [(call)
            (record-builder! x)
            (when (eq? (cadr x) name) (set! self-call? #t))
            (case (cadr x)
+             [($*/2 $loop-fl-mul)
+              (when (match x [`(call ,_ (local.get ,_) (local.get ,_)) #t] [_ #f])
+                (set! local-product? #t))]
              [($+/2)
               (when (match x [`(call ,_ (local.get ,_) ,(== one)) #t] [_ #f])
                 (set! increment? #t))]
@@ -854,6 +868,9 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
+    ;; Defer until loop transformations have had their opportunity.
+    (when (and local-product? flonum-seed? (not instrumented?))
+      (hash-set! (hash-ref! used 'product-updates make-hasheq) name #t))
     ;; Direct-call specialization can already have redirected some reads
     ;; to shared vector helpers. Count both kinds for this profitability test.
     (when (and self-tail? increment? (>= (+ indexed-reads shared-reads) 2)

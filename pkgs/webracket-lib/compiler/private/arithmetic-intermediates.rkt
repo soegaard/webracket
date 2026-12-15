@@ -118,10 +118,47 @@
                        scratch?))]
            [_ #f])]))))
 
+;; product-update : list? procedure? hash? hash? -> (or/c #f list?)
+;;   Eliminate a product immediately consumed by a sum or difference. A
+;;   flonum seed is a cost hint only. Check all current values on each update.
+(define (product-update store private? seeds fallbacks)
+  (match store
+    [(list p (and mul `(call ,(or '$*/2 '$loop-fl-mul)
+                             ,(and x (list 'local.get _)) ,(and y (list 'local.get _))))
+           rest result?)
+     #:when (and (private? p) (not (hash-ref fallbacks rest #f)))
+     (match (head-store rest)
+       [(list dest (and rhs `(call ,(and op (or '$+/2 '$-/2 '$loop-fl-add '$loop-fl-sub))
+                                   (local.get ,a) (local.get ,b))) tail (== result?))
+        #:when (and (or (eq? p a) (eq? p b))
+                    (not (hash-ref fallbacks mul #f)) (not (hash-ref fallbacks rhs #f)))
+        (define left? (eq? p a))
+        (define acc (if left? b a))
+        (and (hash-ref seeds acc #f)
+             (let* ([z       `(local.get ,acc)]
+                    [product `(f64.mul ,(flonum-payload x) ,(flonum-payload y))]
+                    [sum     (flonum-payload z)]
+                    [instr   (if (memq op '($+/2 $loop-fl-add)) 'f64.add 'f64.sub)]
+                    [value   (if left? `(,instr ,product ,sum) `(,instr ,sum ,product))])
+               ;; Keep the continuation outside the guard. On a miss, use the
+               ;; already evaluated locals, including any callback results.
+               (list `(block $product.done
+                        (block $product.slow
+                          ,@(for/list ([v (in-list (list x y z))])
+                              `(br_if $product.slow (i32.eqz (ref.test (ref $Flonum) ,v))))
+                          (local.set ,dest (struct.new $Flonum (i32.const 0) ,value))
+                          (br $product.done))
+                        (local.set ,p ,mul)
+                        (local.set ,dest ,rhs))
+                     tail result?)))]
+       [_ #f])]
+    [_ #f]))
+
 ;; specialize-intermediates : datum? hash? -> datum?
 ;;   Count uses once per candidate function. Bound speculative work and
 ;;   duplicated code independently of the size of the function.
 (define (specialize-intermediates f fallbacks)
+  (define seeds (make-hasheq))
   (define reads (make-hasheq))
   (define writes (make-hasheq))
   (define scratch? #f)
@@ -132,6 +169,9 @@
         [(local.get) (hash-update! reads (cadr w) add1 0)]
         [(local.set local.tee)
          (match w
+           [`(local.set ,x (struct.new $Flonum (i32.const 0) (f64.const ,_)))
+            (hash-set! seeds x #t)
+            (hash-update! writes x add1 0)]
            [`(local.set ,_ ,(== (Undefined))) (void)]
            [_ (hash-update! writes (cadr w) add1 0)])]
         [(param local) (when (eq? (cadr w) '$mixed.value) (set! limit 0))])
@@ -141,12 +181,18 @@
   (define (private? x)
     (and (= (hash-ref reads x 0) 1) (= (hash-ref writes x 0) 1)))
   ;; walk : datum? -> datum?
-  ;;   Start only at a literal product with an arithmetic consumer.
+  ;;   Rewrite a mixed chain or a product update, then visit only untouched code.
   (define (walk w)
+    (define store (and (positive? limit) (pair? w) (eq? (car w) 'block) (head-store w)))
     (cond
       [(or (zero? limit) (not (pair? w)) (hash-ref fallbacks w #f)) w]
-      [(and (eq? (car w) 'block)
-            (match (head-store w)
+      [(and store (product-update store private? seeds fallbacks))
+       => (lambda (plan)
+            (match-define (list code tail result?) plan)
+            (set! limit (sub1 limit))
+            `(block ,@(if result? '((result (ref eq))) null) ,code ,(walk tail)))]
+      [(and store
+            (match store
               [(list _ `(call ,(or '$mul-literal-left '$mul-literal-right) ,_ ,_) _ #t)
                (mixed-chain w private? fallbacks)]
               [(list _ `(call ,_ ,a ,b) _ #t)
