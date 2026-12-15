@@ -43,6 +43,17 @@
            (contract? (lambda () (* 'bad 0.0)))
            (contract? (lambda () (- 1.0 #f))))))
 
+(define bitwise-integers
+  '(let ()
+     (define (bits x y)
+       (list (bitwise-and x y) (bitwise-ior x y) (bitwise-xor x y)
+             (bitwise-not x) (bitwise-not y)))
+     (list (bits 0 -1) (bits 85 -43) (bits -7 -12)
+           (bits -536870912 536870911)
+           (bits -536870913 255) (bits -3 536870912)
+           (bits 1099511627776 -1099511627777)
+           (apply bitwise-xor '(536870911 -1 255)))))
+
 (define moduli
   '(let ()
      (define (residue n m) (modulo n m))
@@ -1048,6 +1059,8 @@
         (check-false (regexp-match? #rx"loop [$]range[.]partition" wat)))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
+      (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"
+        (void (check-program work "bitwise-integers" bitwise-integers)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
         (void (check-program work "moduli" moduli)))
       (test-case "checked loop comparisons and increment preserve numeric fallbacks"
@@ -1436,5 +1449,5 @@
       (test-case "local fast paths also link in a standalone module"
         (void (check-program work "standalone" `(list ,numeric-loop ,products ,floating-state
                                                       ,affine-values ,(affine-calls 3.0 +inf.0)
-                                                      ,butterflies ,countdown-loop) #f))))
+                                                      ,butterflies ,countdown-loop ,bitwise-integers) #f))))
     (lambda () (delete-directory/files work))))

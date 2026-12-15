@@ -6753,14 +6753,21 @@
    'generic-bitwise-runtime-only-helpers
    `(
         ,@(let ()
-            ;; gen-bitop : symbol? symbol? datum? -> (listof datum?)
+            ;; gen-bitop : symbol? symbol? symbol? datum? -> (listof datum?)
             ;;   Build binary and rest-only entries for an exact-integer bitwise operation.
-            (define (gen-bitop name integer-op identity)
+            (define (gen-bitop name fixnum-op integer-op identity)
               (define $name/2 (string->symbol (~a "$" name "/2")))
               (define $name   (string->symbol (~a "$" name)))
               (define $who    (string->symbol (~a "$symbol:" name)))
               `((func ,$name/2 (type $Prim2)
                       (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+                      ;; AND, OR and XOR preserve the zero tag bit on two fixnums.
+                      (if (i32.and (call $fx?/i32 (local.get $x))
+                                   (call $fx?/i32 (local.get $y)))
+                          (then (return
+                                 (ref.i31
+                                  (,fixnum-op (i31.get_s (ref.cast (ref i31) (local.get $x)))
+                                              (i31.get_s (ref.cast (ref i31) (local.get $y))))))))
                       (if (ref.eq (call $exact-integer? (local.get $x)) (global.get $false))
                           (then (call $raise-expected-exact-integer
                                       (global.get ,$who)
@@ -6809,16 +6816,19 @@
                                    (local.set $xs   (struct.get $Pair $d (local.get $node)))
                                    (br $loop)))
                       (local.get $r))))
-            (append (gen-bitop 'bitwise-and '$integer-bitwise-and/2 (Imm -1))
-                    (gen-bitop 'bitwise-ior '$integer-bitwise-ior/2 '(global.get $zero))
-                    (gen-bitop 'bitwise-xor '$integer-bitwise-xor/2 '(global.get $zero))))
+            (append (gen-bitop 'bitwise-and 'i32.and '$integer-bitwise-and/2 (Imm -1))
+                    (gen-bitop 'bitwise-ior 'i32.or  '$integer-bitwise-ior/2 '(global.get $zero))
+                    (gen-bitop 'bitwise-xor 'i32.xor '$integer-bitwise-xor/2 '(global.get $zero))))
 
 
         (func $bitwise-not (type $Prim1)
               (param $x (ref eq))
               (result   (ref eq))
 
-              ;; --- Validate $x ---
+              ;; Tagged -1 flips every payload bit while leaving the tag clear.
+              (if (call $fx?/i32 (local.get $x))
+                  (then (return (ref.i31 (i32.xor (i31.get_s (ref.cast (ref i31) (local.get $x)))
+                                                  (i32.const ,(immediate-rep -1)))))))
               (if (ref.eq (call $exact-integer? (local.get $x)) (global.get $false))
                   (then (call $raise-expected-exact-integer
                               (global.get $symbol:bitwise-not)
