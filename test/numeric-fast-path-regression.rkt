@@ -2302,6 +2302,7 @@
              (list (map access (list (vector 'x 'y) (vector 'x) (vector) '#(x y) #f 'bad))
                    seen)))
         (define wat (check-program work "literal-indices" program))
+        (check-false (regexp-match? #rx"[(]func [$]loop-vector-(ref|set!) " wat))
         (check-regexp-match #rx"return_call [$]loop-vector-ref/i32 [(]local.get [^)]*[)] [(]i32.const 0[)]" wat)
         (check-regexp-match #rx"return_call [$]loop-vector-set!/i32 [(]local.get [^)]*[)] [(]i32.const 1[)]" wat))
       (test-case "only canonical complete vector calls bypass the tagged entry"
@@ -2324,6 +2325,23 @@
           (parameterize ([debug #t])
             (check-equal? (specialize-vector-indices helpers '() (list read))
                           (list helpers '() (list read))))))
+      (test-case "only fully bypassed private vector wrappers disappear"
+        (define helpers (numeric-loop-helpers (hasheq '$vector-ref #t '$vector-set! #t)))
+        (define read '(return_call $loop-vector-ref (local.get $v) (ref.i31 (i32.const 0))))
+        (define write '(call $loop-vector-set! (local.get $v) (ref.i31 (i32.const 2)) (local.get $x)))
+        (define dynamic '(call $loop-vector-ref (local.get $v) (local.get $i)))
+        (define worker `(func $worker ,read))
+        ;; names : list? list? -> (listof symbol?)
+        ;;   Include surviving late uses and verify stable definition order.
+        (define (names modules entry)
+          (map cadr (car (specialize-vector-indices (cons worker helpers) modules entry))))
+        (define cores '($loop-vector-ref/i32 $loop-vector-set!/i32))
+        (check-equal? (names (list write) '()) (cons '$worker cores))
+        (for ([use (list dynamic '(ref.func $loop-vector-ref) '(return_call $loop-vector-ref))])
+          (check-equal? (names (list write) (list use)) (list* '$worker '$loop-vector-ref cores)))
+        (check-equal? (names '((ref.func $loop-vector-set!)) (list write))
+                      (list* '$worker '$loop-vector-set! cores))
+        (check-equal? (names (list dynamic) (list write)) (list* '$worker '$loop-vector-ref cores)))
       (test-case "sharing flonum reads requires vector access and two arithmetic helpers"
         ;; check-reader : (listof symbol?) exact-nonnegative-integer? -> void?
         ;;   Check the definition and both operand reads for each eligible helper.

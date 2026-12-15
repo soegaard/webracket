@@ -535,6 +535,10 @@
                  #:when (and (eq? (car f) 'func)
                              (memq (cadr f) '($loop-vector-ref/i32 $loop-vector-set!/i32))))
       (values (cadr f) #t)))
+  ;; Track reads and writes independently. A surviving call (even one with
+  ;; stack arguments) or a function reference keeps the original signature.
+  (define bypassed (make-hasheq))
+  (define live (make-hasheq))
   ;; walk-list : list? -> list?
   ;;   Share unchanged instruction trees, especially in dynamic-only modules.
   (define (walk-list xs)
@@ -549,16 +553,36 @@
   (define (walk w)
     (cond
       [(not (pair? w)) w]
-      [(and (memq (car w) '(call return_call))
-            (hash-ref cores (vector-core-name (cadr w)) #f)
-            (literal-vector-index w))
-       => (lambda (idx)
-            (list* (car w) (vector-core-name (cadr w)) (walk (caddr w))
-                   `(i32.const ,idx) (walk-list (cddddr w))))]
+      [(and (memq (car w) '(call return_call ref.func))
+            (vector-core-name (cadr w)))
+       => (lambda (core)
+            (define name (cadr w))
+            (define idx (and (not (eq? (car w) 'ref.func))
+                             (hash-ref cores core #f)
+                             (literal-vector-index w)))
+            (cond
+              [idx
+               (hash-set! bypassed name #t)
+               (list* (car w) core (walk (caddr w))
+                      `(i32.const ,idx) (walk-list (cddddr w)))]
+              [else
+               (hash-set! live name #t)
+               (walk-list w)]))]
       [else (walk-list w)]))
-  (if (or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
-      forms
-      (walk-list forms)))
+  (cond
+    [(or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
+     forms]
+    [else
+     (define rewritten (walk-list forms))
+     ;; Wait until module initializers and entry code have also been visited.
+     (for ([name (in-hash-keys live)]) (hash-remove! bypassed name))
+     (cond
+       [(hash-empty? bypassed) rewritten]
+       [else
+        (cons (for/list ([f (in-list (car rewritten))]
+                         #:unless (and (eq? (car f) 'func) (hash-ref bypassed (cadr f) #f)))
+                f)
+              (cdr rewritten))])]))
 
 ;; vector-index-wrapper : symbol? boolean? -> (listof datum?)
 ;;   Forward signed fixnums to the core. Leave other indices intact for
