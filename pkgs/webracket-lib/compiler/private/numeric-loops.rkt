@@ -2,7 +2,8 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
+(require "arithmetic-intermediates.rkt"
+         racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
@@ -191,7 +192,9 @@
     [else
      (define out
        (for/list ([f (in-list functions)])
-         (if (and (eq? (car f) 'func) (hash-has-key? pending (cadr f))) (rewrite f) f)))
+         (if (and (eq? (car f) 'func) (hash-has-key? pending (cadr f)))
+             (specialize-intermediates (rewrite f) (or fallbacks (hasheq)))
+             f)))
      (append (for/list ([name '($mul-literal-left $mul-literal-right)]
                         #:when (hash-ref requested name #f))
                (literal-product-helper name))

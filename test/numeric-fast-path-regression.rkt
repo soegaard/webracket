@@ -389,6 +389,40 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "single-use intermediates retain exact zero, fallback and operand order"
+        (define program
+          '(let ()
+             (define (weight i j)
+               (define s (+ i j))
+               (/ 3.75 (+ (* -0.5 s (+ s 1)) i 7)))
+             (define (one x) (list (weight x 0) (weight 0 x) (weight x 1)))
+             (map one '(0 1 -1 -2 5 -536870912 536870911 -536870913 536870912
+                          1/2 -5/3 -0.0 0.0 1.25 +nan.0 +inf.0 -inf.0))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "chain" "chain-core") program split?))
+          (check-true (string-contains? wat "$mixed.slow"))))
+      (test-case "mixed arithmetic requires private temporaries and pure adjacent consumers"
+        (define product '(call $*/2 (local.get $x) (struct.new $Flonum (i32.const 0) (f64.const -0.5))))
+        ;; lower : datum? -> datum?
+        ;;   Exercise both discovery and late specialization.
+        (define (lower body)
+          (define used (make-hasheq))
+          (define fs (specialize-recursive-arithmetic `((func $f (result (ref eq)) ,body)) used))
+          (format "~s" (last (specialize-literal-products fs used))))
+        ;; sample : datum? -> datum?
+        ;;   Put one literal product before the given consumer.
+        (define (sample tail)
+          `(block (result (ref eq)) (block (local.set $t ,product)) ,tail))
+        (define tail '(return_call $-/2 (local.get $x) (local.get $t)))
+        (check-true (string-contains? (lower (sample tail)) "f64.sub"))
+        (for ([other (list '(return_call $+/2 (local.get $t) (local.get $t))
+                           '(return_call $+/2 (local.get $t) (call $read))
+                           '(return_call $+/2 (local.get $x) (local.get $y))
+                           `(block (result (ref eq)) (call $tick) ,tail))])
+          (check-false (string-contains? (lower (sample other)) "$mixed.slow")))
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t])
+            (check-false (string-contains? (lower (sample tail)) "$mixed.slow")))))
       (test-case "mixed arithmetic keeps operand order, exact zero and signed zero"
         (define program
           '(let ()
