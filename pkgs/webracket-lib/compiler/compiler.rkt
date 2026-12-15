@@ -20766,7 +20766,8 @@
                         `(call ,(Prim pr) ,@(primitive-direct-call-args sym aes))
                         (primapp-arity-error sym aes)))])])])]))
      (define work
-       (if (and operand-bounds (eq? sym 'arithmetic-shift))
+       (if (and operand-bounds
+                (memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not)))
            (specialize-bitwise generic-work operand-bounds)
            generic-work))
      (record-used-primitives-in-wat! work)

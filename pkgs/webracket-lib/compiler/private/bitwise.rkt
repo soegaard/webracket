@@ -2,7 +2,7 @@
 
 (require racket/match
          (only-in "bounded-induction.rkt" fixnum-literal)
-         (only-in "immediates.rkt" fixnum-shift most-positive-fixnum))
+         (only-in "immediates.rkt" fixnum-mask fixnum-shift most-positive-fixnum))
 
 (provide specialize-bitwise)
 
@@ -22,17 +22,55 @@
     [`(ref.i31 ,bits) bits]
     [_ `(i31.get_s (ref.cast (ref i31) ,arg))]))
 
+;; with-fixnum : datum? hash? datum? datum? -> datum?
+;;   Guard only plain local reads. A non-fixnum must reach the original call
+;;   with its argument order intact, including odd i31 immediates.
+(define (with-fixnum arg bounds bits fallback)
+  (cond
+    [(operand-limit arg bounds) `(ref.i31 ,bits)]
+    [else
+     (match arg
+       [`(local.get ,_)
+        `(if (result (ref eq))
+             (if (result i32) (ref.test (ref i31) ,arg)
+                 (then (i32.eqz (i32.and ,(tagged arg) (i32.const ,fixnum-mask))))
+                 (else (i32.const 0)))
+             (then (ref.i31 ,bits))
+             (else ,fallback))]
+       [_ fallback])]))
+
 ;; specialize-bitwise : datum? hash? -> datum?
-;;   Lower shifts only when the count and the shifted value fit the payload.
+;;   Inline operations on tagged fixnums with at most one dynamic guard.
 (define (specialize-bitwise call bounds)
   (match call
+    [`(call $bitwise-not ,x)
+     ;; Complement the payload while preserving the zero tag bit.
+     (with-fixnum x bounds `(i32.xor ,(tagged x) (i32.const -2)) call)]
+    [`(call ,(and op (or '$bitwise-and/2 '$bitwise-ior/2 '$bitwise-xor/2)) ,x ,y)
+     (define inst (case op
+                    [($bitwise-and/2) 'i32.and]
+                    [($bitwise-ior/2) 'i32.or]
+                    [($bitwise-xor/2) 'i32.xor]))
+     (cond
+       [(operand-limit x bounds)
+        (with-fixnum y bounds `(,inst ,(tagged x) ,(tagged y)) call)]
+       [(operand-limit y bounds)
+        (with-fixnum x bounds `(,inst ,(tagged x) ,(tagged y)) call)]
+       [else call])]
     [`(call $arithmetic-shift ,x ,y)
      (define n (operand-limit x bounds))
      (define k (operand-limit y bounds))
-     ;; For a negative literal, integer-length counts bits above the sign
-     ;; extension. For a nonnegative range it is monotone in the upper bound.
      (cond
-       [(and n k (<= 0 k (- payload-bits (integer-length n))))
+       [(and k (negative? k))
+        ;; Only literals have negative limits. Saturate before Wasm can
+        ;; wrap the count modulo 32, then clear the bit shifted into the tag.
+        (define count (min (add1 payload-bits) (- k)))
+        (with-fixnum x bounds
+                     `(i32.and (i32.shr_s ,(tagged x) (i32.const ,count)) (i32.const -2))
+                     call)]
+       ;; For a negative literal, integer-length counts bits above the sign
+       ;; extension. For nonnegative locals it is monotone in the upper bound.
+       [(and n k (<= k (- payload-bits (integer-length n))))
         (define count
           (if (fixnum-literal y)
               `(i32.const ,k)

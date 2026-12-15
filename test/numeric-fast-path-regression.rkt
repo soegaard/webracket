@@ -3,6 +3,7 @@
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
 (require racket/file racket/list racket/string racket/port racket/runtime-path racket/system rackunit
          "../pkgs/webracket-lib/compiler/private/bounded-induction.rkt"
+         "../pkgs/webracket-lib/compiler/private/bitwise.rkt"
          "../pkgs/webracket-lib/compiler/private/flonum-loop-state.rkt"
          "../pkgs/webracket-lib/compiler/private/grouped-vector-reads.rkt"
          "../pkgs/webracket-lib/compiler/private/numeric-loops.rkt"
@@ -74,6 +75,21 @@
              (arithmetic-shift 1 (bitwise-and -1 x))))
      (list (map bits '(-3 29 31 32))
            (arithmetic-shift (bytes-ref #"\377" 0) 22))))
+
+(define guarded-bits
+  '(let ()
+     (define (bits x)
+       (list (bitwise-not x) (bitwise-ior -16 x) (bitwise-xor x 536870911)
+             (bitwise-and (bytes-ref #"a" 0) x)
+             (arithmetic-shift x -1) (arithmetic-shift x -3)
+             (arithmetic-shift x -32) (arithmetic-shift x -65)))
+     (define history '())
+     (define (mark n) (set! history (cons n history)) n)
+     (list (map bits '(-1099511627777 -536870913 -536870912 -3 -1 0 1 3
+                       536870911 536870912 1099511627777))
+           (bitwise-and (bytes-ref #"a" (mark 0)) (mark 7))
+           (bitwise-xor (mark 536870912) 1)
+           history)))
 
 (define integer-shifts
   '(let ()
@@ -1097,6 +1113,24 @@
       (test-case "unproven shifts retain overflow, sign and mutation semantics"
         (define wat (check-program work "unbounded-shifts" unbounded-shifts))
         (check-equal? (length (regexp-match* #rx"call [$]arithmetic-shift " wat)) 5))
+      (test-case "guarded bitwise operations preserve bignums, signed shifts and evaluation order"
+        (define wat (check-program work "guarded-bits" guarded-bits))
+        (check-regexp-match #rx"i32.shr_s [(]i31.get_s .*[(]i32.const 30[)]" wat)
+        (check-regexp-match #rx"i32.xor [(]i31.get_s " wat)
+        (check-regexp-match #rx"i32.or [(]i32.const -32[)]" wat)
+        (check-regexp-match #rx"i32.and [(]i31.get_s [(]ref.cast .*[(]i31.get_s " wat))
+      (test-case "only a single unknown plain local can require a bitwise guard"
+        (define call '(call $bitwise-and/2 (local.get $x) (local.get $y)))
+        (check-equal? (specialize-bitwise call (hasheq)) call)
+        (define guarded (specialize-bitwise call (hasheq '$x 255)))
+        (check-equal? (length (regexp-match* #rx"ref.test " (format "~s" guarded))) 1)
+        (check-equal? (last guarded) `(else ,call))
+        (check-false (regexp-match? #rx"ref.test " (format "~s" (specialize-bitwise call (hasheq '$x 255 '$y 0)))))
+        (for ([form '((call $bitwise-not (call $read))
+                      (call $bitwise-xor/2 (global.get $x) (ref.i31 (i32.const 2)))
+                      (call $bitwise-ior/2 (local.get $x) (ref.i31 (i32.const 31)))
+                      (call $arithmetic-shift (local.get $x) (ref.i31 (i32.const 2))))])
+          (check-equal? (specialize-bitwise form (hasheq)) form)))
       (test-case "arithmetic shifts saturate right counts and promote left overflow"
         (void (check-program work "integer-shifts" integer-shifts)))
       (test-case "modulo preserves divisor sign, fixnum boundaries and generic fallbacks"
@@ -1489,5 +1523,5 @@
                                                       ,affine-values ,(affine-calls 3.0 +inf.0)
                                                       ,butterflies ,countdown-loop
                                                       ,bitwise-integers ,integer-shifts
-                                                      ,bounded-shifts ,unbounded-shifts) #f))))
+                                                      ,bounded-shifts ,unbounded-shifts ,guarded-bits) #f))))
     (lambda () (delete-directory/files work))))
