@@ -965,6 +965,11 @@
 ;; reparse : primitive-semantics? -> primitive-semantics?
 ;;   Pass every negative control through the real schema parser before validation.
 (define (reparse entry)
+  ;; Restore the source syntax for the parser's normalized calling convention.
+  (define wasm-call
+    (case (primitive-semantics-wasm-call entry)
+      [(pad-missing/runtime-arity) '(pad-missing #:arity-error runtime)]
+      [else (list (primitive-semantics-wasm-call entry))]))
   (define clauses
     `([binding ,(primitive-semantics-binding entry)]
       [signatures
@@ -989,7 +994,7 @@
       [rewrites ,@(primitive-semantics-rewrites entry)]
       [approvals ,@(primitive-semantics-approvals entry)]
       [lowering ,(primitive-semantics-lowering entry)]
-      [wasm-call ,(primitive-semantics-wasm-call entry)]
+      [wasm-call ,@wasm-call]
       [notes ,@(primitive-semantics-notes entry)]))
   (parse-primitive-semantics (primitive-semantics-name entry) clauses))
 
