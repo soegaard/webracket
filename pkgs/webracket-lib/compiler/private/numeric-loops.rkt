@@ -10,7 +10,7 @@
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum
                   fixnum-mask fixnum-shift))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
-         specialize-late-arithmetic specialize-uniform-fixnums)
+         specialize-late-arithmetic specialize-uniform-fixnums specialize-vector-indices)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -508,12 +508,57 @@
 (define (shared-flonum-payload x)
   `(call $loop-fl-value ,x))
 
-;; vector-core-name : symbol? -> symbol?
+;; vector-core-name : symbol? -> (or/c #f symbol?)
 ;;   Give each private vector operation one shared unboxed entry.
 (define (vector-core-name name)
   (case name
     [($loop-vector-ref)  '$loop-vector-ref/i32]
-    [($loop-vector-set!) '$loop-vector-set!/i32]))
+    [($loop-vector-set!) '$loop-vector-set!/i32]
+    [else #f]))
+
+;; literal-vector-index : datum? -> (or/c #f exact-integer?)
+;;   Decode only complete calls. Stack operands can shift the index slot.
+(define (literal-vector-index call)
+  (match call
+    [(or (list _ '$loop-vector-ref _ (? fixnum-literal? index))
+         (list _ '$loop-vector-set! _ (? fixnum-literal? index) _))
+     (arithmetic-shift (cadadr index) (- fixnum-shift))]
+    [_ #f]))
+
+;; specialize-vector-indices : list? list? list? -> list?
+;;   Bypass the tagged entry only for an emitted private core. Retain the
+;;   call kind and operand order, including nested reads in vectors or values.
+(define (specialize-vector-indices functions modules entry)
+  (define forms (list functions modules entry))
+  (define cores
+    (for/hasheq ([f (in-list functions)]
+                 #:when (and (eq? (car f) 'func)
+                             (memq (cadr f) '($loop-vector-ref/i32 $loop-vector-set!/i32))))
+      (values (cadr f) #t)))
+  ;; walk-list : list? -> list?
+  ;;   Share unchanged instruction trees, especially in dynamic-only modules.
+  (define (walk-list xs)
+    (cond
+      [(null? xs) xs]
+      [else
+       (define a (walk (car xs)))
+       (define d (walk-list (cdr xs)))
+       (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
+  ;; walk : datum? -> datum?
+  ;;   Replace only the index expression and the helper name.
+  (define (walk w)
+    (cond
+      [(not (pair? w)) w]
+      [(and (memq (car w) '(call return_call))
+            (hash-ref cores (vector-core-name (cadr w)) #f)
+            (literal-vector-index w))
+       => (lambda (idx)
+            (list* (car w) (vector-core-name (cadr w)) (walk (caddr w))
+                   `(i32.const ,idx) (walk-list (cddddr w))))]
+      [else (walk-list w)]))
+  (if (or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
+      forms
+      (walk-list forms)))
 
 ;; vector-index-wrapper : symbol? boolean? -> (listof datum?)
 ;;   Forward signed fixnums to the core. Leave other indices intact for
