@@ -2254,6 +2254,30 @@
       (test-case "checked vector reads, writes and fallback indices"
         (define wat (check-program work "vectors" vectors))
         (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))
+      (test-case "dynamic vector indices share a checked signed i32 core"
+        (define program
+          '(let ()
+             (define (access v k)
+               (let loop ([i 0])
+                 (if (= i 1)
+                     (list (vector-ref v k) (void? (vector-set! v k 'changed)) (vector-ref v k))
+                     (loop (+ i 1)))))
+             (define (try v k)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'caught)]) (access v k)))
+             (list (map (lambda (k) (try (vector 1 4) k))
+                        '(0 1 -1 2 -536870912 536870911 #f #\x 0.0 1/2 1099511627776))
+                   (map (lambda (v) (try v 0)) (list (vector) '#(x y) #f 'bad)))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "indices" "indices-full") program split?))
+          (for ([op '("vector-ref" "vector-set!")])
+            (define core (string-append "$loop-" op "/i32"))
+            (check-true (string-contains? wat (string-append "(return_call " core " ")))
+            (define start (string-append "(func " core " (param $v (ref eq)) (param $idx i32)"))
+            (check-true (string-contains? wat start))
+            (define body (car (string-split (cadr (string-split wat start)) "(func ")))
+            (check-false (string-contains? body "(ref.test (ref i31)"))
+            (check-true (string-contains? body "(i32.lt_u (local.get $idx)"))
+            (check-true (string-contains? body "(ref.i31 (i32.shl (local.get $idx)")))))
       (test-case "sharing flonum reads requires vector access and two arithmetic helpers"
         ;; check-reader : (listof symbol?) exact-nonnegative-integer? -> void?
         ;;   Check the definition and both operand reads for each eligible helper.
@@ -2281,7 +2305,8 @@
         (for ([name '("vector-ref" "vector-set!")])
           (define runtime (regexp (string-append "call [$]" name " ")))
           (define helper (regexp (string-append "call [$]loop-" name " ")))
-          (check-equal? (length (regexp-match* runtime wat)) 1 name)
+          ;; Both invalid tags and failed core checks defer to the primitive.
+          (check-equal? (length (regexp-match* runtime wat)) 2 name)
           (check-true (>= (length (regexp-match* helper wat)) 2) name)))
       (test-case "reuse only live reads in the same straight-line region"
         (check-equal? (count-reads '(local.set $alias (local.get $v))

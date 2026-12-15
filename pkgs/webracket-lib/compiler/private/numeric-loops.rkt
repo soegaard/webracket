@@ -7,7 +7,8 @@
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
-         (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
+         (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum
+                  fixnum-mask fixnum-shift))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
          specialize-late-arithmetic specialize-uniform-fixnums)
 
@@ -507,6 +508,39 @@
 (define (shared-flonum-payload x)
   `(call $loop-fl-value ,x))
 
+;; vector-core-name : symbol? -> symbol?
+;;   Give each private vector operation one shared unboxed entry.
+(define (vector-core-name name)
+  (case name
+    [($loop-vector-ref)  '$loop-vector-ref/i32]
+    [($loop-vector-set!) '$loop-vector-set!/i32]))
+
+;; vector-index-wrapper : symbol? boolean? -> (listof datum?)
+;;   Forward signed fixnums to the core. Leave other indices intact for
+;;   the primitive so it can check the original arguments in Racket order.
+(define (vector-index-wrapper name write?)
+  `((local $idx/tag i32)
+    (if (ref.test (ref i31) (local.get $i))
+        (then
+         (local.set $idx/tag (i31.get_s (ref.cast (ref i31) (local.get $i))))
+         (if (i32.eqz (i32.and (local.get $idx/tag) (i32.const ,fixnum-mask)))
+             (then
+              (return_call ,(vector-core-name name) (local.get $v)
+                           (i32.shr_s (local.get $idx/tag) (i32.const ,fixnum-shift))
+                           ,@(if write? '((local.get $val)) '()))))))))
+
+;; vector-index-core : symbol? symbol? -> datum?
+;;   Reconstruct the exact tagged index only on the generic fallback.
+(define (vector-index-core target name)
+  (define write? (eq? target '$vector-set!))
+  `(func ,(vector-core-name name) (param $v (ref eq)) (param $idx i32)
+         ,@(if write? '((param $val (ref eq))) '())
+         (result (ref eq))
+         ,@(vector-access-fast-path write? #:unboxed? #t)
+         (return_call ,target (local.get $v)
+                      (ref.i31 (i32.shl (local.get $idx) (i32.const ,fixnum-shift)))
+                      ,@(if write? '((local.get $val)) '()))))
+
 ;; arithmetic-and-vector-helpers : hash? -> (listof datum?)
 ;;   Generate the requested flonum and checked vector operations.
 (define (arithmetic-and-vector-helpers used)
@@ -519,6 +553,7 @@
     (and (or (hash-ref used '$vector-ref #f) (hash-ref used '$vector-set! #f))
          (>= (for/sum ([spec (in-list requested)] #:when (caddr spec)) 1) 2)))
   (define read-payload (if share? shared-flonum-payload flonum-payload))
+  (define split? (not (or (current-debug-allocations?) (current-debug-procedures?))))
   (define operations
     (for/list ([spec (in-list requested)])
       (match-define (list target name op) spec)
@@ -526,17 +561,19 @@
       (define args (cond [op '($x $y)] [write? '($v $i $val)] [else '($v $i)]))
       `(func ,name ,@(for/list ([arg (in-list args)]) `(param ,arg (ref eq)))
              (result (ref eq))
-             ,@(if op
-                   (list (flonum-binary-fast-path op read-payload))
-                   (vector-access-fast-path write?))
+             ,@(cond
+                 [op     (list (flonum-binary-fast-path op read-payload))]
+                 [split? (vector-index-wrapper name write?)]
+                 [else   (vector-access-fast-path write?)])
              (return_call ,target ,@(for/list ([arg (in-list args)]) `(local.get ,arg))))))
-  (cond
-    [share?
-     (define reader
-       `(func $loop-fl-value (param $v (ref eq)) (result f64)
-          ,(flonum-payload '(local.get $v))))
-     (cons reader operations)]
-    [else operations]))
+  (append
+   (if share?
+       `((func $loop-fl-value (param $v (ref eq)) (result f64)
+               ,(flonum-payload '(local.get $v))))
+       '())
+   operations
+   (for/list ([spec (in-list requested)] #:when (and split? (not (caddr spec))))
+     (vector-index-core (car spec) (cadr spec)))))
 
 ;; A product keeps its original boxed local on the generic path. The flag
 ;; distinguishes this from the f64 path even for signed zero and NaNs.

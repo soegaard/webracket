@@ -92,28 +92,31 @@
        (then (return (struct.new $Flonum (i32.const 0)
                                  (,op ,(payload x) ,(payload y)))))))
 
-;; vector-access-fast-path : boolean? -> (listof datum?)
-;;   Handle in-bounds fixnum accesses and defer every failure to the original
-;;   helper, which preserves the order and names of the contract checks.
-(define (vector-access-fast-path write?)
+;; vector-access-fast-path : boolean? [#:unboxed? boolean?] -> (listof datum?)
+;;   Check the vector, bounds and write permission. Runtime primitives take
+;;   a tagged $i by default. Private cores take an already decoded $idx.
+(define (vector-access-fast-path write? #:unboxed? [unboxed? #f])
   (define vec '(ref.cast (ref $Vector) (local.get $v)))
-  (define in-bounds
-    '(i32.lt_u (local.get $idx) (array.len (local.get $arr))))
-  `((local $idx/tag i32)
-    (local $idx i32)
+  (define vector? '(ref.test (ref $Vector) (local.get $v)))
+  ;; Unsigned comparison also excludes negative indices.
+  (define bounds '(i32.lt_u (local.get $idx) (array.len (local.get $arr))))
+  (define allowed
+    (if write?
+        `(i32.and (i32.eqz (struct.get $Vector $immutable ,vec)) ,bounds)
+        bounds))
+  `(,@(if unboxed? '() '((local $idx/tag i32) (local $idx i32)))
     (local $arr (ref $Array))
-    (if (i32.and (ref.test (ref $Vector) (local.get $v))
-                 (ref.test (ref i31) (local.get $i)))
+    (if ,(if unboxed? vector? `(i32.and ,vector? (ref.test (ref i31) (local.get $i))))
         (then
-         (local.set $idx/tag (i31.get_s (ref.cast (ref i31) (local.get $i))))
-         (local.set $idx (i32.shr_s (local.get $idx/tag) (i32.const ,fixnum-shift)))
+         ,@(if unboxed?
+               '()
+               `((local.set $idx/tag (i31.get_s (ref.cast (ref i31) (local.get $i))))
+                 (local.set $idx (i32.shr_s (local.get $idx/tag) (i32.const ,fixnum-shift)))))
          (local.set $arr (struct.get $Vector $arr ,vec))
-         ;; Unsigned comparison also excludes negative indices.
-         (if (i32.and (i32.eqz (i32.and (local.get $idx/tag) (i32.const 1)))
-                      ,(if write?
-                           `(i32.and (i32.eqz (struct.get $Vector $immutable ,vec))
-                                     ,in-bounds)
-                           in-bounds))
+         (if ,(if unboxed?
+                  allowed
+                  `(i32.and (i32.eqz (i32.and (local.get $idx/tag) (i32.const ,fixnum-mask)))
+                            ,allowed))
              ,(if write?
                   '(then (array.set $Array (local.get $arr) (local.get $idx) (local.get $val))
                          (return (global.get $void)))
