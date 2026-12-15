@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 65 active Scheme programs exercise closure allocation, calling conventions,
+These 71 active Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 65 active workloads |
+| `all` | All 71 active workloads |
+| `shootout` | Six workloads from binarytrees through nbody |
+| `active65` | Previous active set through nestedloop, excluding parsing |
 | `classic` | Six workloads from browse through nestedloop |
 | `active59` | Previous active set through mbrot-z, excluding parsing |
 | `contrast` | Six workloads from ack through mbrot-z |
@@ -91,8 +93,9 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 59 active workloads with the six
-`classic` additions. Select `active59` for the 53 + 6 split or
+The full report compares the previous 65 active workloads with the six
+`shootout` additions. Select `active65` for the 59 + 6 split,
+`active59` for the 53 + 6 split or
 `active53` for the 47 + 6 split.
 Selecting `first54` or `first48` preserves the earlier split between
 the previous workloads and the six additions. The report also
@@ -333,6 +336,28 @@ sets. Every five rows must be linearly independent. The counts include
 sets related by column permutations and other symmetries, so the results
 differ from the upstream list of canonical representatives.
 
+### Shootout
+
+Select these workloads with `CLOSURE_CASES=shootout`. Each timed batch
+runs once. Every engine checks the same results, including warmup batches.
+
+| Workload | What runs inside the clock | Checked result |
+| --- | --- | --- |
+| binarytrees | Build a depth-11 stretch tree, then keep a depth-10 tree alive while building pairs of trees at depths 4, 6, 8 and 10 | Signed checksums of −1, −2,048, −512, −128, −32 and −1 |
+| lists | Build and copy a chain of 10,000 mutable cells, transfer the copy twice and reverse both chains | Both chains contain every integer from 10,000 down to 1 in order |
+| heapsort | Generate 4,096 flonums and sort them in place with a comparison callback | Every sorted value at index i equals i/4,096 |
+| moments | Apply five projections to 16,384 samples using a shared reduction loop | Mean, mean absolute deviation, sample variance, standard deviation, skewness and excess kurtosis |
+| spectralnorm | Apply 20 powers of AᵀA using one matrix-vector loop with two entry functions for a 64 × 64 implicit matrix | Spectral norm of 1.274209131298 |
+| nbody | Balance momentum and advance five bodies by 1,000 steps of 0.01 years using a pair visitor | Initial and final energies of −0.169075164 and −0.169087605 |
+
+Trees and mutable list cells use vectors on all three engines. The heap
+input uses the Shootout generator with a power-of-two modulus so that a
+full period gives a known permutation. The moments input repeats the
+squares of 1 through 128 divided by 128 in permuted order. It is built
+before timing. The first three statistics are exactly representable and
+checked for equality. The remaining statistics, norm and energies use
+an absolute error below 10⁻⁹. Each batch builds fresh mutable state.
+
 ## Measurement protocol
 
 - One untimed compiler warmup populates the shared split runtime cache. Three
@@ -392,6 +417,13 @@ The other three classic workloads adapt the algorithms in Racket's
 random tree. `collatz` follows `collatz-q` and checks all cycle lengths
 through their sum and maximum. `nestedloop` runs both forms with a smaller
 loop bound.
+
+The six Shootout kernels adapt the algorithms in Racket's
+[Shootout suite](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout).
+The reference programs are `binarytrees-normal.rkt`, `lists.rkt`,
+`heapsort.rkt`, `moments.rkt`, `spectralnorm-generic.rkt` and
+`nbody-vec-generic.rkt`. The local versions use deterministic in-memory
+inputs and check results in place of printing formatted output.
 
 The contrast kernels are local versions of `ack`, `diviter`, `divrec`,
 `ntakl`, `equal` and `mbrotZ`. The smaller Ackermann input bounds stack

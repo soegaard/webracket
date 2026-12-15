@@ -135,6 +135,14 @@
         (job 'collatz     1 '() '(collatz 2500))
         (job 'nestedloop  1 '() '(list (imperative-loops 8) (functional-loops 8)))))
 
+(define shootout-jobs
+  (list (job 'binarytrees  1 '() '(binarytrees 10))
+        (job 'lists        1 '() '(lists 10000))
+        (job 'heapsort     1 '() '(heapsort 4096))
+        (job 'moments      1 '((define data (moment-input 16384))) '(check-moments data))
+        (job 'spectralnorm 1 '() '(< (abs (- (spectral-norm 64) 1.274209131298)) 1e-9))
+        (job 'nbody        1 '() '(check-orbits))))
+
 ;; prepare! : job? path? [#:emit procedure?] -> hash?
 ;;   Evaluate the workload on Racket and emit the same computation for WebRacket.
 (define (prepare! j work #:emit [emit void])
@@ -199,6 +207,9 @@
     [(traverse)  (check-equal? answer (list (* 50 1023) (* 25 6 (quotient (* 1023 1024) 2))))]
     [(collatz)   (check-equal? answer '(177264 2463 209))]
     [(nestedloop) (check-equal? answer (make-list 2 (expt 8 6)))]
+    [(binarytrees) (check-equal? answer '(-1 -2048 -512 -128 -32 -1))]
+    [(lists) (check-equal? answer 10000)]
+    [(heapsort moments spectralnorm nbody) (check-true answer)]
     [(takl ntakl) (check-equal? answer '(7 6 5 4 3 2 1))]
     [(triangle)  (check-equal? answer '(0 0 0 0 0 0 0 0 0 0 0 0 775 0 0))]
     [(lazy-sieve) (check-equal? answer '(541 24133))]
@@ -240,6 +251,7 @@
         'numeric (and (memq j numeric-jobs) #t)
         'contrast (and (memq j contrast-jobs) #t)
         'classic (and (memq j classic-jobs) #t)
+        'shootout (and (memq j shootout-jobs) #t)
         'iterations (job-iterations j) 'expected (format "~s" (make-list 5 answer))))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
@@ -257,9 +269,9 @@
   (unless (zero? status) (error 'compile! "~a failed" name))
   elapsed)
 
-;; selected-jobs : -> (listof job?)
+;; selected-jobs : [string?] -> (listof job?)
 ;;   Allow a focused measurement without silently accepting misspelled names.
-(define (selected-jobs)
+(define (selected-jobs [selection (or (getenv "CLOSURE_CASES") "")])
   (define first18 (append jobs extra-jobs))
   (define first24 (append first18 extended-jobs))
   (define first30 (append first24 mixed-jobs))
@@ -268,11 +280,12 @@
   (define first48 (append first42 language-jobs))
   (define first54 (append first48 numeric-jobs))
   (define first60 (append first54 contrast-jobs))
-  (define all-jobs (append first60 classic-jobs))
+  (define first66 (append first60 classic-jobs))
+  (define all-jobs (append first66 shootout-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
-  (define names (map string->symbol (string-split (or (getenv "CLOSURE_CASES") ""))))
+  (define names (map string->symbol (string-split selection)))
   (cond
     [(null? names) jobs]
     [(equal? names '(original)) original-jobs]
@@ -291,6 +304,7 @@
     [(equal? names '(numeric)) numeric-jobs]
     [(equal? names '(contrast)) contrast-jobs]
     [(equal? names '(classic)) classic-jobs]
+    [(equal? names '(shootout)) shootout-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -306,6 +320,7 @@
     [(equal? names '(first54)) first54]
     [(equal? names '(active53)) (filter active? first54)]
     [(equal? names '(active59)) (filter active? first60)]
+    [(equal? names '(active65)) (filter active? first66)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
@@ -340,6 +355,10 @@
     (check-equal? (length (hash-ref row 'build_ms)) 3)))
 
 (module+ test
+  (define active (selected-jobs "all"))
+  (check-equal? active (append (selected-jobs "active65") (selected-jobs "shootout")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 71)
+  (check-false (memq 'parsing (map job-name active)))
   (define dir (simplify-path (build-path root "local" "closure-benchmarks")))
   (make-directory* dir)
   (define work (make-temporary-file "build-~a" 'directory dir))

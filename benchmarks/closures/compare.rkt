@@ -31,7 +31,7 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
-      [(fft ray) '((scheme inexact))]
+      [(fft ray moments spectralnorm nbody) '((scheme inexact))]
       [(mbrot-z) '((scheme complex))]
       [(parsing) '((scheme char))]
       [(nqueens) '((scheme write))]
