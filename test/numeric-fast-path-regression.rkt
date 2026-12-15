@@ -782,6 +782,32 @@
                (define (six a b c d e f) (* a b c d e f))
                (list (scale 3 4) (late 3 4) (six 1 2 3 4 5 6)))))
         (check-equal? (length (regexp-match* #rx"call [$][*] " wat)) 3))
+      (test-case "finite literal seeds skip exactly the initial arithmetic operation"
+        (define program
+          '(let ()
+             (define (scale a b) (* 0.5 a b))
+             (define (neg a b) (* -0.0 a b))
+             (define (large a b) (* 1e200 a b))
+             (define (offset a b) (+ 1 a b))
+             (define (shift a b) (+ 0.5 a b))
+             (list (scale 3 4) (scale 0 +nan.0)
+                   (eqv? (neg 2 1.0) -0.0)
+                   (eqv? (large 1e200 1e-200) +inf.0)
+                   (offset 536870911 1) (shift 1/2 4))))
+        (define wat (check-program work "literal-seeds" program))
+        (check-equal? (length (regexp-match* #rx"call [$][*]/2 " wat)) 6)
+        (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 4)
+        (void (check-program work "literal-seeds-full" program #f)))
+      (test-case "nonfinite and unknown first operands retain the exact identity"
+        (define wat
+          (check-program work "checked-seeds"
+            '(let ()
+               (define (infinite a b) (* +inf.0 a b))
+               (define (nan a b) (+ +nan.0 a b))
+               (define (unknown a b c) (* a b c))
+               (list (infinite 0 3) (nan 2 3) (unknown 1/3 3 4)))))
+        (check-equal? (length (regexp-match* #rx"call [$][*]/2 " wat)) 6)
+        (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 3))
       (test-case "loop sums use signed modulo with a guarded numeric fallback"
         (define program
           '(let ()

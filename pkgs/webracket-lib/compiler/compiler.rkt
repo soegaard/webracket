@@ -20461,11 +20461,16 @@
           (define args (AExpr* ae1))
           ;; Keep products led by fixnum literals on the variadic path.
           ;; Folding them slowed down the integer range-query workload.
-          (define fold-first?
-            (or sum?
-                (nanopass-case (LANF+closure AExpr) (car ae1)
-                  [(quote ,s ,d) (flonum? (datum-value d))]
-                  [else #t])))
+          ;; Use a literal directly only when applying the exact identity
+          ;; cannot change it. Keep the first check for unknown operands.
+          (define-values (fold-first? skip-identity?)
+            (nanopass-case (LANF+closure AExpr) (car ae1)
+              [(quote ,s ,d)
+               (define v (datum-value d))
+               (values (or sum? (flonum? v))
+                       (or (and sum? (wr-signed-fixnum? v))
+                           (and (flonum? v) (rational? v))))]
+              [else (values #t #f)]))
           ;; fold-operand? : datum? -> boolean?
           ;;   Accept inert reads of locals, immediates and initialized captures.
           (define (fold-operand? arg)
@@ -20479,7 +20484,9 @@
           (cond
             [(and fold-first? (andmap fold-operand? (cdr args)))
              (define helper (if sum? '$+/2 '$*/2))
-             (for/fold ([acc (Imm (if sum? 0 1))]) ([arg (in-list args)])
+             (define initial (if skip-identity? (car args) (Imm (if sum? 0 1))))
+             (define rest-args (if skip-identity? (cdr args) args))
+             (for/fold ([acc initial]) ([arg (in-list rest-args)])
                `(call ,helper ,acc ,arg))]
             [else `(call ,($ sym) ,(build-rest-args args))])]
          [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
