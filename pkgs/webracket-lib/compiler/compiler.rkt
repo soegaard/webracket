@@ -19416,11 +19416,11 @@
                  (eq? (classify x) 'local) (LocalVar x))]
         [else #f]))
 
-    ;; strided-effect : Expr -> (or/c #f list?)
-    ;;   Build a bounded sequence of scalar operations ending in one byte
+    ;; stride-operations : Expr [procedure?] -> (or/c #f list?)
+    ;;   Build a bounded sequence of scalar operations ending in a test or a byte
     ;;   store. All guards can then retry this iteration without replaying
     ;;   a write. Each helper has a separate environment and cannot call out.
-    (define (strided-effect body)
+    (define (stride-operations body [scan-edge #f])
       (let/ec reject
         (define left 16)
         (define ops '())
@@ -19429,9 +19429,9 @@
         ;;   External numeric operands will be guarded on entry.
         (define (fact v)
           (if (exact-nonnegative-integer? v) v (hash-ref bounds v 'signed-fixnum)))
-        ;; walk : Expr hash? boolean? boolean? -> symbol?
+        ;; walk : Expr hash? boolean? symbol? -> symbol?
         ;;   Preserve the evaluation order of every intermediate operation.
-        (define (walk e env leaf? store?)
+        (define (walk e env leaf? mode)
           (when (zero? left) (reject #f))
           (set! left (sub1 left))
           ;; arg : AExpr -> (or/c symbol? integer?)
@@ -19448,24 +19448,48 @@
                    (reject #f))]
               [else (reject #f)]))
           (nanopass-case (LANF+closure Expr) e
+            [(let-values ,s () ,e0) (walk e0 env leaf? mode)]
+            [(let-values ,s (((,x) ,ce)) (if ,s0 ,x0 ,e1 ,e2))
+             (unless (and (eq? mode 'scan) (syntax? s) (syntax-property s operand-temp-key)
+                          (id=? x x0))
+               (reject #f))
+             (define direction (scan-edge e1 e2))
+             (unless direction (reject #f))
+             (define value (walk ce env #f 'test))
+             (set! ops (cons (list #f direction (list value) #f) ops))
+             value]
             [(let-values ,s (((,x) ,ce)) ,e0)
-             (define value (walk ce env leaf? #f))
-             (walk e0 (hash-set env (LocalVar x) value) leaf? store?)]
+             ;; The shared work arm bypasses these bindings. Only generated
+             ;; single-use operands are private to the predicate.
+             (when (and (eq? mode 'scan)
+                        (not (and (syntax? s) (syntax-property s operand-temp-key))))
+               (reject #f))
+             (define value (walk ce env leaf? 'word))
+             (walk e0 (hash-set env (LocalVar x) value) leaf? mode)]
             [(known0app ,s ,l ,ar ,ae)
-             (when (or store? leaf? (not (= ar 1))) (reject #f))
+             (when (or (not (eq? mode 'word)) leaf? (not (= ar 1))) (reject #f))
              (define cab (hash-ref flow-bodies (syntax-e (variable-id l)) #f))
              (unless cab (reject #f))
              (nanopass-case (LANF+closure ConvertedAbstraction) cab
                [(λ ,s0 ,ar0 (formals (,x)) ,e0)
                 (unless (= ar0 1) (reject #f))
-                (walk e0 (hasheq (LocalVar x) (arg ae)) #t #f)]
+                (walk e0 (hasheq (LocalVar x) (arg ae)) #t 'word)]
                [else (reject #f)])]
             [(primapp ,s ,pr ,ae ...)
              (define op (primitive-symbol pr))
-             (unless (eq? store? (eq? op 'bytes-set!)) (reject #f))
+             (unless (case mode
+                       [(test)  (memq op '(zero? vector-ref))]
+                       [(store) (eq? op 'bytes-set!)]
+                       [(word)  (not (memq op '(zero? vector-ref bytes-set!)))]
+                       [else #f])
+               (reject #f))
              (define args (map arg ae))
              (define result
                (match (cons op args)
+                 [(list 'zero? _) 1]
+                 [(list 'vector-ref (? symbol? b) _)
+                  (when (hash-has-key? bounds b) (reject #f))
+                  1]
                  [(list 'bitwise-not _) 'signed-fixnum]
                  [(list (or '+ '-) _ _) 'signed-fixnum]
                  [(list (or 'bitwise-and 'bitwise-ior 'bitwise-xor) x y)
@@ -19477,14 +19501,14 @@
                  [(or (list 'bytes-ref b _) (list 'bytes-set! b _ _))
                   (when (or leaf? (not (symbol? b)) (hash-has-key? bounds b)) (reject #f))
                   ;; For a store, retain the bound of its input value.
-                  (if store? (fact (caddr args)) 255)]
+                  (if (eq? mode 'store) (fact (caddr args)) 255)]
                  [_ (reject #f)]))
              (define slot (gensym))
              (hash-set! bounds slot result)
              (set! ops (cons (list slot op args result) ops))
              slot]
             [else (reject #f)]))
-        (walk body (hasheq) #f #t)
+        (walk body (hasheq) #f (if scan-edge 'scan 'store))
         (reverse ops)))
 
     ;; strided-body : Expr variable? variable? AExpr procedure? -> (or/c #f datum?)
@@ -19497,7 +19521,7 @@
         (define step   (loop-advance-stride next label counter '()))
         (define stride (and step (strided-operand step counter)))
         (and limit stride (not (equal? stride 0))
-             (let ([ops (if effect (strided-effect effect) '())])
+             (let ([ops (if effect (stride-operations effect) '())])
                (and ops
                     (begin
                       (set! stride-budget (sub1 stride-budget))
@@ -19508,19 +19532,43 @@
           [(begin ,s ,e0 ,e1) (try e0 e1)]
           [else (try #f e)])))
 
-    ;; strided-loop : Expr variable? variable? procedure? -> (or/c #f datum?)
-    ;;   Match a strict upper limit dominating a single back edge. Variables
-    ;;   must be fully renamed so lexical names cannot alias each other.
-    (define (strided-loop e label counter fresh)
+    ;; Both the ordinary test and the scan transfer to one copy of the
+    ;; work arm. Identify the other arm by its unique let-values node.
+    (struct scan (prefix advance work))
+    (define scan-advances (make-hasheq))
+
+    ;; scan-body : Expr variable? variable? list? AExpr procedure? -> (or/c #f scan?)
+    ;;   Preserve the carried values while scanning consecutive unit steps.
+    (define (scan-body body label counter carried bound fresh)
+      (define limit (strided-operand bound counter))
+      (define advance #f)
+      (define work #f)
+      ;; edge : Expr Expr -> (or/c #f symbol?)
+      ;;   Save the original branch nodes for code generation.
+      (define (edge yes no)
+        (define direction (scan-direction yes no label counter carried))
+        (define forward? (eq? direction 'advance-true))
+        (set! advance (if forward? yes no))
+        (set! work (if forward? no yes))
+        direction)
+      (define ops (and limit (stride-operations body edge)))
+      (and ops
+           (begin
+             (set! stride-budget (sub1 stride-budget))
+             (scan (strided-prefix (LocalVar counter) limit 1 fresh ops) advance work))))
+
+    ;; strided-loop : Expr variable? list? procedure? -> (or/c #f scan? datum?)
+    ;;   Match a strict upper limit dominating the advancing branch.
+    (define (strided-loop e label vars fresh)
+      (define counter (car vars))
       (nanopass-case (LANF+closure Expr) e
         [(let-values ,s (((,x) (primapp ,s0 ,pr ,x0 ,ae))) (if ,s1 ,x1 ,e1 ,e2))
-         ;; A user-bound comparison result could also be read as a stride.
-         (and (syntax? s) (syntax-property s operand-temp-key)
+         (define body (case (primitive-symbol pr) [(<) e1] [(>=) e2] [else #f]))
+         (and body (syntax? s) (syntax-property s operand-temp-key)
               (id=? x x1) (id=? x0 counter)
-              (case (primitive-symbol pr)
-                [(<)  (strided-body e1 label counter ae fresh)]
-                [(>=) (strided-body e2 label counter ae fresh)]
-                [else #f]))]
+              (if (null? (cdr vars))
+                  (strided-body body label counter ae fresh)
+                  (scan-body body label counter (cdr vars) ae fresh)))]
         [else #f]))
 
     (define diagnostic-symbols (make-hasheq))
@@ -19651,17 +19699,20 @@
     ;;   Preserve a tested boolean binding in each arm, including in tail position.
     (define (emit-if test consequent alternative dd cd [binding #f])
       (define result (if (eq? dd <value>) '((result (ref eq))) '()))
-      ;; arm : Expr symbol? -> datum?
-      ;;   The predicate ran once. Its value is known on this edge.
-      (define (arm e value)
-        (define body (Expr e dd cd))
+      ;; arm : Expr Expr symbol? -> datum?
+      ;;   The opposite of an advancing edge is emitted at the shared target.
+      (define (arm e opposite value)
+        (define body
+          (if (and (not (hash-empty? scan-advances)) (hash-has-key? scan-advances opposite))
+              '(br $scan.found)
+              (Expr e dd cd)))
         (if binding
             `(block ,@result ,(Store! binding `(global.get ,value)) ,body)
             body))
       `(if ,@result
            ,test
-           (then ,(arm consequent '$true))
-           (else ,(arm alternative '$false))))
+           (then ,(arm consequent alternative '$true))
+           (else ,(arm alternative consequent '$false))))
 
     (define (Expr e dd cd)           (Expr2 e dd cd #f))
     (define (AExpr2 ae [dd #f])      (AExpr3 ae dd))                    ; destination dd
@@ -20313,12 +20364,32 @@
      (define initial (map Store! x1 (AExpr* ae)))
      (hash-set! loop-parameters label x1)
      (define previous-locals (*locals*))
+     ;; fresh-scalar : datum? -> symbol?
+     ;;   Declare a numeric or typed storage local in the enclosing function.
+     (define (fresh-scalar type) (LocalVar (emit-fresh-local 'product type)))
+     ;; specialize : -> (or/c #f scan? datum?)
+     ;;   Charge only successful matches to the per-module budget.
+     (define (specialize)
+       (and operand-bounds (positive? stride-budget) (strided-loop e x x1 fresh-scalar)))
+     (define plan (and (pair? x1) (pair? (cdr x1)) (specialize)))
+     (define result (if (eq? dd <value>) '((result (ref eq))) '()))
      (define loop-body
        (parameterize ([current-rhs-locals '()])
+         (when plan (hash-set! scan-advances (scan-advance plan) #t))
          (define body (Expr e dd cd))
-         `(loop ,label ,@(if (eq? dd <value>) '((result (ref eq))) '())
+         (when plan (hash-remove! scan-advances (scan-advance plan)))
+         (define code
+           (cond
+             [plan
+              ;; A miss runs the ordinary test at the current index. A hit
+              ;; skips that test and runs the work arm exactly once.
+              `((block $scan.done ,@result
+                  (block $scan.found ,(scan-prefix plan) ,body (br $scan.done))
+                  ,(Expr (scan-work plan) dd cd)))]
+             [else (list body)]))
+         `(loop ,label ,@result
                 ,@(local-initializer-forms (current-rhs-locals))
-                ,body)))
+                ,@code)))
      (hash-remove! loop-parameters label)
      ;; private-locals : -> hash?
      ;;   Collect only bindings introduced in this loop or its nested loops.
@@ -20331,12 +20402,7 @@
              [_ (void)])
            (collect (cdr ls))))
        names)
-     ;; fresh-scalar : symbol? -> symbol?
-     ;;   Declare a flag or f64 payload in the enclosing Wasm function.
-     (define (fresh-scalar type) (LocalVar (emit-fresh-local 'product type)))
-     (define prefix
-       (and operand-bounds (positive? stride-budget) (pair? x1) (null? (cdr x1))
-            (strided-loop e x (car x1) fresh-scalar)))
+     (define prefix (and (pair? x1) (null? (cdr x1)) (specialize)))
      `(block ,@(if (eq? dd <value>) '((result (ref eq))) '())
              ,@initial
              ,@(if prefix (list prefix) null)

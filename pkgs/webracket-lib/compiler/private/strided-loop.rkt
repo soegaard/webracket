@@ -30,7 +30,8 @@
   (define-values (check-step step)   (operand stride))
   (define index (fresh 'i32))
   (define i     `(local.get ,index))
-  (define-values (guards body) (lower-operations ops counter i fresh))
+  (define restore `(local.set ,counter (ref.i31 (i32.shl ,i (i32.const ,fixnum-shift)))))
+  (define-values (guards body) (lower-operations ops counter i fresh restore))
   ;; The final sum is at most (limit - 1) + stride. Even the sum of two
   ;; maximum fixnums fits i32, but the live exit value must fit i31.
   `(block $stride.slow
@@ -47,12 +48,12 @@
          ,@body
          (local.set ,index (i32.add ,i ,step))
          (br $stride.next)))
-     (local.set ,counter (ref.i31 (i32.shl ,i (i32.const ,fixnum-shift))))))
+     ,restore))
 
-;; lower-operations : list? symbol? datum? procedure? -> (values list? list?)
+;; lower-operations : list? symbol? datum? procedure? datum? -> (values list? list?)
 ;;   Decode invariant operands once. Each intermediate result gets a local,
 ;;   so reusing one cannot duplicate computation or grow the code exponentially.
-(define (lower-operations ops counter i fresh)
+(define (lower-operations ops counter i fresh restore)
   (define words (make-hasheq (list (cons counter i))))
   (define guards '())
   ;; word : (or/c symbol? integer?) -> datum?
@@ -99,10 +100,26 @@
   ;;   No fallible instruction may follow the final store.
   (define (emit instruction)
     (match-define (list slot op args bound) instruction)
-    (define dst (and (not (eq? op 'bytes-set!)) (fresh 'i32)))
+    (define dst (and (not (memq op '(bytes-set! advance-true advance-false))) (fresh 'i32)))
     (define result `(local.get ,dst))
     (when dst (hash-set! words slot result))
     (case op
+      [(advance-true advance-false)
+       (define truth (word (car args)))
+       (define hit (if (eq? op 'advance-true) `(i32.eqz ,truth) truth))
+       `((if ,hit (then ,restore (br $scan.found))))]
+      [(zero?) `((local.set ,dst (i32.eqz ,(word (car args)))))]
+      [(vector-ref)
+       ;; In test position only the singleton #f is false.
+       (define v   `(local.get ,(car args)))
+       (define raw (fresh '(ref $Array)))
+       (define arr `(local.get ,raw))
+       (define idx (word (cadr args)))
+       (set! guards (cons `((br_if $stride.slow (i32.eqz (ref.test (ref $Vector) ,v)))
+                            (local.set ,raw (struct.get $Vector $arr (ref.cast (ref $Vector) ,v))))
+                          guards))
+       `((br_if $stride.resume (i32.ge_u ,idx (array.len ,arr)))
+         (local.set ,dst (i32.eqz (ref.eq (array.get $Array ,arr ,idx) (global.get $false)))))]
       [(bytes-ref bytes-set!)
        (define name (car args))
        (define arr  (storage name))

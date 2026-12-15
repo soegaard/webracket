@@ -1398,6 +1398,74 @@
                    (loop (+ i 1))))
                (list calls (bytes-ref b 3)))))
         (check-false (regexp-match? #rx"loop [$]stride[.]next" wat)))
+      (test-case "scans join the work arm once and preserve carried values on guard failure"
+        (define program
+          '(let ()
+             (define (scan b start end)
+               (let loop ([i start] [result '()])
+                 (if (>= i end) result
+                     (if (zero? (bytes-ref b i))
+                         (loop (+ i 1) result)
+                         (begin
+                           (bytes-set! b i (+ (bytes-ref b i) 1))
+                           (loop (+ i 1) (cons i result)))))))
+             (define (count v start end)
+               (let loop ([i start] [hits 536870910])
+                 (if (< i end)
+                     (if (vector-ref v i) (loop (+ i 1) (+ hits 1)) (loop (+ i 1) hits))
+                     hits)))
+             (define (probe f b i n)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (f b i n)))
+             (define b (bytes 0 0 2 0 3 0))
+             (list (probe scan #f 0 0) (probe scan b 0 7)
+                   (bytes-ref b 2) (bytes-ref b 4)
+                   (probe scan (bytes 0 0 7 0 1 0 5 0) 0 8)
+                   (probe scan (bytes 1 2 3 4 5) 0 5)
+                   (probe scan #"abc" 0 3) (probe scan #f 0 2)
+                   (probe scan b -1 4) (probe scan b 1/2 4)
+                   (probe count '#(#f #f 0 hi #f 9) 0 6)
+                   (probe count '#(#f #f) 0 3) (probe count #f 2 1))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "scan" "scan-full") program split?))
+          (check-equal? (length (regexp-match* #rx"block [$]scan[.]found" wat)) 2)
+          ;; Each work arm has both a fast and an ordinary predecessor.
+          (check-equal? (length (regexp-match* #rx"br [$]scan[.]found" wat)) 4)))
+      (test-case "a scan can return a value or finish in effect position"
+        (define wat
+          (check-program work "scan-exit"
+            '(let ()
+               (define (search v n a)
+                 (let loop ([i 0] [answer a])
+                   (if (< i n)
+                       (if (vector-ref v i) (cons i answer) (loop (+ i 1) answer))
+                       answer)))
+               (define (update v n)
+                 (let loop ([i 0] [j 0])
+                   (when (< i n)
+                     (if (vector-ref v i)
+                         (begin (vector-set! v i j) (loop (+ i 1) (+ j 1)))
+                         (loop (+ i 1) j))))
+                 v)
+               (list (search '#(#f #f a) 3 '(found)) (search '#(#f #f) 2 '(none))
+                     (update (vector #f #t #f #t #t) 5)))))
+        (check-equal? (length (regexp-match* #rx"block [$]scan[.]found" wat)) 2))
+      (test-case "scans reject live predicate bindings and effectful tests"
+        (define wat
+          (check-program work "no-scan"
+            '(let ()
+               (define (collect b n)
+                 (let loop ([i 0] [r '()])
+                   (if (>= i n) r
+                       (let ([v (bytes-ref b i)])
+                         (if (zero? v) (loop (+ i 1) r) (loop (+ i 1) (cons v r)))))))
+               (define calls 0)
+               (define (tick i) (set! calls (+ calls 1)) (bitwise-and i 1))
+               (define (run n)
+                 (let loop ([i 0] [k 0])
+                   (if (>= i n) k
+                       (if (zero? (tick i)) (loop (+ i 1) k) (loop (+ i 1) (+ k 1))))))
+               (list (collect (bytes 0 3 0 5) 4) (run 6) calls))))
+        (check-false (regexp-match? #rx"block [$]scan[.]found" wat)))
       (test-case "a changing stride must not be hoisted"
         (define wat
           (check-program work "changing-step"
