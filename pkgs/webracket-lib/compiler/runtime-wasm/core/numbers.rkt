@@ -7072,6 +7072,8 @@
               (param $m (ref eq)) ; exact-integer
               (result   (ref eq)) ; exact-integer
 
+              (local $n/tag i32)  ; signed, tagged fixnum
+              (local $wide  i64)  ; tagged left shift before the range check
               (local $m/fx i32)   ; raw bits of m
               (local $m/i  i32)   ; unboxed signed m
               (local $shift i32)
@@ -7109,6 +7111,30 @@
 
               (if (i32.eqz (local.get $m/i))
                   (then (return (local.get $n))))
+              ;; Both operands are exact integers and the count is a fixnum.
+              ;; The only remaining i31 representation for n is a fixnum.
+              (if (ref.test (ref i31) (local.get $n))
+                  (then
+                   (local.set $n/tag (i31.get_s (ref.cast (ref i31) (local.get $n))))
+                   (if (i32.lt_s (local.get $m/i) (i32.const 0))
+                       (then
+                        ;; Wasm masks the count modulo 32. Saturate at the sign
+                        ;; bit instead, then clear the bit shifted into the tag.
+                        (local.set $shift (i32.sub (i32.const 0) (local.get $m/i)))
+                        (if (i32.gt_u (local.get $shift) (i32.const 31))
+                            (then (local.set $shift (i32.const 31))))
+                        (return (ref.i31 (i32.and (i32.shr_s (local.get $n/tag) (local.get $shift))
+                                                  (i32.const ,(immediate-rep -1)))))))
+                   ;; Widen before shifting. Larger counts and results outside
+                   ;; the tagged range fall through to exact multiplication.
+                   (if (i32.le_u (local.get $m/i) (i32.const ,(integer-length most-positive-fixnum)))
+                       (then
+                        (local.set $wide (i64.shl (i64.extend_i32_s (local.get $n/tag))
+                                                  (i64.extend_i32_u (local.get $m/i))))
+                        (if (i32.and (i64.ge_s (local.get $wide) (i64.const ,(immediate-rep most-negative-fixnum)))
+                                     (i64.le_s (local.get $wide) (i64.const ,(immediate-rep most-positive-fixnum))))
+                            (then (return (ref.i31 (i32.wrap_i64 (local.get $wide))))))))))
+
               (if (i32.gt_s (local.get $m/i) (i32.const 0))
                   (then
                    (local.set $pow
