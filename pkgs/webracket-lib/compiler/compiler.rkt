@@ -22505,7 +22505,7 @@
                 (if needs-literal-division? (list (literal-division-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (byte-access-helpers used-loop-helpers)
-                (specialize-literal-products
+                (specialize-late-arithmetic
                  (specialize-vector-loops
                   (specialize-arithmetic-calls
                    (specialize-affine-calls recursive-functions affine-producers scalar-loops)

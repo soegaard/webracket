@@ -9,7 +9,7 @@
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
-         specialize-literal-products)
+         specialize-late-arithmetic)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -165,14 +165,14 @@
      '$mul-literal-right]
     [_ #f]))
 
-;; specialize-literal-products : list? hash? -> list?
+;; specialize-late-arithmetic : list? hash? -> list?
 ;;   Recheck flagged workers after unboxing and emit only surviving helpers.
-(define (specialize-literal-products functions used)
+(define (specialize-late-arithmetic functions used)
   (define pending (hash-ref used 'literal-products #f))
   (define updates (hash-ref used 'product-updates #f))
   (define fallbacks (hash-ref used 'numeric-fallbacks #f))
   (define requested (make-hasheq))
-  (define reuse-inc? (hash-ref used '$loop-fx-inc #f))
+  (define late (hash-ref used 'late-arithmetic #f))
   ;; rewrite : datum? -> datum?
   ;;   Keep the original argument positions and the tail-call convention.
   (define (rewrite w)
@@ -181,13 +181,6 @@
       ;; Only skip the actual subtrees retained by earlier optimizations.
       ;; If an intervening pass rebuilt one, the usual checked rewrite is safe.
       [(and fallbacks (hash-has-key? fallbacks w)) w]
-      ;; Loop helpers have already been emitted. Reuse an existing increment
-      ;; that falls back to binary addition on overflow or a non-fixnum.
-      [(and reuse-inc?
-            (match w
-              [(list (and kind (or 'call 'return_call)) '$+/2 (and x (list 'local.get _)) (== one))
-               (list kind '$loop-fx-inc x)]
-              [_ #f])) => values]
       [(literal-product-target w)
        => (lambda (target)
             (hash-set! requested target #t)
@@ -196,21 +189,37 @@
                 (list kind target (cadddr a) b)
                 (list kind target a (cadddr b))))]
       [else (map rewrite w)]))
+  ;; rewrite-fixnums : datum? -> datum?
+  ;;   Visit surviving calls only after unboxing has seen the original operators.
+  ;;   The enclosing compiler has already emitted the earlier loop helpers.
+  (define (rewrite-fixnums w)
+    (cond
+      [(or (not (pair? w)) (and fallbacks (hash-has-key? fallbacks w))) w]
+      [else
+       (match w
+         [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2)) x (== one))
+          (define helper (if (eq? op '$+/2) '$loop-fx-inc '$loop-fx-dec))
+          (unless (hash-ref used helper #f) (hash-set! requested helper #t))
+          (list kind helper (rewrite-fixnums x))]
+         [_ (map rewrite-fixnums w)])]))
   (cond
-    [(not (or pending updates)) functions]
+    [(not (or pending updates late)) functions]
     [else
      (define out
        (for/list ([f (in-list functions)])
          (define name (and (eq? (car f) 'func) (cadr f)))
-         (cond
-           [(and pending (hash-ref pending name #f))
-            (specialize-intermediates (rewrite f) (or fallbacks (hasheq)))]
-           [(and updates (hash-ref updates name #f))
-            (specialize-intermediates f (or fallbacks (hasheq)))]
-           [else f])))
+         (define body
+           (cond
+             [(and pending (hash-ref pending name #f))
+              (specialize-intermediates (rewrite f) (or fallbacks (hasheq)))]
+             [(and updates (hash-ref updates name #f))
+              (specialize-intermediates f (or fallbacks (hasheq)))]
+             [else f]))
+         (if (and late (hash-ref late name #f)) (rewrite-fixnums body) body)))
      (append (for/list ([name '($mul-literal-left $mul-literal-right)]
                         #:when (hash-ref requested name #f))
                (literal-product-helper name))
+             (numeric-loop-helpers requested)
              out)]))
 
 ;; numeric-loop-helpers : hash? -> (listof datum?)
@@ -828,9 +837,11 @@
     (let scan ([x f])
       (when (pair? x)
         ;; Rewriting here would hide arithmetic from later loop optimizations.
-        (when (and (memq (car x) '(call return_call)) (not instrumented?)
-                   (literal-product-target x))
-          (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
+        (when (and (memq (car x) '(call return_call)) (not instrumented?))
+          (when (literal-product-target x)
+            (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
+          (when (and (memq (cadr x) '($+/2 $-/2)) (equal? (cadddr x) one))
+            (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name #t)))
         (case (car x)
           [(local.set)
            (when (match x [`(local.set ,_ (struct.new $Flonum (i32.const 0) (f64.const ,_))) #t]
