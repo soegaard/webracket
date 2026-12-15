@@ -798,7 +798,29 @@
         (check-equal? (length (regexp-match* #rx"call [$][*]/2 " wat)) 6)
         (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 4)
         (void (check-program work "literal-seeds-full" program #f)))
-      (test-case "nonfinite and unknown first operands retain the exact identity"
+      (test-case "short products guard a local first operand and keep the checked fallback"
+        (define program
+          '(let ()
+             (define (three a b c) (* a b c))
+             (define (four a b c d) (* a b c d))
+             (define (five a b c d e) (* a b c d e))
+             (define (nan? x) (not (= x x)))
+             (list (three 1.5 2 3) (three 1/3 3 4) (three 3+4i 2 1)
+                   (three 536870911 3 -2)
+                   (eqv? (three -0.0 2 3.0) -0.0)
+                   (eqv? (three +inf.0 0 2) 0)
+                   (eqv? (four +nan.0 1 0 2) 0)
+                   (nan? (three +nan.0 2 3.0))
+                   (nan? (four +inf.0 0.0 1 1))
+                   (eqv? (five 1e200 1e200 1e-200 1 1) +inf.0)
+                   (five 1.25 2 3 4 5))))
+        (define wat (check-program work "guarded-products" program))
+        (define guard #rx"[(]if [(]result [(]ref eq[)][)] [(]ref.test [(]ref [$]Flonum[)] [(]local.get ")
+        (check-equal? (length (regexp-match* guard wat)) 3)
+        (check-equal? (length (regexp-match* #rx"[(]else [(]call [$][*]/2 " wat)) 3)
+        (check-false (regexp-match? #rx"call [$][*] " wat))
+        (void (check-program work "guarded-products-full" program #f)))
+      (test-case "nonfinite literals and non-flonum locals retain the exact identity"
         (define wat
           (check-program work "checked-seeds"
             '(let ()

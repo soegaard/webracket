@@ -20462,7 +20462,7 @@
           ;; Keep products led by fixnum literals on the variadic path.
           ;; Folding them slowed down the integer range-query workload.
           ;; Use a literal directly only when applying the exact identity
-          ;; cannot change it. Keep the first check for unknown operands.
+          ;; cannot change it.
           (define-values (fold-first? skip-identity?)
             (nanopass-case (LANF+closure AExpr) (car ae1)
               [(quote ,s ,d)
@@ -20484,9 +20484,21 @@
           (cond
             [(and fold-first? (andmap fold-operand? (cdr args)))
              (define helper (if sum? '$+/2 '$*/2))
-             (define initial (if skip-identity? (car args) (Imm (if sum? 0 1))))
-             (define rest-args (if skip-identity? (cdr args) args))
-             (for/fold ([acc initial]) ([arg (in-list rest-args)])
+             (define first-arg (car args))
+             (define initial
+               (cond
+                 [skip-identity? first-arg]
+                 [else
+                  (define checked `(call ,helper ,(Imm (if sum? 0 1)) ,first-arg))
+                  ;; Only repeat a plain local read. A flonum can start the
+                  ;; product without boxing 1.0 and the intermediate result.
+                  (match first-arg
+                    [`(local.get ,_) #:when (not sum?)
+                     `(if (result (ref eq)) (ref.test (ref $Flonum) ,first-arg)
+                          (then ,first-arg)
+                          (else ,checked))]
+                    [_ checked])]))
+             (for/fold ([acc initial]) ([arg (in-list (cdr args))])
                `(call ,helper ,acc ,arg))]
             [else `(call ,($ sym) ,(build-rest-args args))])]
          [(and (memq sym '(+ - * / = < > <= >= min max gcd lcm)) (= (length ae1) 2))
