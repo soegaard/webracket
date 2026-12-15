@@ -22505,15 +22505,17 @@
                 (if needs-literal-division? (list (literal-division-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (byte-access-helpers used-loop-helpers)
-                (specialize-vector-loops
-                 (specialize-arithmetic-calls
-                  (specialize-affine-calls recursive-functions affine-producers scalar-loops)
-                  combined-products)
-                 used-loop-helpers
-                 #:fresh-local (lambda () (LocalVar (new-var 's)))
-                 #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
-                                      (not (current-debug-procedures?))
-                                      (not (current-debug-allocations?))))))))
+                (specialize-literal-products
+                 (specialize-vector-loops
+                  (specialize-arithmetic-calls
+                   (specialize-affine-calls recursive-functions affine-producers scalar-loops)
+                   combined-products)
+                  used-loop-helpers
+                  #:fresh-local (lambda () (LocalVar (new-var 's)))
+                  #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
+                                       (not (current-debug-procedures?))
+                                       (not (current-debug-allocations?))))
+                 used-loop-helpers)))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()

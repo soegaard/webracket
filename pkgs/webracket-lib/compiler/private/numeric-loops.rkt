@@ -7,7 +7,8 @@
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum))
-(provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers)
+(provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
+         specialize-literal-products)
 
 (define helpers
   '(($+/2         $loop-fl-add      f64.add)
@@ -123,6 +124,74 @@
 (define (shared-vector-helpers used)
   (for/hasheq ([target '($vector-ref $vector-set!)] #:when (hash-ref used target #f))
     (values target (cadr (assq target helpers)))))
+
+;; literal-product-helper : symbol? -> datum?
+;;   Preserve operand order, boxing the literal only for generic dispatch.
+(define (literal-product-helper name)
+  (define x '(local.get $x))
+  (define y '(local.get $y))
+  ;; ordered : datum? datum? -> list?
+  ;;   Place the literal parameter on the same side as the source literal.
+  (define (ordered a b)
+    (if (eq? name '$mul-literal-left) (list a b) (list b a)))
+  ;; product : datum? -> datum?
+  ;;   Return a boxed product of two raw doubles.
+  (define (product other)
+    `(return (struct.new $Flonum (i32.const 0) (f64.mul ,@(ordered x other)))))
+  `(func ,name ,@(ordered '(param $x f64) '(param $y (ref eq))) (result (ref eq))
+     (local $y/tag i32)
+     (if (ref.test (ref i31) ,y)
+         (then
+          (local.set $y/tag (i31.get_s (ref.cast (ref i31) ,y)))
+          (if (i32.eqz (i32.and (local.get $y/tag) (i32.const 1)))
+              (then
+               ;; Exact zero absorbs even an infinite or NaN literal.
+               (if (i32.eqz (local.get $y/tag)) (then (return ,y)))
+               ,(product '(f64.convert_i32_s (i32.shr_s (local.get $y/tag) (i32.const 1)))))))
+         (else
+          (if (ref.test (ref $Flonum) ,y) (then ,(product (flonum-payload y))))))
+     (return_call $*/2 ,@(ordered `(struct.new $Flonum (i32.const 0) ,x) y))))
+
+;; literal-product-target : datum? -> (or/c #f symbol?)
+;;   Accept only a fresh flonum constant paired with a single local read.
+(define (literal-product-target w)
+  (match w
+    [`(,(or 'call 'return_call) ,(or '$*/2 '$loop-fl-mul)
+       (struct.new $Flonum (i32.const 0) (f64.const ,_)) (local.get ,_))
+     '$mul-literal-left]
+    [`(,(or 'call 'return_call) ,(or '$*/2 '$loop-fl-mul)
+       (local.get ,_) (struct.new $Flonum (i32.const 0) (f64.const ,_)))
+     '$mul-literal-right]
+    [_ #f]))
+
+;; specialize-literal-products : list? hash? -> list?
+;;   Recheck flagged workers after unboxing and emit only surviving helpers.
+(define (specialize-literal-products functions used)
+  (define pending (hash-ref used 'literal-products #f))
+  (define requested (make-hasheq))
+  ;; rewrite : datum? -> datum?
+  ;;   Keep the original argument positions and the tail-call convention.
+  (define (rewrite w)
+    (cond
+      [(not (pair? w)) w]
+      [(literal-product-target w)
+       => (lambda (target)
+            (hash-set! requested target #t)
+            (match-define (list kind _ a b) w)
+            (if (eq? target '$mul-literal-left)
+                (list kind target (cadddr a) b)
+                (list kind target a (cadddr b))))]
+      [else (map rewrite w)]))
+  (cond
+    [(not pending) functions]
+    [else
+     (define out
+       (for/list ([f (in-list functions)])
+         (if (and (eq? (car f) 'func) (hash-has-key? pending (cadr f))) (rewrite f) f)))
+     (append (for/list ([name '($mul-literal-left $mul-literal-right)]
+                        #:when (hash-ref requested name #f))
+               (literal-product-helper name))
+             out)]))
 
 ;; numeric-loop-helpers : hash? -> (listof datum?)
 ;;   Emit each requested helper once, in stable order. Failed guards retain
@@ -724,6 +793,10 @@
     (define indexed-reads 0)
     (let scan ([x f])
       (when (pair? x)
+        ;; Rewriting here would hide arithmetic from later loop optimizations.
+        (when (and (memq (car x) '(call return_call)) (not instrumented?)
+                   (literal-product-target x))
+          (hash-set! (hash-ref! used 'literal-products make-hasheq) name #t))
         (case (car x)
           [(call)
            (record-builder! x)

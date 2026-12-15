@@ -399,6 +399,40 @@
              (map sample '(0 -1 1 -536870912 536870911 -536870913 536870912 1/2))))
         (for ([split? '(#t #f)])
           (void (check-program work (if split? "mixed-ops" "mixed-ops-core") program split?))))
+      (test-case "literal products preserve exact and signed zero on either side"
+        (define program
+          '(let ()
+             (define (products x)
+               (list (* 0.75 x) (* x -1.25) (* +inf.0 x) (* x +nan.0)
+                     (* -0.0 x) (* x 0.0)))
+             (map products '(0 -1 1 -536870912 536870911 -536870913 536870912
+                              1/2 -5/3 1+2i -0.0 0.0 1.25 +nan.0 +inf.0 -inf.0))))
+        (for ([split? '(#t #f)])
+          (define wat
+            (check-program work (if split? "literal-mul" "literal-mul-core") program split?))
+          (for ([side '("left" "right")])
+            (define target (string-append "[$]mul-literal-" side " "))
+            (check-equal? (length (regexp-match* (regexp (string-append "[(]func " target)) wat)) 1)
+            (check-true (regexp-match? (regexp (string-append "[(]call " target)) wat)))))
+      (test-case "literal products require fresh constants and retain the original call kind"
+        (define lit '(struct.new $Flonum (i32.const 0) (f64.const 3.25)))
+        (define x '(local.get $x))
+        (define effect `(call $*/2 ,lit (call $read)))
+        (define dynamic `(call $*/2 (struct.new $Flonum (i32.const 0) (local.get $raw)) ,x))
+        (define ops `((func $f ,effect ,dynamic (call $loop-fl-mul ,lit ,x)
+                            (return_call $*/2 ,x ,lit))))
+        ;; lower : list? -> list?
+        ;;   Run the shared discovery scan and the final rewrite.
+        (define (lower forms)
+          (define used (make-hasheq))
+          (specialize-literal-products (specialize-recursive-arithmetic forms used) used))
+        (for ([debug? (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug? #t]) (check-equal? (lower ops) ops)))
+        (define out (lower ops))
+        (check-equal? (map cadr out) '($mul-literal-left $mul-literal-right $f))
+        (check-equal? (last out)
+                      `(func $f ,effect ,dynamic (call $mul-literal-left (f64.const 3.25) ,x)
+                             (return_call $mul-literal-right ,x (f64.const 3.25)))))
       (test-case "numeric reductions hoist invariant captures and preserve guard failures"
         (define program
           '(let ()
@@ -967,7 +1001,11 @@
                    (eqv? (large 1e200 1e-200) +inf.0)
                    (offset 536870911 1) (shift 1/2 4))))
         (define wat (check-program work "literal-seeds" program))
-        (check-equal? (length (regexp-match* #rx"call [$][*]/2 " wat)) 6)
+        ;; Three first products call the literal helper. Three second products
+        ;; retain ordinary dispatch. Exclude the literal helper's fallback.
+        (check-equal? (length (regexp-match* #rx"[(]call [$]mul-literal-left " wat)) 3)
+        (check-equal? (length (regexp-match* #rx"[(](return_)?call [$][*]/2 " wat)) 4)
+        (check-equal? (length (regexp-match* #rx"[(]return_call [$][*]/2 [(]struct.new [$]Flonum " wat)) 1)
         (check-equal? (length (regexp-match* #rx"call [$][+]/2 " wat)) 4)
         (void (check-program work "literal-seeds-full" program #f)))
       (test-case "short products guard a local first operand and keep the checked fallback"
@@ -2026,7 +2064,10 @@
           (check-equal? (length (lower body)) 1)))
       (test-case "affine arithmetic preserves exact zero and signed fixnum conversion"
         (define wat (check-program work "affine" affine-values))
-        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 3))
+        ;; Count the three original conversions separately from the helper's.
+        (check-equal? (length (regexp-match* #rx"[(]func [$]mul-literal-right " wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s [(]i32.shr_s [(]local.get [$]y/tag[)]" wat)) 1)
+        (check-equal? (length (regexp-match* #rx"[(]f64[.]convert_i32_s " wat)) 4))
       (test-case "a shared or non-private product must remain boxed"
         (define rhs
           '(block $anf-rhs-region (result (ref eq))
