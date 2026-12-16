@@ -2890,121 +2890,96 @@
 ;       need to import from `racket/kernel` here.
 (require (prefix-in kern- racket/kernel))
 
+;; Share a binding-aware index across parses. A symbol table
+;; would miss renamed imports and could rewrite shadowing bindings.
+(define kernel-identifier-rewrites
+  (make-immutable-free-id-table
+   (list
+    (cons #'kern-exn                                     #'exn)
+    (cons #'kern-exn?                                    #'exn?)
+    (cons #'kern-exn-message                             #'exn-message)
+    (cons #'kern-exn-continuation-marks                  #'exn-continuation-marks)
+    (cons #'kern-exn:break                               #'exn:break)
+    (cons #'kern-exn:break?                              #'exn:break?)
+    (cons #'kern-exn:break-continuation                  #'exn:break-continuation)
+    (cons #'kern-exn:break:hang-up                       #'exn:break:hang-up)
+    (cons #'kern-exn:break:hang-up?                      #'exn:break:hang-up?)
+    (cons #'kern-exn:break:terminate                     #'exn:break:terminate)
+    (cons #'kern-exn:break:terminate?                    #'exn:break:terminate?)
+    (cons #'kern-exn:srclocs?                            #'exn:srclocs?)
+    (cons #'kern-exn:srclocs-accessor                    #'exn:srclocs-accessor)
+    (cons #'kern-exn:fail                                #'exn:fail)
+    (cons #'kern-exn:fail?                               #'exn:fail?)
+    (cons #'kern-exn:fail:contract                       #'exn:fail:contract)
+    (cons #'kern-exn:fail:contract?                      #'exn:fail:contract?)
+    (cons #'kern-exn:fail:contract:arity                 #'exn:fail:contract:arity)
+    (cons #'kern-exn:fail:contract:arity?                #'exn:fail:contract:arity?)
+    (cons #'kern-exn:fail:contract:continuation          #'exn:fail:contract:continuation)
+    (cons #'kern-exn:fail:contract:continuation?         #'exn:fail:contract:continuation?)
+    (cons #'kern-exn:fail:contract:divide-by-zero        #'exn:fail:contract:divide-by-zero)
+    (cons #'kern-exn:fail:contract:divide-by-zero?       #'exn:fail:contract:divide-by-zero?)
+    (cons #'kern-exn:fail:contract:non-fixnum-result     #'exn:fail:contract:non-fixnum-result)
+    (cons #'kern-exn:fail:contract:non-fixnum-result?    #'exn:fail:contract:non-fixnum-result?)
+    (cons #'kern-exn:fail:contract:variable              #'exn:fail:contract:variable)
+    (cons #'kern-exn:fail:contract:variable?             #'exn:fail:contract:variable?)
+    (cons #'kern-exn:fail:contract:variable-id           #'exn:fail:contract:variable-id)
+    (cons #'kern-exn:fail:read                           #'exn:fail:read)
+    (cons #'kern-exn:fail:read?                          #'exn:fail:read?)
+    (cons #'kern-exn:fail:read-srclocs                   #'exn:fail:read-srclocs)
+    (cons #'kern-exn:fail:read:eof                       #'exn:fail:read:eof)
+    (cons #'kern-exn:fail:read:eof?                      #'exn:fail:read:eof?)
+    (cons #'kern-exn:fail:read:non-char                  #'exn:fail:read:non-char)
+    (cons #'kern-exn:fail:read:non-char?                 #'exn:fail:read:non-char?)
+    (cons #'kern-exn:fail:filesystem                     #'exn:fail:filesystem)
+    (cons #'kern-exn:fail:filesystem?                    #'exn:fail:filesystem?)
+    (cons #'kern-exn:fail:filesystem:exists              #'exn:fail:filesystem:exists)
+    (cons #'kern-exn:fail:filesystem:exists?             #'exn:fail:filesystem:exists?)
+    (cons #'kern-exn:fail:filesystem:version             #'exn:fail:filesystem:version)
+    (cons #'kern-exn:fail:filesystem:version?            #'exn:fail:filesystem:version?)
+    (cons #'kern-exn:fail:filesystem:errno               #'exn:fail:filesystem:errno)
+    (cons #'kern-exn:fail:filesystem:errno?              #'exn:fail:filesystem:errno?)
+    (cons #'kern-exn:fail:filesystem:errno-errno         #'exn:fail:filesystem:errno-errno)
+    (cons #'kern-exn:fail:filesystem:missing-module      #'exn:fail:filesystem:missing-module)
+    (cons #'kern-exn:fail:filesystem:missing-module?     #'exn:fail:filesystem:missing-module?)
+    (cons #'kern-exn:fail:filesystem:missing-module-path #'exn:fail:filesystem:missing-module-path)
+    (cons #'kern-exn:fail:network                        #'exn:fail:network)
+    (cons #'kern-exn:fail:network?                       #'exn:fail:network?)
+    (cons #'kern-exn:fail:network:errno                  #'exn:fail:network:errno)
+    (cons #'kern-exn:fail:network:errno?                 #'exn:fail:network:errno?)
+    (cons #'kern-exn:fail:network:errno-errno            #'exn:fail:network:errno-errno)
+    (cons #'kern-exn:fail:out-of-memory                  #'exn:fail:out-of-memory)
+    (cons #'kern-exn:fail:out-of-memory?                 #'exn:fail:out-of-memory?)
+    (cons #'kern-exn:fail:unsupported                    #'exn:fail:unsupported)
+    (cons #'kern-exn:fail:unsupported?                   #'exn:fail:unsupported?)
+    (cons #'kern-exn:fail:user                           #'exn:fail:user)
+    (cons #'kern-exn:fail:user?                          #'exn:fail:user?)
+    (cons #'kern-exn:fail:syntax                         #'exn:fail:syntax)
+    (cons #'kern-exn:fail:syntax?                        #'exn:fail:syntax?)
+    (cons #'kern-exn:fail:syntax-exprs                   #'exn:fail:syntax-exprs)
+    (cons #'kern-exn:fail:syntax:missing-module          #'exn:fail:syntax:missing-module)
+    (cons #'kern-exn:fail:syntax:missing-module?         #'exn:fail:syntax:missing-module?)
+    (cons #'kern-exn:fail:syntax:missing-module-path     #'exn:fail:syntax:missing-module-path)
+    (cons #'kern-exn:fail:syntax:unbound                 #'exn:fail:syntax:unbound)
+    (cons #'kern-exn:fail:syntax:unbound?                #'exn:fail:syntax:unbound?)
+    (cons #'kern-arity-at-least                          #'arity-at-least)
+    (cons #'kern-date                                    #'date)
+    (cons #'kern-date*                                   #'date*))))
+
+;; rewrite-kernel-identifier : identifier? -> identifier?
+;;   Use the runtime name for a known kernel binding and preserve other identifiers.
 (define (rewrite-kernel-identifier id)
-  (syntax-parse id
-    #:literal-sets (kernel-literals) ; #%plain-app quote let-values
-    #:literals (kern-exn kern-exn?
-                         kern-exn-message kern-exn-continuation-marks
-                         kern-exn:fail kern-exn:fail?
-                         kern-exn:fail:contract kern-exn:fail:contract?
-                         kern-exn:fail:contract:arity kern-exn:fail:contract:arity?
-                         kern-exn:fail:contract:continuation kern-exn:fail:contract:continuation?
-                         kern-exn:fail:contract:divide-by-zero kern-exn:fail:contract:divide-by-zero?
-                         kern-exn:fail:contract:non-fixnum-result kern-exn:fail:contract:non-fixnum-result?
-                         kern-exn:fail:contract:variable kern-exn:fail:contract:variable?
-                         kern-exn:fail:contract:variable-id
-                         kern-exn:fail:read kern-exn:fail:read?
-                         kern-exn:fail:read-srclocs
-                         kern-exn:fail:read:eof kern-exn:fail:read:eof?
-                         kern-exn:fail:read:non-char kern-exn:fail:read:non-char?
-                         kern-exn:fail:filesystem kern-exn:fail:filesystem?
-                         kern-exn:fail:filesystem:exists kern-exn:fail:filesystem:exists?
-                         kern-exn:fail:filesystem:version kern-exn:fail:filesystem:version?
-                         kern-exn:fail:filesystem:errno kern-exn:fail:filesystem:errno?
-                         kern-exn:fail:filesystem:errno-errno
-                         kern-exn:fail:filesystem:missing-module kern-exn:fail:filesystem:missing-module?
-                         kern-exn:fail:filesystem:missing-module-path
-                         kern-exn:fail:network kern-exn:fail:network?
-                         kern-exn:fail:network:errno kern-exn:fail:network:errno?
-                         kern-exn:fail:network:errno-errno
-                         kern-exn:fail:out-of-memory kern-exn:fail:out-of-memory?
-                         kern-exn:fail:unsupported kern-exn:fail:unsupported?
-                         kern-exn:fail:user kern-exn:fail:user?
-                         kern-exn:break kern-exn:break?
-                         kern-exn:break-continuation
-                         kern-exn:break:hang-up kern-exn:break:hang-up?
-                         kern-exn:break:terminate kern-exn:break:terminate?
-                         kern-exn:srclocs? kern-exn:srclocs-accessor
-                         kern-exn:fail:syntax kern-exn:fail:syntax?
-                         kern-exn:fail:syntax-exprs
-                         kern-exn:fail:syntax:missing-module kern-exn:fail:syntax:missing-module?
-                         kern-exn:fail:syntax:missing-module-path
-                         kern-exn:fail:syntax:unbound kern-exn:fail:syntax:unbound?
-                         kern-arity-at-least
-                         kern-date
-                         kern-date*
-                          )
-    [kern-exn                               #'exn]
-    [kern-exn?                              #'exn?]
-    [kern-exn-message                       #'exn-message]
-    [kern-exn-continuation-marks            #'exn-continuation-marks]
-    [kern-exn:break                         #'exn:break]
-    [kern-exn:break?                        #'exn:break?]
-    [kern-exn:break-continuation            #'exn:break-continuation]
-    [kern-exn:break:hang-up                 #'exn:break:hang-up]
-    [kern-exn:break:hang-up?                #'exn:break:hang-up?]
-    [kern-exn:break:terminate               #'exn:break:terminate]
-    [kern-exn:break:terminate?              #'exn:break:terminate?]
-    [kern-exn:srclocs?                      #'exn:srclocs?]
-    [kern-exn:srclocs-accessor              #'exn:srclocs-accessor]
-    [kern-exn:fail                          #'exn:fail]  
-    [kern-exn:fail?                         #'exn:fail?] 
-    [kern-exn:fail:contract                 #'exn:fail:contract]
-    [kern-exn:fail:contract?                #'exn:fail:contract?]
-    [kern-exn:fail:contract:arity           #'exn:fail:contract:arity]
-    [kern-exn:fail:contract:arity?          #'exn:fail:contract:arity?]
-    [kern-exn:fail:contract:continuation    #'exn:fail:contract:continuation]
-    [kern-exn:fail:contract:continuation?   #'exn:fail:contract:continuation?]
-    [kern-exn:fail:contract:divide-by-zero  #'exn:fail:contract:divide-by-zero]
-    [kern-exn:fail:contract:divide-by-zero? #'exn:fail:contract:divide-by-zero?]
-    [kern-exn:fail:contract:non-fixnum-result #'exn:fail:contract:non-fixnum-result]
-    [kern-exn:fail:contract:non-fixnum-result? #'exn:fail:contract:non-fixnum-result?]
-    [kern-exn:fail:contract:variable        #'exn:fail:contract:variable]
-    [kern-exn:fail:contract:variable?       #'exn:fail:contract:variable?]
-    [kern-exn:fail:contract:variable-id     #'exn:fail:contract:variable-id]
-    [kern-exn:fail:read                     #'exn:fail:read]
-    [kern-exn:fail:read?                    #'exn:fail:read?]
-    [kern-exn:fail:read-srclocs             #'exn:fail:read-srclocs]
-    [kern-exn:fail:read:eof                 #'exn:fail:read:eof]
-    [kern-exn:fail:read:eof?                #'exn:fail:read:eof?]
-    [kern-exn:fail:read:non-char            #'exn:fail:read:non-char]
-    [kern-exn:fail:read:non-char?           #'exn:fail:read:non-char?]
-    [kern-exn:fail:filesystem               #'exn:fail:filesystem]
-    [kern-exn:fail:filesystem?              #'exn:fail:filesystem?]
-    [kern-exn:fail:filesystem:exists        #'exn:fail:filesystem:exists]
-    [kern-exn:fail:filesystem:exists?       #'exn:fail:filesystem:exists?]
-    [kern-exn:fail:filesystem:version       #'exn:fail:filesystem:version]
-    [kern-exn:fail:filesystem:version?      #'exn:fail:filesystem:version?]
-    [kern-exn:fail:filesystem:errno         #'exn:fail:filesystem:errno]
-    [kern-exn:fail:filesystem:errno?        #'exn:fail:filesystem:errno?]
-    [kern-exn:fail:filesystem:errno-errno   #'exn:fail:filesystem:errno-errno]
-    [kern-exn:fail:filesystem:missing-module #'exn:fail:filesystem:missing-module]
-    [kern-exn:fail:filesystem:missing-module? #'exn:fail:filesystem:missing-module?]
-    [kern-exn:fail:filesystem:missing-module-path #'exn:fail:filesystem:missing-module-path]
-    [kern-exn:fail:network                  #'exn:fail:network]
-    [kern-exn:fail:network?                 #'exn:fail:network?]
-    [kern-exn:fail:network:errno            #'exn:fail:network:errno]
-    [kern-exn:fail:network:errno?           #'exn:fail:network:errno?]
-    [kern-exn:fail:network:errno-errno      #'exn:fail:network:errno-errno]
-    [kern-exn:fail:out-of-memory            #'exn:fail:out-of-memory]
-    [kern-exn:fail:out-of-memory?           #'exn:fail:out-of-memory?]
-    [kern-exn:fail:unsupported              #'exn:fail:unsupported]
-    [kern-exn:fail:unsupported?             #'exn:fail:unsupported?]
-    [kern-exn:fail:user                     #'exn:fail:user]
-    [kern-exn:fail:user?                    #'exn:fail:user?]
-    [kern-exn:fail:syntax                   #'exn:fail:syntax]
-    [kern-exn:fail:syntax?                  #'exn:fail:syntax?]
-    [kern-exn:fail:syntax-exprs             #'exn:fail:syntax-exprs]
-    [kern-exn:fail:syntax:missing-module    #'exn:fail:syntax:missing-module]
-    [kern-exn:fail:syntax:missing-module?   #'exn:fail:syntax:missing-module?]
-    [kern-exn:fail:syntax:missing-module-path #'exn:fail:syntax:missing-module-path]
-    [kern-exn:fail:syntax:unbound           #'exn:fail:syntax:unbound]
-    [kern-exn:fail:syntax:unbound?          #'exn:fail:syntax:unbound?]
-    [kern-arity-at-least                    #'arity-at-least]
-    [kern-date                              #'date]
-    [kern-date*                             #'date*]
-    
-    [_ id]))
+  (free-id-table-ref kernel-identifier-rewrites id id))
+
+(module+ test
+  (require (only-in racket/kernel [exn:fail? renamed-failure?]))
+  (check-equal? (syntax-e (rewrite-kernel-identifier #'renamed-failure?)) 'exn:fail?)
+  (check-equal? (syntax-e (rewrite-kernel-identifier #'kern-date*)) 'date*)
+  (check-equal? (syntax-e (rewrite-kernel-identifier #'kern-arity-at-least)) 'arity-at-least)
+  (let ([kern-exn #f])
+    (define local (quote-syntax kern-exn #:local))
+    (check-eq? (rewrite-kernel-identifier local) local))
+  (let ([unbound (datum->syntax #f 'kern-exn)])
+    (check-eq? (rewrite-kernel-identifier unbound) unbound)))
 
 
 ;;; 
