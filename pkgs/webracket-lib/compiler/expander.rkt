@@ -10,41 +10,130 @@
 
 (define-runtime-path package-parent "../..")
 
-(struct expansion-batch (owner [donor #:mutable]))
+(struct expansion-batch (context [donor #:mutable] [dependencies #:mutable]))
 (define current-expansion-batch (make-parameter #f))
 
+;; expansion-context : -> list?
+;;   Keep a declaration snapshot local to one worker and resolution environment.
+(define (expansion-context)
+  (list (current-thread) (current-custodian) (current-security-guard)
+        (current-code-inspector) (current-compile) (current-eval)
+        (current-load) (current-load/use-compiled) (current-module-name-resolver)
+        (current-library-collection-paths) (current-library-collection-links)
+        (current-compiled-file-roots) (use-compiled-file-paths) (use-compiled-file-check)
+        (current-directory) (current-load-relative-directory)
+        (namespace-base-phase (current-namespace))))
+
+;; Keep callers that install their own resolution hooks on the ordinary path.
+(define host-resolver (current-module-name-resolver))
+(define host-loader   (current-load/use-compiled))
+(define host-load     (current-load))
+
 ;; call-with-webracket-expansion-batch : (-> any) -> any
-;;   Reuse language declarations within one trusted, single-threaded build batch.
+;;   Opt in only for a trusted batch with a fixed installation and loader.
+;;   Start a new batch for changes to collection layout or resolver policy.
 (define (call-with-webracket-expansion-batch thunk)
-  (parameterize ([current-expansion-batch (expansion-batch (current-thread) #f)])
+  (define batch
+    (and (eq? host-resolver (current-module-name-resolver))
+         (eq? host-loader (current-load/use-compiled))
+         (eq? host-load (current-load))
+         (expansion-batch (expansion-context) #f #f)))
+  (parameterize ([current-expansion-batch batch])
     (thunk)))
+
+;; dependency-stamp : path? -> (or/c #f vector?)
+;;   Detect edits and replacements even when byte length and mtime agree.
+(define (dependency-stamp path)
+  (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
+    (define info (file-or-directory-stat path))
+    (vector (hash-ref info 'device-id) (hash-ref info 'inode) (hash-ref info 'size)
+            (hash-ref info 'change-time-nanoseconds) (hash-ref info 'modify-time-nanoseconds))))
+
+;; dependencies-current? : hash? -> boolean?
+;;   Refuse to reuse a partial snapshot or a changed source or bytecode file.
+(define (dependencies-current? files)
+  (and (positive? (hash-count files))
+       (for/and ([(path stamp) (in-hash files)])
+         (and stamp (equal? stamp (dependency-stamp path))))))
+
+;; discard-donor! : expansion-batch? -> void?
+;;   Invalidate the registry together with its dependency snapshot.
+(define (discard-donor! batch)
+  (set-expansion-batch-donor! batch #f)
+  (set-expansion-batch-dependencies! batch #f))
+
+;; attach-declarations? : namespace? namespace? -> boolean?
+;;   A conflicting declaration can leave a partially populated destination.
+;;   Only handle failure of attachment, never retry imports or user expansion.
+(define (attach-declarations? from to)
+  (with-handlers ([exn:fail:contract? (lambda (_) #f)])
+    (namespace-attach-module-declaration from 'webracket to)
+    #t))
+
+;; import-and-record! : expansion-batch? namespace? -> void?
+;;   Observe source paths and actual loader inputs only during the language import.
+(define (import-and-record! batch ns)
+  (define files (make-hash))
+  ;; observe : procedure? -> procedure?
+  ;;   Record the first version seen before delegating to the original loader.
+  (define (observe load)
+    (lambda (path expected)
+      (hash-ref! files path (lambda () (dependency-stamp path)))
+      (load path expected)))
+  (parameterize ([current-load/use-compiled (observe (current-load/use-compiled))]
+                 [current-load (observe (current-load))])
+    (namespace-require 'webracket))
+  (when (dependencies-current? files)
+    ;; Save declarations before user expansion. Never retain a program namespace.
+    (define private (make-base-empty-namespace))
+    (when (attach-declarations? ns private)
+      (set-expansion-batch-dependencies! batch files)
+      (set-expansion-batch-donor! batch private))))
 
 ;; prepare-namespace : (or/c #f expansion-batch?) -> namespace?
 ;;   Import the language into a fresh registry, visiting its macros anew.
 (define (prepare-namespace batch)
-  (define ns    (make-base-empty-namespace))
-  (define donor (and batch (expansion-batch-donor batch)))
-  (parameterize ([current-namespace ns]
-                 [current-library-collection-paths
-                  (cons (simplify-path package-parent)
-                        (current-library-collection-paths))])
+  (define ns (make-base-empty-namespace))
+  ;; import! : -> (or/c #f namespace?)
+  ;;   Signal an attachment conflict before running any language code.
+  (define (import!)
     (namespace-require '(for-syntax racket/base))
-    (when donor
-      (namespace-attach-module-declaration donor 'webracket ns))
-    (namespace-require 'webracket)
-    (when (and batch (not donor))
-      ;; Snapshot before expanding user syntax. Never keep a program namespace
-      ;; or share its initialized language bindings via namespace-attach-module.
-      (define private (make-base-empty-namespace))
-      (namespace-attach-module-declaration ns 'webracket private)
-      (set-expansion-batch-donor! batch private)))
-  ns)
+    (cond
+      [(and batch (not (expansion-batch-donor batch)))
+       (import-and-record! batch ns)
+       ns]
+      [(or (not batch) (attach-declarations? (expansion-batch-donor batch) ns))
+       (namespace-require 'webracket)
+       ns]
+      [else #f]))
+  (define prepared
+    (parameterize ([current-namespace ns]
+                   [current-library-collection-paths
+                    (cons (simplify-path package-parent)
+                          (current-library-collection-paths))])
+      (import!)))
+  (cond
+    [prepared prepared]
+    [else
+     (discard-donor! batch)
+     (prepare-namespace #f)]))
+
+;; eligible-batch : -> (or/c #f expansion-batch?)
+;;   Bypass inherited or incompatible contexts. Discard changed declarations.
+(define (eligible-batch)
+  (define batch (current-expansion-batch))
+  (and batch
+       (equal? (expansion-batch-context batch) (expansion-context))
+       (begin
+         (when (and (expansion-batch-donor batch)
+                    (not (dependencies-current? (expansion-batch-dependencies batch))))
+           (discard-donor! batch))
+         batch)))
 
 ;; make-webracket-namespace : -> namespace?
 ;;   Keep ordinary compilations and inherited child threads independent.
 (define (make-webracket-namespace)
-  (define batch (current-expansion-batch))
-  (prepare-namespace (and batch (eq? (current-thread) (expansion-batch-owner batch)) batch)))
+  (prepare-namespace (eligible-batch)))
 
 ; Notes:
 ;  Disabling `eval-jit-enabled` affects the expansion.
@@ -137,3 +226,57 @@
            (namespace-require ''counter)
            (check-equal? (eval '(list (tick) (tick) (unbox state))) '(1 2 0))
            (eval '(set-box! state 99))))))))
+
+(module+ test
+  (require racket/file)
+  (test-case "context changes and child threads bypass the batch"
+    (call-with-webracket-expansion-batch
+     (lambda ()
+       (define outer (eligible-batch))
+       (check-true (expansion-batch? outer))
+       (call-with-webracket-expansion-batch
+        (lambda () (check-not-eq? (eligible-batch) outer)))
+       (define resolve (current-module-name-resolver))
+       (parameterize ([current-module-name-resolver (lambda args (apply resolve args))])
+         (check-false (eligible-batch))
+         (call-with-webracket-expansion-batch (lambda () (check-false (current-expansion-batch)))))
+       (parameterize ([current-library-collection-paths
+                       (cons package-parent (current-library-collection-paths))])
+         (check-false (eligible-batch)))
+       (parameterize ([current-code-inspector (make-inspector)])
+         (check-false (eligible-batch)))
+       (define result (make-channel))
+       (thread (lambda () (channel-put result (not (eligible-batch)))))
+       (check-true (sync/timeout 5 result))
+       (check-eq? (eligible-batch) outer))))
+
+  (test-case "failed attachment starts over with a clean namespace"
+    (call-with-webracket-expansion-batch
+     (lambda ()
+       (void (make-webracket-namespace))
+       (define batch (eligible-batch))
+       (set-expansion-batch-donor! batch (make-base-empty-namespace))
+       (check-equal? (eval '(+ 1 2) (make-webracket-namespace)) 3)
+       (check-false (expansion-batch-donor batch)))))
+
+  (test-case "editing a dependency at the same path discards the donor"
+    (call-with-webracket-expansion-batch
+     (lambda ()
+       (define batch (eligible-batch))
+       (void (make-webracket-namespace))
+       (define files (expansion-batch-dependencies batch))
+       (check-true (for/or ([p (in-hash-keys files)])
+                     (equal? (file-name-from-path p) (string->path "primitives.rkt"))))
+       (define file (make-temporary-file))
+       (dynamic-wind
+         void
+         (lambda ()
+           (hash-set! files file (dependency-stamp file))
+           (check-true (dependencies-current? files))
+           (display-to-file "changed" file #:exists 'truncate)
+           (check-false (dependencies-current? files))
+           (define old (expansion-batch-donor batch))
+           (void (make-webracket-namespace))
+           (check-true (namespace? (expansion-batch-donor batch)))
+           (check-not-eq? old (expansion-batch-donor batch)))
+         (lambda () (delete-file file)))))))
