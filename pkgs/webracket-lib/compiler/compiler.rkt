@@ -18602,6 +18602,9 @@
 (define current-label-map-include-form? (make-parameter #f))
 (define current-label-map-default-include-form? (make-parameter #f))
 (define current-label-map-form-labels (make-parameter #f))
+;; Bound adapter size for exact direct calls. Indirect signatures and private
+;; continuation entries have independent limits.
+(define max-direct-scalar-arity 16)
 ;; A private entry is either the worker or a unary callback with a known width.
 (define current-private-continuations (make-parameter (make-hasheq)))
 (define current-direct-letrec-representation-labels (make-parameter (make-hasheq)))
@@ -22123,7 +22126,9 @@
                                                local-initializers synthetic-prefills σ)
                                               local-initializers))
                                  ,(InitArgs* x)
-                                 ,(and (not module-initializer?) (<= 0 ar 9) (= ar (length x))
+                                 ,(and (not module-initializer?)
+                                       (<= 0 ar max-direct-scalar-arity)
+                                       (= ar (length x))
                                        (Formal* x))
                                  ,σ)))
          #;`(func (param ,#'_free) (param ,#'_tc) (param ,@x))              
@@ -24931,7 +24936,7 @@
                (>= (length operands) prefix)
                (or (not dummy?) (equal? (car operands) '(global.get $dummy-closure)))
                (if (regexp-match? #rx"[.]scalar$" (symbol->string label))
-                   (<= (- (length operands) prefix) 9)
+                   (<= (- (length operands) prefix) max-direct-scalar-arity)
                    (match (drop operands prefix)
                      [(list (list 'array.new_fixed '$Args _ ...)) #t]
                      [(list (list 'call '$repack-arguments (list 'array.new_fixed '$Args _ ...) _)) #t]

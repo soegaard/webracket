@@ -488,8 +488,16 @@
                           [`(call $raise-arity-mismatch/proc (local.get $clos) ,_) #t]
                           [_ #f]) adapter))))
 
-  ;; Fixed direct calls through arity nine pass operands in order. At ten
-  ;; the caller still needs an array and its optional allocation probe.
+  ;; direct-operands : exact-positive-integer? -> list?
+  ;;   Compile an exact call that uses only its last argument.
+  (define (direct-operands arity)
+    (define formals (take '(a b c d e f g h i j k l m n o p q) arity))
+    (define expr `((lambda ,formals ,(last formals)) ,@(range 1 (add1 arity))))
+    (match-define (list call) (find-forms direct-dummy-call? (comp (datum->syntax #f expr))))
+    call)
+
+  ;; Fixed direct calls through sixteen pass operands in order. Seventeen
+  ;; still needs an array and its optional allocation probe.
   (for ([debug? (in-list '(#f #t #f))])
     (parameterize ([current-debug-allocations? debug?]
                    [current-pass-dump-dir #f]
@@ -499,20 +507,16 @@
       (check-equal? (length calls) 1)
       (check-regexp-match #rx"[.]scalar$" (symbol->string (second (car calls))))
       (check-equal? (fourth (car calls)) '(ref.i31 (i32.const 2)))
-      (for ([expr (in-list (list #'((lambda (x y z) x) 1 2 3)
-                                 #'((lambda (x y z w) y) 1 2 3 4)
-                                 #'((lambda (a b c d e f g h i) i) 1 2 3 4 5 6 7 8 9)))]
-            [arity (in-list '(3 4 9))])
-        (match-define (list call) (find-forms direct-dummy-call? (comp expr)))
+      (for ([arity '(3 4 9 10 12 16)])
+        (define call (direct-operands arity))
         (check-regexp-match #rx"[.]scalar$" (symbol->string (second call)))
         (check-equal? (drop call 3)
                       (for/list ([i (in-range 1 (add1 arity))])
                         `(ref.i31 (i32.const ,(* 2 i))))))
-      (define wide (comp #'((lambda (a b c d e f g h i j) a) 1 2 3 4 5 6 7 8 9 10)))
-      (define packed (fourth (first (find-forms direct-dummy-call? wide))))
+      (define packed (fourth (direct-operands 17)))
       (define array
-        `(array.new_fixed $Args 10
-                          ,@(for/list ([i (in-range 1 11)]) `(ref.i31 (i32.const ,(* 2 i))))))
+        `(array.new_fixed $Args 17
+                          ,@(for/list ([i (in-range 1 18)]) `(ref.i31 (i32.const ,(* 2 i))))))
       (check-equal? packed
                     (if debug?
                         `(block (result (ref $Args)) (call $debug-allocation-tick (i32.const 5)) ,array)
@@ -1086,6 +1090,41 @@
       (match-define (cons counts results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays counts)) 0)
       (check-equal? results '((2 3 4 5 1) (1 2 3 4 5 6 7 8) (9 1) wrong)))
+
+    (test-case (format "wide direct calls preserve effects, tail calls and checked entries ~a" lane)
+      (define source (build-path work "sixteen-direct.rkt"))
+      (write-program source
+        '(let ()
+           (define seen '())
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define (rotate n a b c d e f g h i j k)
+             (if (zero? n) (values a k) (rotate (sub1 n) b c d e f g h i j k a)))
+           (define (ends a b c d e f g h i j k l m n o p) (cons a p))
+           ;; Passing the procedure to apply makes it escape. Use a separate
+           ;; binding to exercise that checked path outside the direct count.
+           (define (packed a b c d e f g h i j k l m n o p) (cons p a))
+           (define (rest a . xs) xs)
+           (webracket-debug-allocation-budget! 1000)
+           (define-values (first last) (rotate 110001 1 2 3 4 5 6 7 8 9 10 11))
+           (define pair (ends (mark 1) (mark 2) (mark 3) (mark 4)
+                              (mark 5) (mark 6) (mark 7) (mark 8)
+                              (mark 9) (mark 10) (mark 11) (mark 12)
+                              (mark 13) (mark 14) (mark 15) (mark 16)))
+           (define counts (webracket-debug-allocation-counters))
+           (list counts first last pair (reverse seen)
+                 (packed 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+                 (apply packed '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16))
+                 (rest 1 2 3 4 5 6 7 8 9 10 11 12)
+                 (with-handlers ([exn:fail:contract:arity? (lambda (_) 'wrong)])
+                   (apply packed '(1 2 3 4 5 6 7 8 9 10 11 12))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "sixteen-direct-~a" lane))
+                         cache lane #t))
+      (check-equal? status 0 stderr)
+      (match-define (cons counts results) (read (open-input-string stdout)))
+      (check-equal? (second (assq 'arg-arrays counts)) 0)
+      (check-equal? results
+                    (list 2 1 '(1 . 16) (range 1 17) '(16 . 1) '(16 . 1) (range 2 13) 'wrong)))
 
     (test-case (format "map dispatches exact unary primitives without argument arrays ~a" lane)
       (define source (build-path work "map-primitive.rkt"))
