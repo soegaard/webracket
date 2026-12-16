@@ -44,6 +44,28 @@
 (define list-plain-given "given: #(struct list-plain)")
 
 (list
+   (list "append copies the prefix and shares the final tail"
+         (let* ([xs (list 1 2 3)]
+                [ys (cons 4 5)]
+                [zs (append xs ys)])
+           (and (eq? (append '() ys) ys)
+                (equal? zs '(1 2 3 4 . 5))
+                (equal? xs '(1 2 3))
+                (not (eq? xs zs))
+                (not (eq? (cdr xs) (cdr zs)))
+                (eq? (cdddr zs) ys)
+                (eq? (cdddr (append '(1) '() '(2 3) ys)) ys))))
+   (list "append handles a long prefix on the default Wasm stack"
+         (let* ([n 100000]
+                [xs (make-list n 'x)]
+                [ys (list 'tail)]
+                [zs (append xs ys)])
+           (and (= (length xs) n)
+                (eq? (list-tail zs n) ys))))
+   (list "append rejects an invalid prefix at its start or after copying pairs"
+         (and (catch-contract/contains? (lambda () (append 42 '())) "given: 42")
+              (catch-contract/contains? (lambda () (append '(1 2 . 3) '())) "given: 3")
+              (catch-contract/contains? (lambda () (append '(1) 42 '(3))) "given: 42")))
    (list "map and for-each validate every list before the first callback"
          (let ([calls 0])
            (define (one x) (set! calls (add1 calls)) x)

@@ -14,7 +14,7 @@ destruc,compiled,failed,Unbound set-car!,failed,not run,Unbound set-cdr! (destru
 diviter,compiled,passed,,compiled,not run,
 divrec,compiled,passed,,compiled,not run,
 dynamic,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (dynamic.scm line 762)
-earley,compiled,failed,Maximum call stack size exceeded in append/2,compiled,not run,
+earley,compiled,passed,,compiled,not run,
 equal,compiled,timeout,No result within 420 seconds,failed,not run,Unbound set-cdr! (equal.scm line 76)
 fft,compiled,passed,,compiled,not run,
 fib,compiled,passed,,compiled,not run,
