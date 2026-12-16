@@ -166,6 +166,7 @@
     $exact->inexact
     $real->double-flonum
     $zero?
+    $zero?.slow
     $integer-sqrt
     $integer-sqrt/remainder
     $pow-special
@@ -705,23 +706,25 @@
         (func $zero? (type $Prim1)
               (param $x (ref eq))
               (result   (ref eq))
+              (local $x/tag i32)
 
-               (local $x/fx i32)
+              ;; Fixnum zero has all bits clear. Test the tag first so other
+              ;; immediates still reach the number contract check.
+              (if (ref.test (ref i31) (local.get $x))
+                  (then
+                   (local.set $x/tag (i31.get_u (ref.cast (ref i31) (local.get $x))))
+                   (if (i32.eqz (i32.and (local.get $x/tag) (i32.const ,fixnum-mask)))
+                       (then
+                        (return (select (result (ref eq)) (global.get $true) (global.get $false)
+                                        (i32.eqz (local.get $x/tag))))))))
+              (return_call $zero?.slow (local.get $x)))
+
+        (func $zero?.slow
+               (param $x (ref eq))
+               (result   (ref eq))
                (local $x/fl (ref $Flonum))
                (local $x/c  (ref $Complex))
 
-               ;; If x is a fixnum, check if it's 0
-               (if (ref.test (ref i31) (local.get $x))
-                   (then
-                    (local.set $x/fx (i31.get_u (ref.cast (ref i31) (local.get $x))))
-                    (if (i32.eqz (i32.and (local.get $x/fx) (i32.const 1))) ;; lsb = 0?
-                        (then
-                         (if (i32.eqz (i32.shr_u (local.get $x/fx) (i32.const 1))) ;; value == 0?
-                             (then (return (global.get $true)))
-                             (else (return (global.get $false)))))
-                        (else (call $raise-expected-number/who
-                                    (global.get $symbol:zero?)
-                                    (local.get $x)) (unreachable)))))
                ;; If x is a flonum, check if it's 0.0
                (if (ref.test (ref $Flonum) (local.get $x))
                    (then
@@ -9606,6 +9609,12 @@
   (check-equal?
    (map form-name (number-type-runtime-helper-forms number-helper-index))
    number-type-runtime-only-helper-names)
+
+  (test-case "zero? tests the validated tag directly and delegates other representations"
+    (define entry (flatten (core-runtime-helper-form number-helper-index '$zero?)))
+    (check-false (memq 'i32.shr_u entry))
+    (check-false (memq '$Flonum entry))
+    (check-not-false (memq '$zero?.slow entry)))
 
   (check-equal?
    (map form-name (generic-numeric-runtime-helper-forms number-helper-index))

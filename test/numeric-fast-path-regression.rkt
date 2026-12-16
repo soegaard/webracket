@@ -1802,6 +1802,18 @@
         (define start (caar (regexp-match-positions #rx"[(]func [$]sqrt " wat)))
         (define body (substring wat start (+ start 1500)))
         (check-regexp-match #rx"f64[.]sqrt .*call [$]exact-rational[?]/i32" body))
+      (test-case "zero? distinguishes fixnums, other immediates and boxed numbers"
+        (void
+         (check-program
+          work "zero-predicate"
+          '(let ()
+             (define (check x)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]) (zero? x)))
+             (list (check 0) (check -1) (check -536870912) (check 536870911)
+                   (check -536870913) (check 536870912) (check 1/2)
+                   (check -0.0) (check +0.0) (check +nan.0) (check +inf.0)
+                   (check 0.0+0.0i) (check 0+1i) (check 1+0.0i)
+                   (check #f) (check #\nul) (check 'bad) (check (vector 0)))))))
       (test-case "binary comparisons preserve signed order, mixed numbers and contracts"
         (void
          (check-program
