@@ -51,6 +51,33 @@
      ;;   Share code across different captured environments.
      (define (kernel offset)
        (lambda (a b c d e) (+ offset a b c d e)))
+     ;; captured-call : integer? -> procedure?
+     ;;   Preserve the actual captured closure and the order of the read and write.
+     (define (captured-call seed)
+       (define f #f)
+       (define (invoke ok?)
+         ((if ok? f (raise 'not-ready)) 1 2 3 4 5 6))
+       (set! f (lambda (a b c d e g) (+ seed a b c d e g)))
+       invoke)
+     ;; replace-captured : procedure? -> list?
+     ;;   An external setter can change the callback and its result count.
+     (define (replace-captured setter)
+       (define f (lambda (x) x))
+       (define (read) (add1 (f 10)))
+       (define before (read))
+       (setter (lambda (next) (set! f next)))
+       (list before (contract read)))
+     ;; shadow-raise : boolean? -> integer?
+     ;;   A local procedure named raise can return another procedure.
+     (define (shadow-raise ok?)
+       (define (raise ignored) (lambda (x) (+ x 5)))
+       ((if ok? (lambda (x) x) (raise 'ignored)) 3))
+     ;; alternate : integer? -> symbol?
+     ;;   Mutually recursive calls must use the initialized bindings.
+     (define (alternate n)
+       (letrec ([a (lambda (x) (if (zero? x) 'a (b (sub1 x))))]
+                [b (lambda (x) (if (zero? x) 'b (a (sub1 x))))])
+         (a n)))
      (define slots (make-vector 3))
      (define alias slots)
      ;; sample : integer? -> integer?
@@ -204,6 +231,13 @@
      (vector-set! slots 1 (kernel 8))
      (vector-set! alias 2 (kernel 42))
      (list (byte-aliases) (via-alias append string-foldcase substring)
+           ((captured-call 10) #t) ((captured-call 20) #t)
+           (with-handlers ([symbol? (lambda (e) e)]) ((captured-call 1) #f))
+           (replace-captured (lambda (install) (install (lambda (x) (values x x)))))
+           (shadow-raise #t) (shadow-raise #f)
+           (with-handlers ([exn:fail:contract:variable? (lambda (_) 'uninitialized)])
+             (letrec ([x (f 1)] [f (lambda (n) n)]) x))
+           (alternate 17) (alternate 18)
            (change-alias) (dual #t) (dual #f)
            (contract (lambda () (many vector->values)))
            (let ([op +]) (list (op) (op 2 3) (op 1 2 3) (op 1 2 3 4)))
@@ -300,6 +334,11 @@
       (check-true (for/or ([ts (in-list observed)])
                     (define target (flow-guarded-target ts))
                     (and target (= 5 (vector-length (flow-procedure-formals target))))))
+      ;; The six-argument callback has both a non-callable initial fill
+      ;; and a raising branch. Only the closure can return normally.
+      (check-true (for/or ([ts (in-list observed)])
+                    (define target (flow-guarded-target ts))
+                    (and target (= 6 (vector-length (flow-procedure-formals target))))))
       (for ([op '("call" "return_call")])
         (check-true
          (regexp-match?

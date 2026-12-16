@@ -18887,9 +18887,9 @@
               (when caller
                 (hash-set! callers key (cons caller (hash-ref callers key '()))))
               (and (hash-has-key? bodies key) (not (hash-ref unsafe key #f)))]
-             ;; The application guard raises on a default slot. Only the
+             ;; The application guard raises on a non-callable fill. Only the
              ;; accompanying procedure can contribute a normal return.
-             [(eq? t 'vector-default) #t]
+             [(eq? t 'noncallable-fill) #t]
              [else (single-valued-primitive? t)]))))
   (for ([(key cab) (in-hash bodies)])
     (define body
@@ -19028,6 +19028,27 @@
        (define name (primitive-symbol pr))
        (when (eq? name 'make-struct-type) (hash-set! dispatch-features 'constructor #t))
        (cond
+         ;; Internal cells retain their identity and initialization checks.
+         ;; Only assignment conversion marks a fresh lexical binding. Public
+         ;; box/unbox operations remain opaque, as do unknown destinations.
+         [(and (eq? name 'boxed) (= (length ae) 1)
+               (syntax? s) (syntax-property s lexical-cell-key))
+          (define fill (sub (car ae)))
+          (flow-make-box g (and (not (eq? fill other)) fill))]
+         [(and (eq? name 'unboxed) (= (length ae) 1))
+          (flow-box-ref g (sub (car ae)))]
+         [(and (memq name '(initialize-boxed! set-boxed!)) (= (length ae) 2))
+          (flow-box-set! g (sub (car ae)) (sub (cadr ae)))
+          other]
+         ;; A trusted raise (including an uninitialized-binding failure)
+         ;; exposes its arguments but contributes no normally returning value
+         ;; to a branch join. Leave the actual operation and checks in place.
+         [(and (eq? name 'raise) (memv (length ae) '(1 2))
+               (not (ffi-primitive? name))
+               (or (free-identifier=? (variable-id pr) (variable-id (var:raise)))
+                   (eq? (primitive-behavior-binding-name (variable-id pr)) 'raise)))
+          (for ([a (in-list ae)]) (expose! (sub a)))
+          (flow-node g)]
          [(memq name '(make-vector vector-ref vector-set!))
           (vector-primitive-flow g name (map sub ae) other unknown)]
          [(memq name '(cons car cdr)) (invoke e (flow-node g name) (map sub ae))]

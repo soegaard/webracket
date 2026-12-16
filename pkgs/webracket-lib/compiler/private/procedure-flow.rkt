@@ -8,6 +8,7 @@
 ;; Tokens are interned per lifted procedure, primitive or allocation site.
 (provide make-flow flow-node flow-add! flow-link! flow-escape! flow-call!
          flow-make-vector flow-vector-ref flow-vector-set! flow-guarded-target
+         flow-make-box flow-box-ref flow-box-set!
          flow-run! flow-targets flow-counts current-flow-observer flow-primitive-arity
          (struct-out flow-procedure))
 
@@ -17,8 +18,9 @@
 ;; Created once per syntactic cons application. Fields are graph nodes,
 ;; so a recursive list never requires recursive expansion of its shape.
 (struct flow-pair (left right))
-;; One summary per allocation site, shared across every index and alias.
-(struct flow-vector (contents))
+;; One bounded summary per compiler box or vector allocation site, shared
+;; across aliases and (for vectors) all indices. Keep their operations distinct.
+(struct flow-storage (kind contents))
 (define current-flow-observer (make-parameter #f))
 
 ;; Only admit ordinary procedure objects whose small positional calls can
@@ -86,10 +88,10 @@
     (when (flow-pair? fact)
       (flow-escape! g (flow-pair-left fact))
       (flow-escape! g (flow-pair-right fact)))
-    (when (flow-vector? fact)
+    (when (flow-storage? fact)
       ;; An unknown consumer can both read and overwrite any slot. Widening
       ;; exposes the contents already stored, as well as future writes.
-      (flow-add! g (flow-vector-contents fact) 'unknown))
+      (flow-add! g (flow-storage-contents fact) 'unknown))
     (when (flow-procedure? fact)
       (for ([p (in-vector (flow-procedure-formals fact))])
         (flow-add! g p 'unknown))
@@ -120,32 +122,57 @@
 (define (flow-escape! g n)
   (watch! g n (lambda (v) (escape! g v))))
 
-;; flow-make-vector : graph? (or/c cell? #f) -> cell?
-;;   Copy fill facts into a fresh summary so writes cannot change the fill binding.
-(define (flow-make-vector g fill)
-  (define contents (flow-node g (and (not fill) 'vector-default)))
+;; flow-make-storage : graph? symbol? (or/c cell? #f) -> cell?
+;;   Copy fill facts into a fresh summary. A missing fill represents a
+;;   known non-callable value, such as a vector's zero or a letrec sentinel.
+(define (flow-make-storage g kind fill)
+  (define contents (flow-node g (and (not fill) 'noncallable-fill)))
   (when fill (flow-link! g fill contents))
-  (flow-node g (flow-vector contents)))
+  (flow-node g (flow-storage kind contents)))
 
-;; flow-vector-ref : graph? cell? -> cell?
-;;   Link the read to the contents of each possible source, including later writes.
-(define (flow-vector-ref g src)
+;; flow-storage-ref : graph? symbol? cell? -> cell?
+;;   Subscribe to each possible source, including subsequent writes.
+(define (flow-storage-ref g kind src)
   (define result (flow-node g))
   (watch! g src
           (lambda (v)
-            (if (flow-vector? v)
-                (flow-link! g (flow-vector-contents v) result)
+            (if (and (flow-storage? v) (eq? kind (flow-storage-kind v)))
+                (flow-link! g (flow-storage-contents v) result)
                 (flow-add! g result 'unknown))))
   result)
 
-;; flow-vector-set! : graph? cell? cell? -> void?
+;; flow-storage-set! : graph? symbol? cell? cell? -> void?
 ;;   Expose the stored value if any destination is opaque.
-(define (flow-vector-set! g dst value)
+(define (flow-storage-set! g kind dst value)
   (watch! g dst
           (lambda (v)
-            (if (flow-vector? v)
-                (flow-link! g value (flow-vector-contents v))
+            (if (and (flow-storage? v) (eq? kind (flow-storage-kind v)))
+                (flow-link! g value (flow-storage-contents v))
                 (flow-escape! g value)))))
+
+;; flow-make-vector : graph? (or/c cell? #f) -> cell?
+;;   Summarize the initial contents of all slots.
+(define (flow-make-vector g fill) (flow-make-storage g 'vector fill))
+
+;; flow-vector-ref : graph? cell? -> cell?
+;;   Read from any slot of a known vector.
+(define (flow-vector-ref g src) (flow-storage-ref g 'vector src))
+
+;; flow-vector-set! : graph? cell? cell? -> void?
+;;   Account for a write to any vector slot.
+(define (flow-vector-set! g dst value) (flow-storage-set! g 'vector dst value))
+
+;; flow-make-box : graph? (or/c cell? #f) -> cell?
+;;   Track one compiler-created lexical cell.
+(define (flow-make-box g fill) (flow-make-storage g 'box fill))
+
+;; flow-box-ref : graph? cell? -> cell?
+;;   Read through a local or captured compiler box.
+(define (flow-box-ref g src) (flow-storage-ref g 'box src))
+
+;; flow-box-set! : graph? cell? cell? -> void?
+;;   Include initialization and every later assignment.
+(define (flow-box-set! g dst value) (flow-storage-set! g 'box dst value))
 
 ;; flow-call! : graph? cell? (listof cell?) cell? -> void?
 ;;   Connect at most two callees. Unknown calls expose their arguments
@@ -159,9 +186,9 @@
                (for ([a (in-list args)] [p (in-vector (flow-procedure-formals v))])
                  (flow-link! g a p))
                (flow-link! g (flow-procedure-result v) result)]
-              ;; The default fill is zero. Applying it cannot return or
+              ;; Applying a non-callable fill cannot return or
               ;; pass the arguments to an unknown procedure.
-              [(eq? v 'vector-default) (void)]
+              [(eq? v 'noncallable-fill) (void)]
               [(and (eq? v 'cons) (= argc 2))
                (flow-add! g result (flow-pair (car args) (cadr args)))]
               [(and (memq v '(car cdr)) (= argc 1))
@@ -187,10 +214,10 @@
       (loop))))
 
 ;; flow-guarded-target : (or/c #f list?) -> (or/c #f flow-procedure?)
-;;   Recognize exactly one closure and the non-callable default fill, in either order.
+;;   Recognize exactly one closure and a non-callable fill, in either order.
 (define (flow-guarded-target vs)
   (and (pair? vs) (pair? (cdr vs)) (null? (cddr vs))
-       (memq 'vector-default vs) (findf flow-procedure? vs)))
+       (memq 'noncallable-fill vs) (findf flow-procedure? vs)))
 
 ;; flow-targets : cell? natural? -> (or/c #f list?)
 ;;   Check the call against each target. Only small primitive calls are
@@ -201,7 +228,7 @@
        (for/and ([v (in-list vs)])
          (cond
            [(flow-procedure? v) (= argc (vector-length (flow-procedure-formals v)))]
-           [(eq? v 'vector-default) (flow-guarded-target vs)]
+           [(eq? v 'noncallable-fill) (flow-guarded-target vs)]
            [(and (<= argc 3) (flow-primitive-arity v))
             => (lambda (arity) (arity-includes? arity argc))]
            [else #f]))
@@ -280,11 +307,41 @@
   (flow-run! g)
   (check-eq? (flow-guarded-target (flow-targets read-slot 1)) f)
   (check-false (flow-targets read-slot 2))
-  (check-false (flow-guarded-target (list f h 'vector-default)))
-  (check-false (flow-guarded-target '(vector-default car)))
+  (check-false (flow-guarded-target (list f h 'noncallable-fill)))
+  (check-false (flow-guarded-target '(noncallable-fill car)))
   (flow-vector-set! g slots (flow-node g h))
   (flow-run! g)
   (check-false (flow-targets read-slot 1))
+
+  (test-case "a captured box tracks late writes and loses its proof on escape"
+    (define box (flow-make-box g #f))
+    (define capture (flow-node g))
+    (define read (flow-box-ref g capture))
+    (flow-link! g box capture)
+    (flow-run! g)
+    (check-false (flow-targets read 1))
+    (flow-box-set! g box (flow-node g f))
+    (flow-run! g)
+    (check-eq? (flow-guarded-target (flow-targets read 1)) f)
+    (check-false (flow-targets read 2))
+    (flow-escape! g capture)
+    (flow-run! g)
+    (check-false (flow-targets read 1))
+    (define late-param (flow-node g 'car))
+    (define late-target (flow-procedure 'late (vector late-param) late-param))
+    (flow-box-set! g box (flow-node g late-target))
+    (flow-run! g)
+    (check-false (flow-targets late-param 1)))
+
+  (test-case "two writes through a box alias invalidate a guarded target"
+    (define box (flow-make-box g #f))
+    (define alias (flow-node g))
+    (flow-link! g box alias)
+    (define read (flow-box-ref g box))
+    (flow-box-set! g alias (flow-node g f))
+    (flow-box-set! g box (flow-node g h))
+    (flow-run! g)
+    (check-false (flow-targets read 1)))
 
   ;; A conditional destination can refer to either vector. Neither write
   ;; changes the original fill binding.
