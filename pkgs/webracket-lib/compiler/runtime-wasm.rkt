@@ -79,8 +79,8 @@
                   runtime-primitive-state-console-bridge-primitive-names
                   runtime-primitive-state-described-primitives
                   runtime-primitive-state-ffi-global->symbol
-                  runtime-primitive-state-global-forms
-                  runtime-primitive-state-initializer-forms
+                  runtime-active-described-primitives-sorted
+                  runtime-ffi-primitive-initializer-forms
                   runtime-primitive-state-primitive-func->symbol
                   runtime-primitive-state-primitive-global->symbol
                   runtime-primitive-global-forms
@@ -480,30 +480,10 @@
     (define all-primitives primitives)
     (define ffi-state (make-current-runtime-ffi-state))
     (define all-ffi-foreigns (runtime-ffi-state-all-foreigns ffi-state))
-    (define primitive-state
-      (make-runtime-primitive-state all-primitives
-                                    console-bridge-bindings
-                                    all-ffi-foreigns))
-
-    (define active-described-primitives-sorted
-      (runtime-primitive-state-active-described-primitives-sorted
-       primitive-state))
-
-    (define described-primitives
-      (runtime-primitive-state-described-primitives primitive-state))
-
     (define console-bridge-enabled? (pair? console-bridge-bindings))
-    (define console-bridge-primitive-names
-      (runtime-primitive-state-console-bridge-primitive-names primitive-state))
-
-    (define primitive-func->symbol
-      (runtime-primitive-state-primitive-func->symbol primitive-state))
-
-    (define primitive-global->symbol
-      (runtime-primitive-state-primitive-global->symbol primitive-state))
-
-    (define ffi-global->symbol
-      (runtime-primitive-state-ffi-global->symbol primitive-state))
+    ;; The wrapper filter mutates ffi-state before we decide whether to build
+    ;; the core. Constants and core initializers need the original bindings.
+    (define all-ffi-primitive-names (runtime-ffi-state-active-primitive-names ffi-state))
 
     (define split-ffi-sidecar-candidate-foreigns
       (let-values ([(foreigns _imports _funcs)
@@ -556,27 +536,6 @@
                               [_ #f]))
             `(ref.func ,(cadr f)))))
 
-    (define linklet-body-reserved-symbols
-      (runtime-linklet-body-reserved-symbols all-primitives))
-
-    ;; Runtime constants include program constants passed by `generate-code`
-    ;; plus constants required by runtime support.
-    (define runtime-constant-registry
-      (make-program-runtime-constant-registry
-       string-constants
-       bytes-constants
-       symbol-constants
-       active-described-primitives-sorted
-       (runtime-ffi-state-active-primitive-names ffi-state)
-       all-primitives))
-    (define runtime-only-constant-registry
-      (make-program-runtime-constant-registry
-       '()
-       '()
-       '()
-       active-described-primitives-sorted
-       (runtime-ffi-state-active-primitive-names ffi-state)
-       all-primitives))
     (define program-only-constant-registry
       (let ([registry (make-runtime-constant-registry string-constants
                                                        bytes-constants
@@ -587,30 +546,21 @@
         (when (split-ffi-program-owned?)
           (runtime-constant-registry-add-symbols!
            registry
-           (runtime-ffi-state-active-primitive-names ffi-state)))
+           all-ffi-primitive-names))
         (when (pair? split-program-described-primitive-names)
           (runtime-constant-registry-add-symbols!
            registry
            split-program-described-primitive-names))
         registry))
 
-    (define split-runtime-described-primitives-sorted
-      (for/list ([name (in-list active-described-primitives-sorted)]
-                 #:unless (hash-ref split-program-described-primitive-name-set
-                                     name
-                                     #f))
-        name))
+    ;; A program-only build needs no inventory of core procedures.
     (define split-program-described-primitives-sorted
-      (for/list ([name (in-list active-described-primitives-sorted)]
-                 #:when (hash-ref split-program-described-primitive-name-set
-                                   name
-                                   #f))
-        name))
-    (define primitive-initializer-forms
-      (if (current-split-runtime?)
-          (runtime-primitive-initializer-forms
-           split-runtime-described-primitives-sorted)
-          (runtime-primitive-state-initializer-forms primitive-state)))
+      (if (null? split-program-described-primitive-names)
+          '()
+          (runtime-active-described-primitives-sorted
+           (filter (λ (name) (hash-has-key? split-program-described-primitive-name-set name))
+                   all-primitives)
+           '())))
     (define split-program-primitive-global-forms
       (runtime-primitive-global-forms split-program-described-primitives-sorted))
     (define split-program-primitive-initializer-forms
@@ -689,51 +639,42 @@
       '$initialize-split-runtime-after-constants!)
     (define split-runtime-post-ffi-initializer-name
       '$initialize-split-runtime-after-ffi!)
-    (define split-runtime-primitive-initializer-helper-forms
-      (if (current-split-runtime?)
-          (list
-           `(func ,split-runtime-primitive-initializer-name
-                  ,@primitive-initializer-forms))
-          '()))
-    (define split-runtime-constant-initializer-helper-forms
-      (if (current-split-runtime?)
-          (list
-           `(func ,split-runtime-constant-initializer-name
-                  ,@(runtime-constant-initializer-forms
-                     runtime-only-constant-registry)))
-          '()))
-    (define split-runtime-entry-initializer-helper-forms
-      (if (current-split-runtime?)
-          `((func ,split-runtime-pre-constant-initializer-name
-                  ,@flonum-initializer-forms
-                  ,@global-state-initializer-forms)
-            (func ,split-runtime-post-constant-initializer-name
-                  ,@parameterization-initializer-forms
-                  ,@random-current-initializer-forms
-                  ,@thread-current-initializer-forms
-                  ,@logger-current-initializer-forms
-                  ,@custodian-current-initializer-forms
-                  ,@event-initializer-forms
-                  ,@struct-property-initializer-forms
-                  ,@path-current-initializer-forms
-                  ,@environment-parameter-initializer-forms
-                  (drop (call $reset-current-input-port!))
-                  (drop (call $reset-current-output-port!))
-                  (drop (call $reset-current-error-port!))
-                  ,@character-general-category-initializer-forms
-                  ,@realm-initializer-forms
-                  (call ,split-runtime-primitive-initializer-name))
-            ,@(if (current-split-runtime-ffi-in-core?)
-                  `((func $initialize-split-runtime-ffi-primitives!
-                          ,@(runtime-ffi-state-primitive-initializer-forms ffi-state)))
-                  '())
-            (func ,split-runtime-post-ffi-initializer-name
-                  ,@security-guard-current-initializer-forms
-                  ,@error-value-handler-late-initializer-forms
-                  ,@print-read-parameter-late-initializer-forms
-                  ,@io-handler-default-port-late-initializer-forms
-                  ,@error-syntax-handler-late-initializer-forms))
-          '()))
+    ;; split-runtime-initializer-forms : (listof symbol?) runtime-constant-registry? -> (listof datum?)
+    ;;   Emit the core helpers only when constructing a full split module.
+    (define (split-runtime-initializer-forms primitive-names registry)
+      `((func ,split-runtime-primitive-initializer-name
+              ,@(runtime-primitive-initializer-forms primitive-names))
+        (func ,split-runtime-constant-initializer-name
+              ,@(runtime-constant-initializer-forms registry))
+        (func ,split-runtime-pre-constant-initializer-name
+              ,@flonum-initializer-forms
+              ,@global-state-initializer-forms)
+        (func ,split-runtime-post-constant-initializer-name
+              ,@parameterization-initializer-forms
+              ,@random-current-initializer-forms
+              ,@thread-current-initializer-forms
+              ,@logger-current-initializer-forms
+              ,@custodian-current-initializer-forms
+              ,@event-initializer-forms
+              ,@struct-property-initializer-forms
+              ,@path-current-initializer-forms
+              ,@environment-parameter-initializer-forms
+              (drop (call $reset-current-input-port!))
+              (drop (call $reset-current-output-port!))
+              (drop (call $reset-current-error-port!))
+              ,@character-general-category-initializer-forms
+              ,@realm-initializer-forms
+              (call ,split-runtime-primitive-initializer-name))
+        ,@(if (current-split-runtime-ffi-in-core?)
+              `((func $initialize-split-runtime-ffi-primitives!
+                      ,@(runtime-ffi-primitive-initializer-forms all-ffi-foreigns)))
+              '())
+        (func ,split-runtime-post-ffi-initializer-name
+              ,@security-guard-current-initializer-forms
+              ,@error-value-handler-late-initializer-forms
+              ,@print-read-parameter-late-initializer-forms
+              ,@io-handler-default-port-late-initializer-forms
+              ,@error-syntax-handler-late-initializer-forms)))
     (define entry-flonum-initializer-forms
       (if (current-split-runtime?)
           `((call ,split-runtime-pre-constant-initializer-name))
@@ -742,12 +683,10 @@
       (if (current-split-runtime?)
           '()
           global-state-initializer-forms))
-    (define entry-runtime-constant-initializer-forms
-      (if (current-split-runtime?)
-          (append
-           `((call ,split-runtime-constant-initializer-name))
-           (runtime-constant-initializer-forms program-only-constant-registry))
-          (runtime-constant-initializer-forms runtime-constant-registry)))
+    (define split-entry-constant-initializer-forms
+      (and (current-split-runtime?)
+           (cons `(call ,split-runtime-constant-initializer-name)
+                 (runtime-constant-initializer-forms program-only-constant-registry))))
     (define entry-parameterization-initializer-forms
       (if (current-split-runtime?)
           `((call ,split-runtime-post-constant-initializer-name))
@@ -772,10 +711,6 @@
       (if (current-split-runtime?) '() character-general-category-initializer-forms))
     (define entry-realm-initializer-forms
       (if (current-split-runtime?) '() realm-initializer-forms))
-    (define entry-primitive-initializer-forms
-      (if (current-split-runtime?)
-          split-program-primitive-initializer-forms
-          primitive-initializer-forms))
     (define entry-unsafe-ffi-primitive-table-initializer-forms
       ;; Split program modules may not own the unsafe FFI lookup helper. The
       ;; helper initializes the table lazily when it is actually called.
@@ -808,10 +743,10 @@
            (runtime-ffi-state-primitive-initializer-forms ffi-state)
            '())))
 
-    ;; build-entry-function-forms : [#:program-only? boolean?] -> (listof datum?)
-    ;;   Build the bootstrap helper and entry using the current split/monolithic
-    ;;   initializer choices.
-    (define (build-entry-function-forms #:program-only? [program-only? #f])
+    ;; build-entry-function-forms : list? list? [#:program-only? boolean?] -> (listof datum?)
+    ;;   Build the bootstrap helper and entry with the selected initializers.
+    (define (build-entry-function-forms constant-inits primitive-inits
+                                        #:program-only? [program-only? #f])
       (entry-function-forms
        entry-locals
        entry-body
@@ -820,7 +755,7 @@
        #:global-state-initializer-forms
        entry-global-state-initializer-forms
        #:runtime-constant-initializer-forms
-       entry-runtime-constant-initializer-forms
+       constant-inits
        #:parameterization-initializer-forms
        entry-parameterization-initializer-forms
        #:random-current-initializer-forms
@@ -842,7 +777,7 @@
        entry-character-general-category-initializer-forms
        #:realm-initializer-forms entry-realm-initializer-forms
        #:primitive-initializer-forms
-       entry-primitive-initializer-forms
+       primitive-inits
        #:ffi-primitive-initializer-forms
        (build-entry-ffi-primitive-initializer-forms program-only?)
        #:unsafe-ffi-primitive-table-initializer-forms
@@ -892,12 +827,50 @@
        (for/list ([form (in-list entry-support-forms)]
                   #:when (split-program-entry-support-form? form))
          form)
-       (build-entry-function-forms #:program-only? #t)))
+       (build-entry-function-forms split-entry-constant-initializer-forms
+                                   split-program-primitive-initializer-forms
+                                   #:program-only? #t)))
 
     ;;;
     ;;; WEB-ASSEMBLY
     ;;;
-    (define (build-runtime-module)
+    ;; build-runtime-module : runtime-primitive-state? -> datum?
+    ;;   Build core declarations and initializers after ruling out program-only emission.
+    (define (build-runtime-module primitive-state)
+      (define active-described-primitives-sorted
+        (runtime-primitive-state-active-described-primitives-sorted primitive-state))
+      (define split-runtime-described-primitives-sorted
+        (for/list ([name (in-list active-described-primitives-sorted)]
+                   #:unless (hash-has-key? split-program-described-primitive-name-set name))
+          name))
+      ;; populated-registry : list? list? list? -> runtime-constant-registry?
+      ;;   Add runtime and primitive constants to the supplied program constants.
+      (define (populated-registry strings bytes symbols)
+        (make-program-runtime-constant-registry
+         strings bytes symbols active-described-primitives-sorted
+         all-ffi-primitive-names all-primitives))
+      ;; Monolithic declarations and initialization share one mutable registry.
+      ;; Split initializers use a separate registry containing only core constants.
+      (define runtime-constant-registry
+        (populated-registry string-constants bytes-constants symbol-constants))
+      (define core-inits
+        (if (current-split-runtime?)
+            (time-runtime-step
+             "runtime:split-core-initializers"
+             (λ ()
+               (split-runtime-initializer-forms split-runtime-described-primitives-sorted
+                                                (populated-registry '() '() '()))))
+            '()))
+      (define constant-inits
+        (if (current-split-runtime?)
+            split-entry-constant-initializer-forms
+            (runtime-constant-initializer-forms runtime-constant-registry)))
+      (define primitive-inits
+        (if (current-split-runtime?)
+            split-program-primitive-initializer-forms
+            (runtime-primitive-initializer-forms active-described-primitives-sorted)))
+      (define linklet-body-reserved-symbols
+        (runtime-linklet-body-reserved-symbols all-primitives))
       `(module
          ,@(generate-shared-types)
 
@@ -970,7 +943,7 @@
          ,@ffi-callback-global-forms
 
          ;; Primitives (as values)
-         ,@(runtime-primitive-state-global-forms primitive-state)
+         ,@(runtime-primitive-global-forms active-described-primitives-sorted)
          ,@(if (and (split-ffi-sidecar?)
                     (not (split-ffi-program-owned?)))
                '()
@@ -2147,12 +2120,8 @@
                ,@ffi-entry-global-forms
 
                ,@entry-support-forms
-               ,@split-runtime-primitive-initializer-helper-forms
-               ,@split-runtime-constant-initializer-helper-forms
-               ,@split-runtime-entry-initializer-helper-forms
-
-               ,@(build-entry-function-forms)
-
+               ,@core-inits
+               ,@(build-entry-function-forms constant-inits primitive-inits)
                ))
 
     (time-runtime-step
@@ -2311,8 +2280,11 @@
               "program requires a split runtime core different from the supplied core URL")]
       [else
        (let ()
+          (define primitive-state
+            (make-runtime-primitive-state all-primitives console-bridge-bindings all-ffi-foreigns))
           (define full-module
-            (time-runtime-step "runtime:build-runtime-module" build-runtime-module))
+            (time-runtime-step "runtime:build-runtime-module"
+                               (λ () (build-runtime-module primitive-state))))
           (define analyzed-module
             (analyze-and-prune-runtime-module
              full-module
@@ -2322,9 +2294,9 @@
              #:string-constants string-constants
              #:bytes-constants bytes-constants
              #:symbol-constants symbol-constants
-             #:primitive-func->symbol primitive-func->symbol
-             #:primitive-global->symbol primitive-global->symbol
-             #:ffi-global->symbol ffi-global->symbol
+             #:primitive-func->symbol (runtime-primitive-state-primitive-func->symbol primitive-state)
+             #:primitive-global->symbol (runtime-primitive-state-primitive-global->symbol primitive-state)
+             #:ffi-global->symbol (runtime-primitive-state-ffi-global->symbol primitive-state)
              #:active-ffi-foreigns (runtime-ffi-state-active-foreigns ffi-state)
              #:active-ffi-imports-wat (runtime-ffi-state-active-imports-wat ffi-state)
              #:active-ffi-funcs-wat (runtime-ffi-state-active-funcs-wat ffi-state)
@@ -2342,9 +2314,9 @@
              (append (split-program-ffi-function-names)
                      (split-program-console-bridge-function-names))
              #:extra-program-global-names (split-program-ffi-global-names)
-             #:described-primitives described-primitives
+             #:described-primitives (runtime-primitive-state-described-primitives primitive-state)
              #:used-primitives used-primitives
-             #:console-bridge-primitive-names console-bridge-primitive-names
+             #:console-bridge-primitive-names (runtime-primitive-state-console-bridge-primitive-names primitive-state)
              #:primitive-procedure-object? core-primitive-procedure-object?
              #:time-runtime-step time-runtime-step
              #:include-classified? (current-split-runtime?)))
