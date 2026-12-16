@@ -9237,21 +9237,85 @@
                  kind " resolve to the same path: " path)))
     (hash-set! seen normalized kind)))
 
+;; tool-stamp : path? -> (or/c list? #f)
+;;   Follow executable links and ignore access time, which the probe can change.
+(define (tool-stamp path)
+  (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
+    (define info (file-or-directory-stat path))
+    (and (positive? (hash-ref info 'inode))
+         (cons (path->complete-path path)
+               (for/list ([key '(device-id inode size mode modify-time-nanoseconds
+                                           change-time-nanoseconds)])
+                 (hash-ref info key))))))
+
+;; make-tool-check : (path? -> boolean?) -> (path? -> boolean?)
+;;   Remember only the most recent successful probe of an unchanged executable.
+(define (make-tool-check probe)
+  (define last-success #f)
+  (lambda (path)
+    (define stamp (tool-stamp path))
+    (cond
+      [(and stamp (equal? stamp last-success)) #t]
+      [else
+       (set! last-success #f)
+       (and (probe path)
+            (begin
+              (when (and stamp (equal? stamp (tool-stamp path)))
+                (set! last-success stamp))
+              #t))])))
+
+;; wasm-tools-parse-available? : path? -> boolean?
+;;   Check parse support without launching another help process on warm builds.
+(define wasm-tools-parse-available?
+  (make-tool-check
+   (lambda (path)
+     (parameterize ([current-output-port (open-output-nowhere)]
+                    [current-error-port (open-output-nowhere)])
+       (system* path "parse" "--help")))))
+
 ;; check-wasm-tools! : symbol? [#:exec-path-from-shell? boolean?] -> void?
-;;   Find wasm-tools using the shared lookup policy and verify that it runs.
+;;   Resolve PATH on every build, even when the previous probe succeeded.
 (define (check-wasm-tools! who #:exec-path-from-shell? [exec-path-from-shell? #t])
   (define wasm-tools-path
     (wasm-tools-executable #:who who
                            #:exec-path-from-shell? exec-path-from-shell?))
-  (define parse-help-ok?
-    (parameterize ([current-output-port (open-output-nowhere)]
-                   [current-error-port (open-output-nowhere)])
-      (system* wasm-tools-path "parse" "--help")))
-  (unless parse-help-ok?
+  (unless (wasm-tools-parse-available? wasm-tools-path)
     (error who
            (string-append
             "found `wasm-tools` in PATH but could not run `wasm-tools parse --help`.\n"
             "Check the installation and executable permissions."))))
+
+(module+ test
+  (test-case "tool checks reuse success, recheck changes and retry failures"
+    (define dir (make-temporary-file "webracket-tool-check~a" 'directory))
+    (define tool (build-path dir "tool"))
+    (define other (build-path dir "other"))
+    (define probes 0)
+    (define works? #t)
+    (define available?
+      (make-tool-check (lambda (_path) (set! probes (add1 probes)) works?)))
+    (dynamic-wind
+      void
+      (lambda ()
+        (write-output-cache-test-file tool "first")
+        (write-output-cache-test-file other "other")
+        (check-true (available? tool))
+        (check-true (available? tool))
+        (check-equal? probes (if (tool-stamp tool) 1 2))
+        (define initial probes)
+        (check-true (available? other))
+        (check-equal? probes (+ initial 1))
+        (set! works? #f)
+        (write-output-cache-test-file other "updated tool")
+        (check-false (available? other))
+        (check-false (available? other))
+        (set! works? #t)
+        (check-true (available? other))
+        (check-equal? probes (+ initial 4))
+        (delete-file other)
+        (set! works? #f)
+        (check-false (available? other)))
+      (lambda () (delete-directory/files dir)))))
 
 ;;;
 ;;; READ MODULE
