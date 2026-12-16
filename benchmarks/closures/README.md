@@ -62,6 +62,17 @@ additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
 dispatch with a separate extension to direct calls.
 
+## Four-way comparison with sustained execution
+
+Open the [interactive report](four-way-86/index.html) locally to compare
+WebRacket, Hoot, Racket CS and Chez Scheme across all 86 workloads. Choose
+two or more compilers and a baseline. **Time change** compares batches 3–5
+and 25–36 from the same processes. **Warmup across 36 batches** plots the
+timings for a group or a single program.
+
+See the [results CSV](four-way-86/comparison.csv) and
+[measurement and reproduction notes](four-way-86/README.md).
+
 ## Comparing WebRacket, Hoot and native Racket
 
 The [54-workload comparison](THREE-WAY-54.md) and [CSV](three-way-54.csv)
