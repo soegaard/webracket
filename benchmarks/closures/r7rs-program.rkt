@@ -27,7 +27,19 @@
   (when (eq? language 'webracket)
     (writeln '(define (write v [port (current-output-port)])
                 (display (format "~s" v) port))))
-  (printf "(let () ~s\n" r7rs-if))
+  (printf "(let () ~s\n" r7rs-if)
+  ;; Preserve direct primitive calls as well as first-class references.
+  ;; The suite uses unary conversions only. Racket's optional replacement
+  ;; argument precedes the slice indices, unlike R7RS.
+  (for ([binding '((make-bytevector     make-bytes)
+                   (bytevector-u8-set!  bytes-set!)
+                   (utf8->string        bytes->string/utf-8)
+                   (string->utf8        string->bytes/utf-8))])
+    (match-define (list name primitive) binding)
+    (writeln `(define-syntax ,name
+                (syntax-id-rules ()
+                  [(_ . args) (,primitive . args)]
+                  [_ ,primitive])))))
 
 ;; without-import : bytes? -> bytes?
 ;;   Remove only the leading Scheme import, preserving comments and body bytes.
@@ -78,6 +90,16 @@
       (parameterize ([current-namespace (make-base-namespace)])
         (eval `(begin ,@(port->list read in)))))
     (check-true (void? (evaluate '(if #f (error "unreachable")))))
+    (check-equal?
+     (evaluate '(let ([bv (make-bytevector 3 0)])
+                  (bytevector-u8-set! bv 1 195)
+                  (bytevector-u8-set! bv 2 169)
+                  ((lambda (decode encode)
+                     (define s (decode bv))
+                     (list s (encode s)))
+                   utf8->string string->utf8)))
+     (list (string #\nul #\é) (bytes 0 195 169)))
+    (check-equal? (evaluate '(utf8->string (make-bytevector 0))) "")
     (check-equal? (evaluate '(let ([n 0])
                                (if (begin (set! n (add1 n)) n)
                                    (set! n (+ n 10)))

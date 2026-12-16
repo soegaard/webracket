@@ -523,6 +523,13 @@ the corresponding `.input` file preserve repetition counts and result checks.
 Programs that open additional files need those files in the host filesystem
 or WebRacket's virtual filesystem.
 
+For `bv2string`, the preamble binds `make-bytevector`, `bytevector-u8-set!`,
+`utf8->string` and `string->utf8` to the corresponding Racket primitives.
+The aliases expand at compile time so byte writes remain direct calls and
+the benchmark can pass the converters as procedures. The converters support
+the unary calls used here. R7RS slice arguments would need an adapter for
+Racket's optional replacement argument.
+
 ### Compatibility snapshot
 
 The [results for all 57 programs](r7rs-status.csv) distinguish compilation
@@ -531,15 +538,15 @@ at startup. Each failure records the first error observed.
 
 | Target | Compiled | Executed | Passed | Runtime errors | Timed out |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| WebRacket | 57/57 (100%) | 57 | 33 (57.9%) | 23 (40.4%) | 1 (1.8%) |
-| Racket with `#lang racket/base` | 40/57 (70.2%) | 4 | 4 | 0 | 0 |
+| WebRacket | 57/57 (100%) | 57 | 34 (59.6%) | 22 (38.6%) | 1 (1.8%) |
+| Racket with `#lang racket/base` | 41/57 (71.9%) | 5 | 5 | 0 | 0 |
 
 Execution percentages use the number attempted on that target.
-No run reported an incorrect result. Only four native
+No run reported an incorrect result. Only five native
 Racket programs were exercised, so the pass counts cover different sets.
 
-Of the 23 WebRacket runtime errors, 10 involved `set-car!` or `set-cdr!`,
-five involved `call-with-current-continuation`, four involved other unbound
+Of the 22 WebRacket runtime errors, 10 involved `set-car!` or `set-cdr!`,
+five involved `call-with-current-continuation`, three involved other unbound
 names and four exceeded the file buffer.
 `equal` timed out after 420 seconds. Its first comparison uses two
 depth-100 trees with shared subtrees. WebRacket's recursive pair comparison
@@ -589,6 +596,8 @@ Racket CS 9.3.0.2 and Node 26.3.1. The first 17 WebRacket checks ran at
 `776cc047c` with the preamble subsequently committed in `8bcc7e3d0`.
 The other 40 ran at `8bcc7e3d0`. We refreshed the `earley` result after
 making `append/2` iterative and `ack` after adding pending-call compression.
+We reran `bv2string` on both targets with the bytevector aliases. Both
+passed all 100 repetitions of one sanity check and 1,000 random round trips.
 All WebRacket runs used the split runtime,
 `--no-stdlib`, `--io-format-provider` and `--expander-read-provider`.
 We mounted `dynamic.data` from a tar at `/inputs`. For the other file

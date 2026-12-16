@@ -1280,3 +1280,36 @@ The 86-program run confirmed the same 34,511 arrays in `bv2string`.
 They represent 27.10% of the expanded suite's 127,328 argument arrays.
 The three additions account for another 92,766, including 67,653 in
 `nucleic`. Check whether those sites share the same calling pattern.
+
+### Upstream bv2string
+
+The original program makes 100 repetitions of 1,001 round trips. It passes
+the UTF-8 converters as procedures. With compiler `0494c3a97`, both the
+random generator and its small-bound helper already use scalar calls.
+The local kernel's `draw` investigation above remains separate.
+
+We compared two ways to bind the four R7RS names in the preamble. Both
+passed the original input unchanged. With ordinary `define` aliases,
+WebRacket dispatched each byte write through `$dispatch-ternary`. The
+generator now uses `syntax-id-rules` so the compiler sees `bytes-set!`
+directly. This removed one argument array for each of 49,502,800 writes.
+
+| WebRacket metric | Value aliases | Compile-time aliases | Change |
+| --- | ---: | ---: | ---: |
+| Execution | 1.377 s | 1.129 s | −18.01% |
+| Warm compilation | 7.760 s | 7.733 s | −0.35% |
+| Program Wasm bytes | 1,332,341 | 1,331,850 | −0.04% |
+| Wasm GC allocations | 52,303,603 | 2,800,803 | −94.65% |
+| `$Args` arrays | 50,003,300 | 500,500 | −99.00% |
+
+Using the [compatibility configuration](README.md#run-configuration),
+we took medians of five fresh processes and three warm builds. Compiled
+Racket took 0.621 s with the final preamble. The shared runtime added
+1,066,231 bytes to either Wasm build. Two separately instrumented runs
+per version agreed on raw constructor counts between the upstream clock
+calls, including timer overhead.
+
+Each round trip still creates five `$Args` arrays. Two decodes and one
+encode account for 300,300 (60%). Calls to `random-bytevector` and `test`
+each account for 100,100 (20%). The largest remaining allocation category
+is `$I32Array` with 1,397,600 allocations (49.90% of all constructors).

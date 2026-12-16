@@ -2,7 +2,7 @@ program,webracket_compilation,webracket_execution,webracket_first_error,racket_c
 ack,compiled,passed,,compiled,not run,
 array1,compiled,passed,,compiled,not run,
 browse,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (browse.scm line 31)
-bv2string,compiled,failed,Unbound make-bytevector,failed,not run,Unbound make-bytevector (bv2string.scm line 84)
+bv2string,compiled,passed,,compiled,passed,
 cat,compiled,failed,inputs/bib (4460056 bytes) exceeds 1 MiB VFS buffer,compiled,not run,
 chudnovsky,compiled,failed,Unbound exact-integer-sqrt,failed,not run,Unbound exact-integer-sqrt (chudnovsky.scm line 31)
 compiler,compiled,failed,Unbound call-with-current-continuation,failed,not run,Unbound set-car! (compiler.scm line 338)
