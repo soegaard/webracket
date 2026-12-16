@@ -7893,6 +7893,68 @@
            (or (not b1) (not b2))
            (eq? s1 s2))))
 
+;; make-variable-index : (listof variable?) -> (variable? -> (or/c natural? #f))
+;;   Find the first id=? match. The name fallback in id=? is not an
+;;   equivalence relation, so keep its two directions separate.
+(define (make-variable-index xs)
+  (define free       (make-free-id-table))
+  (define bound      (make-bound-id-table))
+  (define nonlexical (make-hasheq))
+  (define unbound    (make-hasheq))
+  ;; Fill backwards so every table retains the earliest matching slot.
+  (for ([x (in-list (reverse xs))] [i (in-range (sub1 (length xs)) -1 -1)])
+    (define id (variable-id x))
+    (define binding (identifier-binding id))
+    (free-id-table-set! free id i)
+    (bound-id-table-set! bound id i)
+    (unless (eq? binding 'lexical) (hash-set! nonlexical (syntax-e id) i))
+    (unless binding (hash-set! unbound (syntax-e id) i)))
+  ;; earliest : (or/c natural? #f) (or/c natural? #f) -> (or/c natural? #f)
+  ;;   Combine independent matches without losing position zero.
+  (define (earliest a b)
+    (cond [(not a) b] [(not b) a] [else (min a b)]))
+  (lambda (x)
+    (define id (variable-id x))
+    (define binding (identifier-binding id))
+    (define by-name
+      (and (not (eq? binding 'lexical))
+           (hash-ref (if binding unbound nonlexical) (syntax-e id) #f)))
+    (earliest by-name (earliest (free-id-table-ref free id #f)
+                                (bound-id-table-ref bound id #f)))))
+
+;; make-variable-lookup : -> (variable? (listof variable?) -> (or/c natural? #f))
+;;   Share indexes by layout identity within one pass. Inspect at most
+;;   nine pairs to decide whether to keep the small linear search.
+(define (make-variable-lookup)
+  (define indexes (make-hasheq))
+  (lambda (x xs)
+    (let loop ([tail xs] [remaining 8])
+      (cond
+        [(null? tail) (index-where xs (lambda (y) (id=? x y)))]
+        [(zero? remaining)
+         ((hash-ref! indexes xs (lambda () (make-variable-index xs))) x)]
+        [else (loop (cdr tail) (sub1 remaining))]))))
+
+(module+ test
+  (require (only-in racket/base [car renamed-car]))
+  (test-case "variable lookup preserves the first match across binding kinds and layouts"
+    ;; lexical-x : -> identifier?
+    ;;   Give each occurrence of x an independent lexical binding.
+    (define (lexical-x)
+      (define tree (expand #'(lambda (x) x)))
+      (car (syntax->list (cadr (syntax->list tree)))))
+    (define lookup (make-variable-lookup))
+    (define variables
+      (map variable (list (lexical-x) (lexical-x) (datum->syntax #f 'x)
+                          #'car #'renamed-car (datum->syntax #f 'car)
+                          #'cdr #'list #'values #'if #'cons #'add1 #'list)))
+    (for ([i (in-range (length variables))])
+      (define layout (append (drop variables i) (take variables i)))
+      (for* ([n '(0 8 9 13)]
+             [xs (in-value (take layout n))]
+             [x (in-list (cons (variable #'absent) variables))])
+        (check-equal? (lookup x xs) (index-where xs (lambda (y) (id=? x y))))))))
+
 (define α-rename-mode (make-parameter 'full))  ; 'full or 'simple
 
 ; 'simple is only used for the existing test cases
@@ -17626,9 +17688,7 @@
              [(list _ _ _) 3]
              [_ #f])))
 
-    (define (index-of x free)
-      (define (x? y) (id=? x y))
-      (index-where free x?))
+    (define index-of (make-variable-lookup))
     ; the converted abstractions are lifted to the top-level,
     ; add the same time we store the arity for each abstraction.
     (define lifted-abstractions (make-hasheq))
@@ -21970,12 +22030,12 @@
                  (syntax-e (variable-id x))
                  #f))
 
+     (define lookup-local (make-variable-lookup))
+
      ;; letrec-local-var? : variable? -> boolean?
      ;;   Check whether ae is one of this letrec group's local variables.
      (define (letrec-local-var? ae)
-       (and (variable? ae)
-           (for/or ([y (in-list x*)])
-              (id=? ae y))))
+       (and (variable? ae) (lookup-local ae x*) #t))
 
      ;; letrec-link-needs-patch? : variable? AExpr -> boolean?
      ;;   Check whether ae is a recursive-group link that still needs patching
