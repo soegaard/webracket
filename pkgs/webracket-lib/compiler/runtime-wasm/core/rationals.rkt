@@ -80,7 +80,6 @@
            (local $a    (ref eq))
            (local $b    (ref eq))
            (local $r    (ref eq))
-           (local $vals (ref $Values))
 
            ;; Work with absolute values; gcd ignores signs.
            (local.set $a (call $integer-abs (local.get $n)))
@@ -91,14 +90,9 @@
                   (loop $loop
                         (br_if $done
                                (call $integer-zero?/i32 (local.get $b)))
-                        (local.set $vals
-                                   (call $integer-divmod
-                                         (local.get $a)
-                                         (local.get $b)))
-                        (local.set $r
-                                   (array.get $Values
-                                              (local.get $vals)
-                                              (i32.const 1)))
+                        (call $integer-divmod (local.get $a) (local.get $b))
+                        (local.set $r)
+                        (drop)
                         (local.set $a (local.get $b))
                         (local.set $b (local.get $r))
                         (br $loop)))
@@ -119,7 +113,6 @@
            (result (ref eq))
 
            (local $g    (ref eq))
-           (local $vals (ref $Values))
 
            ;; Work with absolute values so the result is nonnegative.
            (local.set $n (call $integer-abs (local.get $n)))
@@ -135,14 +128,10 @@
            (local.set $g (call $integer-gcd
                                (local.get $n)
                                (local.get $m)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $n)
-                                  (local.get $g)))
-           (call $integer-mul/2
-                 (array.get $Values
-                            (local.get $vals)
-                            (i32.const 0))
-                 (local.get $m)))
+           (call $integer-divmod (local.get $n) (local.get $g))
+           (drop)
+           (local.set $n)
+           (call $integer-mul/2 (local.get $n) (local.get $m)))
 
      ;;;
      ;;; Canonical Representation
@@ -169,7 +158,6 @@
            (local $num  (ref eq))
            (local $den  (ref eq))
            (local $g    (ref eq))
-           (local $vals (ref $Values))
 
            ;; Copy inputs into mutable locals and reject a zero denominator.
            (local.set $num (local.get $num0))
@@ -193,22 +181,12 @@
                       (call $integer-gcd
                             (local.get $num)
                             (local.get $den)))
-           (local.set $vals
-                      (call $integer-divmod
-                            (local.get $num)
-                            (local.get $g)))
-           (local.set $num
-                      (array.get $Values
-                                 (local.get $vals)
-                                 (i32.const 0)))
-           (local.set $vals
-                      (call $integer-divmod
-                            (local.get $den)
-                            (local.get $g)))
-           (local.set $den
-                      (array.get $Values
-                                 (local.get $vals)
-                                 (i32.const 0)))
+           (call $integer-divmod (local.get $num) (local.get $g))
+           (drop)
+           (local.set $num)
+           (call $integer-divmod (local.get $den) (local.get $g))
+           (drop)
+           (local.set $den)
 
            ;; A denominator of 1 means the result is an exact integer.
            (if (i32.eqz
@@ -537,20 +515,16 @@
            (result (ref eq))
 
            (local $q    (ref $Rational))
-           (local $vals (ref $Values))
 
            ;; Integer division already returns the quotient truncated toward zero.
            (if (ref.test (ref $Rational) (local.get $x))
                (then
                 (local.set $q (ref.cast (ref $Rational) (local.get $x)))
-                (local.set $vals
-                           (call $integer-divmod
-                                 (struct.get $Rational $num (local.get $q))
-                                 (struct.get $Rational $den (local.get $q))))
-                (return
-                 (array.get $Values
-                            (local.get $vals)
-                            (i32.const 0)))))
+                (call $integer-divmod
+                      (struct.get $Rational $num (local.get $q))
+                      (struct.get $Rational $den (local.get $q)))
+                (drop)
+                (return)))
 
            ;; Exact integers are already rounded.
            (local.get $x))
@@ -569,7 +543,6 @@
            (result (ref eq))
 
            (local $rat  (ref $Rational))
-           (local $vals (ref $Values))
            (local $q    (ref eq))
            (local $r    (ref eq))
 
@@ -577,18 +550,11 @@
            (if (ref.test (ref $Rational) (local.get $x))
                (then
                 (local.set $rat (ref.cast (ref $Rational) (local.get $x)))
-                (local.set $vals
-                           (call $integer-divmod
-                                 (struct.get $Rational $num (local.get $rat))
-                                 (struct.get $Rational $den (local.get $rat))))
-                (local.set $q
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 0)))
-                (local.set $r
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 1)))
+                (call $integer-divmod
+                      (struct.get $Rational $num (local.get $rat))
+                      (struct.get $Rational $den (local.get $rat)))
+                (local.set $r)
+                (local.set $q)
 
                 ;; Negative remainder means q is one greater than the floor.
                 (if (i32.lt_s (call $integer-sign/i32 (local.get $r))
@@ -613,7 +579,6 @@
            (result (ref eq))
 
            (local $rat  (ref $Rational))
-           (local $vals (ref $Values))
            (local $q    (ref eq))
            (local $r    (ref eq))
 
@@ -621,18 +586,11 @@
            (if (ref.test (ref $Rational) (local.get $x))
                (then
                 (local.set $rat (ref.cast (ref $Rational) (local.get $x)))
-                (local.set $vals
-                           (call $integer-divmod
-                                 (struct.get $Rational $num (local.get $rat))
-                                 (struct.get $Rational $den (local.get $rat))))
-                (local.set $q
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 0)))
-                (local.set $r
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 1)))
+                (call $integer-divmod
+                      (struct.get $Rational $num (local.get $rat))
+                      (struct.get $Rational $den (local.get $rat)))
+                (local.set $r)
+                (local.set $q)
 
                 ;; Positive remainder means q is one less than the ceiling.
                 (if (i32.gt_s (call $integer-sign/i32 (local.get $r))
@@ -661,7 +619,6 @@
            (result (ref eq))
 
            (local $rat   (ref $Rational))
-           (local $vals  (ref $Values))
            (local $q     (ref eq))
            (local $r     (ref eq))
            (local $abs-r (ref eq))
@@ -672,18 +629,11 @@
            (if (ref.test (ref $Rational) (local.get $x))
                (then
                 (local.set $rat (ref.cast (ref $Rational) (local.get $x)))
-                (local.set $vals
-                           (call $integer-divmod
-                                 (struct.get $Rational $num (local.get $rat))
-                                 (struct.get $Rational $den (local.get $rat))))
-                (local.set $q
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 0)))
-                (local.set $r
-                           (array.get $Values
-                                      (local.get $vals)
-                                      (i32.const 1)))
+                (call $integer-divmod
+                      (struct.get $Rational $num (local.get $rat))
+                      (struct.get $Rational $den (local.get $rat)))
+                (local.set $r)
+                (local.set $q)
 
                 ;; No remainder means the quotient is already exact.
                 (if (call $integer-zero?/i32 (local.get $r))
@@ -850,7 +800,6 @@
 
            (local $n       (ref eq))
            (local $d       (ref eq))
-           (local $vals    (ref $Values))
            (local $q       (ref eq))
            (local $r       (ref eq))
            (local $twice-r (ref eq))
@@ -877,18 +826,9 @@
                                           (local.get $shift))))))
 
            ;; Divide the scaled numerator by the scaled denominator.
-           (local.set $vals
-                      (call $integer-divmod
-                            (local.get $n)
-                            (local.get $d)))
-           (local.set $q
-                      (array.get $Values
-                                 (local.get $vals)
-                                 (i32.const 0)))
-           (local.set $r
-                      (array.get $Values
-                                 (local.get $vals)
-                                 (i32.const 1)))
+           (call $integer-divmod (local.get $n) (local.get $d))
+           (local.set $r)
+           (local.set $q)
 
            ;; Exact division needs no rounding.
            (if (call $integer-zero?/i32 (local.get $r))
@@ -1209,7 +1149,6 @@
            (local $d1    (ref eq))
            (local $t     (ref eq))
            (local $h     (ref eq))
-           (local $vals  (ref $Values))
 
            ;; Extract integer numerators and denominators; integers use den = 1.
            (local.set $x-num (call $exact-rational-numerator (local.get $x)))
@@ -1221,18 +1160,12 @@
            (local.set $g (call $integer-gcd
                                (local.get $x-den)
                                (local.get $y-den)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-den)
-                                  (local.get $g)))
-           (local.set $b1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $g)))
-           (local.set $d1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
+           (call $integer-divmod (local.get $x-den) (local.get $g))
+           (drop)
+           (local.set $b1)
+           (call $integer-divmod (local.get $y-den) (local.get $g))
+           (drop)
+           (local.set $d1)
 
            ;; Build the reduced cross numerator using b1 and d1.
            (local.set $t
@@ -1248,24 +1181,19 @@
            (local.set $h (call $integer-gcd
                                (call $integer-abs (local.get $t))
                                (local.get $g)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $t)
-                                  (local.get $h)))
-           (local.set $t (array.get $Values
-                                    (local.get $vals)
-                                    (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $h)))
+           (call $integer-divmod (local.get $t) (local.get $h))
+           (drop)
+           (local.set $t)
+           (call $integer-divmod (local.get $y-den) (local.get $h))
+           (drop)
+           (local.set $d1)
 
            ;; Normalize the reduced numerator over b1*(d/h).
            (call $rational-normalize
                  (local.get $t)
                  (call $integer-mul/2
                        (local.get $b1)
-                       (array.get $Values
-                                  (local.get $vals)
-                                  (i32.const 0)))))
+                       (local.get $d1))))
 
      ;; Subtraction uses the same reduced-denominator formula as addition:
      ;;
@@ -1295,7 +1223,6 @@
            (local $d1    (ref eq))
            (local $t     (ref eq))
            (local $h     (ref eq))
-           (local $vals  (ref $Values))
 
            ;; Extract integer numerators and denominators; integers use den = 1.
            (local.set $x-num (call $exact-rational-numerator (local.get $x)))
@@ -1307,18 +1234,12 @@
            (local.set $g (call $integer-gcd
                                (local.get $x-den)
                                (local.get $y-den)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-den)
-                                  (local.get $g)))
-           (local.set $b1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $g)))
-           (local.set $d1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
+           (call $integer-divmod (local.get $x-den) (local.get $g))
+           (drop)
+           (local.set $b1)
+           (call $integer-divmod (local.get $y-den) (local.get $g))
+           (drop)
+           (local.set $d1)
 
            ;; Build the reduced cross numerator using b1 and d1.
            (local.set $t
@@ -1334,24 +1255,19 @@
            (local.set $h (call $integer-gcd
                                (call $integer-abs (local.get $t))
                                (local.get $g)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $t)
-                                  (local.get $h)))
-           (local.set $t (array.get $Values
-                                    (local.get $vals)
-                                    (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $h)))
+           (call $integer-divmod (local.get $t) (local.get $h))
+           (drop)
+           (local.set $t)
+           (call $integer-divmod (local.get $y-den) (local.get $h))
+           (drop)
+           (local.set $d1)
 
            ;; Normalize the reduced numerator over b1*(d/h).
            (call $rational-normalize
                  (local.get $t)
                  (call $integer-mul/2
                        (local.get $b1)
-                       (array.get $Values
-                                  (local.get $vals)
-                                  (i32.const 0)))))
+                       (local.get $d1))))
 
      ;; Multiplication cross-cancels before multiplying:
      ;;
@@ -1379,7 +1295,6 @@
            (local $b1    (ref eq))
            (local $c1    (ref eq))
            (local $d1    (ref eq))
-           (local $vals  (ref $Values))
 
            ;; Extract integer numerators and denominators; integers use den = 1.
            (local.set $x-num (call $exact-rational-numerator (local.get $x)))
@@ -1396,30 +1311,18 @@
                                 (local.get $x-den)))
 
            ;; Divide each cancelled component before building products.
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-num)
-                                  (local.get $g1)))
-           (local.set $a1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $g1)))
-           (local.set $d1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-num)
-                                  (local.get $g2)))
-           (local.set $c1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-den)
-                                  (local.get $g2)))
-           (local.set $b1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
+           (call $integer-divmod (local.get $x-num) (local.get $g1))
+           (drop)
+           (local.set $a1)
+           (call $integer-divmod (local.get $y-den) (local.get $g1))
+           (drop)
+           (local.set $d1)
+           (call $integer-divmod (local.get $y-num) (local.get $g2))
+           (drop)
+           (local.set $c1)
+           (call $integer-divmod (local.get $x-den) (local.get $g2))
+           (drop)
+           (local.set $b1)
 
            ;; Normalize after multiplying so integers and reduced rationals collapse.
            (call $rational-normalize
@@ -1456,7 +1359,6 @@
            (local $b1    (ref eq))
            (local $c1    (ref eq))
            (local $d1    (ref eq))
-           (local $vals  (ref $Values))
 
            ;; Division by exact zero is an error.
            (if (call $exact-rational-zero?/i32 (local.get $y))
@@ -1477,30 +1379,18 @@
                                 (local.get $x-den)))
 
            ;; Divide each cancelled component before building products.
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-num)
-                                  (local.get $g1)))
-           (local.set $a1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-num)
-                                  (local.get $g1)))
-           (local.set $c1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-den)
-                                  (local.get $g2)))
-           (local.set $b1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $g2)))
-           (local.set $d1 (array.get $Values
-                                     (local.get $vals)
-                                     (i32.const 0)))
+           (call $integer-divmod (local.get $x-num) (local.get $g1))
+           (drop)
+           (local.set $a1)
+           (call $integer-divmod (local.get $y-num) (local.get $g1))
+           (drop)
+           (local.set $c1)
+           (call $integer-divmod (local.get $x-den) (local.get $g2))
+           (drop)
+           (local.set $b1)
+           (call $integer-divmod (local.get $y-den) (local.get $g2))
+           (drop)
+           (local.set $d1)
 
            ;; Normalize after multiplying by the reduced reciprocal.
            (call $rational-normalize
@@ -1535,7 +1425,6 @@
            (local $g      (ref eq))
            (local $x-sign i32)
            (local $y-sign i32)
-           (local $vals   (ref $Values))
 
            ;; Extract integer numerators and denominators; integers use den = 1.
            (local.set $x-num (call $exact-rational-numerator (local.get $x)))
@@ -1558,18 +1447,12 @@
            (local.set $g (call $integer-gcd
                                (local.get $x-den)
                                (local.get $y-den)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $y-den)
-                                  (local.get $g)))
-           (local.set $y-den (array.get $Values
-                                        (local.get $vals)
-                                        (i32.const 0)))
-           (local.set $vals (call $integer-divmod
-                                  (local.get $x-den)
-                                  (local.get $g)))
-           (local.set $x-den (array.get $Values
-                                        (local.get $vals)
-                                        (i32.const 0)))
+           (call $integer-divmod (local.get $y-den) (local.get $g))
+           (drop)
+           (local.set $y-den)
+           (call $integer-divmod (local.get $x-den) (local.get $g))
+           (drop)
+           (local.set $x-den)
 
            ;; Compare the reduced cross products as exact integers.
            (call $integer-compare/i32

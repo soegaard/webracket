@@ -1585,6 +1585,36 @@
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace)))
       (check-regexp-match #px"call [$]append/2 [^()]*[(]local.get [^)]*[)] [(]call [$]append/2 " wat))
 
+    (test-case (format "internal divmod and public quotient/remainder agree ~a" lane)
+      (define source (build-path work "divmod.rkt"))
+      (define program
+        '(let ()
+           ;; probe : exact-integer? nonzero-exact-integer? -> list?
+           ;;   Observe both public results and each single-result consumer.
+           (define (probe n m)
+             (let-values ([(q r) (quotient/remainder n m)])
+               (list q r (quotient n m) (remainder n m) (modulo n m))))
+           (list (probe 0 8589934593) (probe -13 8589934593)
+                 (probe -8589934593 11) (probe 8589934593 -11)
+                 (probe -123456789012345678901234 -8589934593)
+                 (probe 123456789012345678901234 8589934593)
+                 (gcd 8589934593 3) (lcm 8589934593 9)
+                 (floor -23/7) (ceiling 23/7) (round 5/2)
+                 (* 11/9 27/22) (+ 11/9 5/6) (- 11/9 5/6)
+                 (expt 2/3 -7) (arithmetic-shift -8589934593 -6)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'zero)])
+                   (probe 8589934593 0)))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "divmod-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace)))
+      (when (eq? lane 'monolithic)
+        (check-true
+         (string-contains?
+          wat "(func $integer-divmod (param $n (ref eq)) (param $m (ref eq)) (result (ref eq) (ref eq))"))))
+
     (test-case (format "guarded arithmetic preserves promotion and numeric fallbacks ~a" lane)
       (define source (build-path work "guarded-arithmetic.rkt"))
       (define program

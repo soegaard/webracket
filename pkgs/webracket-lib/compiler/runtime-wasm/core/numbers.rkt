@@ -941,15 +941,10 @@
               (local $e             (ref eq))
               (local $factor        (ref eq))
               (local $result        (ref eq))
-              (local $vals          (ref $Values))
 
               (local.set $e      (ref.i31 (i32.const 0)))
               (local.set $factor (ref.i31 (i32.const 2)))
               (local.set $result (ref.i31 (i32.const 2)))
-              (local.set $vals
-                         (array.new_fixed $Values 2
-                                          (ref.i31 (i32.const 0))
-                                          (ref.i31 (i32.const 0))))
               (local.set $negative-exp?
                          (i32.lt_s (call $integer-sign/i32 (local.get $exp))
                                    (i32.const 0)))
@@ -974,14 +969,9 @@
                                            (call $exact-rational-mul/2
                                                  (local.get $result)
                                                  (local.get $factor)))))
-                           (local.set $vals
-                                      (call $integer-divmod
-                                            (local.get $e)
-                                            (ref.i31 (i32.const 4))))
-                           (local.set $e
-                                      (array.get $Values
-                                                 (local.get $vals)
-                                                 (i32.const 0)))
+                           (call $integer-divmod (local.get $e) (ref.i31 (i32.const 4)))
+                           (drop)
+                           (local.set $e)
                            (br_if $done
                                   (call $integer-zero?/i32 (local.get $e)))
                            (local.set $factor
@@ -1010,15 +1000,10 @@
               (local $e             (ref eq))
               (local $factor        (ref eq))
               (local $result        (ref eq))
-              (local $vals          (ref $Values))
 
               (local.set $e      (ref.i31 (i32.const 0)))
               (local.set $factor (global.get $one))
               (local.set $result (global.get $one))
-              (local.set $vals
-                         (array.new_fixed $Values 2
-                                          (ref.i31 (i32.const 0))
-                                          (ref.i31 (i32.const 0))))
               (local.set $negative-exp?
                          (i32.lt_s (call $integer-sign/i32 (local.get $exp))
                                    (i32.const 0)))
@@ -1037,14 +1022,9 @@
                                            (call $*/2
                                                  (local.get $result)
                                                  (local.get $factor)))))
-                           (local.set $vals
-                                      (call $integer-divmod
-                                            (local.get $e)
-                                            (ref.i31 (i32.const 4))))
-                           (local.set $e
-                                      (array.get $Values
-                                                 (local.get $vals)
-                                                 (i32.const 0)))
+                           (call $integer-divmod (local.get $e) (ref.i31 (i32.const 4)))
+                           (drop)
+                           (local.set $e)
                            (br_if $done
                                   (call $integer-zero?/i32 (local.get $e)))
                            (local.set $factor
@@ -1981,7 +1961,6 @@
                (local $nu i32)
                (local $mu i32)
                (local $fl (ref $Flonum))
-               (local $vals (ref $Values))
                (local $nf f64)
                (local $mf f64)
                (local $qf f64)
@@ -2007,14 +1986,9 @@
                    (then
                     (if (call $integer-zero?/i32 (local.get $m))
                         (then (call $raise-division-by-zero) (unreachable)))
-                    (local.set $vals
-                               (call $integer-divmod
-                                     (local.get $n)
-                                     (local.get $m)))
-                    (return
-                     (array.get $Values
-                                (local.get $vals)
-                                (i32.const 0)))))
+                    (call $integer-divmod (local.get $n) (local.get $m))
+                    (drop)
+                    (return)))
 
                ;; Case 2: flonum/inexact
                ;; convert n to f64
@@ -2094,7 +2068,7 @@
                (local $nu i32)
                (local $mu i32)
                (local $fl (ref $Flonum))
-               (local $vals (ref $Values))
+               (local $rem (ref eq))
                (local $nf f64)
                (local $mf f64)
                (local $rf f64)
@@ -2123,14 +2097,10 @@
                    (then
                     (if (call $integer-zero?/i32 (local.get $m))
                         (then (call $raise-division-by-zero) (unreachable)))
-                    (local.set $vals
-                               (call $integer-divmod
-                                     (local.get $n)
-                                     (local.get $m)))
-                    (return
-                     (array.get $Values
-                                (local.get $vals)
-                                (i32.const 1)))))
+                    (call $integer-divmod (local.get $n) (local.get $m))
+                    (local.set $rem)
+                    (drop)
+                    (return (local.get $rem))))
 
                ;; Case 2: flonum/inexact
                ;; convert n to f64
@@ -2217,7 +2187,6 @@
                (local $m/exact i32)
                (local $r-sign i32)
                (local $m-sign i32)
-               (local $vals (ref $Values))
                (local $fl (ref $Flonum))
                (local $mf f64)
                (local $rf f64)
@@ -2253,14 +2222,9 @@
                    (then
                     (if (call $integer-zero?/i32 (local.get $m))
                         (then (call $raise-division-by-zero) (unreachable)))
-                    (local.set $vals
-                               (call $integer-divmod
-                                     (local.get $n)
-                                     (local.get $m)))
-                    (local.set $r
-                               (array.get $Values
-                                          (local.get $vals)
-                                          (i32.const 1)))
+                    (call $integer-divmod (local.get $n) (local.get $m))
+                    (local.set $r)
+                    (drop)
                     (if (call $integer-zero?/i32 (local.get $r))
                         (then (return (local.get $r))))
                     (local.set $r-sign (call $integer-sign/i32 (local.get $r)))
@@ -2350,7 +2314,6 @@
                (local $mu i32)
                (local $q  i32)
                (local $fl (ref $Flonum))
-               (local $vals (ref $Values))
                (local $nf f64)
                (local $mf f64)
                (local $qf f64)
@@ -2382,10 +2345,9 @@
                    (then
                     (if (call $integer-zero?/i32 (local.get $m))
                         (then (call $raise-division-by-zero) (unreachable)))
-                    (return
-                     (call $integer-divmod
-                           (local.get $n)
-                           (local.get $m)))))
+                    ;; Package the two stack results only at the Racket boundary.
+                    (return (array.new_fixed $Values 2
+                                             (call $integer-divmod (local.get $n) (local.get $m))))))
 
                ;; Case 2: flonum/inexact
                ;; convert n to f64
@@ -7126,7 +7088,6 @@
               (local $m/i  i32)   ; unboxed signed m
               (local $shift i32)
               (local $pow   (ref eq))
-              (local $vals  (ref $Values))
               (local $q     (ref eq))
               (local $comp  (ref eq))
 
@@ -7205,25 +7166,15 @@
                               (call $integer-sub/2
                                     ,(Imm -1)
                                     (local.get $n)))
-                   (local.set $vals
-                              (call $integer-divmod
-                                    (local.get $comp)
-                                    (local.get $pow)))
-                   (local.set $q
-                              (array.get $Values
-                                         (local.get $vals)
-                                         (i32.const 0)))
+                   (call $integer-divmod (local.get $comp) (local.get $pow))
+                   (drop)
+                   (local.set $q)
                    (return
                     (call $integer-sub/2
                           ,(Imm -1)
                           (local.get $q)))))
-              (local.set $vals
-                         (call $integer-divmod
-                               (local.get $n)
-                               (local.get $pow)))
-              (array.get $Values
-                         (local.get $vals)
-                         (i32.const 0)))
+              (call $integer-divmod (local.get $n) (local.get $pow))
+              (drop))
 
 
         (func $integer-length (type $Prim1)

@@ -1319,7 +1319,6 @@
            (param $d i32)
            (result (ref eq))
 
-           (local $vals (ref $Values))
            (local $q    (ref eq))
            (local $r    (ref eq))
 
@@ -1330,13 +1329,9 @@
                (then (unreachable)))
 
            ;; Use integer division by the tagged fixnum d.
-           (local.set $vals
-                      (call $integer-divmod
-                            (local.get $n)
-                            (ref.i31
-                             (i32.shl (local.get $d) (i32.const 1)))))
-           (local.set $q (array.get $Values (local.get $vals) (i32.const 0)))
-           (local.set $r (array.get $Values (local.get $vals) (i32.const 1)))
+           (call $integer-divmod (local.get $n) (ref.i31 (i32.shl (local.get $d) (i32.const 1))))
+           (local.set $r)
+           (local.set $q)
 
            ;; The caller promises exact divisibility; a remainder is an internal bug.
            (if (i32.eqz (call $integer-zero?/i32 (local.get $r)))
@@ -2829,7 +2824,6 @@
            (local $next  (ref eq))
            (local $q     (ref eq))
            (local $sum   (ref eq))
-           (local $vals  (ref $Values))
 
            ;; The square roots of 0 and 1 are themselves.
            (if (i32.lt_s
@@ -2860,23 +2854,15 @@
            ;; Decrease x until Newton's next estimate would stop decreasing.
            (block $done
                   (loop $loop
-                        (local.set $vals
-                                   (call $integer-divmod
-                                         (local.get $n)
-                                         (local.get $x)))
-                        (local.set $q
-                                   (array.get $Values
-                                              (local.get $vals)
-                                              (i32.const 0)))
+                        (call $integer-divmod (local.get $n) (local.get $x))
+                        (drop)
+                        (local.set $q)
                         (local.set $sum  (call $integer-add/2
                                                (local.get $x)
                                                (local.get $q)))
-                        (local.set $vals (call $integer-divmod
-                                               (local.get $sum)
-                                               (ref.i31 (i32.const 4))))
-                        (local.set $next (array.get $Values
-                                                    (local.get $vals)
-                                                    (i32.const 0)))
+                        (call $integer-divmod (local.get $sum) (ref.i31 (i32.const 4)))
+                        (drop)
+                        (local.set $next)
                         (br_if $done
                                (i32.ge_s (call $integer-compare/i32
                                                (local.get $next)
@@ -2912,7 +2898,9 @@
 
      ;; Division is implemented in two layers.
 
-     ;; The top layer is $integer-divmod.
+     ;; The top layer is $integer-divmod. Internal division leaves quotient
+     ;; and remainder on the stack, in that order. Pop the remainder first
+     ;; or drop it when only the quotient is needed.
      ;; It handles signs, zero, and, small quotients.
      ;; The quotient is truncated toward zero,
      ;; and the remainder has the dividend's sign.
@@ -2942,7 +2930,7 @@
      (func $bignum-divmod-u32
            (param $n (ref $Bignum))
            (param $d i32)
-           (result   (ref $Values))
+           (result (ref eq) (ref eq))
 
            (local $limbs   (ref $I32Array))
            (local $q-limbs (ref $I32Array))
@@ -2979,11 +2967,8 @@
                         (br $loop)))
 
            ;; Return normalized quotient and the final one-limb remainder.
-           (array.new_fixed $Values 2
-                            (call $bignum-normalize
-                                  (i32.const 1)
-                                  (local.get $q-limbs))
-                            (call $integer-from-i64 (local.get $rem))))
+           (call $bignum-normalize (i32.const 1) (local.get $q-limbs))
+           (call $integer-from-i64 (local.get $rem)))
 
      ;; Multi-limb division uses normalized long division in base B = 2^32.
      ;; First shift both magnitudes left so the top divisor limb is at least
@@ -3004,7 +2989,7 @@
      (func $bignum-divmod-magnitudes
            (param $n (ref $Bignum))
            (param $d (ref $Bignum))
-           (result (ref $Values))
+           (result (ref eq) (ref eq))
 
            (local $n-limbs (ref $I32Array))
            (local $d-limbs (ref $I32Array))
@@ -3403,20 +3388,15 @@
                                             (local.get $shift)))
                                           (i64.const 1))))
                              (br $unnormalize-loop)))))
-           (array.new_fixed $Values 2
-                            (call $bignum-normalize
-                                  (i32.const 1)
-                                  (local.get $q-limbs))
-                            (call $bignum-normalize
-                                  (i32.const 1)
-                                  (local.get $r-limbs))))
+           (call $bignum-normalize (i32.const 1) (local.get $q-limbs))
+           (call $bignum-normalize (i32.const 1) (local.get $r-limbs)))
 
      ;; $integer-divmod/single-limb : exact-integer? exact-integer? -> values
      ;;   Divide exact integers when the divisor magnitude fits one 32-bit limb.
      (func $integer-divmod/single-limb
            (param $n (ref eq))
            (param $m (ref eq))
-           (result (ref $Values))
+           (result (ref eq) (ref eq))
 
            (local $n-sign i32)
            (local $m-sign i32)
@@ -3425,15 +3405,12 @@
            (local $nv i64)
            (local $q (ref eq))
            (local $r (ref eq))
-           (local $vals (ref $Values))
 
            ;; Zero divided by anything yields zero quotient and zero remainder.
            (if (call $integer-zero?/i32 (local.get $n))
                (then
-                (return
-                 (array.new_fixed $Values 2
-                                  (ref.i31 (i32.const 0))
-                                  (ref.i31 (i32.const 0))))))
+                (return (ref.i31 (i32.const 0))
+                        (ref.i31 (i32.const 0)))))
 
            ;; Compute quotient and remainder signs for truncating division.
            (local.set $n-sign (call $integer-sign/i32 (local.get $n)))
@@ -3461,36 +3438,22 @@
                                  (i64.rem_u
                                   (local.get $nv)
                                   (i64.extend_i32_u (local.get $d)))))
-                (return
-                 (array.new_fixed $Values 2
-                                  (call $integer-apply-sign
-                                        (local.get $q)
-                                        (local.get $q-sign))
-                                  (call $integer-apply-sign
-                                        (local.get $r)
-                                        (local.get $n-sign))))))
+                (return (call $integer-apply-sign (local.get $q) (local.get $q-sign))
+                        (call $integer-apply-sign (local.get $r) (local.get $n-sign)))))
 
            ;; Bignum dividends divide by the single-limb magnitude helper.
-           (local.set $vals
-                      (call $bignum-divmod-u32
-                            (ref.cast (ref $Bignum) (local.get $n))
-                            (local.get $d)))
-           (local.set $q (array.get $Values (local.get $vals) (i32.const 0)))
-           (local.set $r (array.get $Values (local.get $vals) (i32.const 1)))
-           (array.new_fixed $Values 2
-                            (call $integer-apply-sign
-                                  (local.get $q)
-                                  (local.get $q-sign))
-                            (call $integer-apply-sign
-                                  (local.get $r)
-                                  (local.get $n-sign))))
+           (call $bignum-divmod-u32 (ref.cast (ref $Bignum) (local.get $n)) (local.get $d))
+           (local.set $r)
+           (local.set $q)
+           (call $integer-apply-sign (local.get $q) (local.get $q-sign))
+           (call $integer-apply-sign (local.get $r) (local.get $n-sign)))
 
      ;; $integer-divmod : exact-integer? nonzero-exact-integer? -> values
      ;;   Divide exact integers with truncating quotient and dividend-sign remainder.
      (func $integer-divmod
            (param $n (ref eq))
            (param $m (ref eq))
-           (result (ref $Values))
+           (result (ref eq) (ref eq))
 
            (local $n-sign i32)
            (local $m-sign i32)
@@ -3498,16 +3461,13 @@
            (local $cmp i32)
            (local $q (ref eq))
            (local $r (ref eq))
-           (local $vals (ref $Values))
 
            ;; Public quotient/remainder/modulo wrappers reject zero divisors.
            ;; Zero divided by anything yields zero quotient and zero remainder.
            (if (call $integer-zero?/i32 (local.get $n))
                (then
-                (return
-                 (array.new_fixed $Values 2
-                                  (ref.i31 (i32.const 0))
-                                  (ref.i31 (i32.const 0))))))
+                (return (ref.i31 (i32.const 0))
+                        (ref.i31 (i32.const 0)))))
 
            ;; Compute result signs and compare absolute magnitudes.
            (local.set $n-sign (call $integer-sign/i32 (local.get $n)))
@@ -3525,10 +3485,8 @@
            ;; A smaller dividend magnitude gives zero quotient and dividend remainder.
            (if (i32.lt_s (local.get $cmp) (i32.const 0))
                (then
-                (return
-                 (array.new_fixed $Values 2
-                                  (ref.i31 (i32.const 0))
-                                  (local.get $n)))))
+                (return (ref.i31 (i32.const 0))
+                        (local.get $n))))
 
            ;; Single-limb divisors use the small-divisor helper.
            (if (call $integer-single-limb?/i32 (local.get $m))
@@ -3539,21 +3497,13 @@
                        (local.get $m)))))
 
            ;; Otherwise divide positive bignum magnitudes and reapply signs.
-           (local.set $vals
-                      (call $bignum-divmod-magnitudes
-                            (ref.cast (ref $Bignum)
-                                      (call $integer-abs (local.get $n)))
-                            (ref.cast (ref $Bignum)
-                                      (call $integer-abs (local.get $m)))))
-           (local.set $q (array.get $Values (local.get $vals) (i32.const 0)))
-           (local.set $r (array.get $Values (local.get $vals) (i32.const 1)))
-           (array.new_fixed $Values 2
-                            (call $integer-apply-sign
-                                  (local.get $q)
-                                  (local.get $q-sign))
-                            (call $integer-apply-sign
-                                  (local.get $r)
-                                  (local.get $n-sign))))
+           (call $bignum-divmod-magnitudes
+                 (ref.cast (ref $Bignum) (call $integer-abs (local.get $n)))
+                 (ref.cast (ref $Bignum) (call $integer-abs (local.get $m))))
+           (local.set $r)
+           (local.set $q)
+           (call $integer-apply-sign (local.get $q) (local.get $q-sign))
+           (call $integer-apply-sign (local.get $r) (local.get $n-sign)))
 
      ;;;
      ;;; Integer Comparison
