@@ -173,6 +173,29 @@
              (let ([bytes-ref (lambda (_b _i) 42)]) (let ([get bytes-ref]) (get b 0)))
              (contract (lambda () (put-again b 0)))
              (contract (lambda () (put-again b 3 0)))))
+     ;; via-alias : procedure? procedure? procedure? -> list?
+     ;;   Cover variadic, fixed and optional calls through captured parameters.
+     (define (via-alias join fold slice)
+       (define (part s) (fold (slice s 1 3)))
+       (list (join) (join '(a) '(b)) (join '(a) '(b) '(c))
+             (part "aBCd") (slice "xyz" 1)))
+     ;; change-alias : -> list?
+     ;;   A closure must observe reassignment. A parallel binding reads the outer value.
+     (define (change-alias)
+       (define next add1)
+       (define (read-next) (next 7))
+       (define before (read-next))
+       (set! next sub1)
+       (list before (read-next)
+             (let ([next add1] [old next]) (list (next 1) (old 1)))))
+     ;; many : procedure? -> any/c
+     ;;   A direct call still has to check the number of returned values.
+     (define (many unpack)
+       (define unpacked (unpack '#(1 2)))
+       (add1 unpacked))
+     ;; dual : boolean? -> integer?
+     ;;   Two possible primitives must keep dynamic dispatch.
+     (define (dual flag) ((if flag add1 sub1) 3))
      (define order '())
      (define (record x) (set! order (cons x order)) x)
      (define (wrong b)
@@ -180,7 +203,13 @@
        (f 1 2))
      (vector-set! slots 1 (kernel 8))
      (vector-set! alias 2 (kernel 42))
-     (list (byte-aliases) (both #t 8) (both #f 8) (mixed #f 8)
+     (list (byte-aliases) (via-alias append string-foldcase substring)
+           (change-alias) (dual #t) (dual #f)
+           (contract (lambda () (many vector->values)))
+           (let ([op +]) (list (op) (op 2 3) (op 1 2 3) (op 1 2 3 4)))
+           (with-handlers ([exn:fail? (lambda (_) 'early)])
+             (letrec ([x (f 9)] [f add1]) x))
+           (both #t 8) (both #f 8) (mixed #f 8)
            (sample 1) (sample 2) (sample-tail 1) (sample-tail 2) (sample-mixed #f)
            (replace #t) (replace #f) (overwrite (lambda (n) (* n 2)))
            (choose-arity (make-adder 8)) (choose-arity sub1 #t)
@@ -255,6 +284,10 @@
       (for ([name '(make-bytes bytes-ref bytes-set! bytes->string/utf-8 string->bytes/utf-8)])
         (check-not-false (member (list name) observed) (symbol->string name)))
       (check-true (regexp-match? #px"[(]call [$]bytes-set! " wat))
+      (for ([name '(append string-foldcase substring vector->values +)])
+        (check-not-false (member (list name) observed) (symbol->string name)))
+      (check-true (regexp-match? #px"[(]call [$]append/2 " wat))
+      (check-true (regexp-match? #px"expect-one-value [(]local.get [$][$]unpacked[.]" wat))
       (check-not-false (member '(<) observed))
       (check-not-false (member '(>) observed))
       (check-false (member '(<=) observed))

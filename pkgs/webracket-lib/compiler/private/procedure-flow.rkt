@@ -21,16 +21,33 @@
 (struct flow-vector (contents))
 (define current-flow-observer (make-parameter #f))
 
+;; Only admit ordinary procedure objects whose small positional calls can
+;; use the existing primapp lowering. Registration alone also covers control
+;; operations, compiler-only helpers and entries with special conventions.
+;; Keep result-count proofs independent of this list.
+(define ordinary-primitive-arities
+  (for/hasheq ([name (in-list
+                      '(make-bytes bytes-length bytes-ref bytes-set! bytes-append subbytes
+                        bytes->string/utf-8 string->bytes/utf-8
+                        make-string string-length string-ref string-set! substring string-copy
+                        string-foldcase string-upcase string-downcase
+                        char->integer integer->char char-upcase char-downcase
+                        cons car cdr cadr caddr list append reverse length list-ref list-tail
+                        box box-immutable unbox set-box!
+                        vector vector-immutable make-vector vector-length vector-ref vector-set!
+                        vector-copy vector->list list->vector vector->values
+                        not eq? eqv? null? pair? list? box? vector? bytes? byte? string?
+                        char? boolean? symbol? number? integer? exact-integer? fixnum? flonum?
+                        zero? negative? positive? even? odd?
+                        add1 sub1 abs + - * / quotient remainder modulo quotient/remainder))])
+    (values name (core-primitive-arity name))))
+
 ;; flow-primitive-arity : any/c -> (or/c #f procedure-arity?)
-;;   Track only primitives with a direct lowering at the indicated arity.
-;;   Other arities of variadic comparisons still use ordinary dispatch.
+;;   Recognize only the binary lowering for variadic comparisons.
 (define (flow-primitive-arity v)
   (case v
-    [(car cdr even? odd?) 1]
-    [(cons < <= > >= =) 2]
-    [(make-bytes bytes-ref bytes-set! bytes->string/utf-8 string->bytes/utf-8)
-     (core-primitive-arity v)]
-    [else #f]))
+    [(< <= > >= =) 2]
+    [else (hash-ref ordinary-primitive-arities v #f)]))
 
 ;; make-flow : -> graph?
 ;;   Allocate a worklist and an escape set for one compilation.
@@ -203,8 +220,13 @@
     (check-equal? (flow-targets cmp 2) (list name))
     (check-false (flow-targets cmp 1))
     (check-false (flow-targets cmp 3)))
+  (for ([(name arity) (in-hash ordinary-primitive-arities)])
+    (check-pred procedure-arity? arity (symbol->string name)))
   (for ([entry '((make-bytes 1 2) (bytes-ref 2) (bytes-set! 3)
-                 (bytes->string/utf-8 1 2 3) (string->bytes/utf-8 1 2 3))])
+                 (bytes->string/utf-8 1 2 3) (string->bytes/utf-8 1 2 3)
+                 (append 0 1 2 3) (+ 0 1 2 3) (- 1 2 3) (vector-copy 1 2 3)
+                 (substring 2 3) (vector-set! 3) (string-foldcase 1)
+                 (apply) (call-with-values) (values) (catch) (unknown))])
     (define op (flow-node g (car entry)))
     (for ([argc (in-range 5)])
       (check-equal? (flow-targets op argc)
