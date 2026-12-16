@@ -4973,8 +4973,11 @@
     $mixed-exact-flonum-div/2
     $mixed-flonum-exact-div/2
     $+/2
+    $+/2.slow
     $-/2
+    $-/2.slow
     $*/2
+    $*/2.slow
     $+
     $*
     $-
@@ -5632,9 +5635,28 @@
                         (then (return (global.get $zero)))))]
                  [else '()]))
              ;; fixnum-as-i64 : symbol? -> datum?
-             ;;   Untag a checked fixnum local before widening its signed payload.
-             (define (fixnum-as-i64 name)
-               `(i64.extend_i32_s ,(Half `(i31.get_s (ref.cast (ref i31) (local.get ,name))))))
+             ;;   Untag a validated signed tag before widening its payload.
+             (define (fixnum-as-i64 tag)
+               `(i64.extend_i32_s ,(Half `(local.get ,tag))))
+
+             ;; fixnum-arithmetic : (or/c symbol? #f) symbol? -> datum?
+             ;;   Return a checked sum or difference, or normalize a widened product.
+             (define (fixnum-arithmetic fx-op intop)
+               (fixnum-pair-guard
+                (cond
+                  [fx-op
+                   ;; Signed i31 operands add or subtract within i32. Promote
+                   ;; through the integer helper if the result cannot round trip.
+                   `((local.set $result/tag (,fx-op (local.get $x/tag) (local.get $y/tag)))
+                     (if (i32.eq (local.get $result/tag)
+                                 (i31.get_s (ref.i31 (local.get $result/tag))))
+                         (then (return (ref.i31 (local.get $result/tag)))))
+                     (return (call ,intop (local.get $x) (local.get $y))))]
+                  [else
+                   ;; The product of two signed 30-bit fixnums always fits in i64.
+                   `((return (call $integer-from-i64
+                                   (i64.mul ,(fixnum-as-i64 '$x/tag)
+                                            ,(fixnum-as-i64 '$y/tag)))))])))
 
              ;; checked-mixed : symbol? boolean? -> datum?
              ;;   Both operands have passed validation and the exact zero cases.
@@ -5644,11 +5666,32 @@
                (define fl (flonum-payload (if left? '(local.get $y) '(local.get $x))))
                (define raw `(f64.convert_i32_s ,(Half `(i31.get_s (ref.cast (ref i31) ,fx)))))
                `(struct.new $Flonum (i32.const 0) (,op ,(if left? raw fl) ,(if left? fl raw))))
+             ;; binop : symbol? symbol? symbol? symbol? symbol? symbol? symbol? symbol? symbol? -> list?
+             ;;   Emit the homogeneous fast paths and a separate generic dispatcher.
              (define (binop $op $who $flop $intop $ratop $complexop
-                            $exact-flop $fl-exactop [zero-mode #f])
+                            $exact-flop $fl-exactop zero-mode)
+               (define slow  (string->symbol (~a $op ".slow")))
                (define fl-op (case zero-mode [(add) 'f64.add] [(sub) 'f64.sub] [(mul) 'f64.mul]))
-               (define fx-op (case zero-mode [(add) 'i32.add] [(sub) 'i32.sub] [else #f]))
-               `(func ,$op (type $Prim2)
+               (define fx-op (case zero-mode [(add) 'i32.add] [(sub) 'i32.sub] [(mul) #f]))
+               (define fx    (fixnum-arithmetic fx-op $intop))
+               (define fl    (flonum-binary-fast-path fl-op))
+               (list
+                `(func ,$op (type $Prim2)
+                       (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+                       (local $x/tag i32)
+                       (local $y/tag i32)
+                       ,@(if fx-op '((local $result/tag i32)) '())
+                       ;; Keep flonums first for multiplication.
+                       ,@(if fx-op (list fx fl) (list fl fx))
+                       (return_call ,slow (local.get $x) (local.get $y)))
+                (generic-binop slow $who $flop $intop $ratop $complexop
+                               $exact-flop $fl-exactop zero-mode fl-op)))
+
+             ;; generic-binop : symbol? symbol? symbol? symbol? symbol? symbol? symbol? symbol? symbol? symbol? -> datum?
+             ;;   Validate both operands before applying exact zero and mixed-number rules.
+             (define (generic-binop slow $who $flop $intop $ratop $complexop
+                                    $exact-flop $fl-exactop zero-mode fl-op)
+               `(func ,slow (type $Prim2)
                       (param $x (ref eq))
                       (param $y (ref eq))
                       (result   (ref eq))
@@ -5658,34 +5701,6 @@
                       (local $x/is-complex i32)
                       (local $y/is-complex i32)
 
-                      ;; Two signed i31 operands always add or subtract within i32.
-                      ;; A signed i31 round trip detects overflow of the tagged
-                      ;; result. Let the integer helper promote it to a bignum.
-                      ,@(if fx-op
-                            `((local $result/tag i32)
-                              (if (i32.and (call $fx?/i32 (local.get $x))
-                                           (call $fx?/i32 (local.get $y)))
-                                  (then
-                                   (local.set $result/tag
-                                              (,fx-op (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                                                      (i31.get_s (ref.cast (ref i31) (local.get $y)))))
-                                   (if (i32.eq (local.get $result/tag)
-                                               (i31.get_s (ref.i31 (local.get $result/tag))))
-                                       (then (return (ref.i31 (local.get $result/tag)))))
-                                   (return (call ,$intop (local.get $x) (local.get $y))))))
-                            '())
-                      ;; Keep flonums first for multiplication.
-                      ,(flonum-binary-fast-path fl-op)
-                      ;; Two signed 30-bit operands always multiply within i64.
-                      ;; Normalize the product even when it needs a bignum.
-                      ,@(if (eq? zero-mode 'mul)
-                            `((if (i32.and (call $fx?/i32 (local.get $x))
-                                           (call $fx?/i32 (local.get $y)))
-                                  (then
-                                   (return (call $integer-from-i64
-                                                 (i64.mul ,(fixnum-as-i64 '$x)
-                                                          ,(fixnum-as-i64 '$y)))))))
-                            '())
                       (local.set $x/is-complex (ref.test (ref $Complex) (local.get $x)))
                       (local.set $y/is-complex (ref.test (ref $Complex) (local.get $y)))
                       (if (i32.eqz
@@ -5843,18 +5858,18 @@
                                                           (global.get ,$who)
                                                           (local.get $x))
                                                     (unreachable)))))))))
-            (list (binop '$+/2 '$symbol:+ '$fl+/2 '$integer-add/2
-                         '$exact-rational-add/2 '$complex-add/2
-                         '$mixed-exact-flonum-add/2
-                         '$mixed-flonum-exact-add/2 'add)
-                  (binop '$-/2 '$symbol:- '$fl-/2 '$integer-sub/2
-                         '$exact-rational-sub/2 '$complex-sub/2
-                         '$mixed-exact-flonum-sub/2
-                         '$mixed-flonum-exact-sub/2 'sub)
-                  (binop '$*/2 '$symbol:* '$fl*/2 '$integer-mul/2
-                         '$exact-rational-mul/2 '$complex-mul/2
-                         '$mixed-exact-flonum-mul/2
-                         '$mixed-flonum-exact-mul/2 'mul)))
+            (append (binop '$+/2 '$symbol:+ '$fl+/2 '$integer-add/2
+                           '$exact-rational-add/2 '$complex-add/2
+                           '$mixed-exact-flonum-add/2
+                           '$mixed-flonum-exact-add/2 'add)
+                    (binop '$-/2 '$symbol:- '$fl-/2 '$integer-sub/2
+                           '$exact-rational-sub/2 '$complex-sub/2
+                           '$mixed-exact-flonum-sub/2
+                           '$mixed-flonum-exact-sub/2 'sub)
+                    (binop '$*/2 '$symbol:* '$fl*/2 '$integer-mul/2
+                           '$exact-rational-mul/2 '$complex-mul/2
+                           '$mixed-exact-flonum-mul/2
+                           '$mixed-flonum-exact-mul/2 'mul)))
 
         (func $+ (type $Prim>=0)
                (param $xs0 (ref eq)) (result (ref eq))
@@ -9612,9 +9627,19 @@
       (check-equal? (count (lambda (op) (eq? op 'i31.get_s)) code) 2)
       (check-not-false (memq (string->symbol (~a name ".slow")) code))))
 
-  (test-case "mixed arithmetic converts each operand directly in its checked branch"
+  (test-case "binary arithmetic reuses both tags before overflow handling"
     (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))
     (for ([name '($+/2 $-/2 $*/2)])
+      (define code (flatten (findf (lambda (f) (eq? (form-name f) name)) forms)))
+      (check-false (memq '$fx?/i32 code))
+      ;; Addition and subtraction also extract the round-tripped result.
+      (check-equal? (count (lambda (op) (eq? op 'i31.get_s)) code)
+                    (if (eq? name '$*/2) 2 3))
+      (check-not-false (memq (string->symbol (~a name ".slow")) code))))
+
+  (test-case "mixed arithmetic converts each operand directly in its checked branch"
+    (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))
+    (for ([name '($+/2.slow $-/2.slow $*/2.slow)])
       (define code (flatten (findf (lambda (f) (eq? (form-name f) name)) forms)))
       (check-false (memq '$fx->fl/precise code))
       (check-equal? (count (lambda (op) (eq? op 'f64.convert_i32_s)) code) 2)))

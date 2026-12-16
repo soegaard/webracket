@@ -1825,6 +1825,19 @@
              (list (same? #\nul #\nul) (same? #\λ #\Λ) (same? #\😀 #\😀)
                    (same? #\a #\A) (same? #f #f) (same? #\a 97)
                    (same? 15 #\nul) (same? 'x #\x) (same? #\x "x"))))))
+      (test-case "binary arithmetic widens signed limits and validates before zero identities"
+        (void
+         (check-program
+          work "binary-arithmetic-boundaries"
+          '(let ()
+             (define (calc x y) (list (+ x y) (- x y) (* x y)))
+             (define (invalid? f)
+               (with-handlers ([exn:fail:contract? (lambda (_) #t)]) (f) #f))
+             (list (calc -536870912 1) (calc 536870911 1) (calc -536870912 -1)
+                   (calc -536870912 -536870912) (calc 536870911 -536870912)
+                   (calc -4 1/2) (calc 1+2i 2) (calc 536870912 0.5)
+                   (invalid? (lambda () (+ #f 0))) (invalid? (lambda () (- 0 #t)))
+                   (invalid? (lambda () (* 0 'bad))) (invalid? (lambda () (* #\a 0))))))))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"
