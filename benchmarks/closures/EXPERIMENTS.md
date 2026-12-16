@@ -1254,3 +1254,29 @@ shared runtime grew from 1,091,169 to 1,091,498 bytes (+329, +0.03%).
 All twelve answers matched Racket. All six test-basics chunks matched
 the original output byte for byte, including the two existing false
 leaves `inexact-real?` and `printer boolean parameters`.
+
+## Deferred investigation of bv2string
+
+Return to [bv2string](kernels/bv2string.sch) after extending the suite.
+With compiler `e49626208`, the 83-program run recorded **34,511 of 34,562
+argument arrays (99.85%)** in this workload. A separate three-engine run
+measured 0.754 ms on WebRacket, 0.677 ms on Hoot and 0.422 ms on compiled
+Racket. WebRacket took 11.42% longer than Hoot in that short run.
+
+The two unary calls to `draw` in `roundtrip?` use the same direct Wasm
+entry. Each loads the captured closure and constructs a one-element
+`$Args` array. The deterministic batch draws 65 vector lengths and 34,446
+bytes. Together these account for all 34,511 arrays. The helper mutates
+a shared seed, so the two sites must continue to observe the same state.
+
+Investigate why a known unary target reached through a captured closure
+misses the scalar calling convention. Measure the opportunity across the
+current suite before generalizing. Preserve the seed updates and the
+benchmark input. Compare short and sustained execution, compilation cost,
+Wasm size and allocation counts. The array count alone does not establish
+the cause of the timing difference.
+
+The 86-program run confirmed the same 34,511 arrays in `bv2string`.
+They represent 27.10% of the expanded suite's 127,328 argument arrays.
+The three additions account for another 92,766, including 67,653 in
+`nucleic`. Check whether those sites share the same calling pattern.

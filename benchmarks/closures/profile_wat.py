@@ -6,7 +6,7 @@ import subprocess
 
 # Recognize instruction heads and skip quoted data, including escaped quotes.
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\)|\(([^\s()"]+)(?:\s+(\$[^\s()"]+))?')
-FIXED = re.compile(r'\(array.new_fixed \$(Args|Free) (\d+)\b')
+FIXED = re.compile(r'\s*\(array\.new_fixed \$(Args|Free) (\d+)\b')
 
 
 DISPATCH_ARITIES = {
@@ -86,7 +86,10 @@ def call_key(caller, head, children, text):
             arity = len(children) - prefix
         else:
             args = children[1] if kind == 'indirect' else children[-1]
-            fixed = FIXED.match(text, args.start())
+            # Rest procedures repack a fixed source argument list before entry.
+            # Count the source arity and leave the repacking call intact.
+            repacked = args[1] == 'call' and args[2] == '$repack-arguments'
+            fixed = FIXED.match(text, args.end() if repacked else args.start())
             if not fixed or fixed[1] != 'Args':
                 raise ValueError(f'Unrecognized call from {caller} to {target}')
             arity = int(fixed[2])

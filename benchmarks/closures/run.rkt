@@ -5,7 +5,7 @@
          (only-in webracket do)
          "../../pkgs/webracket-lib/compiler/cli-lib.rkt")
 
-(provide selected-jobs prepare! compile!)
+(provide selected-jobs prepare! compile! reader-job?)
 
 (define-runtime-path here ".")
 (define-runtime-path root "../..")
@@ -151,6 +151,30 @@
         (job 'partialsums 1 '() '(check-series))
         (job 'pidigits    1 '() '(pidigits 100))))
 
+;; Share a deterministic in-memory input across the three port workloads.
+;; Include blank lines and consecutive spaces as well as different line lengths.
+(define port-lines
+  (for/list ([i (in-range 256)])
+    (if (zero? (modulo i 8)) "" (format "record ~a  red green blue" i))))
+(define port-text (string-append (string-join port-lines "\n") "\n"))
+(define port-setup `((define input ,port-text)))
+
+(define numbers-io-jobs
+  (list (job 'pi          1 '() '(list (pi-results 50) (pi-results 100)))
+        (job 'chudnovsky  1 '() '(list (chudnovsky 50) (chudnovsky 100)))
+        (job 'bv2string   1 '() '(byte-roundtrips 64))
+        (job 'wc          1 port-setup '(word-count input))
+        (job 'cat         1 port-setup '(string=? input (copy-text input)))
+        (job 'tail        1
+             (cons `(define expected ,(string-append (string-join (reverse port-lines) "\n") "\n"))
+                   port-setup)
+             '(string=? expected (reverse-lines input)))))
+
+(define reader-search-jobs
+  (list (job 'nucleic 1 '() '(< (abs (- (run '()) 33.797594890762724)) 1e-9))
+        (job 'sum1    1 '() '(< (abs (- (sum-input input) 1317.945)) 1e-9))
+        (job 'read1   1 '() '(read-datums input))))
+
 ;; kernel-forms : symbol? -> list?
 ;;   Share the Boyer database and prover, replacing only the two rewriting procedures.
 (define (kernel-forms name)
@@ -171,9 +195,12 @@
   (define forms (kernel-forms name))
   (define bindings
     (append forms (job-setup j)
-            (if (eq? name 'parsing)
-                `((define input ,(file->string boyer-source)))
-                '())))
+            (case name
+              [(parsing) `((define input ,(file->string boyer-source)))]
+              [(sum1)    `((define input ,(file->string (build-path here "kernels" "sum1.data"))))]
+              [(read1)   `((define input ,(string-append (file->string boyer-source)
+                                                         "\n(should return this list)\n")))]
+              [else '()])))
   (define expr (job-expression j))
   (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
@@ -233,6 +260,20 @@
                      "none"))]
     [(nsieve nsievebits) (check-equal? answer 14683)]
     [(partialsums) (check-true answer)]
+    ;; First two rows from the R7RS pi and chudnovsky reference inputs.
+    [(pi)
+     (check-equal? answer
+                   '((314159265358979323846264338327950288419716939937507 -54 124)
+                     (31415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170673 -51 -417)))]
+    [(chudnovsky)
+     (check-equal? answer
+                   '(314159265358979323846264338327950288419716939937510
+                     31415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679))]
+    [(bv2string) (check-equal? answer 0)]
+    [(wc) (check-equal? answer (list 256 (* 224 5) (string-length port-text)))]
+    [(cat tail nucleic sum1) (check-true answer)]
+    [(read1) (check-equal? answer (list (add1 (length (file->list boyer-source)))
+                                       '(should return this list)))]
     [(pidigits)
      (check-equal? answer
                    (map (lambda (ch) (- (char->integer ch) (char->integer #\0)))
@@ -316,15 +357,27 @@
         'classic (and (memq j classic-jobs) #t)
         'shootout (and (memq j shootout-jobs) #t)
         'representations (and (memq j representation-jobs) #t)
+        'numbers_io (and (memq j numbers-io-jobs) #t)
+        'reader_search (and (memq j reader-search-jobs) #t)
         'batches batches 'iterations (job-iterations j)
         'expected (format "~s" (make-list batches answer))))
+
+;; reader-job? : (or/c string? symbol?) -> boolean?
+;;   Identify the workloads that require the expander's datum reader.
+(define (reader-job? name)
+  (case (if (string? name) (string->symbol name) name)
+    [(sum1 read1) #t]
+    [else #f]))
 
 ;; compile! : path? (or/c string? symbol?) -> real?
 ;;   Time one split build with a shared provider cache and a loaded compiler.
 (define (compile! work name)
   (define args
     (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider"
-            "--no-expander-read-provider" "--no-expander-read-syntax-provider"
+            (if (reader-job? name)
+                "--expander-read-provider"
+                "--no-expander-read-provider")
+            "--no-expander-read-syntax-provider"
             "--provider-cache-dir" (path->string (build-path work "providers"))
             "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
             "--dest" (path->string work) (path->string (build-path work (format "~a.rkt" name)))))
@@ -347,7 +400,9 @@
   (define first60 (append first54 contrast-jobs))
   (define first66 (append first60 classic-jobs))
   (define first72 (append first66 shootout-jobs))
-  (define all-jobs (append first72 representation-jobs))
+  (define first78 (append first72 representation-jobs))
+  (define first84 (append first78 numbers-io-jobs))
+  (define all-jobs (append first84 reader-search-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -372,6 +427,8 @@
     [(equal? names '(classic)) classic-jobs]
     [(equal? names '(shootout)) shootout-jobs]
     [(equal? names '(representations)) representation-jobs]
+    [(equal? names '(numbers-io)) numbers-io-jobs]
+    [(equal? names '(reader-search)) reader-search-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -382,13 +439,16 @@
          browse destruc matrix sboyer conform))
      (filter (lambda (j) (and (active? j)
                               (or (memq (job-name j) counterparts)
-                                  (memq j numeric-jobs) (memq j contrast-jobs))))
+                                  (memq j numeric-jobs) (memq j contrast-jobs)
+                                  (memq j numbers-io-jobs) (memq j reader-search-jobs))))
              all-jobs)]
     [(equal? names '(first54)) first54]
     [(equal? names '(active53)) (filter active? first54)]
     [(equal? names '(active59)) (filter active? first60)]
     [(equal? names '(active65)) (filter active? first66)]
     [(equal? names '(active71)) (filter active? first72)]
+    [(equal? names '(active77)) (filter active? first78)]
+    [(equal? names '(active83)) (filter active? first84)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
@@ -403,6 +463,10 @@
   (define cases (for/list ([j (in-list selected)]) (prepare! j work #:batches 36)))
   (define builds (make-hash))
   (compile! work (job-name (first selected)))
+  ;; Populate the reader provider cache before its first timed compilation.
+  (define reader (findf reader-job? (map job-name selected)))
+  (when (and reader (not (reader-job? (job-name (first selected)))))
+    (compile! work reader))
   (for ([round (in-range 3)])
     (define offset (modulo round (length selected)))
     (for ([j (in-list (append (drop selected offset) (take selected offset)))])
@@ -433,13 +497,39 @@
 
 (module+ test
   (define active (selected-jobs "all"))
-  (define previous (selected-jobs "active71"))
-  (check-equal? previous (append (selected-jobs "active65") (selected-jobs "shootout")))
-  (check-equal? (length previous) 71)
-  (check-equal? (length (selected-jobs "r7rs")) 41)
-  (check-equal? active (append previous (selected-jobs "representations")))
-  (check-equal? (length (remove-duplicates (map job-name active))) 77)
-  (check-false (memq 'parsing (map job-name active)))
+  (define previous (selected-jobs "active77"))
+  (define additions (selected-jobs "numbers-io"))
+  (define r7rs (selected-jobs "r7rs"))
+  (check-equal? (selected-jobs "active71") (append (selected-jobs "active65") (selected-jobs "shootout")))
+  (check-equal? previous (append (selected-jobs "active71") (selected-jobs "representations")))
+  (check-equal? (length previous) 77)
+  (check-equal? (map job-name additions) '(pi chudnovsky bv2string wc cat tail))
+  (check-equal? (selected-jobs "active83") (append previous additions))
+  (check-equal? (length r7rs) 50)
+  (check-equal? (take-right r7rs 9) (append additions (selected-jobs "reader-search")))
+  (check-equal? (map job-name (selected-jobs "reader-search")) '(nucleic sum1 read1))
+  (check-equal? active (append (selected-jobs "active83") (selected-jobs "reader-search")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 86)
+  (for ([group (list active r7rs)])
+    (check-false (memq 'parsing (map job-name group))))
+  (check-equal? (map job-name (filter (lambda (j) (reader-job? (job-name j))) active))
+                '(sum1 read1))
+  (check-true (reader-job? "sum1"))
+  (check-false (reader-job? "nucleic"))
+  (check-equal? (length (file->list (build-path here "kernels" "sum1.data"))) 256)
+  ;; Exercise the port boundaries independently of the generated LF-terminated text.
+  (for ([case '((sum1 (sum-input "") 0.0)
+                (sum1 (sum-input "0.5\n -3.25 1.0") -1.75)
+                (read1 (read-datums "") (0 #f))
+                (read1 (read-datums "#f (one two) ; ignored\n 42") (3 42))
+                (wc (word-count "") (0 0 0))
+                (wc (word-count "  a  b\nc") (1 3 8))
+                (cat (copy-text "a\nλ") "a\nλ")
+                (tail (reverse-lines "") "")
+                (tail (reverse-lines "first\n\nlast") "last\n\nfirst\n"))])
+    (check-equal? (eval `(let () ,@(kernel-forms (car case)) ,(cadr case))
+                        (make-base-namespace))
+                  (caddr case)))
   ;; Both provers return the same rewrite count. Check that only Sboyer
   ;; reuses the input spine when the arguments are already in normal form.
   (for ([name '(nboyer sboyer)])

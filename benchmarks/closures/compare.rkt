@@ -31,7 +31,15 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
-      [(fft ray moments spectralnorm nbody partialsums) '((scheme inexact))]
+      [(sum1 read1) '((scheme read))]
+      [(fft ray moments spectralnorm nbody partialsums nucleic) '((scheme inexact))]
+      [(pi chudnovsky)
+       '((rename (only (scheme base) exact-integer-sqrt)
+                 (exact-integer-sqrt integer-sqrt/remainder)))]
+      [(bv2string)
+       '((rename (only (scheme base) make-bytevector bytevector-u8-set! utf8->string string->utf8)
+                 (make-bytevector make-bytes) (bytevector-u8-set! bytes-set!)
+                 (utf8->string bytes->string/utf-8) (string->utf8 string->bytes/utf-8)))]
       [(nsievebits)
        '((rename (only (scheme base) make-bytevector bytevector-u8-ref bytevector-u8-set!)
                  (make-bytevector make-bytes) (bytevector-u8-ref bytes-ref)
@@ -101,6 +109,10 @@
       (builds names native-build!)))
   (define web
     (parameterize ([current-directory root])
+      ;; The normal first-program warmup covers the shared core runtime.
+      (define reader (findf reader-job? names))
+      (when (and reader (not (reader-job? (car names))))
+        (compile! work reader))
       (builds names (lambda (name) (compile! work name)))))
   (call-with-output-file "inputs.json"
     (lambda (out)

@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 77 active Scheme programs exercise closure allocation, calling conventions,
+These 86 active Scheme programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,11 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 77 active workloads |
+| `all` | All 86 active workloads |
+| `reader-search` | Three workloads from nucleic through read1 |
+| `active83` | Previous active set through tail, excluding parsing |
+| `numbers-io` | Six workloads from pi through tail |
+| `active77` | Previous active set through pidigits, excluding parsing |
 | `representations` | Six workloads from sboyer through pidigits |
 | `active71` | Previous active set through nbody, excluding parsing |
 | `shootout` | Six workloads from binarytrees through nbody |
@@ -32,7 +36,7 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 | `parsing` | Opt-in indexed string parser |
 | `numeric` | Six workloads from fib through primes |
 | `first48` | First 48 workloads from tak through transducers |
-| `r7rs` | 41 active R7RS benchmark families, including local adaptations |
+| `r7rs` | 50 active R7RS benchmark families, including local adaptations |
 | `language` | Five active workloads from kanren through transducers |
 | `first42` | First 42 workloads from tak through ray |
 | `advanced` | Six workloads from takr2 through ray |
@@ -95,8 +99,10 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 71 active workloads with the six
-`representations` additions. Select `active71` for the 65 + 6 split,
+The full report compares the previous 83 active workloads with the three
+`reader-search` additions. Select `active83` for the 77 + 6 split,
+`active77` for the 71 + 6 split,
+`active71` for the 65 + 6 split,
 `active65` for the 59 + 6 split,
 `active59` for the 53 + 6 split or
 `active53` for the 47 + 6 split.
@@ -109,7 +115,8 @@ Use the rows with a nonempty `iterations` field for custom aggregations.
 The geometric mean of reference time divided by WebRacket time weights
 every workload equally. A value above 1× favors WebRacket.
 
-Each compiler performs a warmup and three measured builds. WebRacket shares
+Each compiler performs a warmup and three measured builds. WebRacket also
+warms the reader provider when needed. WebRacket shares
 a cached split runtime, Hoot compiles whole Scheme programs and the selected
 Racket compiles ordinary `racket/base` modules to `.zo` files. The native
 runner uses `racket -t <name>.zo` in a fresh process. The timer starts
@@ -385,9 +392,58 @@ under their Racket names. Partialsums uses an integer loop index and
 flonum accumulators on all engines. Guile 3.0.11's type analysis failed
 on the flonum index when inferring the bounds of `sqrt`.
 
+### Exact arithmetic, UTF-8 conversion and string ports
+
+Select the six additions with `CLOSURE_CASES=numbers-io`. Each batch runs
+the workload once. The two π workloads use the first two precision settings
+and expected results from the R7RS inputs. They exercise different algorithms
+from the existing `pidigits` benchmark.
+
+| Workload | What runs inside the clock | Checked result |
+| --- | --- | --- |
+| pi | Run Brent–Salamin and the quadratic and quartic Borwein algorithms at 50 and 100 decimal places | Both quadratic estimates and all four signed differences |
+| chudnovsky | Use binary splitting and an exact integer square root at 50 and 100 decimal places | Both complete truncated integers |
+| bv2string | Generate 65 deterministic ASCII bytevectors and decode, encode and decode each one | Zero failures comparing both bytes and strings |
+| wc | Count lines, words and characters with `read-char`, using space and LF as delimiters | 256 lines, 1,120 words, 5,985 characters |
+| cat | Copy the input one character at a time between string ports | Entire output equals the input |
+| tail | Read all the lines and write them in reverse order | Entire output equals the independently reversed fixture |
+
+The harness constructs one shared text fixture before timing, including
+blank lines and repeated spaces. Each batch opens fresh string ports.
+The clock includes output construction and string checks for `cat` and
+`tail`. Filesystem I/O is outside these workloads. The bytevector generator
+restarts from seed 1 for every batch. It uses the R7RS small-bound generator
+for a short sample followed by 64 samples of fewer than 1,000 bytes each.
+Hoot imports the equivalent bytevector, UTF-8 and exact integer square root
+procedures under their Racket names.
+
+The [deferred bv2string investigation](EXPERIMENTS.md#deferred-investigation-of-bv2string)
+records the two calls that allocate 34,511 argument arrays per batch.
+
+### Constraint search and datum reading
+
+Select the three additions with `CLOSURE_CASES=reader-search`. Each batch
+runs once on all three engines.
+
+| Workload | What runs inside the clock | Checked result |
+| --- | --- | --- |
+| nucleic | Search the nucleotide conformations for a pseudoknot, then find the farthest atom across all solutions | Distance 33.797594890762724 within 10⁻⁹ |
+| sum1 | Open a string port, read 256 signed decimal numbers through EOF and sum them in order | 1,317.945 within 10⁻⁹ |
+| read1 | Open a string port and read every datum from the bundled Boyer source followed by a marker | 42 datums, ending with `(should return this list)` |
+
+The runner loads both text fixtures before timing. `sum1` uses the first 256
+lines of the upstream input. `read1` uses the language reader on each engine.
+The separate `parsing` workload uses a hand-written indexed string parser
+and remains opt-in. WebRacket enables `--expander-read-provider` only for
+`sum1` and `read1`. Their application modules include the reader, which
+adds considerable compilation time and Wasm size even with a warm cache.
+Use `active83` to compare against the earlier suite.
+
 ## Measurement protocol
 
-- One untimed compiler warmup populates the shared split runtime cache. Three
+- An untimed compiler warmup populates the shared split runtime cache.
+  If the selection needs the reader, the runner also warms the provider
+  cache unless the first workload already uses it. Three
   rounds rotate program order. The Programs row sums the medians and
   per-batch counts. Shared runtime size and compilation time are separate.
   `build_ms` includes the CLI compilation in a
@@ -408,7 +464,7 @@ on the flonum index when inferring the bounds of `sqrt`.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
   all batch deltas to agree except for lazy `$ProcedureInfo` creation
-  and, in `parsing`, initial symbol interning and table growth. The first
+  and initial symbol interning and table growth in `parsing` and `read1`. The first
   batch records these as `first_batch_metadata` and `first_batch_interning`.
   Each receipt reports one steady-state batch. Missing keys have count zero.
 - `alloc.struct.$Type` and `alloc.array.$Type` count Wasm GC constructors by
@@ -429,14 +485,15 @@ on the flonum index when inferring the bounds of `sqrt`.
   Direct calls include specialized loops calling a known callback. Indirect
   calls include dispatch for arities zero through three, procedure invokers and typed
   callback references. Hidden code and capture operands do not contribute
-  to source arity. The counters exclude internal dispatch and scalar
+  to source arity. Rest calls use the source argument count before repacking.
+  The counters exclude internal dispatch and scalar
   adapters, direct primitive instructions and calls issued inside the runtime.
   `binary_exact_closure` counts indirect binary calls that still pass an
   actual closure with exact arity two to procedure dispatch.
 
 ## Sources
 
-The numeric and contrast workloads, plus `browse`, `destruc`, `matrix`,
+The `numbers-io`, numeric and contrast workloads, plus `browse`, `destruc`, `matrix`,
 `sboyer` and Jim Miller's `conform`,
 use algorithms from the
 [R7RS suite](https://github.com/ecraven/r7rs-benchmarks/tree/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src).
@@ -444,6 +501,21 @@ The `r7rs` selection groups counterparts by workload family. It includes
 `lattice2`, `string-grow` and `triangle` for upstream `lattice`, `string`
 and `triangl`. Inputs, repetition counts and result checks follow this
 suite's protocol, so timings are specific to these versions.
+
+Of the 57 workloads in the [upstream selection](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/bench#L66-L80),
+50 are active here and `parsing` remains opt-in. The six without local
+counterparts are `maze`, `scheme`, `compiler`,
+`slatex`, `ctak` and `fibc`. The R7RS `scheme` interpreter runs a guest
+sort program, distinct from the workloads in the local `scheme-c` and
+`scheme-i` families.
+
+[Marc Feeley’s nucleic](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src/nucleic.scm)
+supplies the complete search and conformation data. The harness replaces
+the upstream imports and timing loop. The other adaptations use the
+[sum1 input](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/inputs/sum1.data)
+and the [read1 algorithm](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src/read1.scm).
+The local reader also counts the datums to check that it consumed the
+entire fixture.
 
 The other three classic workloads adapt the algorithms in Racket's
 [common suite](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common).
