@@ -1,58 +1,58 @@
 program,webracket_compilation,webracket_execution,webracket_first_error,racket_compilation,racket_execution,racket_first_error
-ack,compiled,not run,,compiled,not run,
-array1,compiled,not run,,compiled,not run,
-browse,compiled,not run,,failed,not run,Unbound set-cdr! (browse.scm line 31)
-bv2string,compiled,not run,,failed,not run,Unbound make-bytevector (bv2string.scm line 84)
-cat,compiled,not run,,compiled,not run,
+ack,compiled,failed,Maximum call stack size exceeded,compiled,not run,
+array1,compiled,passed,,compiled,not run,
+browse,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (browse.scm line 31)
+bv2string,compiled,failed,Unbound make-bytevector,failed,not run,Unbound make-bytevector (bv2string.scm line 84)
+cat,compiled,failed,inputs/bib (4460056 bytes) exceeds 1 MiB VFS buffer,compiled,not run,
 chudnovsky,compiled,failed,Unbound exact-integer-sqrt,failed,not run,Unbound exact-integer-sqrt (chudnovsky.scm line 31)
 compiler,compiled,failed,Unbound call-with-current-continuation,failed,not run,Unbound set-car! (compiler.scm line 338)
-conform,compiled,not run,,failed,not run,Unbound set-cdr! (conform.scm line 344)
-cpstak,compiled,not run,,compiled,not run,
+conform,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (conform.scm line 344)
+cpstak,compiled,passed,,compiled,not run,
 ctak,compiled,failed,Unbound call-with-current-continuation,compiled,passed,
-deriv,compiled,not run,,compiled,not run,
-destruc,compiled,not run,,failed,not run,Unbound set-cdr! (destruc.scm line 11)
-diviter,compiled,not run,,compiled,not run,
-divrec,compiled,not run,,compiled,not run,
+deriv,compiled,passed,,compiled,not run,
+destruc,compiled,failed,Unbound set-car!,failed,not run,Unbound set-cdr! (destruc.scm line 11)
+diviter,compiled,passed,,compiled,not run,
+divrec,compiled,passed,,compiled,not run,
 dynamic,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (dynamic.scm line 762)
-earley,compiled,not run,,compiled,not run,
-equal,compiled,not run,,failed,not run,Unbound set-cdr! (equal.scm line 76)
-fft,compiled,not run,,compiled,not run,
-fib,compiled,not run,,compiled,not run,
+earley,compiled,failed,Maximum call stack size exceeded in append/2,compiled,not run,
+equal,compiled,timeout,No result within 420 seconds,failed,not run,Unbound set-cdr! (equal.scm line 76)
+fft,compiled,passed,,compiled,not run,
+fib,compiled,passed,,compiled,not run,
 fibc,compiled,failed,Unbound call-with-current-continuation,compiled,passed,
-fibfp,compiled,not run,,compiled,not run,
+fibfp,compiled,passed,,compiled,not run,
 gcbench,compiled,failed,Unbound define-record-type,failed,not run,Unbound define-record-type (gcbench.scm line 76)
-graphs,compiled,not run,,compiled,not run,
-lattice,compiled,not run,,failed,not run,Unbound set-cdr! (lattice.scm line 73)
-matrix,compiled,not run,,failed,not run,Unbound set-car! (matrix.scm line 51)
+graphs,compiled,passed,,compiled,not run,
+lattice,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (lattice.scm line 73)
+matrix,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-car! (matrix.scm line 51)
 maze,compiled,failed,Unbound set-car!,failed,not run,Unbound set-car! (maze.scm line 86)
 mazefun,compiled,passed,,compiled,not run,
 mbrot,compiled,passed,,compiled,not run,
 mbrotZ,compiled,passed,,compiled,not run,
 mperm,compiled,passed,,compiled,not run,
-nboyer,compiled,not run,,compiled,not run,
+nboyer,compiled,passed,,compiled,not run,
 nqueens,compiled,passed,,compiled,passed,
-ntakl,compiled,not run,,compiled,not run,
-nucleic,compiled,not run,,compiled,not run,
-paraffins,compiled,not run,,compiled,not run,
-parsing,compiled,not run,,compiled,not run,
+ntakl,compiled,passed,,compiled,not run,
+nucleic,compiled,passed,,compiled,not run,
+paraffins,compiled,passed,,compiled,not run,
+parsing,compiled,passed,,compiled,not run,
 peval,compiled,failed,Unbound set-car!,failed,not run,Unbound set-car! (peval.scm line 179)
-pi,compiled,not run,,failed,not run,Unbound exact-integer-sqrt (pi.scm line 10)
-pnpoly,compiled,not run,,compiled,not run,
-primes,compiled,not run,,compiled,not run,
-puzzle,compiled,not run,,compiled,not run,
+pi,compiled,failed,Unbound square,failed,not run,Unbound exact-integer-sqrt (pi.scm line 10)
+pnpoly,compiled,passed,,compiled,not run,
+primes,compiled,passed,,compiled,not run,
+puzzle,compiled,failed,Unbound call-with-current-continuation,compiled,not run,
 quicksort,compiled,failed,Unbound call-with-current-continuation,failed,not run,Unbound vector-map (quicksort.scm line 144)
-ray,compiled,not run,,compiled,not run,
-read1,compiled,not run,,compiled,not run,
-sboyer,compiled,not run,,compiled,not run,
+ray,compiled,passed,,compiled,not run,
+read1,compiled,passed,,compiled,not run,
+sboyer,compiled,passed,,compiled,not run,
 scheme,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (scheme.scm line 16)
 simplex,compiled,passed,,compiled,passed,
 slatex,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (slatex.scm line 25)
-string,compiled,not run,,compiled,not run,
-sum,compiled,not run,,compiled,not run,
-sum1,compiled,not run,,compiled,not run,
-sumfp,compiled,not run,,compiled,not run,
-tail,compiled,not run,,compiled,not run,
-tak,compiled,not run,,compiled,not run,
-takl,compiled,not run,,compiled,not run,
-triangl,compiled,not run,,compiled,not run,
-wc,compiled,not run,,compiled,not run,
+string,compiled,passed,,compiled,not run,
+sum,compiled,passed,,compiled,not run,
+sum1,compiled,failed,inputs/sum1.data (1100000 bytes) exceeds 1 MiB VFS buffer,compiled,not run,
+sumfp,compiled,passed,,compiled,not run,
+tail,compiled,failed,inputs/bib (4460056 bytes) exceeds 1 MiB VFS buffer,compiled,not run,
+tak,compiled,passed,,compiled,not run,
+takl,compiled,passed,,compiled,not run,
+triangl,compiled,passed,,compiled,not run,
+wc,compiled,failed,inputs/bib (4460056 bytes) exceeds 1 MiB VFS buffer,compiled,not run,

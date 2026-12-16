@@ -529,10 +529,23 @@ The [results for all 57 programs](r7rs-status.csv) distinguish compilation
 from execution. WebRacket can emit Wasm and then fail on an unbound name
 at startup. Each failure records the first error observed.
 
-| Target | Compiled | Executed | Passed | Failed at runtime |
-| --- | ---: | ---: | ---: | ---: |
-| WebRacket | 57/57 (100%) | 17 | 6 | 11 |
-| Racket with `#lang racket/base` | 40/57 (70.2%) | 4 | 4 | 0 |
+| Target | Compiled | Executed | Passed | Runtime errors | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebRacket | 57/57 (100%) | 57 | 31 (54.4%) | 25 (43.9%) | 1 (1.8%) |
+| Racket with `#lang racket/base` | 40/57 (70.2%) | 4 | 4 | 0 | 0 |
+
+Execution percentages use the number attempted on that target. The last
+40 WebRacket runs added 25 passes (62.5%), 14 runtime errors (35.0%) and
+one timeout (2.5%). No run reported an incorrect result. Only four native
+Racket programs were exercised, so the pass counts cover different sets.
+
+Of the 25 WebRacket runtime errors, 10 involved `set-car!` or `set-cdr!`,
+five involved `call-with-current-continuation`, four involved other unbound
+names, four exceeded the file buffer and two exhausted the stack.
+`equal` timed out after 420 seconds. Its first comparison uses two
+depth-100 trees with shared subtrees. WebRacket's recursive pair comparison
+revisits shared subtrees, so the number of comparisons grows factorially
+for this input.
 
 All seven programs previously rejected for omitting the third operand of
 `if` now emit Wasm. `simplex` passed the original million-iteration check
@@ -547,14 +560,34 @@ still encounter these errors.
 | `maze` | Unbound `set-car!` | Unbound `set-car!` |
 | `scheme`, `slatex` | Unbound `set-cdr!` | Unbound `set-cdr!` |
 
-The check used R7RS revision `8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce`,
-WebRacket `776cc047c`, Racket CS 9.3.0.2 and Node 26.3.1. The compilation
-sweep used the split runtime with the legacy standard library and optional
-providers disabled. Execution checks rebuilt the 13 newly compiled programs
-and the four previously exercised programs with `--io-format-provider` and
-`--expander-read-provider`. For `dynamic` we mounted a tar containing
-`dynamic.data` with `--vfs-tar-file /inputs=PATH`. The remaining 40 WebRacket
-programs are marked `not run`.
+#### Input sizes and stack limits
+
+The local closure suite and the upstream compatibility check use different
+inputs. Both local workloads still pass. The unmodified upstream programs
+also passed with the smaller arguments and their expected answers.
+
+| Program | Local workload | Upstream workload | Default Node stack on upstream input |
+| --- | --- | --- | --- |
+| `ack` | `(ack 3 6)` once, result 509 | `(ack 3 12)` twice, result 32,765 | Stack overflow in Ackermann recursion |
+| `earley` | 10 tokens, 4,862 trees | 15 tokens, 2,674,440 trees | Stack overflow in `append/2` |
+
+The table uses Node's default stack. In separate retries of the same Wasm,
+`ack` passed with `--stack-size=4096`. `earley` still overflowed with
+`--stack-size=49152`. WebRacket's [append helper](../../pkgs/webracket-lib/compiler/runtime-wasm/core/lists.rkt#L1519)
+recurses once per copied pair before constructing the result.
+
+#### Run configuration
+
+We used R7RS revision `8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce`,
+Racket CS 9.3.0.2 and Node 26.3.1. The first 17 WebRacket checks ran at
+`776cc047c` with the preamble subsequently committed in `8bcc7e3d0`.
+The other 40 ran at `8bcc7e3d0`. Both batches used the split runtime,
+`--no-stdlib`, `--io-format-provider` and `--expander-read-provider`.
+We mounted `dynamic.data` from a tar at `/inputs`. For the other file
+benchmarks, the Node host mounted the original files in memory at `/inputs`
+and provided a writable `/outputs`. The 1 MiB VFS transfer buffer prevented
+`cat`, `tail` and `wc` from opening `bib` (4,460,056 bytes) and `sum1`
+from opening `sum1.data` (1,100,000 bytes).
 
 ## Sources
 
