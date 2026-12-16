@@ -19026,6 +19026,7 @@
        (expose! (sub ae0)) (expose! (sub ae1)) (sub e0)]
       [(primapp ,s ,pr ,ae ...)
        (define name (primitive-symbol pr))
+       (when (eq? name 'make-struct-type) (hash-set! dispatch-features 'constructor #t))
        (cond
          [(memq name '(make-vector vector-ref vector-set!))
           (vector-primitive-flow g name (map sub ae) other unknown)]
@@ -19834,10 +19835,74 @@
                     '())
               (return_call ,target ,@args)))))
 
+    ;; dispatch-fallback : (listof datum?) -> datum?
+    ;;   Pack only on the generic path. The empty array has no writable
+    ;;   elements and rest arguments are repacked into a separate array.
+    (define (dispatch-fallback args)
+      `(return_call_ref $ProcedureInvoker
+                        (local.get $proc)
+                        ,(if (null? args)
+                             '(global.get $shared-empty-args)
+                             (generated-args-array (length args) args))
+                        (struct.get $ProcedureInfo $invoke
+                                    (struct.get $Procedure $info (local.get $proc)))))
+
+    ;; plain-constructor-call : (listof datum?) -> datum?
+    ;;   Build the final field array once. For a root descriptor the exact
+    ;;   constructor arity equals the field count only when no fields are
+    ;;   automatic. Match the metadata of $struct-constructor/no-guard.
+    (define (plain-constructor-call args)
+      (define n (length args))
+      `(if (ref.test (ref $StructConstructorProcedure) (local.get $proc))
+           (then
+            (local.set $desc
+              (ref.cast (ref $StructType)
+                (array.get $Free
+                  (struct.get $StructConstructorProcedure $free
+                    (ref.cast (ref $StructConstructorProcedure) (local.get $proc)))
+                  (i32.const 0))))
+            (if (i32.and
+                 (i32.and (ref.eq (struct.get $StructType $guard (local.get $desc)) (global.get $false))
+                          (ref.eq (struct.get $StructType $super (local.get $desc)) (global.get $false)))
+                 (i32.and (i32.eq (struct.get $StructType $field-count (local.get $desc)) (i32.const ,n))
+                          (ref.eq (struct.get $ProcedureInfo $arity
+                                             (struct.get $Procedure $info (local.get $proc)))
+                                  ,(Imm n))))
+                (then
+                 (return (struct.new $Struct
+                                     (i32.const 0)
+                                     (struct.get $StructType $name (local.get $desc))
+                                     (struct.new $ProcedureInfo ,(Imm 0) ,(Imm #f) (ref.func $invoke-struct))
+                                     (local.get $desc)
+                                     (array.new_fixed $Array ,n ,@args))))))))
+
+    ;; Share a helper per used width above the scalar calling conventions.
+    ;; Keep these local to the program so the shared closure ABI is unchanged.
+    (define constructor-widths (make-hasheqv))
+
+    ;; constructor-dispatch-name : natural? -> symbol?
+    ;;   Name a program-local dispatcher by its fixed operand count.
+    (define (constructor-dispatch-name n)
+      (string->symbol (format "$dispatch-constructor-~a" n)))
+
+    ;; constructor-dispatch : natural? -> datum?
+    ;;   Receive operands in evaluation order and tail-call the generic fallback.
+    (define (constructor-dispatch n)
+      (define params (for/list ([i (in-range n)]) (string->symbol (format "$arg~a" i))))
+      (define args   (for/list ([p (in-list params)]) `(local.get ,p)))
+      `(func ,(constructor-dispatch-name n)
+             (param $proc (ref $Procedure))
+             ,@(for/list ([p (in-list params)]) `(param ,p (ref eq)))
+             (result (ref eq))
+             (local $desc (ref $StructType))
+             ,(plain-constructor-call args)
+             ,(dispatch-fallback args)))
+
     ;; dispatch-function : symbol? symbol? (listof symbol?) -> datum?
     ;;   Tail-call matching scalar code. Pack only the generic fallback.
     (define (dispatch-function label type params)
       (define argc (length params))
+      (define constructor? (and (positive? argc) (hash-ref dispatch-features 'constructor #f)))
       (define case? (hash-ref dispatch-features argc #f))
       (define args (for/list ([p (in-list params)]) `(local.get ,p)))
       `(func ,label
@@ -19847,6 +19912,7 @@
              (local $clos (ref $Closure))
              (local $code (ref func))
              ,@(if case? case-arm-locals '())
+             ,@(if constructor? '((local $desc (ref $StructType))) '())
              (if (ref.test (ref $Closure) (local.get $proc))
                  (then
                   (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))
@@ -19863,15 +19929,8 @@
                        (return_call_ref ,type (local.get $clos) ,@args
                                         (ref.cast (ref ,type) (local.get $code)))))))
              ,@(primitive-dispatch type args)
-             (return_call_ref $ProcedureInvoker
-                              (local.get $proc)
-                              ;; The empty array has no writable elements. Rest
-                              ;; arguments are repacked into a separate array.
-                              ,(if (null? args)
-                                   '(global.get $shared-empty-args)
-                                   (generated-args-array (length args) args))
-                              (struct.get $ProcedureInfo $invoke
-                                          (struct.get $Procedure $info (local.get $proc))))))
+             ,@(if constructor? (list (plain-constructor-call args)) '())
+             ,(dispatch-fallback args)))
 
     (define fixed-results? #f)
     (define fixed-receiver? #f)
@@ -21202,6 +21261,11 @@
          [sig
           (hash-set! dispatch-types (scalar-signature-type sig) #t)
           `(,(if tc 'return_call 'call) ,(scalar-signature-dispatch sig) (local.get ,proc) ,@operands)]
+         [(and (hash-ref dispatch-features 'constructor #f)
+               (<= (length operands) max-direct-scalar-arity))
+          (define n (length operands))
+          (hash-set! constructor-widths n #t)
+          `(,(if tc 'return_call 'call) ,(constructor-dispatch-name n) (local.get ,proc) ,@operands)]
          [else
           (define args (generated-args-array (length operands) operands))
           `(,(if tc 'return_call_ref 'call_ref) $ProcedureInvoker (local.get ,proc) ,args
@@ -22554,6 +22618,9 @@
                   (dispatch-function (scalar-signature-dispatch sig)
                                      (scalar-signature-type sig)
                                      (scalar-signature-params sig)))
+                (for/list ([n (in-range (add1 max-direct-scalar-arity))]
+                           #:when (hash-ref constructor-widths n #f))
+                  (constructor-dispatch n))
                 (if needs-literal-division? (list (literal-division-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (byte-access-helpers used-loop-helpers)
