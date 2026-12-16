@@ -531,16 +531,16 @@ at startup. Each failure records the first error observed.
 
 | Target | Compiled | Executed | Passed | Runtime errors | Timed out |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| WebRacket | 57/57 (100%) | 57 | 32 (56.1%) | 24 (42.1%) | 1 (1.8%) |
+| WebRacket | 57/57 (100%) | 57 | 33 (57.9%) | 23 (40.4%) | 1 (1.8%) |
 | Racket with `#lang racket/base` | 40/57 (70.2%) | 4 | 4 | 0 | 0 |
 
 Execution percentages use the number attempted on that target.
 No run reported an incorrect result. Only four native
 Racket programs were exercised, so the pass counts cover different sets.
 
-Of the 24 WebRacket runtime errors, 10 involved `set-car!` or `set-cdr!`,
+Of the 23 WebRacket runtime errors, 10 involved `set-car!` or `set-cdr!`,
 five involved `call-with-current-continuation`, four involved other unbound
-names, four exceeded the file buffer and one exhausted the stack.
+names and four exceeded the file buffer.
 `equal` timed out after 420 seconds. Its first comparison uses two
 depth-100 trees with shared subtrees. WebRacket's recursive pair comparison
 revisits shared subtrees, so the number of comparisons grows factorially
@@ -567,11 +567,16 @@ also passed with the smaller arguments and their expected answers.
 
 | Program | Local workload | Upstream workload | Default Node stack on upstream input |
 | --- | --- | --- | --- |
-| `ack` | `(ack 3 6)` once, result 509 | `(ack 3 12)` twice, result 32,765 | Stack overflow in Ackermann recursion |
+| `ack` | `(ack 3 6)` once, result 509 | `(ack 3 12)` twice, result 32,765 | Passed |
 | `earley` | 10 tokens, 4,862 trees | 15 tokens, 2,674,440 trees | Passed |
 
-The table uses Node's default stack. In a separate retry, `ack` passed
-with `--stack-size=4096`. The original `earley` input used to overflow
+The table uses Node's default stack. Previously, upstream `ack` overflowed
+at that limit and passed with `--stack-size=4096`. The compiler now
+[compresses repeated pending calls](../../pkgs/webracket-lib/compiler/private/pending-calls.rkt)
+using a saved argument and a count. A change of argument or a full count
+still uses a recursive call.
+
+The original `earley` input used to overflow
 even with `--stack-size=49152`. The iterative [append helper](../../pkgs/webracket-lib/compiler/runtime-wasm/core/lists.rkt#L1519)
 copies the prefix in constant stack space and shares the final tail.
 It allocated 39,928,004 pairs during the 15-token run. On the 10-token
@@ -583,7 +588,8 @@ We used R7RS revision `8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce`,
 Racket CS 9.3.0.2 and Node 26.3.1. The first 17 WebRacket checks ran at
 `776cc047c` with the preamble subsequently committed in `8bcc7e3d0`.
 The other 40 ran at `8bcc7e3d0`. We refreshed the `earley` result after
-making `append/2` iterative. All WebRacket runs used the split runtime,
+making `append/2` iterative and `ack` after adding pending-call compression.
+All WebRacket runs used the split runtime,
 `--no-stdlib`, `--io-format-provider` and `--expander-read-provider`.
 We mounted `dynamic.data` from a tar at `/inputs`. For the other file
 benchmarks, the Node host mounted the original files in memory at `/inputs`

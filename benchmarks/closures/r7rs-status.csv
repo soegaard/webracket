@@ -1,5 +1,5 @@
 program,webracket_compilation,webracket_execution,webracket_first_error,racket_compilation,racket_execution,racket_first_error
-ack,compiled,failed,Maximum call stack size exceeded,compiled,not run,
+ack,compiled,passed,,compiled,not run,
 array1,compiled,passed,,compiled,not run,
 browse,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (browse.scm line 31)
 bv2string,compiled,failed,Unbound make-bytevector,failed,not run,Unbound make-bytevector (bv2string.scm line 84)

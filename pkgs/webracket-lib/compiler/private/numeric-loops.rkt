@@ -5,7 +5,7 @@
 (require "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
          racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
-         "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
+         "pending-calls.rkt" "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum
                   fixnum-shift))
@@ -1159,7 +1159,7 @@
                              _ _ _ _ (list 'ref.func target) _))
          (hash-set! index-callbacks target #t)]
         [_ (void)])))
-  (define flonum-entries (make-hasheq))
+  (define worker-entries (make-hasheq))
   (define roots '())
   (for ([f (in-list functions)] #:when (eq? (car f) 'func))
     (define name (cadr f))
@@ -1259,11 +1259,13 @@
     ;; Require repeated dynamic indices to justify adding a module-local helper.
     (when (and self-call? (not instrumented?) (hash-has-key? scalar-prefixes name))
       (cond
+        [(and self-tail? (compress-pending-calls f))
+         => (lambda (entry) (hash-set! worker-entries name entry))]
         [(>= indexed-reads 2) (hash-set! vector-workers name #t)]
         [(and (zero? indexed-reads) (not self-tail?) (analyze-flonum-recurrence f))
          => (lambda (plan)
               (define-values (entry worker) (emit-flonum-recurrence f plan))
-              (hash-set! flonum-entries name entry)
+              (hash-set! worker-entries name entry)
               (set! flonum-workers (cons worker flonum-workers)))]))
     (when (and (not self-call?) (not self-tail?) (not instrumented?)
                (hash-has-key? scalar-prefixes name))
@@ -1285,7 +1287,7 @@
     (unless (hash-has-key? index-callbacks name)
       (define-values (entry worker) (emit-captured-flonums f plan))
       (hash-set! leaves name plan)
-      (hash-set! flonum-entries name entry)
+      (hash-set! worker-entries name entry)
       (set! flonum-workers (cons worker flonum-workers))))
   ;; visit! : symbol? -> void?
   ;;   Share the visited set across all roots, including cycles.
@@ -1356,7 +1358,7 @@
       [_ x]))
   (cond
     [(and (null? roots) (hash-empty? control) (hash-empty? vector-workers)
-          (hash-empty? indexed-tail) (null? flonum-workers))
+          (hash-empty? indexed-tail) (hash-empty? worker-entries))
      functions]
     [else
      (append
@@ -1364,7 +1366,7 @@
       (for/list ([f (in-list functions)])
         (cond
           [(not (eq? (car f) 'func)) f]
-          [(hash-ref flonum-entries (cadr f) #f) => values]
+          [(hash-ref worker-entries (cadr f) #f) => values]
           [(hash-ref selected (cadr f) #f) (rewrite f)]
           [else
            (define name (cadr f))
