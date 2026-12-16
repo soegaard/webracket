@@ -19391,10 +19391,18 @@
     (define (global-variable? v)
       ; a global (wasm) varible is unboxed
       (non-literal-constant? (syntax-e (variable-id v))))
+    ;; Procedure-object policy can scan the active FFI declarations. Cache
+    ;; it per name for this compilation, while checking each binding separately.
+    (define flow-objects (make-hasheq))
     ;; primitive-reference? : variable? -> boolean?
-    ;;   Exclude global and module bindings even when they have a primitive name.
+    ;;   Reconstructing a primapp by name requires the canonical core binding.
+    ;;   Exclude shadowing definitions, provider aliases and FFI replacements.
     (define (primitive-reference? x)
-      (and (not (top-variable? x)) (not (module-variable? x)) (compiler-primitive? x)))
+      (define name (primitive-symbol x))
+      (and (not (top-variable? x)) (not (module-variable? x))
+           (not (special-primitive? x))
+           (eq? name (primitive-behavior-binding-name (variable-id x)))
+           (hash-ref! flow-objects name (lambda () (core-primitive-procedure-object? name)))))
     (define-values (call-targets single-calls flow-bodies)
       (if (and (eq? (α-rename-mode) 'full)
                (not (current-debug-procedures?)) (not (current-debug-allocations?)))

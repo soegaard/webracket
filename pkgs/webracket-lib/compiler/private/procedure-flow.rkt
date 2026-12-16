@@ -1,5 +1,8 @@
 #lang racket/base
 
+(require (only-in racket/function arity-includes?)
+         (only-in "primitive-arity.rkt" core-primitive-arity))
+
 ;; A node starts empty, admits two distinct tokens and then widens to
 ;; unknown. Keep a non-procedure alternative distinct from no flow.
 ;; Tokens are interned per lifted procedure, primitive or allocation site.
@@ -18,13 +21,15 @@
 (struct flow-vector (contents))
 (define current-flow-observer (make-parameter #f))
 
-;; flow-primitive-arity : any/c -> (or/c #f natural?)
+;; flow-primitive-arity : any/c -> (or/c #f procedure-arity?)
 ;;   Track only primitives with a direct lowering at the indicated arity.
 ;;   Other arities of variadic comparisons still use ordinary dispatch.
 (define (flow-primitive-arity v)
   (case v
     [(car cdr even? odd?) 1]
     [(cons < <= > >= =) 2]
+    [(make-bytes bytes-ref bytes-set! bytes->string/utf-8 string->bytes/utf-8)
+     (core-primitive-arity v)]
     [else #f]))
 
 ;; make-flow : -> graph?
@@ -171,7 +176,8 @@
        (memq 'vector-default vs) (findf flow-procedure? vs)))
 
 ;; flow-targets : cell? natural? -> (or/c #f list?)
-;;   Require exact arity. Keep the default alongside a closure to force a callability check.
+;;   Check the call against each target. Only small primitive calls are
+;;   specialized. Keep the default alongside a closure to force a callability check.
 (define (flow-targets n argc)
   (define vs (cell-facts n))
   (and (pair? vs)
@@ -179,7 +185,8 @@
          (cond
            [(flow-procedure? v) (= argc (vector-length (flow-procedure-formals v)))]
            [(eq? v 'vector-default) (flow-guarded-target vs)]
-           [(flow-primitive-arity v) => (lambda (arity) (= argc arity))]
+           [(and (<= argc 3) (flow-primitive-arity v))
+            => (lambda (arity) (arity-includes? arity argc))]
            [else #f]))
        vs))
 
@@ -196,6 +203,12 @@
     (check-equal? (flow-targets cmp 2) (list name))
     (check-false (flow-targets cmp 1))
     (check-false (flow-targets cmp 3)))
+  (for ([entry '((make-bytes 1 2) (bytes-ref 2) (bytes-set! 3)
+                 (bytes->string/utf-8 1 2 3) (string->bytes/utf-8 1 2 3))])
+    (define op (flow-node g (car entry)))
+    (for ([argc (in-range 5)])
+      (check-equal? (flow-targets op argc)
+                    (and (memv argc (cdr entry)) (list (car entry))))))
   (define a (flow-node g))
   (define b (flow-node g))
   (define r (flow-node g))
