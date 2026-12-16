@@ -13015,11 +13015,16 @@
 ;;; Base needs are the helper's own env demand before propagated
 ;;; direct-callee needs are added by extended-env analysis.
 
+;; Requested bindings and results belong to one final, alpha-renamed LANF
+;; tree. Diagnostic callers that only need base environments omit this index.
+(struct helper-nesting (binders callees extended captures))
+
 ;; determine-direct-helper-base-needs!
 ;; : LANF
 ;;   (hasheq/c any/c id-set?)   ; free-ht
 ;;   (listof any/c)             ; abs
 ;;   (hasheq/c any/c symbol?)   ; kind-ht
+;;   [(or/c helper-nesting? #f)]
 ;;   -> (values (hasheq/c any/c id-set?)   ; base-needs-ht
 ;;              (hasheq/c any/c symbol?))  ; origin-ht
 ;;   Compute direct-helper base needs and binding origin, without rewriting
@@ -13034,7 +13039,41 @@
 ;; this is the helper's own env demand before propagated direct-callee
 ;; needs are added by extended-env analysis.
 
-(define (determine-direct-helper-base-needs! T free-ht abs kind-ht)
+(define (determine-direct-helper-base-needs! T free-ht abs kind-ht [nesting #f])
+  ;; A lambda completed since entry is a strict descendant. Publish each
+  ;; reference only when its own lambda exits, after answering its queries.
+  ;; Thus a direct use never counts as a capture and earlier siblings expire
+  ;; without clearing a table or merging descendant sets.
+  (define completed 0)
+  (define last-use (and nesting (make-free-id-table)))
+  (define pending #f)
+
+  ;; note! : variable? -> void?
+  ;;   Save references made directly in the current lambda.
+  (define (note! x)
+    (when pending (set! pending (cons (variable-id x) pending))))
+
+  ;; publish! : any/c exact-nonnegative-integer? -> void?
+  ;;   Answer at most two queries per lambda plus one per direct call edge.
+  (define (publish! ab start)
+    (define binders (helper-nesting-binders nesting))
+    (define captures (helper-nesting-captures nesting))
+    ;; answer! : (or/c variable? #f) -> void?
+    ;;   Keep negative answers explicit so an unplanned query fails loudly.
+    (define (answer! x)
+      (when x
+        (define id (variable-id x))
+        (free-id-table-set! (hash-ref! captures ab make-free-id-table)
+                            id (> (free-id-table-ref last-use id 0) start))))
+    (answer! (hash-ref binders ab #f))
+    (for ([callee (in-list (hash-ref (helper-nesting-callees nesting) ab '()))])
+      (answer! (hash-ref binders callee #f)))
+    (define env (hash-ref (helper-nesting-extended nesting) ab empty-set))
+    (when (= (id-set-size env) 1) (answer! (car (id-set->list env))))
+    (set! completed (add1 completed))
+    (for ([id (in-list pending)])
+      (free-id-table-set! last-use id completed)))
+
   (define base-needs-ht (make-hasheq))
   (define origin-ht     (make-hasheq))
 
@@ -13138,27 +13177,38 @@
        (Expr e)])
     (Abstraction : Abstraction (AB) -> * ()
       [(λ ,s ,f ,e)
+       (define start completed)
+       (define enclosing pending)
+       (when nesting (set! pending '()))
        (hash-set! base-needs-ht AB
                   (direct-free-base-of AB (current-helper-env)))
        (parameterize ([current-helper-env
                        (env-shadow* (current-helper-env) (formals->variables f))])
-         (Expr e))])
+         (Expr e))
+       (when nesting
+         (publish! AB start)
+         (set! pending enclosing))])
     (CaseAbstraction : CaseAbstraction (CAB) -> * ()
       [(case-lambda ,s ,ab* ...)
        (for ([ab (in-list ab*)])
          (Abstraction ab))])
     (AExpr : AExpr (AE) -> * ()
-      [,x (void)]
+      [,x (note! x)]
       [,ab (Abstraction ab)]
       [,cab (CaseAbstraction cab)]
       [(quote ,s ,d) (void)]
       [(quote-syntax ,s ,d) (void)]
-      [(top ,s ,x) (void)]
-      [(variable-reference ,s ,vrx) (void)])
+      [(top ,s ,x) (note! x)]
+      [(variable-reference ,s ,vrx)
+       (nanopass-case (LANF VariableReferenceId) vrx
+         [(anonymous ,s) (void)]
+         [(non-top ,s ,x) (note! x)]
+         [(top ,s ,x) (note! x)])])
     (CExpr : CExpr (CE) -> * ()
       [,ae
        (AExpr ae)]
       [(set! ,s ,x ,ae)
+       (note! x)
        (AExpr ae)]
       [(if ,s ,ae0 ,e1 ,e2)
        (AExpr ae0)
@@ -13180,7 +13230,7 @@
        (for ([ae1 (in-list ae1)])
          (AExpr ae1))]
       [(local-loop ,s ,x ([,x1 ,ae] ...) ,e) (for-each AExpr ae) (Expr e)]
-      [(loop-jump ,s ,x ,ae ...) (for-each AExpr ae)]
+      [(loop-jump ,s ,x ,ae ...) (note! x) (for-each AExpr ae)]
       [(scoped-rhs ,s ,e) (Expr e)]
       [(begin ,s ,e0 ,e1 ...)
        (Expr e0)
@@ -13993,28 +14043,104 @@
     [else
      #f]))
 
-;; direct-self-binder-removable? : any/c (hasheq/c any/c symbol?) (hasheq/c any/c (or/c variable? #f)) -> boolean?
+;; helper-captures? : (or/c helper-nesting? #f) any/c variable? -> boolean?
+;;   Use binding identity in closure conversion. Standalone layout diagnostics
+;;   can still query an isolated abstraction by its printed name.
+(define (helper-captures? nesting ab x)
+  (cond
+    [(not nesting) (nested-variable-capture-present? ab (syntax-e (variable-id x)))]
+    [else
+     (nanopass-case (LANF AExpr) ab
+       [,cab #f] ; Only individual arms have lambda bodies.
+       [else
+        (define answers (hash-ref (helper-nesting-captures nesting) ab))
+        (free-id-table-ref answers (variable-id x))])]))
+
+(module+ test
+  (define nesting-source #'here)
+
+  ;; nesting-lambda : LANF-Expr -> LANF-Abstraction
+  ;;   Wrap a test body without expanding or simplifying it.
+  (define (nesting-lambda body)
+    (with-output-language (LANF AExpr) `(λ ,nesting-source (formals ()) ,body)))
+
+  ;; index-nesting : LANF-Abstraction hash? [hash? hash?] -> helper-nesting?
+  ;;   Analyze a small LANF tree with explicit layout queries.
+  (define (index-nesting root bindings [edges #hasheq()] [extended #hasheq()])
+    (define top
+      (with-output-language (LANF TopLevelForm)
+        `(topbegin ,nesting-source (#%expression ,nesting-source ,root))))
+    (define nesting (helper-nesting bindings edges extended (make-hasheq)))
+    (determine-direct-helper-base-needs! top #hasheq() (hash-keys bindings) #hasheq() nesting)
+    nesting)
+
+  (test-case "Nested captures exclude direct and sibling uses, and include grandchildren"
+    (define s nesting-source)
+    (define x (variable #'x))
+    (define y (variable #'y))
+    (define leaf (nesting-lambda x))
+    (define left (nesting-lambda leaf))
+    (define right (nesting-lambda (nesting-lambda y)))
+    (define root (nesting-lambda (with-output-language (LANF Expr) `(begin ,s ,left ,right))))
+    (define index
+      (index-nesting root (hasheq leaf x left x right x)
+                     (hasheq root (list left)) (hasheq right (make-id-set y))))
+    (check-false (helper-captures? index leaf x))
+    (check-true (helper-captures? index left x))
+    (check-false (helper-captures? index right x))
+    (check-true (helper-captures? index right y))
+    (check-true (helper-captures? index root x))
+    (check-exn exn:fail? (λ () (helper-captures? index root y))))
+
+  (test-case "Capture queries include non-operand references inside scoped right-hand sides"
+    (define s nesting-source)
+    (define x (variable #'x))
+    (define y (variable #'y))
+    (for ([use (in-list
+                (list (with-output-language (LANF CExpr) `(set! ,s ,x ,y))
+                      (with-output-language (LANF AExpr) `(variable-reference ,s (non-top ,s ,x)))
+                      (with-output-language (LANF AExpr) `(top ,s ,x))))])
+      (define inner (nesting-lambda use))
+      (define root (nesting-lambda (with-output-language (LANF CExpr) `(scoped-rhs ,s ,inner))))
+      (check-true (helper-captures? (index-nesting root (hasheq root x)) root x))))
+
+  (test-case "Case-lambda arms capture bindings, not quoted names or shadowing bindings"
+    (define s nesting-source)
+    (define x (variable (let ([x 1]) (quote-syntax x #:local))))
+    (define other (variable (let ([x 2]) (quote-syntax x #:local))))
+    (check-false (free-identifier=? (variable-id x) (variable-id other)))
+    (define literal (with-output-language (LANF AExpr) `(quote ,s ,(datum s 'x))))
+    (define arm (nesting-lambda (with-output-language (LANF Expr) `(begin ,s ,literal ,other))))
+    (define cases (with-output-language (LANF AExpr) `(case-lambda ,s ,arm)))
+    (define root (nesting-lambda cases))
+    (define index (index-nesting root (hasheq root x) #hasheq() (hasheq root (make-id-set other))))
+    (check-false (helper-captures? index root x))
+    (check-true (helper-captures? index root other))
+    (check-false (helper-captures? index cases other))))
+
+;; direct-self-binder-removable? : any/c (hasheq/c any/c symbol?) (hasheq/c any/c (or/c variable? #f)) [(or/c helper-nesting? #f)] -> boolean?
 ;;   Check whether direct helper ab can drop its own binder from closure layout.
-(define (direct-self-binder-removable? ab kind-ht binder-ht)
+(define (direct-self-binder-removable? ab kind-ht binder-ht [nesting #f])
   (and (eq? (hash-ref kind-ht ab 'closed) 'direct)
        (match (hash-ref binder-ht ab #f)
          [#f #f]
-         [x  (not (nested-variable-capture-present? ab (syntax-e (variable-id x))))])))
+         [x  (not (helper-captures? nesting ab x))])))
 
 ;; direct-helper-layout-base-free-vars : any/c
 ;;                                       (hasheq/c any/c id-set?)
 ;;                                       (hasheq/c any/c symbol?)
 ;;                                       (hasheq/c any/c (or/c variable? #f))
+;;                                       [(or/c helper-nesting? #f)]
 ;;                                    -> (listof symbol?)
 ;;   Return the current direct-helper layout before label-only direct-call
 ;;   reductions for empty-layout direct callees.
-(define (direct-helper-layout-base-free-vars ab free-ht kind-ht binder-ht)
+(define (direct-helper-layout-base-free-vars ab free-ht kind-ht binder-ht [nesting #f])
   (define xs
     (map syntax-e
          (map variable-id
               (id-set->list (hash-ref free-ht ab empty-set)))))
   (cond
-    [(direct-self-binder-removable? ab kind-ht binder-ht)
+    [(direct-self-binder-removable? ab kind-ht binder-ht nesting)
      (match (hash-ref binder-ht ab #f)
        [#f xs]
        [x  (filter (λ (y) (not (equal? y (syntax-e (variable-id x)))))
@@ -14027,19 +14153,20 @@
 ;;                                  (hasheq/c any/c symbol?)
 ;;                                  (hasheq/c any/c (or/c variable? #f))
 ;;                                  (hasheq/c any/c (listof any/c))
+;;                                  [(or/c helper-nesting? #f)]
 ;;                               -> (listof symbol?)
 ;;   Return the current closure-layout free variables for abstraction ab.
-(define (direct-helper-layout-free-vars ab free-ht kind-ht binder-ht direct-callees-ht)
+(define (direct-helper-layout-free-vars ab free-ht kind-ht binder-ht direct-callees-ht [nesting #f])
   (define xs
-    (direct-helper-layout-base-free-vars ab free-ht kind-ht binder-ht))
+    (direct-helper-layout-base-free-vars ab free-ht kind-ht binder-ht nesting))
   (define (callee-direct0-binder-sym callee)
     (nanopass-case (LANF AExpr) callee
       [(λ ,s ,f ,e)
        (and (eq? (hash-ref kind-ht callee 'closed) 'direct)
-            (null? (direct-helper-layout-base-free-vars callee free-ht kind-ht binder-ht))
+            (null? (direct-helper-layout-base-free-vars callee free-ht kind-ht binder-ht nesting))
             (match (hash-ref binder-ht callee #f)
               [#f #f]
-              [x  (and (not (nested-variable-capture-present? ab (syntax-e (variable-id x))))
+              [x  (and (not (helper-captures? nesting ab x))
                        (syntax-e (variable-id x))) ]))]
       [else
        #f]))
@@ -17061,8 +17188,9 @@
             binder-ht
             extended-ht direct-callees-ht)
          (closure-conversion-analysis T #:pass-environments? #t))
+    (define nesting (helper-nesting binder-ht direct-callees-ht extended-ht (make-hasheq)))
     (define-values (_base-needs-ht origin-ht)
-      (determine-direct-helper-base-needs! T free-ht abs kind-ht))
+      (determine-direct-helper-base-needs! T free-ht abs kind-ht nesting))
     (current-private-continuations (make-hasheq))
     (current-direct-letrec-representation-labels (make-hasheq))
     (current-inline-small-closure-arities (make-hasheq))
@@ -17074,7 +17202,7 @@
     #;(pretty-print free-ht)
     (for ([ab abs])
       (add-label! ab))
-    (finish-closure-conversion T free-ht kind-ht binder-ht extended-ht direct-callees-ht disqualified-ht origin-ht labels-ht)))
+    (finish-closure-conversion T free-ht kind-ht binder-ht extended-ht direct-callees-ht disqualified-ht origin-ht labels-ht nesting)))
 
 (define (closure+primitive? v)
   (or (eq? v 'closure)
@@ -17212,7 +17340,7 @@
          [(λ ,s ,ar ,f ,e) (safe? e #t)])
        invoked? recursive? family))
 
-(define-pass finish-closure-conversion : LANF (T free-ht kind-ht binder-ht extended-ht direct-callees-ht disqualified-ht origin-ht labels-ht) -> LANF+closure ()
+(define-pass finish-closure-conversion : LANF (T free-ht kind-ht binder-ht extended-ht direct-callees-ht disqualified-ht origin-ht labels-ht nesting) -> LANF+closure ()
   (definitions
     (define h #'fcc)
     (define (label-of ab) (hash-ref labels-ht ab))
@@ -17260,14 +17388,14 @@
     (define (direct-self-binder-removable/local? ab)
       (define x (hash-ref binder-ht ab #f))
       (or (and x (set-in? x label-only-workers))
-          (direct-self-binder-removable? ab kind-ht binder-ht)))
+          (direct-self-binder-removable? ab kind-ht binder-ht nesting)))
 
     ;; current-body-layout-free-of : any/c -> (listof variable?)
     ;;   Return the variables currently carried as explicit env operands by the
     ;;   lifted body of ab.
     (define (current-body-layout-free-of ab)
       (define syms
-        (direct-helper-layout-free-vars ab free-ht kind-ht binder-ht direct-callees-ht))
+        (direct-helper-layout-free-vars ab free-ht kind-ht binder-ht direct-callees-ht nesting))
       ;; Layout filtering preserves the original free-variable order.
       (define retained (for/hasheq ([sym (in-list syms)]) (values sym #t)))
       (for/list ([y (in-list (free-of ab))]
@@ -17392,8 +17520,7 @@
            (not (hash-ref disqualified-ht ab #f))
            (not (nested-lift-sensitive-form-present? ab))
            (let ([x (car (extended-layout-of ab))])
-             (and (not (nested-variable-capture-present? ab
-                                                         (syntax-e (variable-id x))))
+             (and (not (helper-captures? nesting ab x))
                   (for/and ([(caller callees) (in-hash direct-callees-ht)]
                             #:when (for/or ([candidate (in-list callees)])
                                      (eq? candidate ab)))
