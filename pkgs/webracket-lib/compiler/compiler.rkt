@@ -9399,19 +9399,36 @@
     (define (all-assigned-vars body rhs*)
       (set-union (assigned-vars body)
                  (rhs-vars-set rhs* assigned-vars)))
-    ;; all-referenced-vars : LFE2+ Expr (listof LFE2+ Expr) -> free-id-table?
-    ;;   Classification only queries membership. Collect all reads into one
-    ;;   binding-aware table, without building sets for intermediate expressions.
-    (define (all-referenced-vars body rhs*)
+    ;; classification-reads : (listof (listof variable?)) Expr (listof Expr) -> free-id-table?
+    ;;   Track only the binders that classify-clause can query. A pending
+    ;;   binder maps to #f, a read binder to #t. Ignore unrelated identifiers.
+    (define (classification-reads groups body rhs*)
       (define reads (make-free-id-table))
-      ;; record! : variable? -> #f
-      ;;   Continue the traversal even after seeing a duplicate reference.
-      (define (record! x)
-        (free-id-table-set! reads (variable-id x) #t)
-        #f)
-      (any-reference? body record!)
+      ;; register! : (listof (listof variable?)) -> void?
+      ;;   Register each binder before visiting any reads, including forward uses.
+      (define (register! xss)
+        (for* ([xs (in-list xss)] [x (in-list xs)])
+          (free-id-table-set! reads (variable-id x) #f)))
+      (register! groups)
+      ;; Assimilation classifies the immediate nested clauses too. Deeper
+      ;; groups are lowered separately, with their own classification table.
       (for ([rhs (in-list rhs*)])
-        (any-reference? rhs record!))
+        (nanopass-case (LFE2+ Expr) rhs
+          [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (register! x)]
+          [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (register! x)]
+          [else (void)]))
+      (define pending (free-id-table-count reads))
+      ;; record! : variable? -> boolean?
+      ;;   Stop once every candidate has been seen at least once.
+      (define (record! x)
+        (define id (variable-id x))
+        (unless (free-id-table-ref reads id #t)
+          (free-id-table-set! reads id #t)
+          (set! pending (sub1 pending)))
+        (zero? pending))
+      (unless (zero? pending)
+        (or (any-reference? body record!)
+            (for/or ([rhs (in-list rhs*)]) (any-reference? rhs record!))))
       reads)
     (define (split-basic-clauses x e assigned)
       (append*
@@ -9499,13 +9516,27 @@
                    allocating
                    lambda-clauses
                    complex)])))
-    (define (normalize-classified+refs-for-order classified+refs)
-      (define ref-ht (make-hasheq))
-      (for ([clause+refs (in-list classified+refs)])
-        (match clause+refs
-          [(cons (list _kind xs _rhs) refs)
-           (for ([x (in-list xs)])
-             (hash-set! ref-ht x refs))]))
+    ;; normalize-classified-for-order : list? [boolean?] -> list?
+    ;;   Keep initializers in sequence when earlier effects depend on them.
+    ;;   SCC plans can already carry ordered reference sets alongside clauses.
+    (define (normalize-classified-for-order entries [with-refs? #f])
+      (define entry-by-var (make-hasheq))
+      (define refs-by-rhs  (and (not with-refs?) (make-hasheq)))
+      (define clause-of    (if with-refs? car values))
+      (for ([entry (in-list entries)])
+        (match-define (list _kind xs _rhs) (clause-of entry))
+        (for ([x (in-list xs)])
+          (hash-set! entry-by-var x entry)))
+      ;; refs-of : list? -> id-set?
+      ;;   Reuse SCC references or compute them on demand, once per initializer.
+      (define (refs-of entry)
+        (cond
+          [with-refs? (cdr entry)]
+          [else
+           (define rhs (third entry))
+           (hash-ref! refs-by-rhs rhs (lambda () (lfe2+-referenced-vars rhs)))]))
+      ;; expand-refs : id-set? -> id-set?
+      ;;   Follow references through local initializers, stopping at cycles.
       (define (expand-refs refs)
         (let loop ([pending (id-set->list refs)]
                    [seen refs])
@@ -9513,7 +9544,8 @@
             [(null? pending) seen]
             [else
              (define x (car pending))
-             (define next-refs (hash-ref ref-ht x empty-set))
+             (define entry (hash-ref entry-by-var x #f))
+             (define next-refs (if entry (refs-of entry) empty-set))
              (define unseen
                (for/list ([y (in-list (id-set->list next-refs))]
                           #:unless (set-in? y seen))
@@ -9523,100 +9555,24 @@
       (define-values (normalized-rev _prior-seq-refs)
         (for/fold ([normalized-rev '()]
                    [prior-seq-refs empty-set])
-                  ([clause+refs (in-list classified+refs)])
-          (match clause+refs
-            [(cons (list 'simple-pure xs rhs) refs)
-             (define blocked?
-               (for/or ([x (in-list xs)])
-                 (set-in? x prior-seq-refs)))
-             (define normalized
-               (if blocked?
-                   (cons (list 'simple-allocates xs rhs) refs)
-                   clause+refs))
-             (define expanded-refs
-               (expand-refs refs))
-             (values (cons normalized normalized-rev)
-                     (if blocked?
-                         (set-union prior-seq-refs expanded-refs)
-                         prior-seq-refs))]
-            [(cons (list 'lambda xs rhs) refs)
-             (define blocked?
-               (for/or ([x (in-list xs)])
-                 (set-in? x prior-seq-refs)))
-             (define expanded-refs
-               (expand-refs refs))
-             (values (cons (if blocked?
-                               (cons (list 'complex xs rhs) refs)
-                               clause+refs)
-                           normalized-rev)
-                     (if blocked?
-                         (set-union prior-seq-refs expanded-refs)
-                         prior-seq-refs))]
-            [(cons _clause refs)
-             (define expanded-refs
-               (expand-refs refs))
-             (values (cons clause+refs normalized-rev)
-                     (set-union prior-seq-refs expanded-refs))])))
-      (reverse normalized-rev))
-    (define (normalize-classified-for-order classified)
-      (define ref-ht (make-hasheq))
-      (for ([clause (in-list classified)])
-        (match clause
-          [(list _kind xs rhs)
-           (define refs
-             (lfe2+-referenced-vars rhs))
-           (for ([x (in-list xs)])
-             (hash-set! ref-ht x refs))]))
-      (define (expand-refs refs)
-        (let loop ([pending (id-set->list refs)]
-                   [seen refs])
+                  ([entry (in-list entries)])
+          (define clause (clause-of entry))
+          (match-define (list kind xs rhs) clause)
+          (define movable? (memq kind '(simple-pure lambda)))
+          (define blocked?
+            (and movable? (for/or ([x (in-list xs)]) (set-in? x prior-seq-refs))))
           (cond
-            [(null? pending) seen]
+            [(and movable? (not blocked?))
+             (values (cons entry normalized-rev) prior-seq-refs)]
             [else
-             (define x (car pending))
-             (define next-refs (hash-ref ref-ht x empty-set))
-             (define unseen
-               (for/list ([y (in-list (id-set->list next-refs))]
-                          #:unless (set-in? y seen))
-                 y))
-             (loop (append (cdr pending) unseen)
-                   (set-union seen next-refs))])))
-      (define-values (normalized-rev _prior-seq-refs)
-        (for/fold ([normalized-rev '()]
-                   [prior-seq-refs empty-set])
-                  ([clause (in-list classified)])
-          (match clause
-            [(list 'simple-pure xs rhs)
-             (define blocked?
-               (for/or ([x (in-list xs)])
-                 (set-in? x prior-seq-refs)))
-             (define expanded-refs
-               (expand-refs (lfe2+-referenced-vars rhs)))
-             (values (cons (if blocked?
-                               (list 'simple-allocates xs rhs)
-                               clause)
-                           normalized-rev)
-                     (if blocked?
-                         (set-union prior-seq-refs expanded-refs)
-                         prior-seq-refs))]
-            [(list 'lambda xs rhs)
-             (define blocked?
-               (for/or ([x (in-list xs)])
-                 (set-in? x prior-seq-refs)))
-             (define expanded-refs
-               (expand-refs (lfe2+-referenced-vars rhs)))
-             (values (cons (if blocked?
-                               (list 'complex xs rhs)
-                               clause)
-                           normalized-rev)
-                     (if blocked?
-                         (set-union prior-seq-refs expanded-refs)
-                         prior-seq-refs))]
-            [(list _kind _xs rhs)
-             (define expanded-refs
-               (expand-refs (lfe2+-referenced-vars rhs)))
-             (values (cons clause normalized-rev)
-                     (set-union prior-seq-refs expanded-refs))])))
+             (define ordered
+               (case kind
+                 [(simple-pure) (list 'simple-allocates xs rhs)]
+                 [(lambda)      (list 'complex xs rhs)]
+                 [else          clause]))
+             (define refs (refs-of entry))
+             (values (cons (if with-refs? (cons ordered refs) ordered) normalized-rev)
+                     (set-union prior-seq-refs (expand-refs refs)))])))
       (reverse normalized-rev))
     (define (prepare-classified-plan s classified)
       (define classified*
@@ -9671,7 +9627,7 @@
                               pure-before-clauses))
     (define (prepare-classified+refs-plan s classified+refs)
       (define classified+refs*
-        (normalize-classified+refs-for-order classified+refs))
+        (normalize-classified-for-order classified+refs #t))
       (define classified
         (map car classified+refs*))
       (define-values (allocating-clauses
@@ -9744,7 +9700,7 @@
                                       pure-before-clauses)))
     (define (prepare-classified+refs-plan-only s classified+refs)
       (define classified+refs*
-        (normalize-classified+refs-for-order classified+refs))
+        (normalize-classified-for-order classified+refs #t))
       (define-values (allocating-clauses
                       lambda-clauses
                       complex-clauses)
@@ -9963,7 +9919,7 @@
                           e0))
     (define (Lower-waddell s x e e0)
       (define lhs-set (binding-vars-set x))
-      (define referenced (all-referenced-vars e0 e))
+      (define referenced (classification-reads x e0 e))
       (define assigned (or (current-assigned-analysis)
                            (all-assigned-vars e0 e)))
       (define classified
@@ -9972,7 +9928,7 @@
     (define (Lower-scc s x e e0)
       (define lhs-set (binding-vars-set x))
       (define uninitialized (set-union lhs-set (current-letrec-ambient-lhs-set)))
-      (define referenced (all-referenced-vars e0 e))
+      (define referenced (classification-reads x e0 e))
       (define assigned (or (current-assigned-analysis)
                            (all-assigned-vars e0 e)))
       (define classified

@@ -30,6 +30,14 @@
               (if first? (loop #f) x)))
          'x 'read "")
    (list 'unused-forward-read '(letrec ([x y] [y 1]) y) 'y 'read "")
+   ;; A sequential initializer reaches a later binding through two lambdas.
+   (list 'transitive-forward-read
+         '(letrec ([first (lambda () (second))]
+                   [second (lambda () later)]
+                   [unused (first)]
+                   [later 42])
+            later)
+         'later 'read "")
    (list 'closure-read
          '(letrec ([get (lambda () y)] [x (get)] [y 1]) x)
          'y 'read "")
@@ -81,6 +89,27 @@
 ;; Successful cases return booleans, including initialized unsafe-undefined.
 (define successes
   (list
+   ;; The outer binding is already live after the body. Assimilation must
+   ;; still see the nested binders, including the shadowing initializer.
+   '(equal? (let ([x 40])
+              (letrec ([get (let-values ([(x) (+ x 1)] [(inc) (lambda (n) (+ 1 n))])
+                              (lambda () (inc x)))])
+                (list (get) x)))
+            '(42 40))
+   ;; Neither the empty group nor a write alone should count as a read.
+   '(equal? (let ([events '()])
+              (letrec-values ([() (begin (set! events (cons 1 events)) (values))]
+                              [(x) 0]
+                              [(save) (lambda () (set! x 42))])
+                (save)
+                (set! events (cons 2 events))
+                events))
+            '(2 1))
+   '(equal? (letrec ([get (letrec ([even (lambda (n) (if (= n 0) #t (odd (- n 1))))]
+                                   [odd (lambda (n) (if (= n 0) #f (even (- n 1))))])
+                            even)])
+              (list (get 3) (get 4)))
+            '(#f #t))
    ;; Repeated reads must not stop collection before a later case or RHS.
    '(equal? (letrec ([read (case-lambda [() (+ x x)] [(x) (+ x y)])]
                      [copy (lambda () (begin0 z (set! z (+ z y))))]
