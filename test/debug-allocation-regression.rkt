@@ -1561,6 +1561,30 @@
       (check-equal? status 0 stderr)
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
 
+    (test-case (format "short append calls preserve order, validation and tail sharing ~a" lane)
+      (define source (build-path work "short-append.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           ;; mark : any/c -> any/c
+           ;;   Record the evaluation order of the four operands.
+           (define (mark x) (set! seen (cons x seen)) x)
+           (define tail (list 'd))
+           (define xs (append (mark '(a)) (mark '()) (mark '(c)) (mark tail)))
+           (list xs (eq? (cddr xs) tail)
+                 (append '(a) '(b) 'tail)
+                 (append '() '() '() #f)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'bad-prefix)])
+                   (append '(bad . prefix) '(b) (mark 'last)))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "short-append-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace)))
+      (check-regexp-match #px"call [$]append/2 [^()]*[(]local.get [^)]*[)] [(]call [$]append/2 " wat))
+
     (test-case (format "guarded arithmetic preserves promotion and numeric fallbacks ~a" lane)
       (define source (build-path work "guarded-arithmetic.rkt"))
       (define program

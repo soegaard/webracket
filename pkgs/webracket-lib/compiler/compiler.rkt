@@ -21013,12 +21013,16 @@
               `(call ,$op (call ,$op ,ae0 ,ae1) ,(loop aes*))]))]
 
         [(append)
-         (let loop ([aes (AExpr* ae1)])
-           (match aes
-             [(list)        '(global.get $null)]
-             [(list v)      v]
-             [(list v1 v2)  `(call $append/2 ,v1 ,v2)]
-             [(list* vs)    `(call $append ,(build-rest-args aes))]))]
+         ;; Wasm evaluates operands from left to right before calling the
+         ;; innermost append/2. Copy prefixes right to left as in $append,
+         ;; keeping the final tail intact. Bound the depth for long calls.
+         (match (AExpr* ae1)
+           ['()               '(global.get $null)]
+           [(list v)          v]
+           [(list a b)        `(call $append/2 ,a ,b)]
+           [(list a b c)      `(call $append/2 ,a (call $append/2 ,b ,c))]
+           [(list a b c d)    `(call $append/2 ,a (call $append/2 ,b (call $append/2 ,c ,d)))]
+           [aes               `(call $append ,(build-rest-args aes))])]
         [(string-append)
          (let loop ([aes (AExpr* ae1)])
            (match aes
