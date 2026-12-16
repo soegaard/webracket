@@ -1814,6 +1814,17 @@
                    (compare 1/2 0.5) (compare -0.0 0) (compare 3 +nan.0)
                    (= 1+2i 1+2i) (compare 1+2i 1) (compare #f 0)
                    (compare 0 #t) (compare 'bad 2) (compare 2 'bad))))))
+      (test-case "binary character equality rejects other immediates and heap objects"
+        (void
+         (check-program
+          work "binary-character-equality"
+          '(let ()
+             (define (same? x y)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (char=? x y)))
+             (list (same? #\nul #\nul) (same? #\λ #\Λ) (same? #\😀 #\😀)
+                   (same? #\a #\A) (same? #f #f) (same? #\a 97)
+                   (same? 15 #\nul) (same? 'x #\x) (same? #\x "x"))))))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"

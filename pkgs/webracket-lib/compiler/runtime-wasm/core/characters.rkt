@@ -139,6 +139,15 @@
                                                   (global.get $symbol:co)
                                                   (global.get $symbol:cn)))))
 
+;; guard-character : symbol? -> (listof datum?)
+;;   Branch to the original contract checks if the operand is not a character.
+(define (guard-character name)
+  `((br_if $slow (i32.eqz (ref.test (ref i31) (local.get ,name))))
+    (br_if $slow
+           (i32.ne (i32.and (i31.get_s (ref.cast (ref i31) (local.get ,name)))
+                            (i32.const ,char-mask))
+                   (i32.const ,char-tag)))))
+
 ;; character-runtime-only-forms : (listof datum?)
 ;;   Enumerate character helpers used by the monolithic runtime.
 (define character-runtime-only-forms
@@ -286,8 +295,16 @@
 
          ;; 4.6.2 Character Comparisons
 
+         ;; Character identity is equality once both immediate tags are valid.
+         (func $char=?/2 (param $c1 (ref eq)) (param $c2 (ref eq)) (result (ref eq))
+               (block $slow
+                      ,@(guard-character '$c1)
+                      ,@(guard-character '$c2)
+                      (return_call $eq? (local.get $c1) (local.get $c2)))
+               (return_call $char=?/2.slow (local.get $c1) (local.get $c2)))
+
         ,@(for/list ([$cmp   (in-list '($char=?   $char<?   $char<=?   $char>?   $char>=?))]
-                     [$cmp/2 (in-list '($char=?/2 $char<?/2 $char<=?/2 $char>?/2 $char>=?/2))]
+                     [$cmp/2 (in-list '($char=?/2.slow $char<?/2 $char<=?/2 $char>?/2 $char>=?/2))]
                      [inst   (in-list '(#f i32.lt_u i32.le_u i32.gt_u i32.ge_u))])
             ; binary version
             `(func ,$cmp/2 (param $c1 (ref eq)) (param $c2 (ref eq)) (result (ref eq))
@@ -1016,6 +1033,13 @@
   (check-equal?
    (map core-runtime-helper-name character-core-runtime-helpers)
    character-core-runtime-helper-names)
+
+  (test-case "binary character equality checks both tags before comparing identity"
+    (define code (flatten (core-runtime-helper-form character-helper-index '$char=?/2)))
+    (check-false (memq '$char? code))
+    (check-equal? (count (lambda (op) (eq? op 'ref.test)) code) 2)
+    (check-not-false (memq '$eq? code))
+    (check-not-false (memq '$char=?/2.slow code)))
 
   (check-equal? character-general-category-global-names
                 '($char-general-category-symbols))
