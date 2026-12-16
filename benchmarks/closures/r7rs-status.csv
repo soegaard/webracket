@@ -1,0 +1,58 @@
+program,webracket_compilation,webracket_execution,webracket_first_error,racket_compilation,racket_execution,racket_first_error
+ack,compiled,not run,,compiled,not run,
+array1,compiled,not run,,compiled,not run,
+browse,compiled,not run,,failed,not run,Unbound set-cdr! (browse.scm line 31)
+bv2string,compiled,not run,,failed,not run,Unbound make-bytevector (bv2string.scm line 84)
+cat,compiled,not run,,compiled,not run,
+chudnovsky,failed,not run,Top-level primitive redefinition integer-sqrt (chudnovsky.scm line 28),failed,not run,Unbound exact-integer-sqrt (chudnovsky.scm line 31)
+compiler,failed,not run,Missing else in if (compiler.scm line 339),failed,not run,Unbound set-car! (compiler.scm line 338)
+conform,compiled,not run,,failed,not run,Unbound set-cdr! (conform.scm line 344)
+cpstak,compiled,not run,,compiled,not run,
+ctak,compiled,failed,Unbound call-with-current-continuation,compiled,passed,
+deriv,compiled,not run,,compiled,not run,
+destruc,compiled,not run,,failed,not run,Unbound set-cdr! (destruc.scm line 11)
+diviter,compiled,not run,,compiled,not run,
+divrec,compiled,not run,,compiled,not run,
+dynamic,failed,not run,Missing else in if (dynamic.scm line 1028),failed,not run,Unbound set-cdr! (dynamic.scm line 762)
+earley,compiled,not run,,compiled,not run,
+equal,compiled,not run,,failed,not run,Unbound set-cdr! (equal.scm line 76)
+fft,compiled,not run,,compiled,not run,
+fib,compiled,not run,,compiled,not run,
+fibc,compiled,failed,Unbound call-with-current-continuation,compiled,passed,
+fibfp,compiled,not run,,compiled,not run,
+gcbench,failed,not run,Missing else in if (gcbench.scm line 162),failed,not run,Unbound define-record-type (gcbench.scm line 76)
+graphs,compiled,not run,,compiled,not run,
+lattice,compiled,not run,,failed,not run,Unbound set-cdr! (lattice.scm line 73)
+matrix,compiled,not run,,failed,not run,Unbound set-car! (matrix.scm line 51)
+maze,failed,not run,Missing else in if (maze.scm line 180),failed,not run,Unbound set-car! (maze.scm line 86)
+mazefun,failed,not run,Top-level primitive redefinition foldr (mazefun.scm line 6),compiled,not run,
+mbrot,failed,not run,Top-level primitive redefinition count (mbrot.scm line 5),compiled,not run,
+mbrotZ,failed,not run,Top-level primitive redefinition count (mbrotZ.scm line 6),compiled,not run,
+mperm,failed,not run,Top-level primitive redefinition permutations (mperm.scm line 86),compiled,not run,
+nboyer,compiled,not run,,compiled,not run,
+nqueens,compiled,passed,,compiled,passed,
+ntakl,compiled,not run,,compiled,not run,
+nucleic,compiled,not run,,compiled,not run,
+paraffins,compiled,not run,,compiled,not run,
+parsing,compiled,not run,,compiled,not run,
+peval,failed,not run,Missing else in if (peval.scm line 189),failed,not run,Unbound set-car! (peval.scm line 179)
+pi,compiled,not run,,failed,not run,Unbound exact-integer-sqrt (pi.scm line 10)
+pnpoly,compiled,not run,,compiled,not run,
+primes,compiled,not run,,compiled,not run,
+puzzle,compiled,not run,,compiled,not run,
+quicksort,failed,not run,Top-level primitive redefinition partition (quicksort.scm line 21),failed,not run,Unbound vector-map (quicksort.scm line 144)
+ray,compiled,not run,,compiled,not run,
+read1,compiled,not run,,compiled,not run,
+sboyer,compiled,not run,,compiled,not run,
+scheme,compiled,failed,Unbound set-cdr!,failed,not run,Unbound set-cdr! (scheme.scm line 16)
+simplex,failed,not run,Missing else in if (simplex.scm line 64),failed,not run,Missing else in if (simplex.scm line 64)
+slatex,failed,not run,Missing else in if (slatex.scm line 336),failed,not run,Unbound set-cdr! (slatex.scm line 25)
+string,compiled,not run,,compiled,not run,
+sum,compiled,not run,,compiled,not run,
+sum1,compiled,not run,,compiled,not run,
+sumfp,compiled,not run,,compiled,not run,
+tail,compiled,not run,,compiled,not run,
+tak,compiled,not run,,compiled,not run,
+takl,compiled,not run,,compiled,not run,
+triangl,compiled,not run,,compiled,not run,
+wc,compiled,not run,,compiled,not run,

@@ -491,6 +491,49 @@ Use `active83` to compare against the earlier suite.
   `binary_exact_closure` counts indirect binary calls that still pass an
   actual closure with exact arity two to procedure dispatch.
 
+## Upstream R7RS compatibility
+
+Adapt the language declaration, imports and benchmark harness as needed.
+Keep each benchmark body intact, including the language features it exercises.
+For example, `ctak` and `fibc` must use first-class continuations. Rewriting
+either into continuation-passing style would measure a different workload.
+Record unsupported programs and exclude unsuccessful or untested runs from
+performance totals.
+
+The [compatibility snapshot](r7rs-status.csv) covers all 57 upstream programs.
+The six without local counterparts had the following results. Line numbers
+refer to the upstream sources. Each failure shows the first error observed.
+
+| Program | WebRacket | Racket with `#lang racket/base` |
+| --- | --- | --- |
+| `ctak`, `fibc` | Compiled, then failed on unbound `call-with-current-continuation` | Passed |
+| `scheme` | Compiled, then failed on unbound `set-cdr!` | Compile error on `set-cdr!` |
+| `maze` | Compile error on `if` without `else` at line 180 | Compile error on `set-car!` |
+| `compiler` | Compile error on `if` without `else` at line 339 | Compile error on `set-car!` |
+| `slatex` | Compile error on `if` without `else` at line 336 | Compile error on `set-cdr!` |
+
+WebRacket emitted Wasm for 44 of 57 programs (77.2%). Racket compiled 39
+(68.4%). WebRacket can defer unbound identifier errors until startup, so
+these counts alone cannot establish compatibility. Execution checks covered
+the six programs above where compilation succeeded, plus `nqueens` as a
+control. Both systems passed the upstream `nqueens` check. The remaining
+compiled programs are marked `not run`.
+
+For this snapshot we replaced each R7RS `import` with a `#lang webracket`
+or `#lang racket/base` preamble and verified the remaining source bytes.
+The preambles supplied the implementation name, millisecond clocks and
+Racket equivalents for `flush-output-port`, `exact` and `inexact`. The
+WebRacket preamble also supplied `write` using `format` with `~s` and
+`display`. We appended upstream `common.scm` and ran `common-postlude.scm`
+with the original input file contents as the current input port. This
+preserved the repetition counts and result predicates.
+
+The check used R7RS revision `8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce`,
+WebRacket `198a50afa`, Racket CS 9.3.0.2 and Node 26.3.1. The compilation
+sweep used the suite’s split runtime with the legacy standard library and
+optional providers disabled. The execution checks rebuilt the selected
+programs with `--io-format-provider` and `--expander-read-provider`.
+
 ## Sources
 
 The `numbers-io`, numeric and contrast workloads, plus `browse`, `destruc`, `matrix`,
@@ -503,11 +546,11 @@ and `triangl`. Inputs, repetition counts and result checks follow this
 suite's protocol, so timings are specific to these versions.
 
 Of the 57 workloads in the [upstream selection](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/bench#L66-L80),
-50 are active here and `parsing` remains opt-in. The six without local
-counterparts are `maze`, `scheme`, `compiler`,
-`slatex`, `ctak` and `fibc`. The R7RS `scheme` interpreter runs a guest
-sort program, distinct from the workloads in the local `scheme-c` and
-`scheme-i` families.
+50 have active local counterparts and `parsing` remains opt-in.
+See [upstream compatibility](#upstream-r7rs-compatibility) for the
+separate results for the upstream program bodies. The R7RS `scheme`
+interpreter runs a guest sort program, distinct from the workloads in
+the local `scheme-c` and `scheme-i` families.
 
 [Marc Feeley’s nucleic](https://github.com/ecraven/r7rs-benchmarks/blob/8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce/src/nucleic.scm)
 supplies the complete search and conformation data. The harness replaces
