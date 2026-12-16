@@ -13017,7 +13017,7 @@
 
 ;; Requested bindings and results belong to one final, alpha-renamed LANF
 ;; tree. Diagnostic callers that only need base environments omit this index.
-(struct helper-nesting (binders callees extended captures))
+(struct helper-nesting (binders callees extended captures lifts))
 
 ;; determine-direct-helper-base-needs!
 ;; : LANF
@@ -13044,6 +13044,9 @@
   ;; reference only when its own lambda exits, after answering its queries.
   ;; Thus a direct use never counts as a capture and earlier siblings expire
   ;; without clearing a table or merging descendant sets.
+  ;; Count lift-sensitive forms on entry. Snapshot after counting the
+  ;; current lambda so only its enclosing lambdas see that event.
+  (define lifts 0)
   (define completed 0)
   (define last-use (and nesting (make-free-id-table)))
   (define pending #f)
@@ -13177,6 +13180,8 @@
        (Expr e)])
     (Abstraction : Abstraction (AB) -> * ()
       [(λ ,s ,f ,e)
+       (when nesting (set! lifts (add1 lifts)))
+       (define before-body lifts)
        (define start completed)
        (define enclosing pending)
        (when nesting (set! pending '()))
@@ -13186,10 +13191,14 @@
                        (env-shadow* (current-helper-env) (formals->variables f))])
          (Expr e))
        (when nesting
+         (hash-set! (helper-nesting-lifts nesting) AB (> lifts before-body))
          (publish! AB start)
          (set! pending enclosing))])
     (CaseAbstraction : CaseAbstraction (CAB) -> * ()
       [(case-lambda ,s ,ab* ...)
+       (when nesting
+         (set! lifts (add1 lifts))
+         (hash-set! (helper-nesting-lifts nesting) CAB #f))
        (for ([ab (in-list ab*)])
          (Abstraction ab))])
     (AExpr : AExpr (AE) -> * ()
@@ -13259,6 +13268,7 @@
                        (env-bind* (current-helper-env) dxs dabs)])
          (Expr e))]
       [(letrec-values ,s (((,x ...) ,ce*) ...) ,e)
+       (when nesting (set! lifts (add1 lifts)))
        (define pairs (reverse (clause-local-bindings x ce*)))
        (define xs    (map car pairs))
        (define abs   (map cdr pairs))
@@ -14043,6 +14053,11 @@
     [else
      #f]))
 
+;; helper-lift-sensitive? : helper-nesting? any/c -> boolean?
+;;   Check for nested lambdas, case-lambdas or recursive binding groups.
+(define (helper-lift-sensitive? nesting ab)
+  (hash-ref (helper-nesting-lifts nesting) ab))
+
 ;; helper-captures? : (or/c helper-nesting? #f) any/c variable? -> boolean?
 ;;   Use binding identity in closure conversion. Standalone layout diagnostics
 ;;   can still query an isolated abstraction by its printed name.
@@ -14070,7 +14085,7 @@
     (define top
       (with-output-language (LANF TopLevelForm)
         `(topbegin ,nesting-source (#%expression ,nesting-source ,root))))
-    (define nesting (helper-nesting bindings edges extended (make-hasheq)))
+    (define nesting (helper-nesting bindings edges extended (make-hasheq) (make-hasheq)))
     (determine-direct-helper-base-needs! top #hasheq() (hash-keys bindings) #hasheq() nesting)
     nesting)
 
@@ -14117,6 +14132,35 @@
     (check-false (helper-captures? index root x))
     (check-true (helper-captures? index root other))
     (check-false (helper-captures? index cases other))))
+
+(module+ test
+  (test-case "Nested lift checks exclude the lambda itself, earlier siblings and quoted forms"
+    (define s nesting-source)
+    (define x (variable #'x))
+    (define literal
+      (with-output-language (LANF AExpr)
+        `(quote ,s ,(datum s '(letrec-values () (λ () (case-lambda)))))))
+    (define left (nesting-lambda (nesting-lambda x)))
+    (define right (nesting-lambda literal))
+    (define root (nesting-lambda (with-output-language (LANF Expr) `(begin ,s ,left ,right))))
+    (define index (index-nesting root #hasheq()))
+    (check-true (helper-lift-sensitive? index root))
+    (check-true (helper-lift-sensitive? index left))
+    (check-false (helper-lift-sensitive? index right)))
+
+  (test-case "Letrec and even a case-lambda with no arms block lifting through a scoped RHS"
+    (define s nesting-source)
+    (define x (variable #'x))
+    (define cases (with-output-language (LANF AExpr) `(case-lambda ,s)))
+    (define rec (with-output-language (LANF Expr) `(letrec-values ,s (((,x) ,x)) ,x)))
+    (for ([form (in-list (list cases rec))])
+      (define inner (nesting-lambda (with-output-language (LANF CExpr) `(scoped-rhs ,s ,form))))
+      (define root (nesting-lambda inner))
+      (define index (index-nesting root #hasheq()))
+      (check-true (helper-lift-sensitive? index root))
+      (check-true (helper-lift-sensitive? index inner))
+      (when (eq? form cases)
+        (check-false (helper-lift-sensitive? index cases))))))
 
 ;; direct-self-binder-removable? : any/c (hasheq/c any/c symbol?) (hasheq/c any/c (or/c variable? #f)) [(or/c helper-nesting? #f)] -> boolean?
 ;;   Check whether direct helper ab can drop its own binder from closure layout.
@@ -17188,7 +17232,7 @@
             binder-ht
             extended-ht direct-callees-ht)
          (closure-conversion-analysis T #:pass-environments? #t))
-    (define nesting (helper-nesting binder-ht direct-callees-ht extended-ht (make-hasheq)))
+    (define nesting (helper-nesting binder-ht direct-callees-ht extended-ht (make-hasheq) (make-hasheq)))
     (define-values (_base-needs-ht origin-ht)
       (determine-direct-helper-base-needs! T free-ht abs kind-ht nesting))
     (current-private-continuations (make-hasheq))
@@ -17518,7 +17562,7 @@
       (and (known1-target-eligible/local? ab)
            (eq? (hash-ref origin-ht ab 'other) 'let-values)
            (not (hash-ref disqualified-ht ab #f))
-           (not (nested-lift-sensitive-form-present? ab))
+           (not (helper-lift-sensitive? nesting ab))
            (let ([x (car (extended-layout-of ab))])
              (and (not (helper-captures? nesting ab x))
                   (for/and ([(caller callees) (in-hash direct-callees-ht)]
@@ -17550,7 +17594,7 @@
       (and (eq? (kind-of ab) 'direct)
            (abstraction-fixed-arity? ab)
            (not (direct-self-recursive? ab free-ht binder-ht))
-           (not (nested-lift-sensitive-form-present? ab))
+           (not (helper-lift-sensitive? nesting ab))
            (zero? (length (extended-layout-of ab)))
            (for/and ([callee (in-list (hash-ref direct-callees-ht ab '()))])
              (direct-callee-known-abi/local? callee))))
