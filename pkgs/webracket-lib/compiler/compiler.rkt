@@ -2584,18 +2584,21 @@
             (with-handlers-prefix? #'cell "call-handled-body"))]
       [_ #f]))
 
+  ;; Every accepted handler expansion must pass this test. Keep the
+  ;; necessary marker shared with the subtree scan below.
+  (define break-key 'break-enabled-key)
   ;; break-enabled-key-target? : syntax? -> boolean?
   ;;   Recognize direct and top-level-wrapped break-enabled-key references.
   (define (break-enabled-key-target? stx)
     (syntax-case stx ()
       [id
        (identifier? #'id)
-       (eq? (syntax-e #'id) 'break-enabled-key)]
+       (eq? (syntax-e #'id) break-key)]
       [(top . id)
        (and (identifier? #'top)
             (identifier? #'id)
             (eq? (syntax-e #'top) '#%top)
-            (eq? (syntax-e #'id) 'break-enabled-key))]
+            (eq? (syntax-e #'id) break-key))]
       [_ #f]))
 
   ;; with-handlers-binding-split : (listof identifier?) -> (or/c exact-nonnegative-integer? #f)
@@ -2836,7 +2839,37 @@
        (build-catch* stx pred-exprs handler-exprs #'lambda1)]
       [_ #f])))
 
+  ;; Scan both sides even after finding a marker so we can skip unrelated
+  ;; siblings. Only cache negative results for original syntax objects.
+  ;; Syntax-case can wrap a raw list tail in fresh syntax during rewriting.
+  (define marker-free (make-hasheq))
+  ;; scan! : any/c -> boolean?
+  ;;   Find possible handler targets in the pairs and vectors visited by walk.
+  (define (scan! v)
+    (cond
+      [(syntax? v)
+       (define form (syntax-e v))
+       (define found? (scan! form))
+       (when (and (not found?) (or (pair? form) (vector? form)))
+         (hash-set! marker-free v #t))
+       found?]
+      [(pair? v)
+       (define head? (scan! (car v)))
+       (define tail? (scan! (cdr v)))
+       (or head? tail?)]
+      [(vector? v)
+       (for/fold ([found? #f]) ([element (in-vector v)])
+         (or (scan! element) found?))]
+      [else (eq? v break-key)]))
+
+  ;; walk : syntax? -> syntax?
+  ;;   Preserve the original syntax when no handler rewrite can apply.
   (define (walk stx)
+    (if (hash-ref marker-free stx #f) stx (walk-candidate stx)))
+
+  ;; walk-candidate : syntax? -> syntax?
+  ;;   Confirm candidate expansions using the existing binding-aware patterns.
+  (define (walk-candidate stx)
     ;; All three handler patterns start with the kernel let-values binding.
     ;; Skip only the match here, since children can still contain handlers.
     (define form (syntax-e stx))
@@ -2876,7 +2909,7 @@
                  stx)))]
         [_ stx])]))
 
-  (walk stx))
+  (if (scan! stx) (walk stx) stx))
 
 (module+ test
   (require (only-in racket/base [let-values renamed-let-values]))
@@ -2893,7 +2926,32 @@
    '(if test (#%plain-app catch* (#%plain-app list pred) (#%plain-app list handler) thunk) other))
   (check-eq? (syntax-property (unexpand nested-handler) 'source-stx) nested-handler)
   (define unrelated-form (handler-form (datum->syntax #f 'let-values)))
-  (check-eq? (unexpand unrelated-form) unrelated-form))
+  (check-eq? (unexpand unrelated-form) unrelated-form)
+  (test-case "a marker alone cannot trigger a rewrite"
+    (define plain #'(let-values ([(x) 1]) (list x 'break-enabled-key)))
+    (check-eq? (unexpand plain) plain))
+  (test-case "handler scan follows dotted top references and module cells"
+    (define wrapped
+      #'(let-values ([(with-handlers-predicate1) pred]
+                     [(with-handlers-handler1) handler])
+          (let-values ([(bpz) (#%plain-app continuation-mark-set-first '#f
+                                            (#%top . break-enabled-key))])
+            (#%plain-app (#%plain-app module-variable-ref/no-check call-handled-body-cell)
+                         bpz select-handlers thunk))))
+    (check-equal? (syntax->datum (unexpand wrapped))
+                  (syntax->datum (unexpand nested-handler)))
+    (check-eq? (syntax-property (unexpand wrapped) 'source-stx) wrapped))
+  (test-case "skip marker-free syntax and rewrite both vector siblings"
+    (define untouched (syntax-property #'(let-values ([(x) 1]) x) 'keep 42))
+    (check-eq? (unexpand untouched) untouched)
+    (define root #`#(#,nested-handler #,untouched #,nested-handler))
+    (define result (unexpand root))
+    (define elements (syntax-e result))
+    (check-eq? (syntax-property result 'source-stx) root)
+    (check-eq? (vector-ref elements 1) untouched)
+    (for ([i '(0 2)])
+      (check-equal? (syntax->datum (vector-ref elements i))
+                    (syntax->datum (unexpand nested-handler))))))
 
 ;;;
 ;;; Renaming of exception structures
