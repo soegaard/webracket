@@ -47,6 +47,8 @@
          (only-in racket/file       call-with-atomic-output-file
                                     delete-directory/files
                                     file->bytes
+                                    file-type-bits
+                                    regular-file-type-bits
                                     find-files
                                     make-directory*
                                     make-temporary-file)
@@ -4566,6 +4568,40 @@
 (define (copy-file/replace! src dest)
   (copy-file src dest #t))
 
+;; same-runtime-bytes? : input-port? input-port? -> boolean?
+;;   Compare two regular files in bounded space, including the last partial block.
+(define (same-runtime-bytes? left right)
+  (define a (make-bytes 131072))
+  (define b (make-bytes 131072))
+  (let loop ()
+    (define n (read-bytes! a left))
+    ;; Both buffers start zeroed and every preceding block compared equal.
+    ;; Unwritten tails therefore match even for a short final read.
+    (and (eqv? n (read-bytes! b right))
+         (or (eof-object? n)
+             (and (bytes=? a b) (loop))))))
+
+;; runtime-copy-current? : path-string? path-string? -> boolean?
+;;   Require matching regular files and exact contents, even on coarse clocks.
+(define (runtime-copy-current? src dest)
+  (with-handlers ([exn:fail:filesystem? (lambda (_) #f)])
+    (and (file-exists? dest)
+         (let ([a (file-or-directory-stat src #t)]
+               [b (file-or-directory-stat dest #t)])
+           (and (= (bitwise-and (hash-ref a 'mode) file-type-bits) regular-file-type-bits)
+                (= (hash-ref a 'mode) (hash-ref b 'mode))
+                (= (hash-ref a 'size) (hash-ref b 'size))
+                (call-with-input-file src
+                  (lambda (left)
+                    (call-with-input-file dest
+                      (lambda (right) (same-runtime-bytes? left right))))))))))
+
+;; materialize-runtime-copy! : path-string? path-string? -> void?
+;;   Leave an identical split runtime in place and restore missing or changed files.
+(define (materialize-runtime-copy! src dest)
+  (unless (runtime-copy-current? src dest)
+    (copy-file/replace! src dest)))
+
 ;; compilation-output-cache-version : exact-positive-integer?
 ;;   Bump when the cached compiler-output manifest format changes.
 (define compilation-output-cache-version 1)
@@ -4928,6 +4964,32 @@
     (call-with-output-file path
       (lambda (out) (display text out))
       #:exists 'truncate/replace))
+  (test-case "split runtime copies survive warm builds and repair stale content"
+    (define src (build-path compilation-output-cache-test-root "cached.wasm"))
+    (define dst (build-path compilation-output-cache-test-root "output.wasm"))
+    (define bytes (make-bytes 131075 65))
+    (call-with-output-file src (lambda (out) (write-bytes bytes out)))
+    (materialize-runtime-copy! src dst)
+    (check-true (runtime-copy-current? src dst))
+    (file-or-directory-modify-seconds dst 1000000000)
+    (materialize-runtime-copy! src dst)
+    (check-equal? (file-or-directory-modify-seconds dst) 1000000000)
+    ;; Same size and timestamp, damaged in the final partial block.
+    (bytes-set! bytes 131074 66)
+    (call-with-output-file dst (lambda (out) (write-bytes bytes out)) #:exists 'truncate)
+    (file-or-directory-modify-seconds dst 1000000000)
+    (check-false (runtime-copy-current? src dst))
+    (materialize-runtime-copy! src dst)
+    (check-true (bytes=? (file->bytes src) (file->bytes dst)))
+    (call-with-output-file src (lambda (out) (write-bytes bytes out)) #:exists 'truncate)
+    (materialize-runtime-copy! src dst)
+    (check-true (bytes=? bytes (file->bytes dst)))
+    (write-output-cache-test-file dst "short")
+    (materialize-runtime-copy! src dst)
+    (check-true (bytes=? bytes (file->bytes dst)))
+    (delete-file dst)
+    (materialize-runtime-copy! src dst)
+    (check-true (bytes=? bytes (file->bytes dst))))
   (define compilation-output-cache-test-direct-files
     (list (cons 'program-wat
                 (build-path compilation-output-cache-test-output-dir "program.wat"))
@@ -5112,7 +5174,7 @@
        (time-core-cache-step
         "split-runtime-core:materialize-wat-hit"
         (lambda ()
-          (copy-file/replace! cache-wat-path runtime-wat)))]
+          (materialize-runtime-copy! cache-wat-path runtime-wat)))]
       [else
        (provider-cache-log "split runtime core wat miss; writing: ~a"
                            cache-wat-path)
@@ -5122,7 +5184,7 @@
     (time-core-cache-step
      "split-runtime-core:materialize-wasm-hit"
      (lambda ()
-       (copy-file/replace! cache-wasm-path runtime-wasm)))
+       (materialize-runtime-copy! cache-wasm-path runtime-wasm)))
     (materialize-runtime-wat!)
     (values #t runtime-wasm))
   (define (reference-cached-runtime!)
