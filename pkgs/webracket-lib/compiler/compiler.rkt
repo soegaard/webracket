@@ -17759,6 +17759,10 @@
            (match (known1-env-variable-of ab)
              [#f `(directapp ,s ,(label-of ab) ,ar ,ae0 ,ae* ...)]
              [env-var
+              ;; One caller supplying the environment keeps the worker for
+              ;; the whole label, including callers that only have a closure.
+              (hash-set! (current-known1-direct-labels)
+                         (syntax-e (variable-id (label-of ab))) 'worker)
               (define env0 (AExpr env-var))
               `(known1app ,s ,(label-of ab) ,ar ,env0 ,ae* ...)])]
           [(eq? ab (current-direct-abstraction))
@@ -17949,9 +17953,10 @@
                   (syntax-e (variable-id l))
                   #t))
      (when (known1-target-eligible/local? AB)
-       (hash-set! (current-known1-direct-labels)
+       ;; A sibling in a recursive group may already have requested the worker.
+       (hash-ref! (current-known1-direct-labels)
                   (syntax-e (variable-id l))
-                  #t)
+                  (lambda () 'closure))
        (define env-var (car (extended-layout-of AB)))
        (hash-set! (current-known1-wrapper-env-indices)
                   (syntax-e (variable-id l))
@@ -19164,6 +19169,8 @@
       (make-parameter #f))
     (define current-known-direct-env-arity
       (make-parameter #f))
+    ;; A cached capture still uses the closure ABI, including its arity errors.
+    (define current-cache-closure1? (make-parameter #f))
     (define current-module-initializer-labels
       (make-parameter (seteq)))
     (define current-module-initializer? (make-parameter #f))
@@ -19329,7 +19336,9 @@
       (hash-ref (current-known0-only-labels)
                 (syntax-e (variable-id l))
                 #f))
-    (define (known1-direct-label? l)
+    ;; known1-entry : variable? -> (or/c #f 'closure 'worker)
+    ;;   Look up the entry required for a helper with one environment value.
+    (define (known1-entry l)
       (hash-ref (current-known1-direct-labels)
                 (syntax-e (variable-id l))
                 #f))
@@ -20210,7 +20219,7 @@
        [(exact-nonnegative-integer? (current-private-entry))
         (define type (continuation-type (current-private-entry)))
         `(struct.get ,type ,(continuation-field i) (ref.cast (ref ,type) (local.get $clos)))]
-       [(eq? (current-known-direct-env-arity) 1)
+       [(or (eq? (current-known-direct-env-arity) 1) (current-cache-closure1?))
         (if (zero? i)
             '(local.get $env0)
             (error 'AExpr3 "known1 helper expected only one free-ref"))]
@@ -22030,6 +22039,7 @@
          (define (Formal  x) `(param ,x (ref eq)))
          (define (Formal* xs) (map Formal xs))
          (define known-direct-env-arity (current-known-direct-env-arity))
+         (define cache-closure1? (current-cache-closure1?))
          ; 2. 
          (define (Local  x)  (match x
                                [(list v t)      `(local ,(if (symbol? v) v (Var v)) ,t)]   ; let bound 
@@ -22069,6 +22079,7 @@
                                      '((param $clos (ref $Closure))
                                        (param $args (ref $Args)))])
                                  ,(append
+                                   (if cache-closure1? '((local $env0 (ref eq))) '())
                                    (if load-free? '((local $free (ref $Free))) '())
                                    (Local* (append (if used-locals (filter needed? x) x)
                                                    (reverse (*locals*)))))      ; declarations
@@ -22097,6 +22108,13 @@
                                                                (array.len (local.get $args)))
                                                          (unreachable)))])
                                            )
+                                          ;; Read the field once after checking arity. A boxed
+                                          ;; variable must keep sharing the original box.
+                                          (if cache-closure1?
+                                              '((local.set $env0
+                                                           (struct.get $Closure1 $free0
+                                                                       (ref.cast (ref $Closure1) (local.get $clos)))))
+                                              '())
                                           (if load-free?
                                               '((local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos)))))
                                               '())
@@ -22242,6 +22260,18 @@
           (error 'generate-code-Top "got: ~a" x)]))
      (define inline-small-arity
        (inline-small-closure-arity-label l))
+     (define known1 (known1-entry l))
+     ;; Use the ordinary scalar path when every call goes through the closure.
+     ;; Keep separate entries for mixed callers, other layouts and debug probes.
+     (define cache-closure1?
+       (and (eq? known1 'closure)
+            (not (known1-only-direct-label? l))
+            (eqv? inline-small-arity 1)
+            (zero? (known1-wrapper-env-index l))
+            (not (current-debug-procedures?))
+            (not (current-debug-allocations?))))
+     (define needs-wrapper?
+       (and known1 (not cache-closure1?) (not (known1-only-direct-label? l))))
      (define (known1-wrapper-func)
        (define env-index
          (known1-wrapper-env-index l))
@@ -22282,13 +22312,13 @@
      ;; loop budget only for regions in the entry that actually gets emitted.
      (define budget-before-base stride-budget)
      (define base-func
-       (if (and (known1-direct-label? l)
-                (not (known1-only-direct-label? l)))
+       (if needs-wrapper?
            (known1-wrapper-func)
            (let ([base-converted
                   (parameterize ([current-inline-small-closure-arity
                                   inline-small-arity]
-                                 [current-known-direct-env-arity #f])
+                                 [current-known-direct-env-arity #f]
+                                 [current-cache-closure1? cache-closure1?])
                     (convert-closure))])
              (converted->func (Label l) '$ClosureCode (~a (syntax-e (variable-id l))) base-converted))))
      (when (or (known0-only-direct-label? l) (known1-only-direct-label? l))
@@ -22324,7 +22354,7 @@
                [known0-func
                 (converted->func (known0-code-label l) '$KnownCode0 #f known0-converted)])
           `(func-group ,base-func ,known0-func))]
-       [(known1-direct-label? l)
+       [needs-wrapper?
         (let* ([known1-converted
                 (parameterize ([current-inline-small-closure-arity #f]
                                [current-known-direct-env-arity 1])

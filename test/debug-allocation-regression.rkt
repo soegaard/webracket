@@ -455,6 +455,39 @@
         (if reads? 1 0)))
     (check-equal? readers 1 "only the four-capture rest procedure reads the array"))
 
+  (define captured-helper
+    #'(let ()
+        (define (instance state)
+          (define (put x) (set! state (+ state x)) state)
+          (define (run x) (list (put x) (put 1)))
+          run)
+        (define a (instance 0))
+        (define b (instance 10))
+        (list (a 3) (b 2) (a 4))))
+
+  (test-case "closure-backed helper loads its box once and takes scalar calls"
+    (define functions (lifted-functions (comp captured-helper)))
+    (define load '(struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos))))
+    (match-define (list body)
+      (filter (lambda (f) (member `(local.set $env0 ,load) f)) functions))
+    (check-equal? (length (find-forms (lambda (x) (equal? x load)) body)) 1)
+    (check-true (>= (length (find-forms (lambda (x) (equal? x '(local.get $env0))) body)) 2))
+    (define label (cadr body))
+    (check-regexp-match #rx"[.]scalar$" (symbol->string label))
+    ;; Both calls from run pass the closure and one scalar, excluding the adapter.
+    (check-equal?
+     (length (find-forms (match-lambda
+                           [`(call ,(== label) (ref.cast (ref $Closure) ,_) ,_) #t]
+                           [_ #f]) functions))
+     2)
+    (match-define (list adapter)
+      (filter (lambda (f) (equal? (format "~a.scalar" (cadr f)) (symbol->string label)))
+              functions))
+    (check-true
+     (pair? (find-forms (match-lambda
+                          [`(call $raise-arity-mismatch/proc (local.get $clos) ,_) #t]
+                          [_ #f]) adapter))))
+
   ;; Fixed direct calls through arity nine pass operands in order. At ten
   ;; the caller still needs an array and its optional allocation probe.
   (for ([debug? (in-list '(#f #t #f))])
@@ -496,6 +529,22 @@
   (printf "Allocation regression artifacts: ~a\n" work)
 
   (for ([lane (in-list '(monolithic split))])
+    (test-case (format "captured helper shares state and mixed callers retain their worker ~a" lane)
+      (define source (build-path work "captured-helper.rkt"))
+      (write-program source
+        `(let ([y 42])
+           (define (plus x) (+ x y))
+           (define (relay x) (plus x))
+           (list (plus 12) (relay 42) ,(syntax->datum captured-helper))))
+      (for ([debug? '(#f #t)])
+        (define-values (status stdout stderr wat)
+          (compile-and-run source (build-path work (format "captured-~a-~a" lane debug?))
+                           cache lane debug?))
+        (check-equal? status 0 stderr)
+        (check-equal? (read (open-input-string stdout)) '(54 84 ((3 4) (12 13) (8 9))))
+        (check-regexp-match #rx"[(]func [$]label[.][0-9]+[.]known1 " wat)
+        (check-equal? (string-contains? wat "(local.set $env0 (struct.get $Closure1 ") (not debug?))))
+
     (test-case (format "guarded dot products preserve order, signed zero and fallback ~a" lane)
       (define source (build-path work "products.rkt"))
       (define program
