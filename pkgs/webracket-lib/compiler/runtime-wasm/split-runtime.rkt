@@ -473,7 +473,7 @@
   (for/hasheq ([entry (in-list assocs)])
     (match entry
       [(list key value)
-       (values key (cached-datum->value value))]
+       (values key (cached-datum->value value #:immutable? #t))]
       [_
        (error 'split-runtime-boundary-cache
               "bad serialized hash entry: ~s"
@@ -515,8 +515,8 @@
       (sorted-assocs->hasheq data-forms)
       (for/hasheq ([name (in-list function-names)]) (values name #t))
       (for/hasheq ([name (in-list data-names)]) (values name #t))
-      (cached-datum->value declare-elem-forms)
-      (cached-datum->value shared-prefix-forms))]
+      (cached-datum->value declare-elem-forms #:immutable? #t)
+      (cached-datum->value shared-prefix-forms #:immutable? #t))]
     [_
      (error 'split-runtime-boundary-cache
             "bad serialized split form indexes: ~s"
@@ -552,25 +552,36 @@
        (split-runtime-boundary-cache-path/cache-root cache-root
                                                      core-cache-key)))
 
+;; Keep one decoded boundary. Publish the entire entry in one assignment so
+;; concurrent readers can only miss a reuse opportunity. Never retain a
+;; caller-owned key or expose the bytes used to validate the next read.
+(struct decoded-boundary (key bytes metadata))
+(define last-decoded-boundary #f)
+
 ;; read-split-runtime-boundary-cache : (or/c path? #f) any/c
 ;;   -> (or/c split-runtime-boundary-metadata? #f)
-;;   Read cached split-boundary metadata when present and current.
+;;   Reuse immutable indexes only if both the request and file still match.
 (define (read-split-runtime-boundary-cache cache-path core-cache-key)
-  (define cacheable-core-cache-key (cacheable-datum core-cache-key))
   (and cache-path
        (file-exists? cache-path)
        (with-handlers ([exn:fail? (lambda (_exn) #f)])
-         (match (call-with-input-file cache-path
-                  (lambda (in)
-                    (fasl->s-exp (port->bytes in))))
-           [(list 'split-runtime-boundary-cache
-                  version
-                  cached-core-cache-key
-                  payload)
-            (and (= version split-runtime-boundary-cache-version)
-                 (equal? cached-core-cache-key cacheable-core-cache-key)
-                 (datum->split-runtime-boundary-metadata payload))]
-           [_ #f]))))
+         (define key (cacheable-datum core-cache-key))
+         (define raw (file->bytes cache-path))
+         (define previous last-decoded-boundary)
+         (cond
+           [(and previous
+                 (equal? key (decoded-boundary-key previous))
+                 (bytes=? raw (decoded-boundary-bytes previous)))
+            (decoded-boundary-metadata previous)]
+           [else
+            (match (fasl->s-exp raw)
+              [(list 'split-runtime-boundary-cache version cached-key payload)
+               (and (= version split-runtime-boundary-cache-version)
+                    (equal? cached-key key)
+                    (let ([metadata (datum->split-runtime-boundary-metadata payload)])
+                      (set! last-decoded-boundary (decoded-boundary cached-key raw metadata))
+                      metadata))]
+              [_ #f])]))))
 
 ;; read-split-runtime-boundary-metadata/cache :
 ;;   any/c -> (or/c split-runtime-boundary-metadata? #f)
@@ -2138,6 +2149,7 @@
 
 (module+ test
   (require rackunit
+           (only-in "../private/wasm-data.rkt" wasm-data-ref)
            racket/system
            (only-in "../assembler.rkt" wat->wasm))
 
@@ -2682,7 +2694,37 @@
                   (split-runtime-modules-imported-names cached-boundary-split))
     (check-equal? (split-runtime-modules-core-cache-key
                    cached-boundary-program-only-split)
-                  cached-boundary-core-cache-key))
+                  cached-boundary-core-cache-key)
+    (define path (split-runtime-boundary-cache-path cached-boundary-core-cache-key))
+    ;; read-again : -> (or/c split-runtime-boundary-metadata? #f)
+    ;;   Read the current file using the same request key.
+    (define (read-again)
+      (read-split-runtime-boundary-cache path cached-boundary-core-cache-key))
+    (check-eq? (read-again) cached-boundary-metadata)
+    (check-false (read-split-runtime-boundary-cache path '(wrong-key)))
+    (define data
+      (split-form-indexes-data-forms
+       (split-runtime-boundary-metadata-runtime-index cached-boundary-metadata)))
+    (check-true (immutable? (wasm-data-ref (third (hash-ref data '$runtime-data)))))
+    ;; Replace the same file with a different signature of the same length.
+    (define original (file->bytes path))
+    (write-split-runtime-boundary-cache!
+     path cached-boundary-core-cache-key
+     (build-split-runtime-boundary-metadata
+      (list (car cached-boundary-runtime-forms)
+            '(func $runtime-helper (param $x i64) (result i64) (local.get $x)))))
+    (check-equal? (file-size path) (bytes-length original))
+    (define changed (read-again))
+    (check-true (split-runtime-boundary-metadata? changed))
+    (check-not-eq? changed cached-boundary-metadata)
+    (check-eq? changed (read-again))
+    (display-to-file (subbytes original 0 8) path #:exists 'replace)
+    (check-false (read-again))
+    (display-to-file original path #:exists 'replace)
+    (check-true (split-runtime-boundary-metadata? (read-again)))
+    (delete-file path)
+    (check-false (read-again)))
+  (delete-directory/files split-boundary-cache-test-root)
   (define stale-boundary-runtime-forms
     '((func $runtime-helper
             (result i32)

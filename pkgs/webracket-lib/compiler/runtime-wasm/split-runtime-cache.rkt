@@ -91,30 +91,28 @@
      (bytes-copy v)]
     [else v]))
 
-;; cached-datum->value : any/c -> any/c
-;;   Restore custom values encoded by `cacheable-datum`.
-(define (cached-datum->value v)
-  (cond
-    [(and (pair? v)
-          (eq? (car v) wasm-data-cache-tag)
-          (pair? (cdr v))
-          (bytes? (cadr v))
-          (null? (cddr v)))
-     (wasm-data (bytes-copy (cadr v)))]
-    [(pair? v)
-     (cons (cached-datum->value (car v))
-           (cached-datum->value (cdr v)))]
-    [(vector? v)
-     (list->vector
-      (for/list ([x (in-vector v)])
-        (cached-datum->value x)))]
-    [(box? v)
-     (box (cached-datum->value (unbox v)))]
-    [(hash? v)
-     (for/hash ([(key value) (in-hash v)])
-       (values (cached-datum->value key)
-               (cached-datum->value value)))]
-    [else v]))
+;; cached-datum->value : any/c [#:immutable? boolean?] -> any/c
+;;   Restore cached WAT, freezing nested data when sharing it across compilations.
+(define (cached-datum->value v #:immutable? [freeze? #f])
+  (let restore ([v v])
+    (cond
+      [(and (pair? v)
+            (eq? (car v) wasm-data-cache-tag)
+            (pair? (cdr v))
+            (bytes? (cadr v))
+            (null? (cddr v)))
+       (wasm-data (if freeze? (bytes->immutable-bytes (cadr v)) (bytes-copy (cadr v))))]
+      [(pair? v)   (cons (restore (car v)) (restore (cdr v)))]
+      [(vector? v)
+       (define vec (for/vector ([x (in-vector v)]) (restore x)))
+       (if freeze? (vector->immutable-vector vec) vec)]
+      [(box? v)    ((if freeze? box-immutable box) (restore (unbox v)))]
+      [(hash? v)
+       (for/hash ([(key value) (in-hash v)])
+         (values (restore key) (restore value)))]
+      [(and freeze? (bytes? v))  (bytes->immutable-bytes v)]
+      [(and freeze? (string? v)) (string->immutable-string v)]
+      [else v])))
 
 ;; split-runtime-core-fingerprint : list? -> string?
 ;;   Fingerprint the generated core runtime module tree for Wasm cache reuse.
@@ -251,6 +249,15 @@
 
 (module+ test
   (require rackunit)
+
+  (define nested (cacheable-datum (vector (box "text") #"bytes")))
+  (define shared (cached-datum->value nested #:immutable? #t))
+  (check-equal? shared nested)
+  (check-true (immutable? shared))
+  (check-true (immutable? (vector-ref shared 0)))
+  (check-true (immutable? (unbox (vector-ref shared 0))))
+  (check-true (immutable? (vector-ref shared 1)))
+  (check-false (immutable? (cached-datum->value nested)))
 
   (define sample-runtime-source-fingerprint
     '(runtime-source 3 ("runtime-wasm.rkt" 1 2)))
