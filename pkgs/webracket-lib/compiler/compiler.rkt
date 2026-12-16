@@ -3191,29 +3191,27 @@
   
   (Expr : * (E) -> Expr ()
     (with-output-language (LFE Expr)
-      (syntax-parse E #:literal-sets (kernel-literals)
-        [x:id                                      `,(variable (rewrite-kernel-identifier #'x))]
-        ;; Only atoms pass constant?. Converting every compound expression to
-        ;; a datum here would repeatedly traverse its subexpressions.
-        [c #:when (constant? (syntax-e #'c))       `(quote ,E ,(Datum E #'c))]
-        [(if e0 e1 e2)                             `(if ,E ,(Expr #'e0) ,(Expr #'e1) ,(Expr #'e2))]
-        [(begin  e0 e1 ...)                        `(begin  ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
-        [(begin0 e0 e1 ...)                        `(begin0 ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
-        [(#%plain-lambda f e ...+)                 `(λ ,E ,(Formals #'f)
-                                                      ,(Expr*  #'(e ...)) ...)]
-        [(case-lambda (f e ...+) ...)              (let* ([f (Formals* #'(f ...))]
-                                                          [e (Expr**   #'((e ...) ...))])
-                                                     (match e
-                                                       [(list (list e0 e ...) ...)
-                                                        `(case-lambda ,E (,f ,e0 ,e ...) ...)]))]
-        [(quote d)                                 `(quote ,E ,(Datum E #'d))]
-        [(quote-syntax d)                          `(quote-syntax ,E ,(Datum E #'d))]
-        [(let-values ([(x ...) e] ...) e0 e1 ...)  (let ()
-                                                     (define xss (map variable*
-                                                                      (syntax->list #'((x ...) ...))))
-                                                     (define es  (Expr* #'(e ...)))
-                                                     `(let-values ,E ([(,xss ...) ,es] ...)
-                                                        ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...))]
+      ;; Match the frequent kernel forms by binding. Leave the special
+      ;; parameterize applications and non-identifier operators to the full
+      ;; application parser below, including its #%top repair.
+      (syntax-case E (#%plain-app #%top quote if let-values letrec-values #%plain-lambda begin)
+        [x (identifier? #'x) `,(variable (rewrite-kernel-identifier #'x))]
+        [(#%plain-app op arg ...)
+         (and (identifier? #'op)
+              (not (memq (syntax-e #'op) '(parameterize wr-top-level/parameterize))))
+         `(app ,E ,(Expr #'op) ,(Expr* #'(arg ...)) ...)]
+        [(#%top . x) `(top ,E ,(variable #'x))]
+        [(quote d)   `(quote ,E ,(Datum E #'d))]
+        [(if a b c)  `(if ,E ,(Expr #'a) ,(Expr #'b) ,(Expr #'c))]
+        [(#%plain-lambda f e0 e ...)
+         `(λ ,E ,(Formals #'f) ,(Expr* #'(e0 e ...)) ...)]
+        [(begin e0 e ...) `(begin ,E ,(Expr #'e0) ,(Expr* #'(e ...)) ...)]
+        [(let-values ([(x ...) e] ...) e0 e1 ...)
+         (let ()
+           (define xss (map variable* (syntax->list #'((x ...) ...))))
+           (define es  (Expr* #'(e ...)))
+           `(let-values ,E ([(,xss ...) ,es] ...)
+              ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...))]
         [(letrec-values ([(x ...) e] ...) e0 e1 ...)
          (let ()
            (define xss (map variable*
@@ -3221,6 +3219,20 @@
            (define es  (Expr* #'(e ...)))
            `(letrec-values ,E ([(,xss ...) ,es] ...)
               ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...))]
+        ;; Test only the outer datum to avoid traversing subexpressions again.
+        [c (constant? (syntax-e #'c)) `(quote ,E ,(Datum E #'c))]
+        [_ (OtherExpr E)])))
+
+  (OtherExpr : * (E) -> Expr ()
+    (with-output-language (LFE Expr)
+      (syntax-parse E #:literal-sets (kernel-literals)
+        [(begin0 e0 e1 ...) `(begin0 ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
+        [(quote-syntax d)   `(quote-syntax ,E ,(Datum E #'d))]
+        [(case-lambda (f e ...+) ...)              (let* ([f (Formals* #'(f ...))]
+                                                          [e (Expr**   #'((e ...) ...))])
+                                                     (match e
+                                                       [(list (list e0 e ...) ...)
+                                                        `(case-lambda ,E (,f ,e0 ,e ...) ...)]))]
         [(parameterize ([p e] ...) e0 e1 ...)
          (let ()
            (define paramz (car (generate-temporaries #'(paramz))))
@@ -3290,7 +3302,6 @@
          `(set! ,E ,(variable #'x) ,(Expr #'e))]
         [(with-continuation-mark e0 e1 e2)          `(wcm ,E ,(Expr #'e0) ,(Expr #'e1) ,(Expr #'e2))]
         [(#%plain-app e0 e1 ...)                    `(app ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
-        [(#%top . x)                                `(top ,E ,(variable #'x))]
         [(#%variable-reference)                     `(variable-reference ,E (anonymous ,E))]
         [(#%variable-reference (#%top . x:id))      `(variable-reference ,E (top       ,E ,(variable #'x)))]
         [(#%variable-reference x:id)
@@ -3467,6 +3478,28 @@
       [else          x]))
 
 (module+ test
+  (require (only-in racket/base [if renamed-if] [#%plain-app call-kernel]))
+  ;; parsed-expression : syntax? -> datum?
+  ;;   Check kernel parsing without expanding away the shapes under test.
+  (define (parsed-expression stx)
+    (unparse-all (unparse-LFE (parse stx))))
+  (check-equal?
+   (parsed-expression #'(renamed-if #t (call-kernel add1 '2) (#%top . fallback)))
+   '(if '#t (add1 '2) (#%top . fallback)))
+  (check-equal?
+   (parsed-expression
+    #'(letrec-values ([(f) (#%plain-lambda (x) x (#%plain-app f x))])
+        (let-values ([(x y) (#%plain-app values 1 2)] [() (#%plain-app values)])
+          (begin (set! x y) (#%plain-app f x)))))
+   '(letrec-values ([(f) (λ (x) x (f x))])
+      (let-values ([(x y) (values '1 '2)] [() (values)])
+        (begin (set! x y) (f x)))))
+  (check-equal?
+   (parsed-expression #'(#%plain-app (#%plain-lambda (x) (begin0 x 0)) 1))
+   '((λ (x) (begin0 x '0)) '1))
+  (let ([if #f])
+    (define local (quote-syntax if #:local))
+    (check-equal? (parsed-expression #`(#%plain-app #,local 1 2 3)) '(if '1 '2 '3)))
   ;; Exercise bare constants, nested expressions and explicit quotations
   ;; separately. Expansion would wrap the bare constants in quote.
   (check-equal?

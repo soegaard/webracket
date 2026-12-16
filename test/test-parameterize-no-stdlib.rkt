@@ -71,7 +71,7 @@
               (with-handlers ([exn:fail:contract?
                                (lambda (exn)
                                  (exn-message exn))])
-                (namespace-set-variable-value! 'x 'value 42)
+                (namespace-set-variable-value! 'x 'value #f 42)
                 #f)])
          (and message
               (string-contains? message "namespace-set-variable-value!")
@@ -82,7 +82,7 @@
               (with-handlers ([exn:fail:contract?
                                (lambda (exn)
                                  (exn-message exn))])
-                (namespace-undefine-variable! 42 'x)
+                (namespace-undefine-variable! 'x 42)
                 #f)])
          (and message
              (string-contains? message "namespace-undefine-variable!")
@@ -98,13 +98,13 @@
  (list "namespace-set-variable-value! symbol errors are catchable with who"
        (let ([ns (make-empty-namespace)])
          (catch-contract/contains?
-          (lambda () (namespace-set-variable-value! 42 'value ns))
+          (lambda () (namespace-set-variable-value! 42 'value #f ns))
           "namespace-set-variable-value!"
           "symbol?")))
  (list "namespace-undefine-variable! symbol errors are catchable with who"
        (let ([ns (make-empty-namespace)])
          (catch-contract/contains?
-          (lambda () (namespace-undefine-variable! ns 42))
+          (lambda () (namespace-undefine-variable! 42 ns))
           "namespace-undefine-variable!"
           "symbol?"
           "given: 42")))
