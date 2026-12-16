@@ -500,39 +500,61 @@ either into continuation-passing style would measure a different workload.
 Record unsupported programs and exclude unsuccessful or untested runs from
 performance totals.
 
-The [compatibility snapshot](r7rs-status.csv) covers all 57 upstream programs.
-The six without local counterparts had the following results. Line numbers
-refer to the upstream sources. Each failure shows the first error observed.
+The [program generator](r7rs-program.rkt) replaces the leading Scheme
+import with a Racket or WebRacket preamble. It copies the remaining bytes,
+including comments, into a local scope. There a macro accepts both forms
+of R7RS `if`. The two-operand form expands to `when` and returns void on a
+false test. The three-operand form selects one branch with `cond`. Keeping
+the macro local leaves the compiler's input and formatting providers alone.
+It also lets benchmarks bind names like `count` and `bitwise-not` locally.
 
-| Program | WebRacket | Racket with `#lang racket/base` |
+To generate both versions of `simplex` from the repository root, run
+
+```sh
+mkdir -p local/r7rs
+racket benchmarks/closures/r7rs-program.rkt ../r7rs-benchmarks simplex > local/r7rs/simplex.rkt
+racket benchmarks/closures/r7rs-program.rkt --racket ../r7rs-benchmarks simplex > local/r7rs/simplex-native.rkt
+```
+
+The generator supplies clock and conversion aliases, `flush-output-port`
+and an implementation name. WebRacket uses `display` and `format` with `~s`
+for `write`. The upstream `common.scm`, `common-postlude.scm` and contents of
+the corresponding `.input` file preserve repetition counts and result checks.
+Programs that open additional files need those files in the host filesystem
+or WebRacket's virtual filesystem.
+
+### Compatibility snapshot
+
+The [results for all 57 programs](r7rs-status.csv) distinguish compilation
+from execution. WebRacket can emit Wasm and then fail on an unbound name
+at startup. Each failure records the first error observed.
+
+| Target | Compiled | Executed | Passed | Failed at runtime |
+| --- | ---: | ---: | ---: | ---: |
+| WebRacket | 57/57 (100%) | 17 | 6 | 11 |
+| Racket with `#lang racket/base` | 40/57 (70.2%) | 4 | 4 | 0 |
+
+All seven programs previously rejected for omitting the third operand of
+`if` now emit Wasm. `simplex` passed the original million-iteration check
+on both systems. WebRacket also compiled six programs previously rejected
+for redefining primitives. The six programs without local counterparts
+still encounter these errors.
+
+| Program | WebRacket runtime | Racket compilation |
 | --- | --- | --- |
-| `ctak`, `fibc` | Compiled, then failed on unbound `call-with-current-continuation` | Passed |
-| `scheme` | Compiled, then failed on unbound `set-cdr!` | Compile error on `set-cdr!` |
-| `maze` | Compile error on `if` without `else` at line 180 | Compile error on `set-car!` |
-| `compiler` | Compile error on `if` without `else` at line 339 | Compile error on `set-car!` |
-| `slatex` | Compile error on `if` without `else` at line 336 | Compile error on `set-cdr!` |
-
-WebRacket emitted Wasm for 44 of 57 programs (77.2%). Racket compiled 39
-(68.4%). WebRacket can defer unbound identifier errors until startup, so
-these counts alone cannot establish compatibility. Execution checks covered
-the six programs above where compilation succeeded, plus `nqueens` as a
-control. Both systems passed the upstream `nqueens` check. The remaining
-compiled programs are marked `not run`.
-
-For this snapshot we replaced each R7RS `import` with a `#lang webracket`
-or `#lang racket/base` preamble and verified the remaining source bytes.
-The preambles supplied the implementation name, millisecond clocks and
-Racket equivalents for `flush-output-port`, `exact` and `inexact`. The
-WebRacket preamble also supplied `write` using `format` with `~s` and
-`display`. We appended upstream `common.scm` and ran `common-postlude.scm`
-with the original input file contents as the current input port. This
-preserved the repetition counts and result predicates.
+| `ctak`, `fibc` | Unbound `call-with-current-continuation` | Compiled and passed execution |
+| `compiler` | Unbound `call-with-current-continuation` | Unbound `set-car!` |
+| `maze` | Unbound `set-car!` | Unbound `set-car!` |
+| `scheme`, `slatex` | Unbound `set-cdr!` | Unbound `set-cdr!` |
 
 The check used R7RS revision `8ed2d74acc8828f91c5cb12afb41f6b8fbd403ce`,
-WebRacket `198a50afa`, Racket CS 9.3.0.2 and Node 26.3.1. The compilation
-sweep used the suite’s split runtime with the legacy standard library and
-optional providers disabled. The execution checks rebuilt the selected
-programs with `--io-format-provider` and `--expander-read-provider`.
+WebRacket `776cc047c`, Racket CS 9.3.0.2 and Node 26.3.1. The compilation
+sweep used the split runtime with the legacy standard library and optional
+providers disabled. Execution checks rebuilt the 13 newly compiled programs
+and the four previously exercised programs with `--io-format-provider` and
+`--expander-read-provider`. For `dynamic` we mounted a tar containing
+`dynamic.data` with `--vfs-tar-file /inputs=PATH`. The remaining 40 WebRacket
+programs are marked `not run`.
 
 ## Sources
 
