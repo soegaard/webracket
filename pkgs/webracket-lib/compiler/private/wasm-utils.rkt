@@ -17,25 +17,36 @@
 
 ;;; Utilities
 
-; 1. WebAssembly requires all identifiers to begin with $.
+;; prefixed-symbol : string? any/c -> symbol?
+;;   Construct a WAT name in one step, retaining display formatting for non-symbols.
+(define (prefixed-symbol prefix x)
+  (cond
+    [(syntax? x) (prefixed-symbol prefix (syntax-e x))]
+    [(symbol? x) (string->symbol (string-append prefix (symbol->string x)))]
+    [else        (string->symbol (~a prefix x))]))
 
-(define ($ x)
-  (if (syntax? x)
-      ($ (syntax-e x))
-      (string->symbol (~a "$" x))))
+;; $ : any/c -> symbol?
+;;   Prefix a compiler-generated WebAssembly identifier.
+(define ($ x) (prefixed-symbol "$" x))
 
-; 2. Identifiers from the user program are prefixed with $$.
-;    This way the compiler can use all other identifiers freely.
+;; $$ : any/c -> symbol?
+;;   Keep user identifiers distinct without interning an intermediate name.
+(define ($$ x) (prefixed-symbol "$$" x))
 
-(define ($$ x) ($ ($ x)))
+;; prim: : any/c -> symbol?
+;;   Name the primitive procedure stored in a $prim: global.
+(define (prim: sym) (prefixed-symbol "prim:" sym))
 
-; 3. The runtime representation of a primitive, say, fx+ is stored
-;    in a global variable $prim:fx+ that holds an $PrimitiveProcedure.
-
-(define (prim: sym)
-  (if (syntax? sym)
-      (prim: (syntax-e sym))
-      (string->symbol (~a "prim:" sym))))
+(module+ test
+  (require rackunit)
+  (for ([x (in-list (list 'fx+ '$x 'λ '|| '|a b| (string->uninterned-symbol "fresh")
+                          "quoted" 17 '(a b)))])
+    (for ([name (in-list (list $ $$ prim:))]
+          [prefix (in-list '("$" "$$" "prim:"))])
+      (define expected (string->symbol (~a prefix x)))
+      (check-eq? (name x) expected)
+      (when (symbol? x)
+        (check-eq? (name (datum->syntax #f x)) expected)))))
 
 ; 4. All immediates are stored in an `ref.i31.
 
