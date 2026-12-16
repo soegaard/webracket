@@ -1615,6 +1615,42 @@
          (string-contains?
           wat "(func $integer-divmod (param $n (ref eq)) (param $m (ref eq)) (result (ref eq) (ref eq))"))))
 
+    (test-case (format "guarded products preserve numerical and evaluation semantics ~a" lane)
+      (define source (build-path work "arithmetic-chains.rkt"))
+      (define program
+        '(let ()
+           (define seen '())
+           ;; mark : any/c -> any/c
+           ;;   Observe each operand and any evaluation after an error.
+           (define (mark x) (set! seen (cons x seen)) x)
+           ;; sum : number? number? number? -> number?
+           ;;   Consume a private product with two more operands.
+           (define (sum a b c)
+             (+ (* (mark a) (mark b)) (mark c) 0))
+           ;; update : vector? number? -> any/c
+           ;;   Keep the store after the reads of both slots.
+           (define (update v scale)
+             (vector-set! v 0 (- (vector-ref v 0) (* scale (vector-ref v 1))))
+             (vector-ref v 0))
+           (list (sum 2.5 4.0 0.5) (sum 2.5 4.0 1/2)
+                 (sum 536870911 3 -2) (sum 2/3 1/2 1/3)
+                 (sum 0 3.5 0) (sum 2+3i 1+2i 0)
+                 (eqv? (sum -0.0 2.0 0) -0.0)
+                 (eqv? (sum +inf.0 0.0 3.0) +nan.0)
+                 (update (vector 20.0 3.0) 4.0)
+                 (update (vector 20 1/4) 4)
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'invalid)])
+                   (sum 'bad 3.0 'unreachable))
+                 (reverse seen))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "chains-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace)))
+      (check-true (string-contains? wat "(call $chain-mul "))
+      (check-true (string-contains? wat "(call $chain-box ")))
+
     (test-case (format "guarded arithmetic preserves promotion and numeric fallbacks ~a" lane)
       (define source (build-path work "guarded-arithmetic.rkt"))
       (define program

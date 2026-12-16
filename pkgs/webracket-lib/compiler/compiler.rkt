@@ -18554,6 +18554,7 @@
 (require "private/wasm-utils.rkt"
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
+         "private/guarded-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
          "private/strided-loop.rkt"
@@ -19219,6 +19220,7 @@
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
     (define needs-literal-division? #f)
+    (define has-flonum-literal? #f)
     (define affine-producers (make-hasheq))
     (define combined-products (make-hasheq))
     (define scalar-loops (make-hasheq))
@@ -20142,6 +20144,7 @@
         [(and (rational? v) (exact? v))
          (rational-literal->expr v)]
         [(flonum? v)
+         (set! has-flonum-literal? #t)
          (define l (case v
                      [(+nan.0) 'nan] [(-nan.0) '-nan]
                      [(+inf.0) 'inf] [(-inf.0) '-inf]
@@ -20363,7 +20366,8 @@
                                    (not (flonum? v)))
                               (define l (* 1.0 v))
                               `(struct.new $Flonum (i32.const 0) (f64.const ,l))]
-                             [(flonum? v)     (define l (case v
+                             [(flonum? v)     (set! has-flonum-literal? #t)
+                                              (define l (case v
                                                           [(+nan.0) 'nan] [(-nan.0) '-nan]
                                                           [(+inf.0) 'inf] [(-inf.0) '-inf]
                                                           [else v]))
@@ -22805,9 +22809,15 @@
         (defer-private-undefined-diagnostics (list dls tms entry-body)
                                              diagnostic-symbols symbol-constants))))
   (match-define (list diagnostic-dls diagnostic-tms diagnostic-entry) diagnostic-forms)
+  ;; A floating literal is a cheap profitability hint, never a type proof.
+  (define chain-dls
+    (if (and has-flonum-literal? (not (current-debug-allocations?))
+             (not (current-debug-procedures?)))
+        (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains diagnostic-dls)))
+        diagnostic-dls))
   (define numeric-dls
     (time-gen "uniform-fixnum-operands"
-      (λ () (specialize-uniform-fixnums diagnostic-dls diagnostic-tms diagnostic-entry))))
+      (λ () (specialize-uniform-fixnums chain-dls diagnostic-tms diagnostic-entry))))
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
       (λ () (specialize-vector-indices numeric-dls diagnostic-tms diagnostic-entry))))
