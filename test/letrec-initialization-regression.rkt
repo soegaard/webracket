@@ -81,6 +81,21 @@
 ;; Successful cases return booleans, including initialized unsafe-undefined.
 (define successes
   (list
+   ;; Repeated reads must not stop collection before a later case or RHS.
+   '(equal? (letrec ([read (case-lambda [() (+ x x)] [(x) (+ x y)])]
+                     [copy (lambda () (begin0 z (set! z (+ z y))))]
+                     [x 20] [y 2] [z 40])
+              (list (read) (read 40) (copy) (copy)))
+            '(40 42 40 42))
+   ;; The outer binding is referenced only by an assignment's RHS. A nested
+   ;; binding with the same spelling must not hide that dependency.
+   '(equal? (let ([result 0])
+              (letrec ([x 41]
+                       [save (lambda ()
+                               (set! result (let ([x (+ x 1)]) x)))])
+                (save)
+                result))
+            42)
    '(equal? (letrec ([x 1] [y (+ x 1)]) y) 2)
    '(equal? (letrec ([get (lambda () x)] [x 42]) (get)) 42)
    '(equal? (letrec ([get (lambda () (lambda () x))] [x 42]) ((get))) 42)

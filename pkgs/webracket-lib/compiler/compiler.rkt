@@ -8936,35 +8936,34 @@
     (define initializer-primitive-names (make-hasheq))
     (define instrumented? (or (current-debug-allocations?) (current-debug-procedures?)))
 
-    (define (referenced-vars e)
-      (define (Expr* es)
-        (for/fold ([xs empty-set]) ([e (in-list es)])
-          (set-union xs (Expr e))))
+    ;; any-reference? : LFE2+ Expr (variable? -> boolean?) -> boolean?
+    ;;   Visit reads until one satisfies the predicate. Dependency lists that
+    ;;   need the original set ordering still use lfe2+-referenced-vars.
+    (define (any-reference? e matches?)
       (define (Abstraction ab)
         (nanopass-case (LFE2+ Abstraction) ab
           [(λ ,s ,f ,e0) (Expr e0)]))
       (define (Expr e)
         (nanopass-case (LFE2+ Expr) e
-          [,x                       (set-add empty-set x)]
+          [,x                       (matches? x)]
           [,ab                      (Abstraction ab)]
-          [(case-lambda ,s ,ab ...) (for/fold ([xs empty-set]) ([ab (in-list ab)])
-                                     (set-union xs (Abstraction ab)))]
-          [(if ,s ,e0 ,e1 ,e2)      (Expr* (list e0 e1 e2))]
-          [(begin ,s ,e0 ,e1 ...)   (Expr* (cons e0 e1))]
-          [(begin0 ,s ,e0 ,e1 ...)  (Expr* (cons e0 e1))]
+          [(case-lambda ,s ,ab ...) (ormap Abstraction ab)]
+          [(if ,s ,e0 ,e1 ,e2)      (or (Expr e0) (Expr e1) (Expr e2))]
+          [(begin ,s ,e0 ,e1 ...)   (or (Expr e0) (ormap Expr e1))]
+          [(begin0 ,s ,e0 ,e1 ...)  (or (Expr e0) (ormap Expr e1))]
           [(let-values ,s ([(,x ...) ,e] ...) ,e0)
-           (Expr* (cons e0 e))]
+           (or (Expr e0) (ormap Expr e))]
           [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
-           (Expr* (cons e0 e))]
-          [(set! ,s ,x ,e0)         (Expr e0)]
-          [(top ,s ,x)              empty-set]
-          [(variable-reference ,s ,vrx) empty-set]
-          [(quote ,s ,d)            empty-set]
-          [(quote-syntax ,s ,d)     empty-set]
-          [(wcm ,s ,e0 ,e1 ,e2)     (Expr* (list e0 e1 e2))]
-          [(app ,s ,e0 ,e1 ...)     (Expr* (cons e0 e1))]))
+           (or (Expr e0) (ormap Expr e))]
+          [(set! ,s ,x ,e0)             (Expr e0)]
+          [(top ,s ,x)                  #f]
+          [(variable-reference ,s ,vrx) #f]
+          [(quote ,s ,d)                #f]
+          [(quote-syntax ,s ,d)         #f]
+          [(wcm ,s ,e0 ,e1 ,e2)         (or (Expr e0) (Expr e1) (Expr e2))]
+          [(app ,s ,e0 ,e1 ...)         (or (Expr e0) (ormap Expr e1))]))
       (Expr e))
-    
+
     (define (assigned-vars e)
       (define (Expr* es)
         (for/fold ([xs empty-set]) ([e (in-list es)])
@@ -8994,10 +8993,11 @@
           [(app ,s ,e0 ,e1 ...)     (Expr* (cons e0 e1))]))
       (Expr e))
     
+    ;; lhs-free? : LFE2+ Expr id-set? -> boolean?
+    ;;   Stop at the first read of a local or enclosing recursive binding.
     (define (lhs-free? e lhs-set)
-      (set-empty? (set-intersection (set-union lhs-set
-                                               (current-letrec-ambient-lhs-set))
-                                    (referenced-vars e))))
+      (define ambient (current-letrec-ambient-lhs-set))
+      (not (any-reference? e (λ (x) (or (set-in? x lhs-set) (set-in? x ambient))))))
 
     ;; discardable-primitive-symbol : LFE2+ Expr -> (or/c symbol? #f)
     ;;   Recognize ordinary primitive references after lexical alpha-renaming.
@@ -9207,7 +9207,7 @@
     (define (classify-clause xs rhs lhs-set referenced assigned)
       (cond
         [(and (for/and ([x (in-list xs)])
-                (and (not (set-in? x referenced))
+                (and (not (free-id-table-ref referenced (variable-id x) #f))
                      (not (var-assigned? assigned x)))))
          'unreferenced]
         [else
@@ -9399,9 +9399,20 @@
     (define (all-assigned-vars body rhs*)
       (set-union (assigned-vars body)
                  (rhs-vars-set rhs* assigned-vars)))
+    ;; all-referenced-vars : LFE2+ Expr (listof LFE2+ Expr) -> free-id-table?
+    ;;   Classification only queries membership. Collect all reads into one
+    ;;   binding-aware table, without building sets for intermediate expressions.
     (define (all-referenced-vars body rhs*)
-      (set-union (referenced-vars body)
-                 (rhs-vars-set rhs* referenced-vars)))
+      (define reads (make-free-id-table))
+      ;; record! : variable? -> #f
+      ;;   Continue the traversal even after seeing a duplicate reference.
+      (define (record! x)
+        (free-id-table-set! reads (variable-id x) #t)
+        #f)
+      (any-reference? body record!)
+      (for ([rhs (in-list rhs*)])
+        (any-reference? rhs record!))
+      reads)
     (define (split-basic-clauses x e assigned)
       (append*
        (for/list ([xs  (in-list x)]
@@ -10106,7 +10117,7 @@
                        [single-used-classified single-used-classified]
                        [single-used-plan single-used-plan])))
       (define initial-state
-        (cons e0 (referenced-vars e0)))
+        (cons e0 (lfe2+-referenced-vars e0)))
       (car
        (for/fold ([state initial-state])
                  ([component (in-list (reverse components))])
