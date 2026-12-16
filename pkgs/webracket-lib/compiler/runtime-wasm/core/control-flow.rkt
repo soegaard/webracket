@@ -11,7 +11,9 @@
          continuation-runtime-symbol-constants
          control-flow-runtime-only-helpers)
 
-(require "../core-helper.rkt")
+(require "../core-helper.rkt"
+         "../case-arm.rkt"
+         "../shared-types.rkt")
 
 ;; control-flow-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare strings used by control-flow helpers.
@@ -235,6 +237,26 @@
                 (unreachable))))
      )))
 
+;; scalar-receiver-calls : -> (listof datum?)
+;;   Pass results straight to a compatible typed entry. The invoker probe
+;;   belongs to the original receiver even when the code comes from an arm.
+(define (scalar-receiver-calls)
+  (for/list ([sig (in-list scalar-signatures)])
+    (define type (scalar-signature-type sig))
+    (define argc (length (scalar-signature-params sig)))
+    (define args
+      (if (= argc 1)
+          '((local.get $vals))
+          (for/list ([i (in-range argc)])
+            `(array.get $Values (ref.cast (ref $Values) (local.get $vals)) (i32.const ,i)))))
+    `(if (i32.and (i32.eq (local.get $n) (i32.const ,argc))
+                  (ref.test (ref ,type) (local.get $code)))
+         (then
+          (global.set $debug-current-procedure (local.get $r))
+          (call $debug-invoke-tick)
+          (return_call_ref ,type (local.get $clos) ,@args
+                           (ref.cast (ref ,type) (local.get $code)))))))
+
 ;; control-flow-all-runtime-helpers : (listof core-runtime-helper?)
 ;;   Enumerate control-flow helpers used by the monolithic runtime.
 (define control-flow-all-runtime-helpers
@@ -242,7 +264,7 @@
    value-expectation-runtime-only-helpers
    (function-forms->runtime-helpers
     'control-flow-runtime-only-helpers
-    '(
+    `(
      (func $values (type $Prim>=0)
            (param $args (ref eq))
            (result      (ref eq))
@@ -308,6 +330,9 @@
            (local $rinv  (ref $ProcedureInvoker))
            (local $vals  (ref eq))
            (local $vals* (ref $Values))
+           (local $clos  (ref $Closure))
+           (local $code  (ref func))
+           ,@case-arm-locals
            (local $args  (ref $Args))
            (local $n     i32)
 
@@ -337,7 +362,22 @@
                                 (global.get $cwv-empty-args)
                                 (local.get $ginv)))
 
-           ;; Step 4: initialize the receiver array on both paths. Keep a
+           ;; Step 4: a scalar result is passed as-is. A one-element bundle
+           ;; (if supplied by a foreign producer) still needs unpacking.
+           (block $generic
+             (br_if $generic (i32.eqz (ref.test (ref $Closure) (local.get $r))))
+             (local.set $n (i32.const 1))
+             (if (ref.test (ref $Values) (local.get $vals))
+                 (then
+                  (local.set $n (array.len (ref.cast (ref $Values) (local.get $vals))))
+                  (br_if $generic (i32.eq (local.get $n) (i32.const 1)))
+                  (br_if $generic (i32.gt_u (local.get $n) (i32.const 3)))))
+             (local.set $clos (ref.cast (ref $Closure) (local.get $r)))
+             ,(select-exact-case-arm '(local.get $n))
+             (local.set $code (struct.get $Closure $code (local.get $clos)))
+             ,@(scalar-receiver-calls))
+
+           ;; Initialize the receiver array on both generic paths. Keep a
            ;; fresh copy so the receiver cannot modify the producer's bundle.
            (local.set $args
              (if (result (ref $Args)) (ref.test (ref $Values) (local.get $vals))
@@ -816,12 +856,17 @@
                                              control-flow-helper-index))
    multiple-value-runtime-only-helper-names)
 
-  (test-case "call-with-values constructs only the receiver arguments"
+  (test-case "call-with-values has typed tail calls and a fresh generic fallback"
     (define form (core-runtime-helper-form control-flow-helper-index '$call-with-values))
     (define body (flatten form))
     (check-equal? (count (lambda (x) (eq? x 'array.new)) body) 1)
     (check-equal? (count (lambda (x) (eq? x 'array.new_fixed)) body) 1)
-    (check-not-false (memq '$cwv-empty-args body)))
+    (check-not-false (memq '$cwv-empty-args body))
+    (check-not-false (memq 'array.copy body))
+    (for ([sig (in-list scalar-signatures)])
+      (check-not-false (memq (scalar-signature-type sig) body)))
+    (check-equal? (count (lambda (x) (eq? x 'return_call_ref)) body)
+                  (add1 (length scalar-signatures))))
 
   (test-case "values needs no temporary argument array"
     ;; tree-contains-args-allocation? : datum? -> boolean?

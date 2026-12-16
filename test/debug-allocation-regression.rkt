@@ -533,6 +533,37 @@
   (printf "Allocation regression artifacts: ~a\n" work)
 
   (for ([lane (in-list '(monolithic split))])
+    (test-case (format "typed case arms preserve captures, order and result counts ~a" lane)
+      (define source (build-path work "case-receivers.rkt"))
+      (write-program source
+        '(let ([k 10])
+           (define (receive gen f) (call-with-values gen f))
+           (define (one f) (f 7))
+           (define (three) (values 1 2 3))
+           (define exact
+             (case-lambda [() k] [(x) (+ k x)] [(x y) (- x y)]
+                          [(x y z) (list k x y z)] [xs 'rest]))
+           (define overlap (case-lambda [(x . xs) xs] [(x) 'late] [(a b c) 'late]))
+           (define later (case-lambda [(x y . xs) 'many] [(x) x]))
+           (define (wrong thunk)
+             (with-handlers ([exn:fail:contract:arity? (lambda (_) 'wrong)]) (thunk)))
+           (list (one exact) (one overlap) (one later)
+                 (receive (lambda () (values)) exact)
+                 (receive (lambda () 7) exact)
+                 (receive (lambda () (values 5 3)) exact)
+                 (receive three exact) (receive three overlap)
+                 (receive three (lambda (x y z) (- z x)))
+                 (receive (lambda () (values 1 2 3 4)) exact)
+                 (receive three list)
+                 (wrong (lambda () (receive three (case-lambda [() 0] [(x) x]))))
+                 (wrong (lambda () (one (case-lambda)))))))
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "case-receivers-~a" lane)) cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout))
+                    '(17 () 7 10 17 2 (10 1 2 3) (2 3) 2 rest (1 2 3) wrong wrong))
+      (check-true (string-contains? wat "(local $arm-index i32)")))
+
     (test-case (format "captured helper shares state and mixed callers retain their worker ~a" lane)
       (define source (build-path work "captured-helper.rkt"))
       (write-program source

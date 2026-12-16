@@ -111,6 +111,7 @@
          "runtime-wasm/direct-arguments.rkt"
          "runtime-wasm/virtual-callbacks.rkt"
          "runtime-wasm/shared-types.rkt"
+         "runtime-wasm/case-arm.rkt"
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
                   defer-private-undefined-diagnostics)
          "private/define-foreign.rkt"
@@ -18924,10 +18925,10 @@
      (for ([v (in-list args)]) (flow-escape! g v))
      unknown]))
 
-;; analyze-procedure-flow : LANF+closure procedure? procedure? -> (values hasheq? hasheq? hasheq?)
+;; analyze-procedure-flow : LANF+closure procedure? procedure? hasheq? -> (values hasheq? hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
 ;;   Opaque consumers include globals, mutation, imports and unsupported calls.
-(define (analyze-procedure-flow tree local? primitive-reference?)
+(define (analyze-procedure-flow tree local? primitive-reference? dispatch-features)
   (define g (make-flow))
   (define vars (make-free-id-table))
   (define labels (make-hasheq))
@@ -18991,7 +18992,10 @@
       [(variable-reference ,s ,vrx) unknown]
       [(closure ,s ,k ,in ,l ,ar ,ae1 ...) (target l)]
       [(case-closure ,s ,in ,l [,ar ,ca] ...)
-       (for ([arm (in-list ca)]) (expose! (sub arm)))
+       ;; Only emit scalar case lookups for arities present in this module.
+       (for ([arm (in-list ca)] [m (in-list ar)])
+         (when (scalar-signature-for m) (hash-set! dispatch-features m #t))
+         (expose! (sub arm)))
        unknown]
       [(let-values ,s ([(,x ...) ,ce] ...) ,e0)
        (for-each bind! x ce) (sub e0)]
@@ -19406,6 +19410,7 @@
     ;; Procedure-object policy can scan the active FFI declarations. Cache
     ;; it per name for this compilation, while checking each binding separately.
     (define flow-objects (make-hasheq))
+    (define dispatch-features (make-hasheq))
     ;; primitive-reference? : variable? -> boolean?
     ;;   Reconstructing a primapp by name requires the canonical core binding.
     ;;   Exclude shadowing definitions, provider aliases and FFI replacements.
@@ -19419,7 +19424,7 @@
       (if (and (eq? (α-rename-mode) 'full)
                (not (current-debug-procedures?)) (not (current-debug-allocations?)))
           (time-gen "procedure-flow"
-            (lambda () (analyze-procedure-flow T local-variable? primitive-reference?)))
+            (lambda () (analyze-procedure-flow T local-variable? primitive-reference? dispatch-features)))
           (values (hasheq) (hasheq) (hasheq))))
     ;; Keep a module-wide limit on extra loop bodies. Spend the budget
     ;; only after the control-flow and operand checks succeed.
@@ -19832,6 +19837,8 @@
     ;; dispatch-function : symbol? symbol? (listof symbol?) -> datum?
     ;;   Tail-call matching scalar code. Pack only the generic fallback.
     (define (dispatch-function label type params)
+      (define argc (length params))
+      (define case? (hash-ref dispatch-features argc #f))
       (define args (for/list ([p (in-list params)]) `(local.get ,p)))
       `(func ,label
              (param $proc (ref $Procedure))
@@ -19839,9 +19846,11 @@
              (result (ref eq))
              (local $clos (ref $Closure))
              (local $code (ref func))
+             ,@(if case? case-arm-locals '())
              (if (ref.test (ref $Closure) (local.get $proc))
                  (then
                   (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))
+                  ,@(if case? (list (select-exact-case-arm `(i32.const ,argc))) '())
                   (local.set $code (struct.get $Closure $code (local.get $clos)))
                   (if (ref.test (ref ,type) (local.get $code))
                       (then
