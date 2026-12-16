@@ -3,9 +3,11 @@
 (require json racket/file racket/list racket/runtime-path racket/string racket/system rackunit
          ;; Track the language dependency even though the CLI loads it dynamically.
          (only-in webracket do)
-         "../../pkgs/webracket-lib/compiler/cli-lib.rkt")
+         "../../pkgs/webracket-lib/compiler/cli-lib.rkt"
+         (only-in "../../pkgs/webracket-lib/compiler/expander.rkt"
+                  call-with-webracket-expansion-batch))
 
-(provide selected-jobs prepare! compile! reader-job?)
+(provide selected-jobs prepare! compile! reader-job? call-with-webracket-expansion-batch)
 
 (define-runtime-path here ".")
 (define-runtime-path root "../..")
@@ -462,17 +464,19 @@
   (define selected (selected-jobs))
   (define cases (for/list ([j (in-list selected)]) (prepare! j work #:batches 36)))
   (define builds (make-hash))
-  (compile! work (job-name (first selected)))
-  ;; Populate the reader provider cache before its first timed compilation.
-  (define reader (findf reader-job? (map job-name selected)))
-  (when (and reader (not (reader-job? (job-name (first selected)))))
-    (compile! work reader))
-  (for ([round (in-range 3)])
-    (define offset (modulo round (length selected)))
-    (for ([j (in-list (append (drop selected offset) (take selected offset)))])
-      (define name (job-name j))
-      (define ms (compile! work name))
-      (hash-update! builds name (lambda (times) (append times (list ms))) '())))
+  (call-with-webracket-expansion-batch
+   (lambda ()
+     (compile! work (job-name (first selected)))
+     ;; Populate the reader provider cache before its first timed compilation.
+     (define reader (findf reader-job? (map job-name selected)))
+     (when (and reader (not (reader-job? (job-name (first selected)))))
+       (compile! work reader))
+     (for ([round (in-range 3)])
+       (define offset (modulo round (length selected)))
+       (for ([j (in-list (append (drop selected offset) (take selected offset)))])
+         (define name (job-name j))
+         (define ms (compile! work name))
+         (hash-update! builds name (lambda (times) (append times (list ms))) '())))))
   (call-with-output-file (build-path work "inputs.json")
     (lambda (out)
       (write-json (hash 'racket (version) 'cases cases 'builds builds) out)))

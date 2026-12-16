@@ -51,8 +51,14 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 | unset | Twelve workloads in the published Hoot comparison |
 | `original` | First seven workloads from tak through nfa |
 
-The test log
-prints the reference results and the path of a JSON receipt under
+The WebRacket runners compile each selection in one trusted expansion batch.
+Warmup and timed builds share the language declarations. Each program still
+gets a new namespace and its own macro state. The compiler checks the loaded
+source and bytecode files before reuse. Restart the batch after changing the
+installation, collection layout or loader policy. The benchmark includes
+these checks in compilation time and excludes the initial warmup.
+
+The test log prints the reference results and the path of a JSON receipt under
 `local/closure-benchmarks/`. The runner removes its generated sources, caches
 and Wasm modules on exit. It leaves the verification tool's shared host cache
 alone. [Baseline measurements](BASELINE.md) cover the original seven programs.

@@ -109,11 +109,13 @@
       (builds names native-build!)))
   (define web
     (parameterize ([current-directory root])
-      ;; The normal first-program warmup covers the shared core runtime.
-      (define reader (findf reader-job? names))
-      (when (and reader (not (reader-job? (car names))))
-        (compile! work reader))
-      (builds names (lambda (name) (compile! work name)))))
+      (call-with-webracket-expansion-batch
+       (lambda ()
+         ;; The normal first-program warmup covers the shared core runtime.
+         (define reader (findf reader-job? names))
+         (when (and reader (not (reader-job? (car names))))
+           (compile! work reader))
+         (builds names (lambda (name) (compile! work name)))))))
   (call-with-output-file "inputs.json"
     (lambda (out)
       (write-json (hash 'cases cases 'racket (version) 'vm (symbol->string (system-type 'vm))
