@@ -21,6 +21,22 @@
      (and (simple? a) (simple? b))]
     [_ (simple? v)]))
 
+;; inline-zero-comparison : datum? -> datum?
+;;   Inline numeric equality with exact zero only for a stable local. Other
+;;   immediates and all heap values still need the original numeric operation.
+(define (inline-zero-comparison rhs)
+  (match rhs
+    [(or `(call $=/2 (local.get ,v) ,(== (Imm 0)))
+         `(call $=/2 ,(== (Imm 0)) (local.get ,v)))
+     (define x `(local.get ,v))
+     `(block $done (result (ref eq))
+        (block $slow
+          (br_if $slow (i32.eqz (ref.test (ref i31) ,x)))
+          (br_if $slow (i32.and (i31.get_s (ref.cast (ref i31) ,x)) (i32.const 1)))
+          (br $done (select (result (ref eq)) ,(Imm #t) ,(Imm #f) (ref.eq ,x ,(Imm 0)))))
+        ,rhs)]
+    [_ rhs]))
+
 ;; compress-pending-calls : datum? -> (or/c #f datum?)
 ;;   For one nested self-call followed by f(saved, result), represent a
 ;;   run of identical pending calls with one argument and an unsigned count.
@@ -83,7 +99,9 @@
                ,@(again key `(local.get ,r)))]
            [`(block (result (ref eq)) (block (local.set ,v ,rhs)) ,next)
             (unless (and (hash-has-key? locals v) (single? rhs)) (decline))
-            `(block (result (ref eq)) (block (local.set ,v ,rhs)) ,(lower next))]
+            `(block (result (ref eq))
+               (block (local.set ,v ,(inline-zero-comparison rhs)))
+               ,(lower next))]
            [`(block (result (ref eq)) ,next) (lower next)]
            [`(if (result (ref eq)) (ref.eq ,v (global.get $false)) (then ,yes) (else ,no))
             (unless (simple? v) (decline))
