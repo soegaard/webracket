@@ -1801,6 +1801,19 @@
         (define start (caar (regexp-match-positions #rx"[(]func [$]sqrt " wat)))
         (define body (substring wat start (+ start 1500)))
         (check-regexp-match #rx"f64[.]sqrt .*call [$]exact-rational[?]/i32" body))
+      (test-case "binary comparisons preserve signed order, mixed numbers and contracts"
+        (void
+         (check-program
+          work "binary-comparison-boundaries"
+          '(let ()
+             (define (compare x y)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+                 (list (= x y) (< x y) (> x y) (<= x y) (>= x y))))
+             (list (compare -536870912 536870911) (compare -1 -1) (compare 0 -1)
+                   (compare -536870913 -536870912) (compare 536870911 536870912)
+                   (compare 1/2 0.5) (compare -0.0 0) (compare 3 +nan.0)
+                   (= 1+2i 1+2i) (compare 1+2i 1) (compare #f 0)
+                   (compare 0 #t) (compare 'bad 2) (compare 2 'bad))))))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"

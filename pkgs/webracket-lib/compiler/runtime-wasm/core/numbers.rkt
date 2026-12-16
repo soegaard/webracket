@@ -4937,6 +4937,19 @@
               (unreachable))
      )))
 
+;; fixnum-pair-guard : (listof datum?) -> datum?
+;;   Extract both signed tags once. Run body only for two even i31 values.
+;;   The caller provides $x, $y and the i32 locals $x/tag and $y/tag.
+(define (fixnum-pair-guard body)
+  `(if (i32.and (ref.test (ref i31) (local.get $x))
+                (ref.test (ref i31) (local.get $y)))
+       (then
+        (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+        (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+        (if (i32.eqz (i32.and (i32.or (local.get $x/tag) (local.get $y/tag))
+                              (i32.const ,fixnum-mask)))
+            (then ,@body)))))
+
 ;; generic-arithmetic-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for generic arithmetic helpers.
 (define generic-arithmetic-runtime-only-helper-names
@@ -4975,10 +4988,15 @@
     $lcm/2
     $lcm
     $=/2
+    $=/2.slow
     $</2
+    $</2.slow
     $>/2
+    $>/2.slow
     $<=/2
+    $<=/2.slow
     $>=/2
+    $>=/2.slow
     $=
     $<
     $>
@@ -6248,7 +6266,23 @@
              ;; gencmp : symbol? symbol? symbol? symbol? symbol? -> list?
              ;;   Compare tagged fixnums directly and dispatch other number types.
              (define (gencmp cmp who expected op flcmp)
-               `(func ,cmp
+               (define slow (string->symbol (~a cmp ".slow")))
+               ;; Equal tag bits and a positive scale preserve signed order.
+               (define compare
+                 `(return (select (result (ref eq)) (global.get $true) (global.get $false)
+                                  (,op (local.get $x/tag) (local.get $y/tag)))))
+               (list
+                `(func ,cmp (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+                       (local $x/tag i32)
+                       (local $y/tag i32)
+                       ,(fixnum-pair-guard (list compare))
+                       (return_call ,slow (local.get $x) (local.get $y)))
+                (generic-comparison slow who expected op flcmp)))
+
+             ;; generic-comparison : symbol? symbol? symbol? symbol? symbol? -> datum?
+             ;;   Classify mixed operands and handle unordered comparisons and errors.
+             (define (generic-comparison slow who expected op flcmp)
+               `(func ,slow
                       (param $x (ref eq))
                       (param $y (ref eq))
                       (result   (ref eq))
@@ -6266,15 +6300,8 @@
                       (local $cmp/i32 i32)
                       (local $x-fl    (ref null $Flonum))
                       (local $y-fl    (ref null $Flonum))
-                      ;; Equal tag bits and a positive scale preserve signed order.
                       (local.set $x/is-fx (call $fx?/i32 (local.get $x)))
                       (local.set $y/is-fx (call $fx?/i32 (local.get $y)))
-                      (if (i32.and (local.get $x/is-fx) (local.get $y/is-fx))
-                          (then
-                           (return
-                            (select (result (ref eq)) (global.get $true) (global.get $false)
-                                    (,op (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                                         (i31.get_s (ref.cast (ref i31) (local.get $y))))))))
                       ,@(if (eq? expected 'number)
                             `((local.set $x/is-complex
                                          (ref.test (ref $Complex) (local.get $x)))
@@ -6404,11 +6431,11 @@
                             (ref.as_non_null (local.get $x-fl))
                             (ref.as_non_null (local.get $y-fl)))))
 
-             (list (gencmp '$=/2  '=  'number 'i32.eq   '$fl=/2)
-                   (gencmp '$</2  '<  'real   'i32.lt_s '$fl</2)
-                   (gencmp '$>/2  '>  'real   'i32.gt_s '$fl>/2)
-                   (gencmp '$<=/2 '<= 'real   'i32.le_s '$fl<=/2)
-                   (gencmp '$>=/2 '>= 'real   'i32.ge_s '$fl>=/2)))
+             (append (gencmp '$=/2  '=  'number 'i32.eq   '$fl=/2)
+                     (gencmp '$</2  '<  'real   'i32.lt_s '$fl</2)
+                     (gencmp '$>/2  '>  'real   'i32.gt_s '$fl>/2)
+                     (gencmp '$<=/2 '<= 'real   'i32.le_s '$fl<=/2)
+                     (gencmp '$>=/2 '>= 'real   'i32.ge_s '$fl>=/2)))
 
          ;; Variadic Number Comparators
          ,@(let ()
@@ -9576,6 +9603,14 @@
   (check-equal?
    (map form-name (generic-arithmetic-runtime-helper-forms number-helper-index))
    generic-arithmetic-runtime-only-helper-names)
+
+  (test-case "binary comparisons reuse both tags and dispatch mixed values out of line"
+    (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))
+    (for ([name '($=/2 $</2 $>/2 $<=/2 $>=/2)])
+      (define code (flatten (findf (lambda (f) (eq? (form-name f) name)) forms)))
+      (check-false (memq '$fx?/i32 code))
+      (check-equal? (count (lambda (op) (eq? op 'i31.get_s)) code) 2)
+      (check-not-false (memq (string->symbol (~a name ".slow")) code))))
 
   (test-case "mixed arithmetic converts each operand directly in its checked branch"
     (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))
