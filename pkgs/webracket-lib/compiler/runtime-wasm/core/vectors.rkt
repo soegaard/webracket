@@ -27,7 +27,7 @@
          vector-runtime-only-helpers)
 
 (require "../core-helper.rkt"
-         (only-in "../../private/wasm-utils.rkt" vector-access-fast-path))
+         (only-in "../../private/wasm-utils.rkt" vector-index-wrapper vector-index-core))
 
 ;; vector-runtime-string-constants : (listof (list/c symbol? string?))
 ;;   Declare string constants used by vector helpers and vector errors.
@@ -1048,11 +1048,13 @@
          (func $vector-ref (type $Prim2)
                (param $v (ref eq)) (param $i (ref eq))
                (result (ref eq))
-               ,@(vector-access-fast-path #f)
-               (call $vector-ref/who
-                     (global.get $symbol:vector-ref)
-                     (local.get $v)
-                     (local.get $i)))
+               ,@(vector-index-wrapper '$vector-ref/i32 #f)
+               (return_call $vector-ref/who
+                            (global.get $symbol:vector-ref)
+                            (local.get $v) (local.get $i)))
+
+         ,(vector-index-core '$vector-ref/i32 #f '$vector-ref/who
+                             #:who '$symbol:vector-ref)
 
 
          (func $vector-set!/checked
@@ -1114,12 +1116,13 @@
                (param $i   (ref eq))
                (param $val (ref eq))
                (result     (ref eq))
-               ,@(vector-access-fast-path #t)
-               (call $vector-set!/who
-                     (global.get $symbol:vector-set!)
-                     (local.get $v)
-                     (local.get $i)
-                     (local.get $val)))
+               ,@(vector-index-wrapper '$vector-set!/i32 #t)
+               (return_call $vector-set!/who
+                            (global.get $symbol:vector-set!)
+                            (local.get $v) (local.get $i) (local.get $val)))
+
+         ,(vector-index-core '$vector-set!/i32 #t '$vector-set!/who
+                             #:who '$symbol:vector-set!)
 
          ;; vector*-length : vector? -> exact-nonnegative-integer?
          ;;   Checked vector length. WebRacket has no vector impersonators yet,
@@ -3485,6 +3488,18 @@
            vector-build-runtime-only-helper-names
            vector-core-operation-runtime-only-helper-names
            vector-operation-runtime-only-helper-names))
+
+  (test-case "public vector operations decode once and use their own contract handlers"
+    (for ([entry '($vector-ref $vector-set!)]
+          [core '($vector-ref/i32 $vector-set!/i32)]
+          [handler '($vector-ref/who $vector-set!/who)])
+      (define wrapper (flatten (core-runtime-helper-form vector-helper-index entry)))
+      (define body    (flatten (core-runtime-helper-form vector-helper-index core)))
+      (check-not-false (memq core wrapper))
+      (check-not-false (memq handler wrapper))
+      (check-false (memq 'i31.get_s body))
+      (check-not-false (memq 'i32.lt_u body))
+      (check-not-false (memq handler body))))
 
   (check-equal?
    (map form-name

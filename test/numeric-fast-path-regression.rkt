@@ -145,7 +145,8 @@
      (list (access v 0) (access v 1) (access '#(immutable) 0)
            (access v -1) (access v 2) (access v #f) (access v #\a)
            (access v 0.0) (access v 1099511627776) (access v -1099511627776)
-           (access (vector) 0) (access 'bad 0) v)))
+           (access v -536870912) (access v 536870911) (access v 1/2)
+           (access (vector) 0) (access 'bad 0) (access 'bad #f) v)))
 
 (define integer-loop
   '(let ()
@@ -2288,9 +2289,13 @@
         (define result (optimize-numeric-loop body used make-hasheq gensym))
         (check-equal? (caddr result) (caddr body))
         (check-equal? (hash-keys used) '($loop-fx-inc)))
-      (test-case "checked vector reads, writes and fallback indices"
-        (define wat (check-program work "vectors" vectors))
-        (check-false (regexp-match? #rx"[(]func [$]loop-" wat)))
+      (test-case "public vector reads and writes preserve signed indices and contract errors"
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "vectors" "vectors-full") vectors split?))
+          (check-false (regexp-match? #rx"[(]func [$]loop-" wat))
+          (unless split?
+            (check-regexp-match #rx"return_call [$]vector-ref/i32 " wat)
+            (check-regexp-match #rx"return_call [$]vector-set!/i32 " wat))))
       (test-case "dynamic vector indices share a checked signed i32 core"
         (define program
           '(let ()

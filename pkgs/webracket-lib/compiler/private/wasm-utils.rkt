@@ -93,8 +93,8 @@
                                  (,op ,(payload x) ,(payload y)))))))
 
 ;; vector-access-fast-path : boolean? [#:unboxed? boolean?] -> (listof datum?)
-;;   Check the vector, bounds and write permission. Runtime primitives take
-;;   a tagged $i by default. Private cores take an already decoded $idx.
+;;   Check the vector, bounds and write permission. Instrumented loops take
+;;   a tagged $i. Both runtime and private i32 cores take a decoded $idx.
 (define (vector-access-fast-path write? #:unboxed? [unboxed? #f])
   (define vec '(ref.cast (ref $Vector) (local.get $v)))
   (define vector? '(ref.test (ref $Vector) (local.get $v)))
@@ -121,3 +121,31 @@
                   '(then (array.set $Array (local.get $arr) (local.get $idx) (local.get $val))
                          (return (global.get $void)))
                   '(then (return (array.get $Array (local.get $arr) (local.get $idx))))))))))
+
+;; vector-index-wrapper : symbol? boolean? -> (listof datum?)
+;;   Forward signed fixnums to the core. Leave other indices intact for
+;;   the primitive so it can check the original arguments in Racket order.
+(define (vector-index-wrapper core write?)
+  `((local $idx/tag i32)
+    (if (ref.test (ref i31) (local.get $i))
+        (then
+         (local.set $idx/tag (i31.get_s (ref.cast (ref i31) (local.get $i))))
+         (if (i32.eqz (i32.and (local.get $idx/tag) (i32.const ,fixnum-mask)))
+             (then
+              (return_call ,core (local.get $v)
+                           (i32.shr_s (local.get $idx/tag) (i32.const ,fixnum-shift))
+                           ,@(if write? '((local.get $val)) '()))))))))
+
+;; vector-index-core : symbol? boolean? symbol? [#:who (or/c #f symbol?)] -> datum?
+;;   Restore the signed fixnum only on failure. Runtime entries supply a
+;;   procedure name to /who. Loop cores call the public primitive directly.
+(define (vector-index-core core write? fallback #:who [who #f])
+  `(func ,core (param $v (ref eq)) (param $idx i32)
+         ,@(if write? '((param $val (ref eq))) '())
+         (result (ref eq))
+         ,@(vector-access-fast-path write? #:unboxed? #t)
+         (return_call ,fallback
+                      ,@(if who `((global.get ,who)) '())
+                      (local.get $v)
+                      (ref.i31 (i32.shl (local.get $idx) (i32.const ,fixnum-shift)))
+                      ,@(if write? '((local.get $val)) '()))))

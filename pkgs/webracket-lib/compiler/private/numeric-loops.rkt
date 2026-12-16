@@ -8,7 +8,7 @@
          "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum
-                  fixnum-mask fixnum-shift))
+                  fixnum-shift))
 (provide specialize-recursive-arithmetic optimize-numeric-loop numeric-loop-helpers shared-vector-helpers
          specialize-late-arithmetic specialize-uniform-fixnums specialize-vector-indices)
 
@@ -584,32 +584,6 @@
                 f)
               (cdr rewritten))])]))
 
-;; vector-index-wrapper : symbol? boolean? -> (listof datum?)
-;;   Forward signed fixnums to the core. Leave other indices intact for
-;;   the primitive so it can check the original arguments in Racket order.
-(define (vector-index-wrapper name write?)
-  `((local $idx/tag i32)
-    (if (ref.test (ref i31) (local.get $i))
-        (then
-         (local.set $idx/tag (i31.get_s (ref.cast (ref i31) (local.get $i))))
-         (if (i32.eqz (i32.and (local.get $idx/tag) (i32.const ,fixnum-mask)))
-             (then
-              (return_call ,(vector-core-name name) (local.get $v)
-                           (i32.shr_s (local.get $idx/tag) (i32.const ,fixnum-shift))
-                           ,@(if write? '((local.get $val)) '()))))))))
-
-;; vector-index-core : symbol? symbol? -> datum?
-;;   Reconstruct the exact tagged index only on the generic fallback.
-(define (vector-index-core target name)
-  (define write? (eq? target '$vector-set!))
-  `(func ,(vector-core-name name) (param $v (ref eq)) (param $idx i32)
-         ,@(if write? '((param $val (ref eq))) '())
-         (result (ref eq))
-         ,@(vector-access-fast-path write? #:unboxed? #t)
-         (return_call ,target (local.get $v)
-                      (ref.i31 (i32.shl (local.get $idx) (i32.const ,fixnum-shift)))
-                      ,@(if write? '((local.get $val)) '()))))
-
 ;; arithmetic-and-vector-helpers : hash? -> (listof datum?)
 ;;   Generate the requested flonum and checked vector operations.
 (define (arithmetic-and-vector-helpers used)
@@ -632,7 +606,7 @@
              (result (ref eq))
              ,@(cond
                  [op     (list (flonum-binary-fast-path op read-payload))]
-                 [split? (vector-index-wrapper name write?)]
+                 [split? (vector-index-wrapper (vector-core-name name) write?)]
                  [else   (vector-access-fast-path write?)])
              (return_call ,target ,@(for/list ([arg (in-list args)]) `(local.get ,arg))))))
   (append
@@ -642,7 +616,8 @@
        '())
    operations
    (for/list ([spec (in-list requested)] #:when (and split? (not (caddr spec))))
-     (vector-index-core (car spec) (cadr spec)))))
+     (match-define (list target name _) spec)
+     (vector-index-core (vector-core-name name) (eq? target '$vector-set!) target))))
 
 ;; A product keeps its original boxed local on the generic path. The flag
 ;; distinguishes this from the f64 path even for signed zero and NaNs.
