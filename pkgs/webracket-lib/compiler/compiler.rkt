@@ -3197,7 +3197,9 @@
     (with-output-language (LFE Expr)
       (syntax-parse E #:literal-sets (kernel-literals)
         [x:id                                      `,(variable (rewrite-kernel-identifier #'x))]
-        [c #:when (constant? (syntax->datum #'c))  `(quote ,E ,(Datum E #'c))]
+        ;; Only atoms pass constant?. Converting every compound expression to
+        ;; a datum here would repeatedly traverse its subexpressions.
+        [c #:when (constant? (syntax-e #'c))       `(quote ,E ,(Datum E #'c))]
         [(if e0 e1 e2)                             `(if ,E ,(Expr #'e0) ,(Expr #'e1) ,(Expr #'e2))]
         [(begin  e0 e1 ...)                        `(begin  ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
         [(begin0 e0 e1 ...)                        `(begin0 ,E ,(Expr #'e0) ,(Expr* #'(e1 ...)) ...)]
@@ -3467,6 +3469,15 @@
       [(pair? x)     (cons (unparse-all (car x))
                            (unparse-all (cdr x)))]
       [else          x]))
+
+(module+ test
+  ;; Exercise bare constants, nested expressions and explicit quotations
+  ;; separately. Expansion would wrap the bare constants in quote.
+  (check-equal?
+   (unparse-all (unparse-LFE (parse #'(if #t (#%plain-app + 1/2 2) '(a #(3 b))))))
+   '(if '#t (+ '1/2 '2) '(a #(3 b))))
+  (check-exn #rx"unsupported Wasm quotation: host procedure"
+             (λ () (parse #`(quote (a #,add1))))))
 
 #;(module+ test
   (let ([test (λ (stx) (unparse-all (unparse-LFE (parse (expand-syntax stx)))))])
