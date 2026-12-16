@@ -2316,19 +2316,23 @@
 ; set these in compiler3.rkt instead.
 ; (define macro-introduced '(call-handled-body check-struct-type))
 
+;; primitive? : any/c -> boolean?
+;;   Recognize registered primitive names and enabled private debug names.
 (define (primitive? v)
-  (and (or (and (syntax? v)   (primitive? (syntax-e v)))
-           (and (variable? v) (primitive? (variable-id v)))
-           (and (current-internal-treelist-debug-shape?)
-                (eq? v internal-treelist-debug-shape-symbol))
-           (and (current-internal-immutable-hash-debug-shape?)
-                (eq? v internal-immutable-hash-debug-shape-symbol))
-           (and (current-internal-immutable-hash-debug-shape?)
-                (eq? v internal-immutable-hamt-packed-bits-symbol))
-           (and (current-internal-immutable-hash-debug-shape?)
-                (eq? v internal-immutable-hash-root-metadata-symbol))
-           (set-member? primitives-set v))
-       #t))
+  ;; Only symbols are registered. Return the recursive result even on a miss
+  ;; and consult the debug parameters only for their corresponding names.
+  (cond
+    [(syntax? v)   (primitive? (syntax-e v))]
+    [(variable? v) (primitive? (variable-id v))]
+    [(symbol? v)
+     (or (set-member? primitives-set v)
+         (and (eq? v internal-treelist-debug-shape-symbol)
+              (current-internal-treelist-debug-shape?) #t)
+         (and (or (eq? v internal-immutable-hash-debug-shape-symbol)
+                  (eq? v internal-immutable-hamt-packed-bits-symbol)
+                  (eq? v internal-immutable-hash-root-metadata-symbol))
+              (current-internal-immutable-hash-debug-shape?) #t))]
+    [else #f]))
 
 ;; primitive-symbol : any/c -> (or/c symbol? #f)
 ;;   Extract the surface symbol used for primitive ownership decisions.
