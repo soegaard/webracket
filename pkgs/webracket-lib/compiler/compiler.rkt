@@ -2803,9 +2803,6 @@
         (syntax-parse stx
       #:literal-sets (kernel-literals) ; #%plain-app quote let-values
       #:literals (continuation-mark-set-first break-enabled-key)
-      ;; Task 2 
-      #;[x:id (rewrite-kernel-identifier #'x)]
-      ;; Task 1
       [(let-values ([(pred/handler ...) pred/handler-expr] ...)
          (let-values (((bpz)
                        (#%plain-app continuation-mark-set-first
@@ -2840,7 +2837,14 @@
       [_ #f])))
 
   (define (walk stx)
-    (define rewritten (rewrite-with-handlers stx))
+    ;; All three handler patterns start with the kernel let-values binding.
+    ;; Skip only the match here, since children can still contain handlers.
+    (define form (syntax-e stx))
+    (define rewritten
+      (and (pair? form)
+           (identifier? (car form))
+           (free-identifier=? (car form) #'let-values)
+           (rewrite-with-handlers stx)))
     (cond
       [rewritten rewritten]
       [else
@@ -2873,6 +2877,23 @@
         [_ stx])]))
 
   (walk stx))
+
+(module+ test
+  (require (only-in racket/base [let-values renamed-let-values]))
+  ;; handler-form : identifier? -> syntax?
+  ;;   Build the handler expansion with a chosen outer binding.
+  (define (handler-form head)
+    #`(#,head ([(with-handlers-predicate1) pred]
+              [(with-handlers-handler1) handler])
+        (let-values ([(bpz) (#%plain-app continuation-mark-set-first '#f break-enabled-key)])
+          (#%plain-app call-handled-body bpz select-handlers thunk))))
+  (define nested-handler (handler-form #'renamed-let-values))
+  (check-equal?
+   (syntax->datum (unexpand #`(if test #,nested-handler other)))
+   '(if test (#%plain-app catch* (#%plain-app list pred) (#%plain-app list handler) thunk) other))
+  (check-eq? (syntax-property (unexpand nested-handler) 'source-stx) nested-handler)
+  (define unrelated-form (handler-form (datum->syntax #f 'let-values)))
+  (check-eq? (unexpand unrelated-form) unrelated-form))
 
 ;;;
 ;;; Renaming of exception structures
