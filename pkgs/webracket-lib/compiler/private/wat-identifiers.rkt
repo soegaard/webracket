@@ -39,12 +39,20 @@
      (write-char #\" b)
      (get-output-string b)]))
 
-;; make-wat-symbol-formatter : -> (symbol? -> string?)
-;;   Format each symbol once per write without retaining names across modules.
+;; make-wat-symbol-formatter : -> (symbol? -> bytes?)
+;;   Quote and encode each symbol once, without retaining names across modules.
 (define (make-wat-symbol-formatter)
   (define tokens (make-hasheq))
   (lambda (sym)
-    (hash-ref! tokens sym (lambda () (format-wat-token (symbol->string sym))))))
+    (cond
+      [(hash-ref tokens sym #f)]
+      [else
+       (define token (string->bytes/utf-8 (format-wat-token (symbol->string sym))))
+       (hash-set! tokens sym token)
+       token])))
+
+;; A custom port write handler may override how integers are printed.
+(define default-writer (port-write-handler (open-output-bytes)))
 
 ;; write-wat-string : string? output-port? -> void?
 ;;   Write one WAT string literal using WAT byte/control escapes.
@@ -70,6 +78,7 @@
 ;;   Write compact folded WAT directly, avoiding a second identifier rewrite pass.
 (define (write-compact-wat wat out)
   (define symbol-token (make-wat-symbol-formatter))
+  (define decimal? (eq? (port-write-handler out) default-writer))
   ;; write-list : pair? -> void?
   ;;   Write a folded form using single bytes for its ASCII delimiters.
   (define (write-list xs)
@@ -92,7 +101,11 @@
   (define (write-one v)
     (cond
       [(syntax? v) (write-one (syntax->datum v))]
-      [(symbol? v) (void (write-string (symbol-token v) out))]
+      [(symbol? v) (void (write-bytes (symbol-token v) out))]
+      [(and decimal? (fixnum? v))
+       (cond
+         [(<= 0 v 9) (write-byte (+ (char->integer #\0) v) out)]
+         [else (void (write-bytes (string->bytes/utf-8 (number->string v)) out))])]
       [(string? v) (write-wat-string v out)]
       [(pair? v)   (write-list v)]
       [(null? v)   (display "()" out)]
@@ -300,7 +313,7 @@
   (get-output-string out))
 
 (module+ test
-  (require rackunit)
+  (require rackunit racket/fixnum)
 
   ;; compact : any/c -> string?
   ;;   Check the writer contract for both standalone values and folded forms.
@@ -312,13 +325,28 @@
   (test-case "formatted names are reused only within a single writer"
     (define token (make-wat-symbol-formatter))
     (define id (string->symbol "$non ascii λ"))
-    (define first (token id))
+    (define encoded (token id))
+    (check-true (bytes? encoded))
+    (define first (bytes->string/utf-8 encoded))
     (check-equal? first "$\"non ascii λ\"")
-    (check-eq? (token id) first)
-    (check-not-eq? ((make-wat-symbol-formatter) id) first)
+    (check-eq? (token id) encoded)
+    (check-not-eq? ((make-wat-symbol-formatter) id) encoded)
     (check-equal? (compact id) first)
     (check-equal? (compact (list id (list 'call (datum->syntax #f id)) id))
                   "($\"non ascii λ\" (call $\"non ascii λ\") $\"non ascii λ\")"))
+
+  (test-case "compact integers match write across digit and fixnum boundaries"
+    (define values
+      (list (most-negative-fixnum) -100 -10 -1 0 1 9 10 99 100
+            (most-positive-fixnum) (expt 2 80) -0.0 +inf.0 +nan.0))
+    (check-equal? (compact values) (format "~s" values))
+    (check-equal? (compact (datum->syntax #f -17)) "-17"))
+
+  (test-case "a custom write handler still receives integer literals"
+    (define out (open-output-bytes))
+    (port-write-handler out (lambda (x p) (fprintf p "<~a>" x)))
+    (write-compact-wat '(i32.const 0 -12) out)
+    (check-equal? (get-output-bytes out) #"(i32.const <0> <-12>)"))
 
   (test-case "cached symbols retain identifier escapes and literal strings retain byte escapes"
     (define name "$x\"\\\t\u007f")
