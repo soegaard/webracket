@@ -514,6 +514,15 @@
   (for ([j (in-list selected)])
     (define row (hash-ref (hash-ref report 'cases) (job-name j)))
     (check-equal? (hash-ref row 'iterations) (job-iterations j))
+    ;; Reading through the shared provider must reach the unary case arm
+    ;; without packing arguments in the client, provider or runtime.
+    (when (memq (job-name j) '(sum1 read1))
+      (check-true (hash-has-key? row 'provider))
+      (define counts (hash-ref row 'counts))
+      (check-equal? (for/sum ([(key count) (in-hash counts)]
+                              #:when (string-suffix? (symbol->string key) ".alloc.array.$Args"))
+                      count)
+                    0 (symbol->string (job-name j))))
     (define samples (hash-ref row 'batches_ms))
     (check-equal? (map length samples) '(36 36 36))
     (check-equal? (hash-ref row 'run_ms)
