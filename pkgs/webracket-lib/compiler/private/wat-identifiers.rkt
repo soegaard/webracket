@@ -14,42 +14,37 @@
   (and (<= #x21 i #x7e) ; printable ASCII without space
        (not (memq c '(#\" #\, #\; #\( #\) #\[ #\] #\{ #\})))))
 
-;; valid-unquoted-id-token? : string? -> boolean?
-;;   Check whether token is a valid unquoted WAT identifier token.
-(define (valid-unquoted-id-token? token)
-  (and (> (string-length token) 1)
-       (char=? (string-ref token 0) #\$)
-       (for/and ([c (in-string (substring token 1))])
-         (wat-unquoted-idchar? c))))
-
-;; escape-quoted-id-name : string? -> string?
-;;   Escape a WAT quoted identifier payload.
-(define (escape-quoted-id-name name)
-  (define b (open-output-string))
-  (for ([c (in-string name)])
-    (cond
-      [(char=? c #\\) (display "\\\\" b)]
-      [(char=? c #\") (display "\\\"" b)]
-      [else
-       (define i (char->integer c))
-       (if (or (< i 32) (= i 127))
-           (display (~a "\\u{" (number->string i 16) "}") b)
-           (write-char c b))]))
-  (get-output-string b))
-
-;; write-wat-symbol : symbol? output-port? -> void?
-;;   Write one compact WAT symbol, quoting invalid `$` identifiers.
-(define (write-wat-symbol sym out)
-  (define token (symbol->string sym))
+;; format-wat-token : string? -> string?
+;;   Quote invalid dollar identifiers and leave other WAT tokens unchanged.
+(define (format-wat-token token)
   (cond
-    [(and (positive? (string-length token))
-          (char=? (string-ref token 0) #\$)
-          (not (valid-unquoted-id-token? token)))
-     (display "$\"" out)
-     (display (escape-quoted-id-name (substring token 1)) out)
-     (display "\"" out)]
+    [(or (zero? (string-length token))
+         (not (char=? (string-ref token 0) #\$))
+         (and (> (string-length token) 1)
+              (for/and ([c (in-string token 1)])
+                (wat-unquoted-idchar? c))))
+     token]
     [else
-     (display token out)]))
+     (define b (open-output-string))
+     (display "$\"" b)
+     (for ([c (in-string token 1)])
+       (cond
+         [(char=? c #\\) (display "\\\\" b)]
+         [(char=? c #\") (display "\\\"" b)]
+         [else
+          (define i (char->integer c))
+          (if (or (< i 32) (= i 127))
+              (display (~a "\\u{" (number->string i 16) "}") b)
+              (write-char c b))]))
+     (write-char #\" b)
+     (get-output-string b)]))
+
+;; make-wat-symbol-formatter : -> (symbol? -> string?)
+;;   Format each symbol once per write without retaining names across modules.
+(define (make-wat-symbol-formatter)
+  (define tokens (make-hasheq))
+  (lambda (sym)
+    (hash-ref! tokens sym (lambda () (format-wat-token (symbol->string sym))))))
 
 ;; write-wat-string : string? output-port? -> void?
 ;;   Write one WAT string literal using WAT byte/control escapes.
@@ -74,25 +69,30 @@
 ;; write-compact-wat : any/c output-port? -> void?
 ;;   Write compact folded WAT directly, avoiding a second identifier rewrite pass.
 (define (write-compact-wat wat out)
+  (define symbol-token (make-wat-symbol-formatter))
+  ;; write-list : pair? -> void?
+  ;;   Write a folded form using single bytes for its ASCII delimiters.
   (define (write-list xs)
-    (display "(" out)
+    (write-byte (char->integer #\() out)
     (let loop ([xs xs] [first? #t])
       (cond
         [(null? xs)
-         (display ")" out)]
+         (write-byte (char->integer #\)) out)]
         [(pair? xs)
          (unless first?
-           (display " " out))
+           (write-byte (char->integer #\space) out))
          (write-one (car xs))
          (loop (cdr xs) #f)]
         [else
          (display " . " out)
          (write-one xs)
-         (display ")" out)])))
+         (write-byte (char->integer #\)) out)])))
+  ;; write-one : any/c -> void?
+  ;;   Emit one datum, preserving the distinct escaping rules for string literals.
   (define (write-one v)
     (cond
       [(syntax? v) (write-one (syntax->datum v))]
-      [(symbol? v) (write-wat-symbol v out)]
+      [(symbol? v) (void (write-string (symbol-token v) out))]
       [(string? v) (write-wat-string v out)]
       [(pair? v)   (write-list v)]
       [(null? v)   (display "()" out)]
@@ -115,30 +115,6 @@
         (char=? c #\))
         (char=? c #\")
         (char=? c #\;)))
-
-  (define (wat-unquoted-idchar? c)
-    (define i (char->integer c))
-    (and (<= #x21 i #x7e) ; printable ASCII without space
-         (not (memq c '(#\" #\, #\; #\( #\) #\[ #\] #\{ #\})))))
-
-  (define (valid-unquoted-id-token? token)
-    (and (> (string-length token) 1)
-         (char=? (string-ref token 0) #\$)
-         (for/and ([c (in-string (substring token 1))])
-           (wat-unquoted-idchar? c))))
-
-  (define (escape-quoted-id-name name)
-    (define b (open-output-string))
-    (for ([c (in-string name)])
-      (cond
-        [(char=? c #\\) (display "\\\\" b)]
-        [(char=? c #\") (display "\\\"" b)]
-        [else
-         (define i (char->integer c))
-         (if (or (< i 32) (= i 127))
-             (display (~a "\\u{" (number->string i 16) "}") b)
-             (write-char c b))]))
-    (get-output-string b))
 
   (let loop ([i 0] [state 'code] [comment-depth 0] [escaped? #f])
     (cond
@@ -211,11 +187,7 @@
                          (delimiter? (ch k)))
                      k
                      (find-end (add1 k)))))
-             (define token (substring s i j))
-             (if (valid-unquoted-id-token? token)
-                 (emit token)
-                 (let ([name (substring token 1)])
-                   (emit (~a "$\"" (escape-quoted-id-name name) "\""))))
+             (emit (format-wat-token (substring s i j)))
              (loop j 'code comment-depth #f)])]
 
          [else
@@ -235,30 +207,6 @@
         (char=? c #\")
         (char=? c #\;)))
 
-  (define (wat-unquoted-idchar? c)
-    (define i (char->integer c))
-    (and (<= #x21 i #x7e) ; printable ASCII without space
-         (not (memq c '(#\" #\, #\; #\( #\) #\[ #\] #\{ #\})))))
-
-  (define (valid-unquoted-id-token? token)
-    (and (> (string-length token) 1)
-         (char=? (string-ref token 0) #\$)
-         (for/and ([c (in-string (substring token 1))])
-           (wat-unquoted-idchar? c))))
-
-  (define (escape-quoted-id-name name)
-    (define b (open-output-string))
-    (for ([c (in-string name)])
-      (cond
-        [(char=? c #\\) (display "\\\\" b)]
-        [(char=? c #\") (display "\\\"" b)]
-        [else
-         (define i (char->integer c))
-         (if (or (< i 32) (= i 127))
-             (display (~a "\\u{" (number->string i 16) "}") b)
-             (write-char c b))]))
-    (get-output-string b))
-
   (define (peek-next)
     (peek-char in))
 
@@ -274,11 +222,7 @@
                   (delimiter? next))
         (write-char (read-next) token-out)
         (loop)))
-    (define token (get-output-string token-out))
-    (if (valid-unquoted-id-token? token)
-        (emit token)
-        (let ([name (substring token 1)])
-          (emit (~a "$\"" (escape-quoted-id-name name) "\"")))))
+    (emit (format-wat-token (get-output-string token-out))))
 
   (let loop ([state 'code] [comment-depth 0] [escaped? #f])
     (define c (read-next))
@@ -357,6 +301,41 @@
 
 (module+ test
   (require rackunit)
+
+  ;; compact : any/c -> string?
+  ;;   Check the writer contract for both standalone values and folded forms.
+  (define (compact v)
+    (define out (open-output-bytes))
+    (check-true (void? (write-compact-wat v out)))
+    (bytes->string/utf-8 (get-output-bytes out)))
+
+  (test-case "formatted names are reused only within a single writer"
+    (define token (make-wat-symbol-formatter))
+    (define id (string->symbol "$non ascii λ"))
+    (define first (token id))
+    (check-equal? first "$\"non ascii λ\"")
+    (check-eq? (token id) first)
+    (check-not-eq? ((make-wat-symbol-formatter) id) first)
+    (check-equal? (compact id) first)
+    (check-equal? (compact (list id (list 'call (datum->syntax #f id)) id))
+                  "($\"non ascii λ\" (call $\"non ascii λ\") $\"non ascii λ\")"))
+
+  (test-case "cached symbols retain identifier escapes and literal strings retain byte escapes"
+    (define name "$x\"\\\t\u007f")
+    (define id (string->uninterned-symbol name))
+    (define quoted "$\"x\\\"\\\\\\u{9}\\u{7f}\"")
+    (check-equal? (compact (list id name id))
+                  (string-append "(" quoted " \"$x\\\"\\\\\\09\\7f\" " quoted ")"))
+    (check-equal? (compact '$) "$\"\"")
+    (check-equal? (compact '($ok () ($ok . $ok))) "($ok () ($ok . $ok))"))
+
+  (test-case "text and stream rewriting agree on identifier boundaries"
+    (define source "(func $a[1] $a[1] $λ $ok $ (data \"$a[1]\") (; $a[1] ;) $\"passed through\")")
+    (define expected "(func $\"a[1]\" $\"a[1]\" $\"λ\" $ok $\"\" (data \"$a[1]\") (; $a[1] ;) $\"passed through\")")
+    (define out (open-output-string))
+    (rewrite-wat-identifiers-from-port (open-input-string source) out)
+    (check-equal? (get-output-string out) expected)
+    (check-equal? (rewrite-wat-identifiers source) expected))
 
   (check-equal? (rewrite-wat-identifiers "(func $ok)")
                 "(func $ok)")
