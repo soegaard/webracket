@@ -7,7 +7,7 @@
          (only-in "../../pkgs/webracket-lib/compiler/expander.rkt"
                   call-with-webracket-expansion-batch))
 
-(provide selected-jobs prepare! compile! reader-job? call-with-webracket-expansion-batch)
+(provide selected-jobs native-requires prepare! compile! reader-job? call-with-webracket-expansion-batch)
 
 (define-runtime-path here ".")
 (define-runtime-path root "../..")
@@ -194,6 +194,35 @@
         (job 'sieve       1 '() '(sieve 16))
         (job 'strcat      1 '() '(strcat 4096))))
 
+(define racket3-jobs
+  (list (job 'nbody-struct       1 '() '(orbit-check 1000))
+        (job 'nbody-flvector     1 '() '(orbit-check 1000))
+        (job 'binarytrees-struct 1 '() '(tree-checks 10))
+        (job 'mandelbrot-generic 1 '() '(bytes=? (bitmap 101) expected-bitmap))
+        (job 'hash-remove        1 '() '(hash-count (add-remove 4096)))
+        (job 'hash-iterate       1 '() '(hash-count (iterate-table 500 100)))))
+
+;; native-requires : symbol? -> list?
+;;   Use the original unsafe Racket bindings for the two specialized kernels.
+(define (native-requires name)
+  (case name
+    [(binarytrees-struct) '((only-in racket/unsafe/ops unsafe-fx= unsafe-fx+ unsafe-fx- unsafe-fx*))]
+    [(nbody-flvector)
+     '((only-in racket/flonum flvector)
+       (only-in racket/unsafe/ops unsafe-fx+ unsafe-fx< unsafe-fx= unsafe-vector*-ref
+                unsafe-flvector-ref unsafe-flvector-set!
+                [unsafe-fl+ fl+] [unsafe-fl- fl-] [unsafe-fl* fl*]
+                [unsafe-fl/ fl/] [unsafe-flsqrt flsqrt]))]
+    [else '()]))
+
+;; reference-namespace : symbol? -> namespace?
+;;   Match the preamble of the serialized native module.
+(define (reference-namespace name)
+  (define ns (make-base-namespace))
+  (unless (null? (native-requires name))
+    (eval `(require ,@(native-requires name)) ns))
+  ns)
+
 ;; kernel-forms : symbol? -> list?
 ;;   Share the Boyer database and prover, replacing only the two rewriting procedures.
 (define (kernel-forms name)
@@ -215,6 +244,8 @@
   (define bindings
     (append forms (job-setup j)
             (case name
+              [(mandelbrot-generic)
+               `((define expected-bitmap ,(file->bytes (build-path here "kernels" "mandelbrot-generic.pbm"))))]
               [(parsing) `((define input ,(file->string boyer-source)))]
               [(sum1)    `((define input ,(file->string (build-path here "kernels" "sum1.data"))))]
               [(read1)   `((define input ,(string-append (file->string boyer-source)
@@ -227,7 +258,7 @@
     (if (eq? name 'takr)
         `(begin ,@bindings ,body)
         `(let () ,@bindings ,body)))
-  (define answer (eval (program-body expr) (make-base-namespace)))
+  (define answer (eval (program-body expr) (reference-namespace name)))
   ;; A failed numerical check must never become the reference answer.
   (case name
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
@@ -350,7 +381,10 @@
     [(traverse)  (check-equal? answer (list (* 50 1023) (* 25 6 (quotient (* 1023 1024) 2))))]
     [(collatz)   (check-equal? answer '(177264 2463 209))]
     [(nestedloop) (check-equal? answer (make-list 2 (expt 8 6)))]
-    [(binarytrees) (check-equal? answer '(-1 -2048 -512 -128 -32 -1))]
+    [(nbody-struct nbody-flvector mandelbrot-generic) (check-true answer)]
+    [(hash-remove) (check-equal? answer 0)]
+    [(hash-iterate) (check-equal? answer 500)]
+    [(binarytrees binarytrees-struct) (check-equal? answer '(-1 -2048 -512 -128 -32 -1))]
     [(lists) (check-equal? answer 10000)]
     [(heapsort moments spectralnorm nbody) (check-true answer)]
     [(takl ntakl) (check-equal? answer '(7 6 5 4 3 2 1))]
@@ -397,6 +431,7 @@
         'representations (and (memq j representation-jobs) #t)
         'numbers_io (and (memq j numbers-io-jobs) #t)
         'racket (and (memq j racket-jobs) #t)
+        'racket3 (and (memq j racket3-jobs) #t)
         'racket2 (and (memq j racket2-jobs) #t)
         'reader_search (and (memq j reader-search-jobs) #t)
         'batches batches 'iterations (job-iterations j)
@@ -444,7 +479,8 @@
   (define first84 (append first78 numbers-io-jobs))
   (define first87 (append first84 reader-search-jobs))
   (define first93 (append first87 racket-jobs))
-  (define all-jobs (append first93 racket2-jobs))
+  (define first99 (append first93 racket2-jobs))
+  (define all-jobs (append first99 racket3-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -473,6 +509,8 @@
     [(equal? names '(reader-search)) reader-search-jobs]
     [(equal? names '(racket)) racket-jobs]
     [(equal? names '(racket2)) racket2-jobs]
+    [(equal? names '(racket3)) racket3-jobs]
+    [(equal? names '(active98)) (filter active? first99)]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -587,8 +625,32 @@
   (check-equal? (length active92) 92)
   (check-equal? (map job-name (selected-jobs "racket2"))
                 '(fibo collatz-div collatz-q random sieve strcat))
-  (check-equal? active (append active92 (selected-jobs "racket2")))
-  (check-equal? (length (remove-duplicates (map job-name active))) 98)
+  (define active98 (selected-jobs "active98"))
+  (check-equal? active98 (append active92 (selected-jobs "racket2")))
+  (check-equal? (length active98) 98)
+  (check-equal? (map job-name (selected-jobs "racket3"))
+                '(nbody-struct nbody-flvector binarytrees-struct mandelbrot-generic hash-remove hash-iterate))
+  (check-equal? active (append active98 (selected-jobs "racket3")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 104)
+  ;; Check the two N-body representations on consecutive fresh systems.
+  (for ([name '(nbody-struct nbody-flvector)])
+    (check-equal? (eval `(let () ,@(kernel-forms name)
+                           (list (orbit-check 1000) (orbit-check 1000)))
+                        (reference-namespace name))
+                  '(#t #t)))
+  ;; Independent outputs from the original compiled Shootout programs.
+  (check-equal? (eval `(let () ,@(kernel-forms 'binarytrees-struct) (tree-checks 6))
+                      (reference-namespace 'binarytrees-struct))
+                '(-1 -128 -32 -1))
+  (check-equal? (eval `(let () ,@(kernel-forms 'mandelbrot-generic) (bytes->list (bitmap 9)))
+                      (make-base-namespace))
+                '(80 52 10 57 32 57 10 0 0 2 0 7 128 15 128 63 128 63 128 15 128 7 128 2 0))
+  (check-true (eval `(let () ,@(kernel-forms 'hash-remove)
+                       (and (equal? (add-remove 0) (hasheq)) (equal? (add-remove 7) (hasheq))))
+                    (make-base-namespace)))
+  (check-equal? (eval `(let () ,@(kernel-forms 'hash-iterate) (iterate-table 3 2))
+                      (make-base-namespace))
+                (hasheq 0 0 1 1 2 2))
   (check-equal? (length (kernel-forms 'takr)) 100)
   ;; Check every starting value, since the two upstream drivers keep only
   ;; the final length. Both must include the starting value and the final 1.

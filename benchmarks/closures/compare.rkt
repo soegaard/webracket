@@ -1,39 +1,82 @@
 #lang racket/base
 
 ;; Run through tools/verify-separate.py tests with an explicit --racket.
-(require json racket/file racket/list racket/runtime-path racket/system
+(require json racket/match racket/file racket/list racket/runtime-path racket/system
          rackunit "run.rkt")
 
 (define-runtime-path root "../..")
 (define-runtime-path here ".")
 
+;; hoot-binding : datum? -> datum?
+;;   Translate declarations and byte literals only. Hoot records retain
+;;   inherited fields, the parent predicate and mutable planet accessors.
+(define (hoot-binding form)
+  (match form
+    ['(struct leaf (val))
+     '(define-tree-type <leaf> #:extensible? #t (leaf val) leaf? (val leaf-val))]
+    ['(struct node leaf (left right))
+     '(define-tree-type <node> #:parent <leaf> (node val left right) node?
+        (left node-left) (right node-right))]
+    ['(struct body (x y z vx vy vz mass) #:mutable #:constructor-name make-body)
+     '(define-record-type <body> (make-body x y z vx vy vz mass) body?
+        (x body-x set-body-x!) (y body-y set-body-y!) (z body-z set-body-z!)
+        (vx body-vx set-body-vx!) (vy body-vy set-body-vy!) (vz body-vz set-body-vz!)
+        (mass body-mass set-body-mass!))]
+    [`(define expected-bitmap ,(? bytes? bs))
+     `(define expected-bitmap (apply bytevector ',(bytes->list bs)))]
+    [_ form]))
+
 ;; emit-inputs! : symbol? list? procedure? -> void?
 ;;   Use ordinary Racket modules and Hoot's Scheme base library. Neither
-;;   module setup nor writing the five answers is part of a timed batch.
+;;   module setup nor writing the 36 answers is part of a timed batch.
 (define (emit-inputs! name bindings batch)
   (define top-level? (eq? name 'takr))
   (define local-bindings (if top-level? '() bindings))
   (define native
     `(module benchmark racket/base
+       ,@(if (null? (native-requires name)) '() `((require ,@(native-requires name))))
        ,@(if top-level? bindings '())
        (define bench-clock
          (if (getenv "BENCH_NATIVE_BYTES")
              (lambda () (current-memory-use 'cumulative))
              current-inexact-monotonic-milliseconds))
-       (define bench-samples (make-vector 5))
+       (define bench-samples (make-vector 36))
        (write
         (let ()
           ,@local-bindings
-          (let samples ([left 5] [answers '()])
+          (let samples ([left 36] [answers '()])
             (if (zero? left)
                 answers
                 (let* ([start (bench-clock)] [answer ,(batch '(sub1 n))] [end (bench-clock)])
-                  (vector-set! bench-samples (- 5 left) (- end start))
+                  (vector-set! bench-samples (- 36 left) (- end start))
                   (samples (sub1 left) (cons answer answers)))))))
        (for ([v (in-vector bench-samples)]) (eprintf "SAMPLE ~a\n" v))))
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
+      [(nbody-struct) '((scheme inexact))]
+      [(binarytrees-struct)
+       '((rename (only (hoot records) define-record-type) (define-record-type define-tree-type))
+         (rename (only (scheme base) = + - *)
+                 (= unsafe-fx=) (+ unsafe-fx+) (- unsafe-fx-) (* unsafe-fx*)))]
+      [(nbody-flvector)
+       '((rename (only (scheme base) + - * / < = vector-ref)
+                 (+ fl+) (- fl-) (* fl*) (/ fl/) (< unsafe-fx<) (= unsafe-fx=)
+                 (vector-ref unsafe-vector*-ref))
+         (rename (only (scheme base) +) (+ unsafe-fx+))
+         (rename (only (scheme inexact) sqrt) (sqrt flsqrt))
+         (only (hoot bytevectors) bytevector-ieee-double-native-ref bytevector-ieee-double-native-set!))]
+      [(hash-remove hash-iterate)
+       '((rename (only (hoot hashtables) make-eq-hashtable hashtable-size hashtable-copy
+                       hashtable-delete! hashtable-set! hashtable-for-each)
+                 (make-eq-hashtable hasheq) (hashtable-size hash-count)))]
+      [(mandelbrot-generic)
+       '((rename (only (scheme base) inexact open-output-bytevector get-output-bytevector write-u8)
+                 (inexact exact->inexact) (open-output-bytevector open-output-bytes)
+                 (get-output-bytevector get-output-bytes) (write-u8 write-byte))
+         (rename (only (hoot bitwise) logand ash)
+                 (logand bitwise-and) (ash arithmetic-shift))
+         (rename (only (hoot bytevectors) bytevector=?) (bytevector=? bytes=?)))]
       [(strcat)
        '((rename (only (scheme base) open-output-bytevector string->utf8 write-bytevector)
                  (open-output-bytevector open-output-bytes) (string->utf8 string->bytes/utf-8)
@@ -74,7 +117,28 @@
     (lambda (out)
       (writeln `(import (scheme base) (scheme cxr) ,@extra (hoot ffi)) out)
       (writeln '(define-foreign tick "bench" "tick" -> f64) out)
+      (when (memq name '(nbody-struct nbody-flvector binarytrees-struct
+                         mandelbrot-generic hash-remove hash-iterate))
+        (display (file->string (build-path here "hoot-racket3.scm")) out))
       (case name
+        [(hash-remove hash-iterate)
+         (writeln '(define (sub1 n) (- n 1)) out)
+         (display (file->string (build-path here "hoot-racket3-hash.scm")) out)]
+        [(mandelbrot-generic)
+         (writeln '(define (fprintf port fmt width height)
+                     (write-bytevector
+                      (string->utf8 (string-append "P4\n" (number->string width) " "
+                                                   (number->string height) "\n")) port)) out)]
+        [(nbody-flvector)
+         ;; A bytevector with aligned native doubles keeps the payload unboxed.
+         (for ([form '((define (unsafe-flvector-ref v i) (bytevector-ieee-double-native-ref v (* 8 i)))
+                       (define (unsafe-flvector-set! v i x) (bytevector-ieee-double-native-set! v (* 8 i) x))
+                       (define (flvector . xs)
+                         (let ((v (make-bytevector (* 8 (length xs)))))
+                           (do ((i 0 (+ i 1)) (xs xs (cdr xs)))
+                               ((null? xs) v)
+                             (unsafe-flvector-set! v i (car xs))))))])
+           (writeln form out))]
         [(strcat)
          (writeln '(define (sub1 n) (- n 1)) out)
          ;; Hoot 0.10's port-position fails on a bytevector port in append
@@ -106,8 +170,8 @@
         (for ([form bindings]) (writeln form out)))
       (writeln
        `(let ()
-          ,@local-bindings
-          (let samples ([left 5] [answers '()])
+          ,@(map hoot-binding local-bindings)
+          (let samples ([left 36] [answers '()])
             (if (zero? left)
                 answers
                 (begin
@@ -152,7 +216,7 @@
   (flush-output)
   (define cases
     (for/list ([j (in-list (selected-jobs))])
-      (prepare! j work #:emit emit-inputs!)))
+      (prepare! j work #:batches 36 #:emit emit-inputs!)))
   (define names (map (lambda (row) (hash-ref row 'name)) cases))
   (define native
     (parameterize ([current-namespace (make-base-namespace)])
@@ -186,7 +250,7 @@
   (for* ([name (in-list names)] [engine '(web hoot native)])
     (define row (hash-ref (hash-ref (hash-ref report 'cases) (string->symbol name)) engine))
     (check-equal? (length (hash-ref row 'build_ms)) 3)
-    (check-equal? (map length (hash-ref row 'batches_ms)) '(5 5 5))))
+    (check-equal? (map length (hash-ref row 'batches_ms)) '(36 36 36))))
 
 (module+ test
   (define dir (simplify-path (build-path root "local" "closure-benchmarks")))

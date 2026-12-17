@@ -1,4 +1,4 @@
-// Run Hoot's generated Scheme module with the same five pairs of clock calls.
+// Run Hoot's generated Scheme module with the same 36 pairs of clock calls.
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
 const [root, program, helpers] = process.argv.slice(2);
@@ -44,7 +44,7 @@ Scheme.load_main(program, {
   reflect_wasm_dir: helpers,
   user_imports: {bench: {tick}}
 }).then(values => {
-  if (values.length !== 1 || samples.length !== 5 || start) throw Error('Unexpected batch boundaries');
+  if (values.length !== 1 || samples.length !== 36 || start) throw Error('Unexpected batch boundaries');
   console.log(repr(values[0]));
   console.error('BENCH ' + JSON.stringify({samples, modules}));
 }).catch(e => { console.error(e); process.exitCode = 1; });

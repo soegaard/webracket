@@ -32,7 +32,20 @@ td:first-child { font:600 14px ui-monospace,monospace }
 th { background:#e9eff2; font-size:13px }
 tr:hover { background:#f4f9fa }
 td.win { font-weight:750 }
-td.bars { width:24% }
+td.bars { width:20% }
+td small { display:block; font-weight:400; font-size:12px }
+@media (max-width:850px) {
+  main { padding:18px 8px }
+  table { min-width:0 }
+  td,th { padding:8px 4px; font-size:13px }
+  td:first-child { white-space:normal; overflow-wrap:anywhere; font-size:12px }
+  td:last-child,th:last-child { display:none }
+}
+@media (max-width:560px) {
+  td:nth-child(2),th:nth-child(2) { display:none }
+  td,th,td small { font-size:11px }
+  td:first-child { font-size:11px }
+}
 i { display:block; background:currentColor; height:5px; border-radius:2px; margin:2px 0 }
 footer { margin-top:22px; font-size:13px }
 </style>
@@ -42,7 +55,9 @@ footer { margin-top:22px; font-size:13px }
 <nav>
 <label>Group<select id="group"></select></label>
 <label>Measure<select id="metric">
-<option value="ms">Batch execution · ms</option>
+<option value="ms">Short run · ms</option>
+<option value="first5_ms">First five batches · ms</option>
+<option value="sustained_ms">Sustained · ms</option>
 <option value="build_ms">Source compilation · ms</option>
 <option value="v8_ms">V8 compilation · ms</option>
 <option value="bytes">Program size · bytes</option>
@@ -52,13 +67,16 @@ footer { margin-top:22px; font-size:13px }
 <option value="objects">Wasm GC · objects</option>
 <option value="allocated_bytes">Racket allocation · bytes</option>
 </select></label>
+<label>Baseline<select id="baseline">
+<option value="hoot">Hoot</option><option value="native">Racket</option><option value="web">WebRacket</option>
+</select></label>
 <label>Order<select id="order">
 <option value="suite">Suite order</option><option value="name">Name</option>
 <option value="web">WebRacket, largest first</option><option value="hoot">Hoot, largest first</option>
 <option value="native">Racket, largest first</option><option value="spread">Widest ratio first</option>
 </select></label>
 <label>Filter<input id="filter" type="search" placeholder="Workload name"></label>
-<span><a href="comparison.csv">CSV</a> · <a href="results.md">Report</a> · <a href="samples.json">Samples</a></span>
+<span><a href="web-vs-hoot.html">WebRacket vs Hoot</a> · <a href="comparison.csv">CSV</a> · <a href="results.md">Report</a> · <a href="samples.json">Samples</a></span>
 </nav>
 <section id="totals" aria-live="polite"></section>
 <p id="note"></p>
@@ -69,8 +87,10 @@ footer { margin-top:22px; font-size:13px }
 </table></div>
 <footer>
 <p>Bars use the largest value in each row as their scale. Bold marks the lowest comparable measurement.
-Totals cover only visible rows. Each workload uses its own batch size.</p>
-<p>Timings use three fresh processes per engine, with two warmup batches and three measured batches per process.
+Totals cover only visible rows. Each workload uses its own batch size.
+Percentages compare the selected measure with the baseline. Negative means less time, fewer bytes
+or fewer objects. A zero baseline or incompatible units leave the percentage blank.</p>
+<p>Timings use three fresh processes per engine, with 36 checked batches per process.
 Every answer is checked. Source compilation uses three warm builds.</p>
 </footer>
 </main>
@@ -79,7 +99,9 @@ const data = /*DATA*/null;
 const engines = {web:'WebRacket', hoot:'Hoot', native:'Racket'};
 const get = id => document.getElementById(id);
 const notes = {
-  ms:'Median execution time per batch. Startup, setup and output formatting are excluded.',
+  ms:'Median of batches 3–5. Startup, setup and output formatting are excluded.',
+  first5_ms:'Median cumulative time for batches 1–5, including warmup.',
+  sustained_ms:'Median time per batch over batches 25–36.',
   build_ms:'WebRacket uses a cached split runtime. Hoot compiles a whole program. Racket writes a compiled module.',
   v8_ms:'Fresh V8 compilation of the program and support modules, excluding instantiation.',
   bytes:'Main Wasm files and native .zo files have different runtime dependencies. Shared modules are excluded.',
@@ -95,6 +117,16 @@ const notes = {
 function render() {
   const metric = get('metric').value, order = get('order').value;
   const keys = Object.keys(engines).filter(k => k + '_' + metric in data.rows[0]);
+  const comparable = keys.filter(k => metric !== 'bytes' || k !== 'native');
+  const baseline = get('baseline');
+  for (const option of baseline.options) option.disabled = !comparable.includes(option.value);
+  baseline.disabled = comparable.length < 2;
+  if (!comparable.includes(baseline.value)) baseline.value = comparable[0];
+  const ref = baseline.value;
+  const percent = (v,base) => {
+    const delta = 100*(v/base-1);
+    return (delta>0?'+':'')+delta.toFixed(2)+'%';
+  };
   const fmt = new Intl.NumberFormat('en-US', {maximumFractionDigits:3,
     minimumFractionDigits:metric.endsWith('ms') ? 3 : 0});
   const names = new Set(data.groups[get('group').value]);
@@ -114,20 +146,15 @@ function render() {
   const sum = k => rows.reduce((acc,r) => acc+value(r,k),0);
   get('totals').innerHTML = keys.map(k => {
     let change = rows.length + (rows.length === 1 ? ' workload' : ' workloads');
-    if (rows.length && k !== 'native' && keys.includes('native') && metric.endsWith('ms')) {
-      const diff = (sum(k)/sum('native')-1)*100;
-      change = (diff>0?'+':'')+diff.toFixed(2)+'% vs Racket';
-    }
-    if (rows.length && k === 'web' && keys.includes('hoot') && sum('hoot')) {
-      const diff = (sum('web')/sum('hoot')-1)*100;
-      change += ' · '+(diff>0?'+':'')+diff.toFixed(2)+'% vs Hoot';
+    if (rows.length && !baseline.disabled && k !== ref && comparable.includes(k) && sum(ref)) {
+      change = percent(sum(k),sum(ref))+' vs '+engines[ref];
     }
     return '<article class="'+k+'">'+engines[k]+'<strong>'+fmt.format(sum(k))+
            '</strong><small>'+change+'</small></article>';
   }).join('');
   get('note').textContent = rows.length ? notes[metric] : 'No workloads match this filter.';
-  if (rows.length && metric === 'ms') {
-    const speedup = k => Math.exp(rows.reduce((acc,r) => acc+Math.log(r[k+'_ms']/r.web_ms),0)/rows.length);
+  if (rows.length && ['ms','first5_ms','sustained_ms'].includes(metric)) {
+    const speedup = k => Math.exp(rows.reduce((acc,r) => acc+Math.log(value(r,k)/value(r,'web')),0)/rows.length);
     get('note').textContent += ' WebRacket geometric mean speedup for '+rows.length+
       ' selected workloads is '+speedup('hoot').toFixed(3)+'× vs Hoot and '+speedup('native').toFixed(3)+'× vs Racket.';
   }
@@ -140,7 +167,14 @@ function render() {
     for (const k of Object.keys(engines)) {
       const td = tr.insertCell(), v = value(r,k);
       td.textContent = v == null ? '—' : fmt.format(v);
-      if (keys.length>1 && metric !== 'bytes' && v===Math.min(...values(r))) td.className = 'win';
+      if (comparable.length > 1 && comparable.includes(k)) {
+        if (v===Math.min(...comparable.map(engine=>value(r,engine)))) td.className = 'win';
+        if (k !== ref && value(r,ref)) {
+          const label = document.createElement('small');
+          label.textContent = percent(v,value(r,ref));
+          td.append(label);
+        }
+      }
     }
     const bar = tr.insertCell();
     bar.className = 'bars';
@@ -160,7 +194,7 @@ get('group').value = 'Total';
 for (const option of Array.from(get('metric').options)) {
   if (!Object.keys(engines).some(k => k+'_'+option.value in data.rows[0])) option.remove();
 }
-for (const id of ['group','order','metric','filter']) get(id).addEventListener('input',render);
+for (const id of ['group','order','metric','baseline','filter']) get(id).addEventListener('input',render);
 render();
 </script>
 </html>

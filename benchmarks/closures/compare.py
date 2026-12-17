@@ -95,7 +95,7 @@ def allocations(cases, rows, runtime, hoot, racket):
             raise ValueError(f'Unstable or missing Hoot counters for {name}')
         row['hoot']['objects'] = sum(probes[1].values())
         native = native_run(racket, case, True)
-        if len(native) != 5 or min(native) < 0:
+        if len(native) != case['batches'] or min(native) < 0:
             raise ValueError(f'Invalid Racket byte counts for {name}')
         row['native']['allocated_bytes'] = native
 
@@ -120,7 +120,8 @@ def compare(racket, hoot, output):
                           numbers_io=case.get('numbers_io', False),
                           reader_search=case.get('reader_search', False),
                           racket=case.get('racket', False),
-                          racket2=case.get('racket2', False))
+                          racket2=case.get('racket2', False),
+                          racket3=case.get('racket3', False))
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
@@ -152,7 +153,7 @@ def compare(racket, hoot, output):
                             raise ValueError(f'Unexpected Hoot modules for {case["name"]}')
                     row[engine].setdefault('v8_ms', []).append(sum(compilation))
                     times = [s['ms'] for s in data['samples']]
-                if len(times) != 5 or not all(math.isfinite(t) and t > 0 for t in times):
+                if len(times) != case['batches'] or not all(math.isfinite(t) and t > 0 for t in times):
                     raise ValueError(f'Invalid timings for {case["name"]} on {engine}')
                 row[engine]['batches_ms'].append(times)
         print(f'Timing round {i+1} checked', flush=True)
@@ -167,16 +168,19 @@ def compare(racket, hoot, output):
 
 
 # summary_row : str, dict -> dict
-#   Compare the medians of nine warm batches and three loaded compiler runs.
+#   Compare early, cumulative and sustained times and three warm builds.
 def summary_row(name, case):
     row = dict(name=name, iterations=case['iterations'])
     for key in ENGINES:
         item = case[key]
-        row[key + '_ms'] = median(v for batch in item['batches_ms'] for v in batch[2:])
+        batches = item['batches_ms']
+        row[key + '_ms'] = median(v for batch in batches for v in batch[2:5])
+        row[key + '_first5_ms'] = median(sum(batch[:5]) for batch in batches)
+        row[key + '_sustained_ms'] = median(v for batch in batches for v in batch[24:36])
         row[key + '_build_ms'] = median(item['build_ms'])
         row[key + '_bytes'] = item['bytes']
         if key == 'native':
-            row['native_allocated_bytes'] = median(item['allocated_bytes'][2:])
+            row['native_allocated_bytes'] = median(item['allocated_bytes'][2:5])
         else:
             row[key + '_v8_ms'] = median(item['v8_ms'])
             row[key + '_objects'] = item['objects']
@@ -199,7 +203,7 @@ def metadata(report):
 def groups_for(rows, cases):
     groups = {}
     # Keep historical selections grouped by their last addition.
-    cohorts = ('racket2', 'racket', 'reader_search', 'numbers_io', 'representations',
+    cohorts = ('racket3', 'racket2', 'racket', 'reader_search', 'numbers_io', 'representations',
                'shootout', 'classic', 'contrast', 'numeric')
     cohort = next((key for key in cohorts
                    if any(c.get(key) for c in cases.values())), 'language')
@@ -219,7 +223,7 @@ def groups_for(rows, cases):
 def add_comparisons(r, members, report):
     r['workloads'] = len(members)
     for engine in ('web', 'hoot'):
-        for suffix in ('', '_build'):
+        for suffix in ('', '_first5', '_sustained', '_build'):
             key = suffix + '_ms'
             r[engine + '_vs_native' + suffix + '_pct'] = 100 * (r[engine + key] / r['native' + key] - 1)
         support = report[engine + '_runtime_bytes']
@@ -233,7 +237,7 @@ def add_comparisons(r, members, report):
     r['web_shared_bytes'] += sum({item['provider']: item['provider_bytes']
                                   for item in web if 'provider' in item}.values())
     r['web_vs_hoot_pct'] = 100 * (r['web_ms'] / r['hoot_ms'] - 1)
-    for metric in ('build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
+    for metric in ('first5_ms', 'sustained_ms', 'build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
         baseline = r['hoot_' + metric]
         r['web_vs_hoot_' + metric + '_pct'] = (
             100 * (r['web_' + metric] / baseline - 1) if baseline else None)
@@ -298,7 +302,7 @@ def group_tables(totals):
 # write_hoot_comparison : dict, list, dict, Path -> None
 #   Build a portable two-engine report from the same unrounded measurements.
 def write_hoot_comparison(report, measurements, groups, output):
-    fields = ('ms', 'build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'objects')
+    fields = ('ms', 'first5_ms', 'sustained_ms', 'build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'objects')
     rows = []
     for source in measurements:
         row = dict(name=source['name'], iterations=source['iterations'])
@@ -343,6 +347,14 @@ def summarize(report, output):
         lines.append(f"| {r['name']} | {r['iterations']} | {r['web_ms']:,.3f} | {r['hoot_ms']:,.3f} | "
                      f"{r['native_ms']:,.3f} | {r['web_vs_hoot_pct']:+,.2f}% | "
                      f"{r['web_vs_native_pct']:+,.2f}% | {r['hoot_vs_native_pct']:+,.2f}% |")
+    for key, title in [('first5_ms', 'First five batches'), ('sustained_ms', 'Sustained execution')]:
+        lines += ['', '## ' + title + ' (ms)', '',
+                  '| Benchmark | WebRacket | Hoot | Racket | vs Hoot | vs Racket |',
+                  '|---|---:|---:|---:|---:|---:|']
+        for r in rows + totals:
+            w, h, n = (r[engine + '_' + key] for engine in ENGINES)
+            lines.append(f"| {r['name']} | {w:,.3f} | {h:,.3f} | {n:,.3f} | "
+                         f"{100 * (w/h-1):+.2f}% | {100 * (w/n-1):+.2f}% |")
     print('\n'.join(lines))
     lines += ['', '## Compilation and main program size', '',
               '| Benchmark | WebRacket ms | Hoot ms | Racket ms | vs Hoot | WebRacket Wasm B | Hoot Wasm B | vs Hoot | Racket .zo B |',
@@ -357,15 +369,15 @@ def summarize(report, output):
     lines.extend(allocation_row(r) for r in rows + [total])
     lines += ['', '## Method', '',
               'Each engine ran the same Scheme kernels and iteration counts in three fresh processes. '
-              'Process order rotated across rounds. All five batch results per process were checked against '
-              'native Racket. Times use the median of batches 3–5 pooled across processes. Setup, startup, '
+              'Process order rotated across rounds. All 36 batch results per process were checked against '
+              'native Racket. Early and sustained times pool batches 3–5 and 25–36 respectively. The first-five time is the median of three sums. Setup, startup, '
               'Wasm compilation by V8 and output formatting are outside the execution interval.', '',
               'Compilation uses three warm builds. WebRacket shares a cached split runtime, Hoot compiles '
               'whole programs, and native Racket compiles racket/base modules to .zo files. Sizes exclude '
               'installed engines and JS loaders. Native .zo files depend on the installed Racket runtime.', '',
               'Separate probes count Wasm GC array and struct constructions, including support modules '
               'and excluding the WebRacket opening clock box. Counts use steady batches after lazy metadata '
-              'and symbol initialization. Racket uses the median of the final three '
+              'and symbol initialization. Racket uses the median of batches 3–5 for the '
               "deltas from (current-memory-use 'cumulative). The byte estimates include measurement "
               'overhead. They cannot be compared directly to object counts.']
     (output / 'results.md').write_text('\n'.join(lines) + '\n')

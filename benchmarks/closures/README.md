@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 98 active programs exercise closure allocation, calling conventions,
+These 104 active programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -23,7 +23,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 98 active workloads |
+| `all` | All 104 active workloads |
+| `racket3` | Six Racket representation workloads from nbody-struct through hash-iterate |
+| `active98` | Previous active set through strcat, excluding parsing |
 | `racket2` | Six Racket workloads from fibo through strcat |
 | `active92` | Previous active set through takr, excluding parsing |
 | `racket` | Six Racket workloads from ary through takr |
@@ -124,8 +126,10 @@ blank when Hoot allocated zero objects. The `standalone_bytes` total includes
 one copy of the support modules per program. The `shared_bytes` total
 includes one copy for the entire selection.
 
-The full report compares the previous 83 active workloads with the three
-`reader-search` additions. Select `active83` for the 77 + 6 split,
+The full report compares the previous 98 active workloads with the six
+`racket3` additions. Select `active98` for the 92 + 6 split,
+`active92` for the 86 + 6 split, `active86` for the 83 + 3 split,
+`active83` for the 77 + 6 split,
 `active77` for the 71 + 6 split,
 `active71` for the 65 + 6 split,
 `active65` for the 59 + 6 split,
@@ -146,8 +150,9 @@ a cached split runtime, Hoot compiles whole Scheme programs and the selected
 Racket compiles ordinary `racket/base` modules to `.zo` files. The native
 runner uses `racket -t <name>.zo` in a fresh process. The timer starts
 inside the precompiled module after input setup. The runner rotates engine order
-across three rounds and checks all five answers per process. Reported times
-use the median of the last three batches pooled across rounds. The totals
+across three rounds and checks all 36 answers per process. The short and
+sustained measurements pool batches 3–5 and 25–36 respectively. Cumulative
+time is the median of the three sums over batches 1–5. The totals
 sum workload medians, so long-running workloads have more influence.
 
 Allocation probes run separately. The Wasm counts measure GC objects, while
@@ -535,6 +540,39 @@ the original line iteration works. This small case should return −705.
    (+ acc (string->number n))))
 ```
 
+### Third group of Racket benchmarks
+
+Select `racket3` for the six new programs. The four Shootout references
+were compiled and run on Racket at the inputs below. For the hash benchmarks
+we select the `eq` variants and reduce the repetition counts.
+
+| Kernel | One timed batch | Checked result |
+| --- | --- | --- |
+| nbody-struct | Advance a list of five mutable structures by 1,000 steps | Initial and final energies round to −0.169075164 and −0.169087605 |
+| nbody-flvector | Advance a vector of five flvectors by 1,000 steps | Same two energies |
+| binarytrees-struct | Build and check inherited leaf and node structures at maximum depth 10 | `(-1 -2048 -512 -128 -32 -1)` |
+| mandelbrot-generic | Generate a 101 × 101 bitmap with five unrolled steps per loop | All 1,324 bytes of the upstream PBM, including the header and partial bytes |
+| hash-remove | Insert and remove a symbol 4,096 times with functional updates | Empty table |
+| hash-iterate | Build a 500-entry immutable eq? hash, then traverse it 100 times with the upstream callback | 500 entries |
+
+All three N-body programs initialize fresh planets per batch. They also
+differ in traversal, arithmetic and use of callbacks. The original `nbody`
+uses a pair visitor. These are end-to-end comparisons of the upstream
+variants. The generic Shootout planet declaration uses the equivalent
+`struct` spelling with a named constructor. Native Racket imports the
+upstream unsafe numeric bindings. WebRacket supplies its own `fl+`, `fl*`,
+`fl-`, `fl/` and `flsqrt` primitives. The Mandelbrot macro expands the
+fixed five updates in the same order as the upstream syntax transformer.
+The checked bitmap comes from `mandelbrot-generic.rkt 101`.
+
+Hoot uses inherited records for the tree, mutable records for planets
+and a bytevector of aligned native doubles for each flvector. The hash
+iteration preamble builds a fresh table before traversing it read-only.
+Hoot's functional hash updates copy the input before each mutation to
+preserve earlier versions. Those copies are timed and counted. The
+hash traversal retains the constant `'ok` callback. Its final size
+check validates construction, while the callback has no observable effect.
+
 ## Measurement protocol
 
 - An untimed compiler warmup populates the shared split runtime cache.
@@ -555,7 +593,7 @@ the original line iteration works. This small case should return −705.
   The **First 5 ms** column reports cumulative execution time. It sums
   batches 1–5 within each process, including warmup, then takes the median
   of the three sums (`cumulative_ms`). Totals add the per-program medians.
-  The cross-engine runner retains its five-batch protocol. Sizes are raw
+  The cross-engine runner uses the same timing windows. Sizes are raw
   binary bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
@@ -747,6 +785,14 @@ The `racket2` group adapts `collatz.sch` and `collatz-q.sch` from Racket's
 [common suite](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
 and `fibo.rkt`, `random.rkt`, `sieve.rkt` and `strcat.rkt` from the
 [Racket Shootout](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout)
+under the [MIT license](kernels/LICENSE-MIT.txt).
+
+The `racket3` sources are Racket's
+[Shootout](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout)
+programs `nbody-generic.rkt`, `nbody-vec.rkt`, `binarytrees-normal.rkt`
+and `mandelbrot-generic.rkt`, and the
+[hash suite](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/hash)
+cases `add+remove:eq` in `remove.rkt` and `for-each:eq` in `iterate.rkt`,
 under the [MIT license](kernels/LICENSE-MIT.txt).
 
 Ten other kernels adapt the algorithms in Racket's

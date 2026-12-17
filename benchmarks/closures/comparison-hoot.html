@@ -98,7 +98,9 @@ footer { margin:15px 0; line-height:1.7 }
 <div class="toolbar">
   <label>Group<select id="group"></select></label>
   <label>Measure<select id="metric">
-    <option value="ms">Batch execution</option>
+    <option value="ms">Short run</option>
+    <option value="first5_ms">First five batches</option>
+    <option value="sustained_ms">Sustained execution</option>
     <option value="build_ms">Source compilation</option>
     <option value="v8_ms">V8 compilation</option>
     <option value="bytes">Program Wasm size</option>
@@ -132,15 +134,17 @@ footer { margin:15px 0; line-height:1.7 }
   <p id="method"></p>
   <p>Totals cover the visible benchmarks. Each bar pair uses its own scale and follows the column order.
   Click a column heading to change the sort direction.</p>
-  <p>Each engine ran three fresh processes with two warmup batches and three measured batches per process.
-  Execution times are medians of nine batches. Source times are medians of three warm builds.</p>
+  <p>Each engine ran three fresh processes with 36 checked batches per process.
+  Times use the median across processes and selected batches. Source times are medians of three warm builds.</p>
 </footer>
 </main>
 <script>
 const data = /*DATA*/null;
 const names = {web:'WebRacket', hoot:'Hoot'};
 const descriptions = {
-  ms:'Median batch time excludes startup, setup, V8 compilation and output formatting.',
+  ms:'Median of batches 3–5, excluding startup, setup, V8 compilation and output formatting.',
+  first5_ms:'Median cumulative time for batches 1–5, including warmup.',
+  sustained_ms:'Median time per batch over batches 25–36.',
   build_ms:'WebRacket uses a cached split runtime. Hoot compiles each whole program.',
   v8_ms:'Fresh V8 compilation includes support modules and excludes instantiation.',
   bytes:'Program size excludes shared support modules.',
