@@ -379,10 +379,42 @@
                      (global.get $true))
                (unreachable))))
 
+;; invoke-exception-callback : symbol? [#:tail? boolean?] [#:reuse? boolean?] -> datum?
+;;   Pass $exn-val directly to an exact unary closure. The generic invoker
+;;   handles all other procedures, including rest arguments and arity errors.
+(define (invoke-exception-callback proc #:tail? [tail? #f] #:reuse? [reuse? #f])
+  (define invoke (if tail? 'return_call_ref 'call_ref))
+  (define f      `(local.get ,proc))
+  (define clos   `(ref.cast (ref $Closure) ,f))
+  (define code   `(struct.get $Closure $code ,clos))
+  (define pack   '(array.new_fixed $Args 1 (local.get $exn-val)))
+  `(if ,@(if tail? '() '((result (ref eq))))
+       (if (result i32) (ref.test (ref $Closure) ,f)
+           (then (ref.test (ref $UnaryClosureCode) ,code))
+           (else (i32.const 0)))
+       (then
+        ;; Mirror $invoke-closure. The runtime helper registry strips these
+        ;; probes when procedure debugging is disabled.
+        (global.set $debug-current-procedure ,f)
+        (call $debug-invoke-tick)
+        (,invoke $UnaryClosureCode ,clos (local.get $exn-val)
+                 (ref.cast (ref $UnaryClosureCode) ,code)))
+       (else
+        ;; Only $catch* searches multiple predicates. Keep one private array
+        ;; per search and restore its slot before each subsequent use.
+        ,@(if reuse?
+              `((if (ref.is_null (local.get $pred-args))
+                    (then (local.set $pred-args ,pack))
+                    (else (array.set $Args (local.get $pred-args) (i32.const 0) (local.get $exn-val)))))
+              '())
+        (,invoke $ProcedureInvoker ,f
+                 ,(if reuse? '(ref.as_non_null (local.get $pred-args)) pack)
+                 (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info ,f))))))
+
 ;; exception-runtime-only-forms : (listof datum?)
 ;;   Enumerate exception, exception-structure, and reader-error helpers.
 (define exception-runtime-only-forms
-  '(
+  `(
          ; Note:
          ;  The WebRacket version of `raise` ignores the `barrier?` argument.
          (func $raise (type $Prim12)
@@ -415,7 +447,6 @@
                (result         (ref eq))
 
                (local $handler-proc   (ref $Procedure))
-               (local $handler-inv    (ref $ProcedureInvoker))
                (local $thunk-proc     (ref $Procedure))
                (local $thunk-inv      (ref $ProcedureInvoker))
                (local $exn-val        (ref eq))
@@ -437,8 +468,6 @@
 
                (local.set $handler-proc
                           (ref.cast (ref $Procedure) (local.get $handler)))
-               (local.set $handler-inv
-                          (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
                (local.set $thunk-proc
                           (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv
@@ -457,10 +486,7 @@
                       (local.set $exn-val)
                       ;; WebRacket currently ignores breaks, so this handler runs without break parameterization.
                       (local.set $handler-result
-                                 (call_ref $ProcedureInvoker
-                                           (local.get $handler-proc)
-                                           (array.new_fixed $Args 1 (local.get $exn-val))
-                                           (local.get $handler-inv)))
+                                 ,(invoke-exception-callback '$handler-proc))
                       ;; Returning from the handler propagates the exception to enclosing handlers.
                       (throw $exn (local.get $handler-result))
                       (unreachable)))
@@ -490,8 +516,6 @@
                (local $pred-proc    (ref $Procedure))
                (local $handler-proc (ref $Procedure))
                (local $thunk-proc   (ref $Procedure))
-               (local $pred-inv     (ref $ProcedureInvoker))
-               (local $handler-inv  (ref $ProcedureInvoker))
                (local $thunk-inv    (ref $ProcedureInvoker))
                (local $pred-result  (ref eq))
                (local $exn-val      (ref eq))
@@ -513,15 +537,11 @@
                                (local.get $thunk))
                          (unreachable)))
 
-               ;; Extract procedures and their invokers.
+               ;; Extract procedures and the thunk invoker.
                (local.set $pred-proc
                           (ref.cast (ref $Procedure) (local.get $pred)))
-               (local.set $pred-inv
-                       (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $pred-proc))))
                (local.set $handler-proc
                           (ref.cast (ref $Procedure) (local.get $handler)))
-               (local.set $handler-inv
-                       (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
                (local.set $thunk-proc
                           (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv
@@ -540,20 +560,11 @@
                       ; handler block
                       (local.set $exn-val) ; gets value from stack
                       (local.set $pred-result
-                                 (call_ref $ProcedureInvoker
-                                           (local.get $pred-proc)
-                                           (array.new_fixed $Args 1 (local.get $exn-val))
-                                           (local.get $pred-inv)))
+                                 ,(invoke-exception-callback '$pred-proc))
                       (if (ref.eq (local.get $pred-result) (global.get $false))
                           (then (throw $exn (local.get $exn-val))))
-                      (br $done
-                          (return_call_ref $ProcedureInvoker
-                                           (local.get $handler-proc)
-                                           (array.new_fixed $Args 1 (local.get $exn-val))
-                                           (local.get $handler-inv))))
-               ; done block
-               ;   - fall through to return the value
-               )
+                      ,(invoke-exception-callback '$handler-proc #:tail? #t)
+                      (unreachable)))
 
          (func $catch*:procedure-expected-for-predicate
                (param $v (ref eq))
@@ -590,8 +601,6 @@
                (local $handler-tail (ref eq))
                (local $pred-proc    (ref $Procedure))
                (local $handler-proc (ref $Procedure))
-               (local $pred-inv     (ref $ProcedureInvoker))
-               (local $handler-inv  (ref $ProcedureInvoker))
                (local $pred-result  (ref eq))
                (local $exn-val      (ref eq))
 
@@ -710,31 +719,16 @@
                                       (unreachable)))
 
                             (local.set $pred-proc (ref.cast (ref $Procedure) (local.get $pred-val)))
-                            (local.set $pred-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $pred-proc))))
-                            ;; Reuse one private array across rejected predicates.
-                            ;; Restore the value before each subsequent invocation.
-                            (if (ref.is_null (local.get $pred-args))
-                                (then (local.set $pred-args (array.new_fixed $Args 1 (local.get $exn-val))))
-                                (else (array.set $Args (local.get $pred-args) (i32.const 0) (local.get $exn-val))))
                             (local.set $pred-result
-                                       (call_ref $ProcedureInvoker
-                                                 (local.get $pred-proc)
-                                                 (ref.as_non_null (local.get $pred-args))
-                                                 (local.get $pred-inv)))
+                                       ,(invoke-exception-callback '$pred-proc #:reuse? #t))
 
                             (if (ref.eq (local.get $pred-result) (global.get $false))
                                 (then (local.set $pred-node    (local.get $pred-tail))
                                       (local.set $handler-node (local.get $handler-tail))
                                       (br $search))
                                 (else
-                                 (local.set $pred-node    (local.get $pred-tail))
-                                 (local.set $handler-node (local.get $handler-tail))
                                  (local.set $handler-proc (ref.cast (ref $Procedure) (local.get $handler-val)))
-                                 (local.set $handler-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
-                                 (return_call_ref $ProcedureInvoker
-                                                  (local.get $handler-proc)
-                                                  (array.new_fixed $Args 1 (local.get $exn-val))
-                                                  (local.get $handler-inv)))))
+                                 ,(invoke-exception-callback '$handler-proc #:tail? #t))))
                       (unreachable)))
 
          ;;;
@@ -5365,7 +5359,8 @@
   (exception-helper-forms helper-index exception-runtime-only-helper-names))
 
 (module+ test
-  (require rackunit)
+  (require rackunit
+           (only-in "../../private/parameters.rkt" current-debug-procedures?))
 
   ;; form-name : datum? -> symbol?
   ;;   Return the function name from a rendered helper form.
@@ -5378,6 +5373,19 @@
              (remove-runtime-helpers exception-contract-runtime-only-helpers
                                      exception-core-runtime-helper-names)
              exception-runtime-only-helpers)))
+
+  (test-case "typed exception callbacks preserve procedure probes and generic fallback"
+    (for* ([debug? '(#f #t)]
+           [name '($call-with-exception-handler $catch $catch*)])
+      (define body
+        (parameterize ([current-debug-procedures? debug?])
+          (flatten (core-runtime-helper-form exception-helper-index name))))
+      (check-not-false (memq '$runtime-empty-args body))
+      (check-not-false (memq '$UnaryClosureCode body))
+      (check-not-false (memq '$ProcedureInvoker body))
+      (define probes (if (eq? name '$call-with-exception-handler) 1 2))
+      (check-equal? (count (lambda (x) (eq? x '$debug-invoke-tick)) body)
+                    (if debug? probes 0))))
 
   (check-equal? exception-tag-forms
                 '((tag $exn (param (ref eq)))))

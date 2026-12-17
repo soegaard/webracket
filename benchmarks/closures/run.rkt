@@ -517,8 +517,9 @@
     (when (memq (job-name j) '(sum1 read1))
       (check-true (hash-has-key? row 'provider)))
     ;; Count across the client, provider and runtime. Only hash2 needs a
-    ;; scratch array per traversal. A missing key must not pack thunk arguments.
-    (when (memq (job-name j) '(sum1 read1 hash hash2))
+    ;; scratch array per traversal. Missing keys and unary exception callbacks
+    ;; must not pack arguments.
+    (when (memq (job-name j) '(sum1 read1 hash hash2 except))
       (define args
         (for/sum ([(key count) (in-hash (hash-ref row 'counts))]
                   #:when (string-suffix? (symbol->string key) ".alloc.array.$Args"))

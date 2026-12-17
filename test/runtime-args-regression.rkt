@@ -5,18 +5,20 @@
 
 (define-runtime-path local "../local")
 
-;; check-program : path? string? datum? -> void?
+;; check-program : path? string? datum? string? * -> void?
 ;;   Compare the split runtime's result with native Racket on the same form.
-(define (check-program work name program)
+(define (check-program work name program . flags)
   (define source (build-path work (string-append name ".rkt")))
   (define expected (format "~s" (eval program (make-base-namespace))))
   (write-to-file (list 'format "~s" program) source)
   (define args
-    (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider"
-            "--no-expander-read-provider" "--no-expander-read-syntax-provider"
-            "--provider-cache-dir" (path->string (build-path work "providers"))
-            "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
-            "--dest" (path->string work) (path->string source)))
+    (list->vector
+     (append flags
+             (list "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+                   "--no-expander-read-provider" "--no-expander-read-syntax-provider"
+                   "--provider-cache-dir" (path->string (build-path work "providers"))
+                   "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
+                   "--dest" (path->string work) (path->string source)))))
   (check-equal? (run-webracket-cli-command (parse-webracket-cli args)) 0)
   (define actual
     (with-output-to-string
@@ -24,12 +26,31 @@
         (check-true (system* (find-executable-path "node") (path-replace-extension source #".js"))))))
   (check-equal? (string-trim actual) expected name))
 
+(define callbacks
+  '(let ()
+     (define (run tag)
+       (define (accept? x) (eq? x tag))
+       (define (handle x) (values x tag))
+       (with-handlers ([accept? handle]) (raise tag)))
+     (define (outer x) x)
+     (define first-rest (case-lambda [(x . xs) xs] [(x) 'late]))
+     (list (call-with-values (lambda () (run 'captured)) list)
+           (with-handlers ([symbol? first-rest]) (raise 'rest))
+           (with-handlers ([symbol? outer])
+             (with-handlers ([symbol? (lambda (_) (raise 'again))]) (raise 'first)))
+           (with-handlers ([symbol? outer])
+             (with-handlers ([(lambda (_) (raise 'predicate)) outer]) (raise 'first)))
+           (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+             (with-handlers ([symbol? (lambda (x y) x)]) (raise 'wrong))))))
+
 (module+ test
   (make-directory* local)
   (define work (make-temporary-file "runtime-args-~a" 'directory local))
   (dynamic-wind
     void
     (lambda ()
+      (check-program work "callbacks" callbacks)
+      (check-program work "debug" callbacks "--debug-procedures" "--debug-allocations")
       (check-program
        work "search"
        '(let ()
