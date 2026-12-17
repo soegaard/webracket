@@ -11,8 +11,11 @@
 ;;   Use ordinary Racket modules and Hoot's Scheme base library. Neither
 ;;   module setup nor writing the five answers is part of a timed batch.
 (define (emit-inputs! name bindings batch)
+  (define top-level? (eq? name 'takr))
+  (define local-bindings (if top-level? '() bindings))
   (define native
     `(module benchmark racket/base
+       ,@(if top-level? bindings '())
        (define bench-clock
          (if (getenv "BENCH_NATIVE_BYTES")
              (lambda () (current-memory-use 'cumulative))
@@ -20,7 +23,7 @@
        (define bench-samples (make-vector 5))
        (write
         (let ()
-          ,@bindings
+          ,@local-bindings
           (let samples ([left 5] [answers '()])
             (if (zero? left)
                 answers
@@ -31,6 +34,19 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
+      [(hash hash2)
+       '((rename (only (hoot hashtables) make-hashtable hashtable-set! hashtable-ref hashtable-for-each)
+                 (make-hashtable make-hash) (hashtable-set! hash-set!)))]
+      [(meteor)
+       '((only (hoot lists) sort)
+         (rename (only (hoot bitwise) logand logior ash)
+                 (logand bitwise-and) (logior bitwise-ior) (ash arithmetic-shift))
+         (rename (only (scheme base) cons car cdr set-car! set-cdr! truncate/
+                       make-bytevector bytevector-u8-ref bytevector-u8-set! utf8->string)
+                 (cons mcons) (car mcar) (cdr mcdr) (set-car! set-mcar!) (set-cdr! set-mcdr!)
+                 (truncate/ quotient/remainder) (make-bytevector make-bytes)
+                 (bytevector-u8-ref bytes-ref) (bytevector-u8-set! bytes-set!)
+                 (utf8->string bytes->string/utf-8)))]
       [(sum1 read1) '((scheme read))]
       [(fft ray moments spectralnorm nbody partialsums nucleic) '((scheme inexact))]
       [(pi chudnovsky)
@@ -54,9 +70,33 @@
     (lambda (out)
       (writeln `(import (scheme base) (scheme cxr) ,@extra (hoot ffi)) out)
       (writeln '(define-foreign tick "bench" "tick" -> f64) out)
+      (case name
+        [(hash hash2)
+         ;; Preserve the lazy failure thunk even when the stored value is false.
+         (for ([form '((define (add1 x) (+ x 1))
+                       (define (sub1 x) (- x 1))
+                       (define (hash-for-each table f) (hashtable-for-each f table))
+                       (define missing (list 'missing))
+                       (define (hash-ref table key . failure)
+                         (let ((v (hashtable-ref table key missing)))
+                           (cond ((not (eq? v missing)) v)
+                                 ((pair? failure) ((car failure)))
+                                 (else (error "missing key" key))))))])
+           (writeln form out))]
+        [(except)
+         ;; Unwind before dispatch, re-raising unmatched symbols outside the handler.
+         (writeln '(define-syntax with-handlers
+                     (syntax-rules ()
+                       ((_ ((pred handler) ...) body ...)
+                        (with-exception-handler
+                         (lambda (e) (cond ((pred e) (handler e)) ... (else (raise e))))
+                         (lambda () body ...) #:unwind? #t)))) out)]
+        [(meteor) (display (file->string (build-path here "hoot-meteor.scm")) out)])
+      (when top-level?
+        (for ([form bindings]) (writeln form out)))
       (writeln
        `(let ()
-          ,@bindings
+          ,@local-bindings
           (let samples ([left 5] [answers '()])
             (if (zero? left)
                 answers

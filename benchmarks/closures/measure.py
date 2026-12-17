@@ -39,6 +39,13 @@ def profile(case, row=None):
     initial = samples[0]['counts']
     counts = samples[1]['counts']
     extra = {k: v - counts[k] for k, v in initial.items() if v != counts[k]}
+    # The outer, capture-free exception handler is initialized on first use.
+    # Both counters describe the same object. Only accept that exact pair.
+    if (case['name'] == 'except' and extra.get('program.alloc.struct.$Closure') == 1
+            and extra.get('program.closure.0') == 1):
+        del extra['program.alloc.struct.$Closure'], extra['program.closure.0']
+        if row is not None:
+            row['first_batch_handler_closures'] = 1
     # The parser and reader intern identifiers on first use and can grow the symbol
     # table. Limit that exception to its initial batch, keeping all later
     # counters (including non-allocation counters) exactly reproducible.

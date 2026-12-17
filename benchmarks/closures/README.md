@@ -1,6 +1,6 @@
 # Closure benchmarks
 
-These 86 active Scheme programs exercise closure allocation, calling conventions,
+These 92 active programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
@@ -19,7 +19,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 86 active workloads |
+| `all` | All 92 active workloads |
+| `racket` | Six Racket workloads from ary through takr |
+| `active86` | Previous active set through read1, excluding parsing |
 | `reader-search` | Three workloads from nucleic through read1 |
 | `active83` | Previous active set through tail, excluding parsing |
 | `numbers-io` | Six workloads from pi through tail |
@@ -71,7 +73,7 @@ dispatch with a separate extension to direct calls.
 ## Four-way comparison with sustained execution
 
 Open the [interactive report](four-way-86/index.html) locally to compare
-WebRacket, Hoot, Racket CS and Chez Scheme across all 86 workloads. Choose
+WebRacket, Hoot, Racket CS and Chez Scheme across the original `active86` selection. Choose
 two or more compilers and a baseline. **Time change** compares batches 3–5
 and 25–36 from the same processes. **Warmup across 36 batches** plots the
 timings for a group or a single program.
@@ -456,6 +458,35 @@ and remains opt-in. WebRacket enables `--expander-read-provider` only for
 adds considerable compilation time and Wasm size even with a warm cache.
 Use `active83` to compare against the earlier suite.
 
+### Racket benchmarks
+
+Select the six additions with `CLOSURE_CASES=racket`. The inputs below
+keep repeated batches practical. The original programs use much larger
+command-line arguments and print their results. The local kernels return
+those results to the harness. The five Shootout reference answers were
+checked against the original programs compiled with Racket at these inputs.
+
+| Kernel | One timed batch | Checked result |
+| --- | --- | --- |
+| ary | Add a 512-element vector into another in reverse order 1,000 times | First and last entries 1,000 and 512,000 |
+| except | Raise 2,049 alternating symbols through three nested handlers | 1,025 high and 1,024 low |
+| hash | Insert hexadecimal keys 1 through 4,096 and look up their decimal spellings | 1,000 hits |
+| hash2 | Build a 10,000-entry table and traverse it three times to update a second table | `(1 9999 3 29997)` |
+| meteor | Find 64 solutions in mirror pairs on the 5 × 10 board | Count and both complete 50-cell extrema |
+| takr | Run Takeuchi (18, 12, 6) eight times via 100 mutually recursive top-level functions | 7 |
+
+`takr` and `takr2` use the same inputs and repetition count. The latter
+defines the procedures inside `tak`. Select both with
+`CLOSURE_CASES='takr takr2'`. The runner emits `takr` definitions at top
+level on all three engines. The historical four-way report uses `active86`.
+
+The exception counters and Meteor extrema reset for every batch.
+Meteor computes the legal piece placements before timing. The Hoot
+comparison uses `with-exception-handler` with `#:unwind? #t` for the
+exception handlers, Hoot hash tables
+for the two hash workloads and [a sequence and bytevector preamble](hoot-meteor.scm)
+for the Racket forms used by Meteor.
+
 ## Measurement protocol
 
 - An untimed compiler warmup populates the shared split runtime cache.
@@ -480,9 +511,10 @@ Use `active83` to compare against the earlier suite.
   binary bytes from the ordinary build. Count the shared runtime once.
 - [profile_wat.py](profile_wat.py) adds 64-bit counters to separate copies of
   both modules. The runner validates them, checks their answers, and requires
-  all batch deltas to agree except for lazy `$ProcedureInfo` creation
-  and initial symbol interning and table growth in `parsing` and `read1`. The first
-  batch records these as `first_batch_metadata` and `first_batch_interning`.
+  every batch after the first to have identical counters. First-use costs are
+  reported separately for lazy `$ProcedureInfo` creation (`first_batch_metadata`),
+  symbol interning and table growth in `parsing` and `read1` (`first_batch_interning`),
+  and the single cached handler in `except` (`first_batch_handler_closures`).
   Each receipt reports one steady-state batch. Missing keys have count zero.
 - `alloc.struct.$Type` and `alloc.array.$Type` count Wasm GC constructors by
   type. `allocations` sums those counters and subtracts the one flonum allocated
@@ -656,7 +688,13 @@ random tree. `collatz` follows `collatz-q` and checks all cycle lengths
 through their sum and maximum. `nestedloop` runs both forms with a smaller
 loop bound.
 
-Ten kernels adapt the algorithms in Racket's
+The `racket` group uses Richard Gabriel's public-domain
+[takr.sch](https://github.com/racket/racket/blob/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common/takr.sch)
+and the [Racket Shootout](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout)
+programs `ary.rkt`, `except.rkt`, `hash.rkt`, `hash2.rkt` and `meteor.rkt`
+under the [MIT license](kernels/LICENSE-MIT.txt).
+
+Ten other kernels adapt the algorithms in Racket's
 [Shootout suite](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout).
 The reference programs are `binarytrees-normal.rkt`, `lists.rkt`,
 `heapsort.rkt`, `moments.rkt`, `spectralnorm-generic.rkt`,

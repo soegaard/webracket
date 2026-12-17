@@ -117,7 +117,7 @@
   (printf "Comparison output ~a\n" output)
   (flush-output)
   (define cases
-    (for/list ([j (in-list (selected-jobs "all"))])
+    (for/list ([j (in-list (selected-jobs "active86"))])
       (prepare! j work #:batches 36 #:emit emit-inputs!)))
   (define names (map (lambda (row) (hash-ref row 'name)) cases))
   (check-equal? (length names) 86)

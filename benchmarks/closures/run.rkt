@@ -177,6 +177,15 @@
         (job 'sum1    1 '() '(< (abs (- (sum-input input) 1317.945)) 1e-9))
         (job 'read1   1 '() '(read-datums input))))
 
+;; Keep the top-level Takeuchi input and repetitions aligned with takr2.
+(define racket-jobs
+  (list (job 'ary    1 '() '(ary 512))
+        (job 'except 1 '() '(exceptions 2049))
+        (job 'hash   1 '() '(hash-lookup 4096))
+        (job 'hash2  1 '() '(hash-accumulate 3))
+        (job 'meteor 1 '() '(meteor 64))
+        (job 'takr   8 '() '(tak0 18 12 6))))
+
 ;; kernel-forms : symbol? -> list?
 ;;   Share the Boyer database and prover, replacing only the two rewriting procedures.
 (define (kernel-forms name)
@@ -204,7 +213,13 @@
                                                          "\n(should return this list)\n")))]
               [else '()])))
   (define expr (job-expression j))
-  (define answer (eval `(let () ,@bindings ,expr) (make-base-namespace)))
+  ;; program-body : datum? -> datum?
+  ;;   Keep the 100 procedures of takr at top level, unlike the local takr2 group.
+  (define (program-body body)
+    (if (eq? name 'takr)
+        `(begin ,@bindings ,body)
+        `(let () ,@bindings ,body)))
+  (define answer (eval (program-body expr) (make-base-namespace)))
   ;; A failed numerical check must never become the reference answer.
   (case name
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
@@ -288,7 +303,16 @@
     [(gcbench)     (check-equal? answer '(13 7824 11 #t))]
     [(ray)         (check-equal? answer 1227502.0)]
     [(peval)       (check-true answer)]
-    [(takr2)       (check-equal? answer 7)]
+    [(takr takr2)  (check-equal? answer 7)]
+    [(ary)         (check-equal? answer '(1000 512000))]
+    [(except)      (check-equal? answer '(1025 1024))]
+    [(hash)        (check-equal? answer 1000)]
+    [(hash2)       (check-equal? answer '(1 9999 3 29997))]
+    [(meteor)
+     ;; Count plus both complete boards from the compiled Racket original.
+     (check-equal? answer
+                   '(64 "00001222012771127148774485464855968596835966399333"
+                        "99996966685562855528422284438147431773317031170000"))]
     [(scheme-c scheme-i) (check-equal? answer 10946)]
     [(puzzle)      (check-equal? answer 2005)]
     [(fannkuch)    (check-equal? answer '(1616 22))]
@@ -342,16 +366,15 @@
   ;; The host records the two clock imports around each batch. Returning
   ;; every result makes warmups and measured samples independently checkable.
   (define program
-    `(let ()
-       ,@bindings
-       (let samples ([left ,batches] [answers '()])
-         (if (zero? left)
-             (format "~s" answers)
-             (begin
-               (current-inexact-milliseconds)
-               (let ([answer ,(batch '(sub1 n))])
-                 (current-inexact-milliseconds)
-                 (samples (sub1 left) (cons answer answers))))))))
+    (program-body
+     `(let samples ([left ,batches] [answers '()])
+        (if (zero? left)
+            (format "~s" answers)
+            (begin
+              (current-inexact-milliseconds)
+              (let ([answer ,(batch '(sub1 n))])
+                (current-inexact-milliseconds)
+                (samples (sub1 left) (cons answer answers))))))))
   (write-to-file program (build-path work (format "~a.rkt" name)) #:exists 'replace)
   (hash 'name (symbol->string name) 'language (and (memq j language-jobs) #t)
         'numeric (and (memq j numeric-jobs) #t)
@@ -360,6 +383,7 @@
         'shootout (and (memq j shootout-jobs) #t)
         'representations (and (memq j representation-jobs) #t)
         'numbers_io (and (memq j numbers-io-jobs) #t)
+        'racket (and (memq j racket-jobs) #t)
         'reader_search (and (memq j reader-search-jobs) #t)
         'batches batches 'iterations (job-iterations j)
         'expected (format "~s" (make-list batches answer))))
@@ -404,7 +428,8 @@
   (define first72 (append first66 shootout-jobs))
   (define first78 (append first72 representation-jobs))
   (define first84 (append first78 numbers-io-jobs))
-  (define all-jobs (append first84 reader-search-jobs))
+  (define first87 (append first84 reader-search-jobs))
+  (define all-jobs (append first87 racket-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -431,6 +456,7 @@
     [(equal? names '(representations)) representation-jobs]
     [(equal? names '(numbers-io)) numbers-io-jobs]
     [(equal? names '(reader-search)) reader-search-jobs]
+    [(equal? names '(racket)) racket-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -451,6 +477,7 @@
     [(equal? names '(active71)) (filter active? first72)]
     [(equal? names '(active77)) (filter active? first78)]
     [(equal? names '(active83)) (filter active? first84)]
+    [(equal? names '(active86)) (filter active? first87)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
@@ -512,8 +539,24 @@
   (check-equal? (length r7rs) 50)
   (check-equal? (take-right r7rs 9) (append additions (selected-jobs "reader-search")))
   (check-equal? (map job-name (selected-jobs "reader-search")) '(nucleic sum1 read1))
-  (check-equal? active (append (selected-jobs "active83") (selected-jobs "reader-search")))
-  (check-equal? (length (remove-duplicates (map job-name active))) 86)
+  (define active86 (selected-jobs "active86"))
+  (check-equal? active86 (append (selected-jobs "active83") (selected-jobs "reader-search")))
+  (check-equal? (length active86) 86)
+  (check-equal? (map job-name (selected-jobs "racket")) '(ary except hash hash2 meteor takr))
+  (check-equal? active (append active86 (selected-jobs "racket")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 92)
+  (check-equal? (length (kernel-forms 'takr)) 100)
+  ;; Vary the input between batches to expose stale counters and board extrema.
+  (check-equal? (eval `(let () ,@(kernel-forms 'except)
+                         (list (exceptions 3) (exceptions 2)))
+                      (make-base-namespace))
+                '((2 1) (1 1)))
+  (check-true (eval `(let () ,@(kernel-forms 'meteor)
+                       (define first (meteor 2))
+                       (define more (meteor 64))
+                       (and (not (equal? (cdr first) (cdr more)))
+                            (equal? first (meteor 2))))
+                    (make-base-namespace)))
   (for ([group (list active r7rs)])
     (check-false (memq 'parsing (map job-name group))))
   (check-equal? (map job-name (filter (lambda (j) (reader-job? (job-name j))) active))
