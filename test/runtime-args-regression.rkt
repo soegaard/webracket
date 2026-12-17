@@ -1,0 +1,45 @@
+#lang racket/base
+
+(require rackunit racket/file racket/port racket/runtime-path racket/string racket/system
+         "../pkgs/webracket-lib/compiler/cli-lib.rkt")
+
+(define-runtime-path local "../local")
+
+;; check-program : path? string? datum? -> void?
+;;   Compare the split runtime's result with native Racket on the same form.
+(define (check-program work name program)
+  (define source (build-path work (string-append name ".rkt")))
+  (define expected (format "~s" (eval program (make-base-namespace))))
+  (write-to-file (list 'format "~s" program) source)
+  (define args
+    (vector "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+            "--no-expander-read-provider" "--no-expander-read-syntax-provider"
+            "--provider-cache-dir" (path->string (build-path work "providers"))
+            "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
+            "--dest" (path->string work) (path->string source)))
+  (check-equal? (run-webracket-cli-command (parse-webracket-cli args)) 0)
+  (define actual
+    (with-output-to-string
+      (lambda ()
+        (check-true (system* (find-executable-path "node") (path-replace-extension source #".js"))))))
+  (check-equal? (string-trim actual) expected name))
+
+(module+ test
+  (make-directory* local)
+  (define work (make-temporary-file "runtime-args-~a" 'directory local))
+  (dynamic-wind
+    void
+    (lambda ()
+      (check-program
+       work "defaults"
+       '(let ()
+          (define h (make-hash))
+          (define (default . xs) xs)
+          (hash-set! h 'present 42)
+          (list (hash-ref h 'present (lambda () (error 'unexpected)))
+                (hash-ref h 'absent 'missing)
+                (hash-ref h 'absent default)
+                (hash-ref h 'absent (lambda () (hash-ref h 'inner (lambda () 'nested))))
+                (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+                  (hash-ref h 'absent (lambda (x) x)))))))
+    (lambda () (delete-directory/files work))))

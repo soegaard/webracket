@@ -419,7 +419,6 @@
                (local $handler-args   (ref $Args))
                (local $thunk-proc     (ref $Procedure))
                (local $thunk-inv      (ref $ProcedureInvoker))
-               (local $thunk-args     (ref $Args))
                (local $exn-val        (ref eq))
                (local $handler-result (ref eq))
 
@@ -447,7 +446,6 @@
                           (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
 
                (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
-               (local.set $thunk-args   (array.new $Args (global.get $null) (i32.const 0)))
 
                (block $done (result (ref eq))
                       (block $handler-block (result (ref eq))
@@ -456,7 +454,7 @@
 
                                         (call_ref $ProcedureInvoker
                                                   (local.get $thunk-proc)
-                                                  (local.get $thunk-args)
+                                                  (global.get $runtime-empty-args)
                                                   (local.get $thunk-inv))
                                         (br $done)))
                       (local.set $exn-val)
@@ -503,7 +501,6 @@
                (local $thunk-inv    (ref $ProcedureInvoker))
                (local $pred-args    (ref $Args))
                (local $handler-args (ref $Args))
-               (local $thunk-args   (ref $Args))
                (local $pred-result  (ref eq))
                (local $exn-val      (ref eq))
 
@@ -541,7 +538,6 @@
                ;; Preallocate argument arrays.
                (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
                (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
-               (local.set $thunk-args   (array.new $Args (global.get $null) (i32.const 0)))
 
                (block $done (result (ref eq))
                       (block $handler-block (result (ref eq))
@@ -550,7 +546,7 @@
 
                                         (call_ref $ProcedureInvoker
                                                   (local.get $thunk-proc)
-                                                  (local.get $thunk-args)
+                                                  (global.get $runtime-empty-args)
                                                   (local.get $thunk-inv))
                                         (br $done)))
                       ; handler block
@@ -599,7 +595,6 @@
 
                (local $thunk-proc   (ref $Procedure))
                (local $thunk-inv    (ref $ProcedureInvoker))
-               (local $thunk-args   (ref $Args))
                (local $pred-args    (ref $Args))
                (local $handler-args (ref $Args))
                (local $pred-node    (ref eq))
@@ -677,7 +672,6 @@
                ;; Prepare invokers and argument arrays.
                (local.set $thunk-proc   (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
-               (local.set $thunk-args   (array.new $Args (global.get $null) (i32.const 0)))
                (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
                (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
 
@@ -688,7 +682,7 @@
 
                                         (call_ref $ProcedureInvoker
                                                   (local.get $thunk-proc)
-                                                  (local.get $thunk-args)
+                                                  (global.get $runtime-empty-args)
                                                   (local.get $thunk-inv))
                                         (br $done)))
                       ;; handler block

@@ -514,15 +514,17 @@
   (for ([j (in-list selected)])
     (define row (hash-ref (hash-ref report 'cases) (job-name j)))
     (check-equal? (hash-ref row 'iterations) (job-iterations j))
-    ;; Reading through the shared provider must reach the unary case arm
-    ;; without packing arguments in the client, provider or runtime.
     (when (memq (job-name j) '(sum1 read1))
-      (check-true (hash-has-key? row 'provider))
-      (define counts (hash-ref row 'counts))
-      (check-equal? (for/sum ([(key count) (in-hash counts)]
-                              #:when (string-suffix? (symbol->string key) ".alloc.array.$Args"))
-                      count)
-                    0 (symbol->string (job-name j))))
+      (check-true (hash-has-key? row 'provider)))
+    ;; Count across the client, provider and runtime. Only hash2 needs a
+    ;; scratch array per traversal. A missing key must not pack thunk arguments.
+    (when (memq (job-name j) '(sum1 read1 hash hash2))
+      (define args
+        (for/sum ([(key count) (in-hash (hash-ref row 'counts))]
+                  #:when (string-suffix? (symbol->string key) ".alloc.array.$Args"))
+          count))
+      (check-true (<= args (if (eq? (job-name j) 'hash2) 3 0))
+                  (format "~a allocated ~a argument arrays" (job-name j) args)))
     (define samples (hash-ref row 'batches_ms))
     (check-equal? (map length samples) '(36 36 36))
     (check-equal? (hash-ref row 'run_ms)

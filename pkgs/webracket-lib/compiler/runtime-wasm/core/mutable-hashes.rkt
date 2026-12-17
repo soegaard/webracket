@@ -582,7 +582,6 @@
                (local $slot     i32)
                (local $proc     (ref $Procedure))
                (local $inv      (ref $ProcedureInvoker))
-               (local $noargs   (ref $Args))
 
                ;; Get entries and compute capacity
                (local.set $entries  (struct.get ,type $entries (local.get $table)))
@@ -640,10 +639,9 @@
                         (then
                          (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
                          (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
-                         (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                          (return_call_ref $ProcedureInvoker
                                           (local.get $proc)
-                                          (local.get $noargs)
+                                          (global.get $runtime-empty-args)
                                           (local.get $inv)))
                         (else
                          (local.get $fail)))))))))))
@@ -786,7 +784,6 @@
                (local $slot     i32)
                (local $proc     (ref $Procedure))
                (local $inv      (ref $ProcedureInvoker))
-               (local $noargs   (ref $Args))
 
                (local.set $entries  (struct.get ,type $entries (local.get $table)))
                (local.set $capacity (i32.div_u (array.len (local.get $entries)) (i32.const 2)))
@@ -830,10 +827,9 @@
                         (then
                          (local.set $proc   (ref.cast (ref $Procedure) (local.get $fail)))
                          (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
-                         (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                          (return_call_ref $ProcedureInvoker
                                           (local.get $proc)
-                                          (local.get $noargs)
+                                          (global.get $runtime-empty-args)
                                           (local.get $inv)))
                         (else
                          (local.get $fail)))))))))))
@@ -1376,7 +1372,6 @@
                (local $slot     i32)
                (local $proc     (ref $Procedure))
                (local $inv      (ref $ProcedureInvoker))
-               (local $noargs   (ref $Args))
                (local $value    (ref eq))
 
                ;; Get entries and compute capacity
@@ -1436,11 +1431,10 @@
                               (then
                                (local.set $proc   (ref.cast (ref $Procedure) (local.get $to-set)))
                                (local.set $inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $proc))))
-                               (local.set $noargs (array.new $Args (global.get $null) (i32.const 0)))
                                (call $expect-one-value
                                      (call_ref $ProcedureInvoker
                                                (local.get $proc)
-                                               (local.get $noargs)
+                                               (global.get $runtime-empty-args)
                                                (local.get $inv))))
                               (else
                                (local.get $to-set))))
@@ -1637,7 +1631,6 @@
                (local $args      (ref $Args))
                (local $fail-proc (ref $Procedure))
                (local $fail-inv  (ref $ProcedureInvoker))
-               (local $noargs    (ref $Args))
 
                ;; Initialize locals used across branches
                (local.set $entries  (struct.get ,type $entries (local.get $table)))
@@ -1711,11 +1704,10 @@
                               (then
                                (local.set $fail-proc (ref.cast (ref $Procedure) (local.get $fail)))
                                (local.set $fail-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fail-proc))))
-                               (local.set $noargs    (array.new $Args (global.get $null) (i32.const 0)))
                                (call $expect-one-value
                                      (call_ref $ProcedureInvoker
                                                (local.get $fail-proc)
-                                               (local.get $noargs)
+                                               (global.get $runtime-empty-args)
                                                (local.get $fail-inv))))
                               (else
                                (local.get $fail))))

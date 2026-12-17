@@ -30,9 +30,10 @@
     (value-result-arity-error:received "\n  received: ")))
 
 ;; multiple-value-global-forms : (listof datum?)
-;;   Share an empty argument array for zero-argument call-with-values producers.
+;;   Share the zero-argument invocation array across runtime callbacks.
+;;   It has no writable slots. Rest procedures repack into separate storage.
 (define multiple-value-global-forms
-  '((global $cwv-empty-args (ref $Args) (array.new_fixed $Args 0))))
+  '((global $runtime-empty-args (ref $Args) (array.new_fixed $Args 0))))
 
 ;; multiple-value-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for multiple-value helpers.
@@ -359,7 +360,7 @@
            (local.set $vals
                       (call_ref $ProcedureInvoker
                                 (local.get $g)
-                                (global.get $cwv-empty-args)
+                                (global.get $runtime-empty-args)
                                 (local.get $ginv)))
 
            ;; Step 4: a scalar result is passed as-is. A one-element bundle
@@ -861,7 +862,7 @@
     (define body (flatten form))
     (check-equal? (count (lambda (x) (eq? x 'array.new)) body) 1)
     (check-equal? (count (lambda (x) (eq? x 'array.new_fixed)) body) 1)
-    (check-not-false (memq '$cwv-empty-args body))
+    (check-not-false (memq '$runtime-empty-args body))
     (check-not-false (memq 'array.copy body))
     (for ([sig (in-list scalar-signatures)])
       (check-not-false (memq (scalar-signature-type sig) body)))
