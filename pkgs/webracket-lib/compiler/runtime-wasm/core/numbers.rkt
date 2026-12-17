@@ -5915,12 +5915,12 @@
                          (local.get $r))))
 
 
-        ;; Note: fx/ doesn't exist, but fxquotient do.
-
+        ;; $/2 : number? number? -> number?
+        ;;   Preserve exact quotients and use rational arithmetic for fractions.
         (func $/2 (type $Prim2)
-              (param $x (ref eq))
-              (param $y (ref eq))
-              (result   (ref eq))
+               (param $x (ref eq)) ;; numerator
+               (param $y (ref eq)) ;; denominator
+               (result   (ref eq))
 
                (local $x/exact i32)
                (local $y/exact i32)
@@ -5928,6 +5928,26 @@
                (local $y/inexact i32)
                (local $x/complex i32)
                (local $y/complex i32)
+               (local $x/tag i32)
+               (local $y/tag i32)
+
+               ;; Both signed tags are twice their fixnum values. The factor
+               ;; cancels in the quotient and preserves the zero-remainder test.
+               ;; A tagged dividend fits in signed i31, so i32.div_s cannot
+               ;; overflow. Promote the quotient of the least fixnum by -1.
+               (if (i32.and (call $fx?/i32 (local.get $x))
+                            (call $fx?/i32 (local.get $y)))
+                   (then
+                    (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+                    (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+                    (if (local.get $y/tag)
+                        (then
+                         (if (i32.eqz (i32.rem_s (local.get $x/tag) (local.get $y/tag)))
+                             (then
+                              (return
+                               (call $integer-from-i64
+                                     (i64.extend_i32_s
+                                      (i32.div_s (local.get $x/tag) (local.get $y/tag)))))))))))
 
                (local.set $x/complex (ref.test (ref $Complex) (local.get $x)))
                (local.set $y/complex (ref.test (ref $Complex) (local.get $y)))
@@ -9596,6 +9616,12 @@
       (check-equal? (count (lambda (op) (eq? op 'i31.get_s)) code)
                     (if (eq? name '$*/2) 2 3))
       (check-not-false (memq (string->symbol (~a name ".slow")) code))))
+
+  (test-case "binary division checks divisibility before rational reduction"
+    (define code (flatten (core-runtime-helper-form number-helper-index '$/2)))
+    (check-true (< (index-of code 'i32.rem_s)
+                   (index-of code 'i32.div_s)
+                   (index-of code '$exact-rational-div/2))))
 
   (test-case "mixed arithmetic converts each operand directly in its checked branch"
     (define forms (generic-arithmetic-runtime-helper-forms number-helper-index))

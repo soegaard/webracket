@@ -1585,6 +1585,30 @@
       (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace)))
       (check-regexp-match #px"call [$]append/2 [^()]*[(]local.get [^)]*[)] [(]call [$]append/2 " wat))
 
+    (test-case (format "binary division preserves exact results and numeric fallbacks ~a" lane)
+      (define source (build-path work "exact-division.rkt"))
+      (define program
+        '(let ()
+           ;; divide : any/c any/c -> (or/c number? symbol?)
+           ;;   Pass dynamic operands to / and distinguish zero from type errors.
+           (define (divide x y)
+             (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) 'zero)]
+                             [exn:fail:contract? (lambda (_) 'type)])
+               (/ x y)))
+           (list (divide 12 3) (divide -12 3) (divide 12 -3) (divide -12 -3)
+                 (divide 0 -7) (divide 536870911 1) (divide -536870912 1)
+                 (divide -536870912 -1) (divide -536870912 -536870912)
+                 (divide 7 3) (divide 6 -4) (divide -7 -3)
+                 (divide 536870912 2) (divide 1/2 4) (divide 2+4i 2)
+                 (divide 1.0 -0.0) (divide 1 0.0) (divide 10.0 2)
+                 (divide 0 0) (divide 3 0) (divide #f 2) (divide 1 #t))))
+      (write-program source program)
+      (define-values (status stdout stderr wat)
+        (compile-and-run source (build-path work (format "exact-division-~a" lane))
+                         cache lane #f))
+      (check-equal? status 0 stderr)
+      (check-equal? (read (open-input-string stdout)) (eval program (make-base-namespace))))
+
     (test-case (format "internal divmod and public quotient/remainder agree ~a" lane)
       (define source (build-path work "divmod.rkt"))
       (define program
