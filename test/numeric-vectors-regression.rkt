@@ -95,3 +95,43 @@
            '(0.0 0 #(249.0 -54.0) #(24.0 36.0) #(42 -3.0))))
     (check-true (regexp-match? #rx"array.new_fixed [$]F64Array 2 " wat))
     (check-true (regexp-match? #rx"local [$]numeric.raw" wat))))
+
+(module+ test
+  (test-case "a forwarded vector stays private through two calls, including a mixed guard miss"
+    (define wat
+      (run '((define (forward f p) (transform (f p)))
+             (define (distance u v)
+               (define a (- (x u) (x v)))
+               (define b (- (y u) (y v)))
+               (sqrt (+ (* a a) (* b b) (* a b))))
+             (define (relay u v) (distance u v))
+             (define (measure f p q)
+               (let* ([u (forward f p)] [v (forward f q)]) (relay u v)))
+             (define hits (box 0))
+             (define (visit p) (set-box! hits (add1 (unbox hits))) p)
+             (define (ordinary f p)
+               (define u (forward f p))
+               (vector-set! u 0 'ok)
+               u)
+             (format "~s" (list (measure visit (xy 1.0 0.0) (xy 0.0 0.0))
+                                (measure visit (xy 1 0) (xy 0.0 0.0))
+                                (ordinary visit (xy 1.0 0.0)) (unbox hits))))
+           '(2.0 2.0 #(ok 0.0) 5)))
+    (check-true (regexp-match? #rx"return_call [^ ]+[.]packed [^)]*[)] [^)]*[)]? ?[(]local.get [$]pack" wat))
+    (check-true (regexp-match? #rx"local.set [$]numeric.raw.[^ ]+ [(]call [$]chain-sub" wat)))
+
+  (test-case "out-of-bounds, identity, unknown calls and sibling mutation require ordinary vectors"
+    (define wat
+      (run '((define (third p) (vector-ref p 2))
+             (define (bad p)
+               (with-handlers ([exn:fail? (lambda (_) 'raised)])
+                 (define u (transform p))
+                 (define z (third u))
+                 (+ (* z z) (* z z) (* z z))))
+             (define (unknown f p)
+               (define u (transform p))
+               (list (f u) (eq? u u) (x u)))
+             (define (mutate u) (vector-set! u 0 17) (vector? u))
+             (format "~s" (list (bad (xy 1.0 1.0)) (unknown mutate (xy 1.0 0.0)))))
+           '(raised (#t #t 17))))
+    (check-false (regexp-match? #rx"array.new_fixed [$]F64Array" wat))))

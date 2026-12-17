@@ -170,19 +170,22 @@
 (define (packed-name name) (string->symbol (format "~a.packed" name)))
 
 (struct use (parent index next destination))
-(struct flow (stores reads))
+(struct flow (stores reads locals))
 
 ;; index-flow : list? -> flow?
 ;;   Record every use and single definition. Track the destination only
 ;;   through the final expression of a sequencing block.
 (define (index-flow f)
   (define stores (make-hasheq))
+  (define locals (make-hasheq))
   (define reads (make-hasheq))
   ;; walk : datum? symbol? -> void?
   ;;   Reject stack writes, repeated assignments and local.tee as bindings.
   (define (walk w dest)
     (when (pair? w)
       (define op (car w))
+      (when (and (eq? op 'local) (equal? (caddr w) '(ref eq)))
+        (hash-set! locals (cadr w) #t))
       (when (and dest (not (eq? op 'block)))
         (hash-set! stores dest (and (not (hash-has-key? stores dest)) w)))
       (define target
@@ -206,7 +209,7 @@
           (walk child (and (null? (cdr args)) target))
           (loop (cdr args) (add1 i))))))
   (walk f #f)
-  (flow stores reads))
+  (flow stores reads locals))
 
 ;; chain-use? : use? -> boolean?
 ;;   A boxed numeric operand always has an adjacent dummy payload.
@@ -215,35 +218,168 @@
   (and (eq? (car w) 'call) (memq (cadr w) '($chain-add $chain-mul $chain-sub))
        (equal? (use-next u) '(f64.const 0))))
 
-;; private-reads : flow? symbol? integer? hash? hash? -> (or/c #f list?)
-;;   Never pack a result with an unaccounted read, even in an untaken branch.
-(define (private-reads info x width getters kernels)
+;; Arithmetic calls receiving an unboxed field can stay unboxed through
+;; one more single-assignment temporary if every use is a chain operand.
+(define binary-ops (hasheq '$+/2 '$chain-add '$-/2 '$chain-sub '$*/2 '$chain-mul))
+
+;; binary-use? : datum? -> boolean?
+;;   Require two evaluated operands. Never move a call across another effect.
+(define (binary-use? w)
+  (match w
+    [`(call ,op (local.get ,_) (local.get ,_)) (hash-has-key? binary-ops op)]
+    [_ #f]))
+
+(struct summary (name fields children))
+
+;; private-reads : symbol? flow? symbol? integer? hash? hash? procedure? -> (or/c #f summary?)
+;;   Check every use before authorizing any rewrite, including calls inside
+;;   untaken branches. Summaries are shared between callers.
+(define (private-reads name info x width getters kernels follow)
   (let/ec reject
     (define uses (hash-ref (flow-reads info) x '()))
-    (define fields '())
+    (define fields (make-hasheq))
+    (define children '())
+    ;; destination : use? -> (or/c #f symbol?)
+    ;;   Require the sole definition of an ordinary local.
+    (define (destination u)
+      (define v (use-destination u))
+      (and v (hash-ref (flow-locals info) v #f)
+           (eq? (use-parent u) (hash-ref (flow-stores info) v #f)) v))
     (for ([u uses])
       (define w (use-parent u))
-      (define name (and (memq (car w) '(call return_call)) (cadr w)))
-      (define field (use-destination u))
+      (define target (and (memq (car w) '(call return_call)) (cadr w)))
       (cond
-        [(hash-ref kernels name #f) (void)]
-        [(hash-ref getters name #f)
+        [(hash-ref kernels target #f) (void)]
+        [(hash-ref getters target #f)
          => (lambda (i)
-              (unless (and (< i width) field (eq? (car w) 'call)
-                           (eq? w (hash-ref (flow-stores info) field #f))
-                           (andmap chain-use? (hash-ref (flow-reads info) field '())))
-                (reject #f))
-              (set! fields (cons (cons field i) fields)))]
+              (define field (destination u))
+              (unless (and (< i width) field (eq? (car w) 'call)) (reject #f))
+              (hash-set! fields field i)
+              (for ([operand (in-list (hash-ref (flow-reads info) field '()))])
+                (unless (chain-use? operand)
+                  (unless (binary-use? (use-parent operand)) (reject #f))
+                  (define result (destination operand))
+                  (when (and result (andmap chain-use? (hash-ref (flow-reads info) result '())))
+                    (hash-set! fields result 'arithmetic)))))]
+        [(and target (follow target (use-index u)))
+         => (lambda (child) (set! children (cons child children)))]
         [else (reject #f)]))
-    (and (pair? uses) fields)))
+    (and (pair? uses) (summary name fields children))))
+
+;; tail-call : datum? -> datum?
+;;   Follow the final result through sequencing blocks only.
+(define (tail-call w)
+  (if (and (pair? w) (eq? (car w) 'block) (pair? (cdr w))) (tail-call (last w)) w))
+
+;; forward-target : list? hash? -> (or/c #f symbol?)
+;;   A direct scalar wrapper may pass the requested representation on to
+;;   its tail callee. The prefix still runs exactly once in the same frame.
+(define (forward-target f kernels)
+  (and (pair? (cddr f)) (value-param? (caddr f))
+       (let-values ([(params body) (splitf-at (cddr f) value-param?)])
+         (and (<= (length params) 4) (pair? body) (equal? (car body) '(result (ref eq)))
+              (match (tail-call (last f))
+                [`(return_call ,name . ,_) (and (hash-ref kernels name #f) name)]
+                [_ #f])))))
+
+;; forward : list? -> list?
+;;   Preserve the ordinary entry and specialize only the final tail call.
+(define (forward f)
+  (define name (cadr f))
+  (define-values (params body) (splitf-at (cddr f) value-param?))
+  ;; finish : list? -> list?
+  ;;   Select the packed worker at the already proven tail call.
+  (define (finish w)
+    (match w
+      [`(return_call ,target . ,args)
+       `(return_call ,(packed-name target) ,@args (local.get $pack))]
+      [_ (append (drop-right w 1) (list (finish (last w))))]))
+  `((func ,name ,@params (result (ref eq))
+      (return_call ,(packed-name name) ,@(for/list ([p params]) `(local.get ,(cadr p))) (i32.const 0)))
+    (func ,(packed-name name) ,@params (param $pack i32)
+      ,@(drop-right body 1) ,(finish (last body)))))
+
+;; plan-packing : hash? hash? hash? -> (values hash? hash? hash? hash?)
+;;   Index functions once. Bound the depth, argument position and width of
+;;   memoized summaries, then mark the reachable summaries only once.
+(define (plan-packing definitions kernels getters)
+  (define forwards (make-hasheq))
+  (define requested (make-hasheq))
+  (define packed (make-hasheq))
+  (define fields (make-hasheq))
+  (define flows (make-hasheq))
+  (define summaries (make-hash))
+  (define selected (make-hasheq))
+  ;; lookup : symbol? -> flow?
+  ;;   Index a function lazily and share its uses across all requests.
+  (define (lookup name)
+    (hash-ref! flows name (lambda () (index-flow (hash-ref definitions name)))))
+  ;; argument : symbol? integer? -> (or/c #f symbol?)
+  ;;   Count the optional closure argument, but only follow Racket values.
+  (define (argument target i)
+    (define body (cddr (hash-ref definitions target)))
+    (let loop ([ps (dropf body (lambda (w) (memq (car w) '(type export))))] [j i])
+      (cond
+        [(or (null? ps) (not (eq? (caar ps) 'param))) #f]
+        [(positive? j) (loop (cdr ps) (sub1 j))]
+        [else (and (value-param? (car ps)) (cadar ps))])))
+  ;; prove : symbol? symbol? integer? integer? -> (or/c #f summary?)
+  ;;   Follow direct parameter uses. Stop at unknown callees or the depth bound.
+  (define (prove name x width depth)
+    ;; follow : symbol? integer? -> (or/c #f summary?)
+    ;;   Each call consumes one unit of depth, including recursive calls.
+    (define (follow target i)
+      (and (positive? depth) (<= 0 i 3) (hash-has-key? definitions target)
+           (hash-ref! summaries (list target i width depth)
+                      (lambda ()
+                        (define p (argument target i))
+                        (and p (not (hash-has-key? (flow-stores (lookup target)) p))
+                             (prove target p width (sub1 depth)))))))
+    (private-reads name (lookup name) x width getters kernels follow))
+  ;; select! : summary? -> void?
+  ;;   Commit consumer changes only after the entire result path succeeds.
+  (define (select! s)
+    (unless (hash-has-key? selected s)
+      (hash-set! selected s #t)
+      (define dest (hash-ref! fields (summary-name s) make-hasheq))
+      (for ([(k v) (in-hash (summary-fields s))]) (hash-set! dest k v))
+      (for-each select! (summary-children s))))
+  (for ([(name f) (in-hash definitions)] #:unless (hash-has-key? kernels name))
+    (define target (forward-target f kernels))
+    (when target (hash-set! forwards name target)))
+  ;; candidate? : datum? -> boolean?
+  ;;   Avoid building local-use maps in functions without a suitable call.
+  (define (candidate? v)
+    (and (pair? v)
+         (or (and (eq? (car v) 'call)
+                  (or (hash-has-key? kernels (cadr v)) (hash-has-key? forwards (cadr v))))
+             (ormap candidate? (cdr v)))))
+  (for ([(name f) (in-hash definitions)] #:when (candidate? f))
+    (for ([(x rhs) (in-hash (flow-stores (lookup name)))]
+          #:when (and rhs (eq? (car rhs) 'call)))
+      (define target (cadr rhs))
+      (define producer (hash-ref forwards target target))
+      (define k (hash-ref kernels producer #f))
+      (when k
+        (define s (prove name x (length (kernel-results k)) 2))
+        (when s
+          (select! s)
+          (hash-set! requested producer #t)
+          (hash-set! requested target #t)
+          (hash-set! (hash-ref! packed name make-hasheq) x #t)))))
+  (values forwards requested packed fields))
 
 ;; payload : symbol? -> symbol?
 ;;   Keep a parallel unboxed payload for each projection that feeds a chain.
 (define (payload x) (prefixed-symbol "$numeric.raw." x))
 
-;; rewrite-consumer : list? hash? hash? -> list?
+;; rewrite-consumer : list? hash? hash? hash? -> list?
 ;;   Preserve evaluation order, including all effects in an ANF prefix.
-(define (rewrite-consumer f packed fields)
+(define (rewrite-consumer f packed fields used)
+  ;; operand : symbol? -> list?
+  ;;   Supply a chain operand with its guarded payload where available.
+  (define (operand x)
+    `((local.get ,x) ,(if (hash-has-key? fields x) `(local.get ,(payload x)) '(f64.const 0))))
   ;; rewrite : datum? [symbol?] -> datum?
   ;;   Carry the destination through result blocks without moving their operands.
   (define (rewrite w [dest #f])
@@ -258,7 +394,16 @@
        `(block ,@(for/list ([v prefix])
                    (if (and i (equal? v '(result (ref eq)))) '(result (ref null eq)) (rewrite v)))
                ,(rewrite (last body) dest))]
-      [`(call ,_ (local.get ,v)) #:when i
+      [`(call ,op (local.get ,x) (local.get ,y))
+       #:when (and (hash-has-key? binary-ops op)
+                   (or (hash-has-key? fields x) (hash-has-key? fields y)))
+       (define helper (hash-ref binary-ops op))
+       (hash-set! used helper #t)
+       (define expr `(call ,helper ,@(operand x) ,@(operand y)))
+       (if (eq? i 'arithmetic)
+           `(block (result (ref null eq)) (local.set ,(payload dest) ,expr))
+           `(call $chain-box ,expr))]
+      [`(call ,_ (local.get ,v)) #:when (exact-nonnegative-integer? i)
        `(if (result (ref null eq)) (ref.test (ref $F64Array) (local.get ,v))
             (then (local.set ,(payload dest)
                     (array.get $F64Array (ref.cast (ref $F64Array) (local.get ,v)) (i32.const ,i)))
@@ -280,25 +425,6 @@
      ,@(for/list ([v body] #:when (and (eq? (car v) 'local) (hash-has-key? fields (cadr v))))
          `(local ,(payload (cadr v)) f64))
      ,@(map rewrite body)))
-
-;; pack-results : list? hash? hash? hash? -> list?
-;;   Change only calls with a proven private result. Share the numeric body
-;;   between the ordinary and packed entries.
-(define (pack-results f kernels getters requested)
-  (define info (index-flow f))
-  (define packed (make-hasheq))
-  (define fields (make-hasheq))
-  (for ([(x rhs) (in-hash (flow-stores info))]
-        #:when (and rhs (eq? (car rhs) 'call)))
-    (define k (hash-ref kernels (cadr rhs) #f))
-    (when k
-      (define verified (private-reads info x (length (kernel-results k)) getters kernels))
-      (when verified
-        (hash-set! requested (cadr rhs) #t)
-        (hash-set! packed x #t)
-        (for ([entry verified]) (hash-set! fields (car entry) (cdr entry))))))
-  (if (hash-empty? packed) f (rewrite-consumer f packed fields)))
-
 
 ;; loader-name : integer? -> symbol?
 ;;   Deduplicate the checked projection for each bounded input width.
@@ -374,9 +500,9 @@
         ,@(if accepts-packed? (for/list ([x args]) `(call $numeric.vector ,x)) args)))
     `(func ,original ,@(cddr f)))))
 
-;; specialize-numeric-vectors : list? list? -> list?
+;; specialize-numeric-vectors : list? list? [hash?] -> list?
 ;;   Limit analysis to arithmetic candidates and emit helpers only on success.
-(define (specialize-numeric-vectors forms candidates)
+(define (specialize-numeric-vectors forms candidates [used (make-hasheq)])
   (define definitions (make-hasheq))
   (define getters (make-hasheq))
   (for ([f forms] #:when (eq? (car f) 'func))
@@ -393,16 +519,20 @@
   (cond
     [(hash-empty? kernels) forms]
     [else
-     (define requested (make-hasheq))
-     (define rewritten
-       (for/list ([f forms])
-         (if (and (eq? (car f) 'func) (not (hash-has-key? kernels (cadr f))))
-             (pack-results f kernels getters requested)
-             f)))
+     (define-values (forwards requested packed fields) (plan-packing definitions kernels getters))
      (define packed? (not (hash-empty? requested)))
      (append (if packed? (list materialize-input) '())
              (for/list ([n (sort (hash-keys widths) <)]) (loader n packed?))
              (append*
-              (for/list ([f rewritten])
-                (define k (and (eq? 'func (car f)) (hash-ref kernels (cadr f) #f)))
-                (if k (emit f k (hash-has-key? requested (cadr f)) packed?) (list f)))))]))
+              (for/list ([f forms])
+                (define name (and (eq? (car f) 'func) (cadr f)))
+                (define k (hash-ref kernels name #f))
+                (define pack? (hash-has-key? requested name))
+                (cond
+                  [k (emit f k pack? packed?)]
+                  [else
+                   (define body
+                     (if (hash-has-key? fields name)
+                         (rewrite-consumer f (hash-ref packed name #hasheq()) (hash-ref fields name) used)
+                         f))
+                   (if (and pack? (hash-has-key? forwards name)) (forward body) (list body))]))))]))

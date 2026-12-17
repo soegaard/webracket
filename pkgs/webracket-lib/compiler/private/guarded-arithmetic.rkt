@@ -322,11 +322,12 @@
         (specialize-discarded-arithmetic lowered targets callers)))
   (if (hash-empty? used)
       out
-      (cons materialize
-            (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
-                      (apply chain-helper spec))
-                    (if (hash-ref used '$chain-sqrt #f) (list chain-sqrt) '())
-                    (specialize-numeric-vectors out vector-candidates)))))
+      (let ([vectors (specialize-numeric-vectors out vector-candidates used)])
+        (cons materialize
+              (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
+                        (apply chain-helper spec))
+                      (if (hash-ref used '$chain-sqrt #f) (list chain-sqrt) '())
+                      vectors)))))
 
 (module+ test
   (require rackunit (only-in racket/list last))
