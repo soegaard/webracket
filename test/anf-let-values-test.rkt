@@ -125,7 +125,7 @@
   (check-equal? called `(scoped-rhs (app ,call ,x)))
   (check-equal? callbacks `(scoped-rhs (primapp list (λ () ,x))))
   (check-equal? later `(λ () ,x))
-  (check-equal? vec `(closedapp (λ () (primapp vector ,x))))
+  (check-equal? vec `(primapp vector ,x))
   (check-equal? result
                 `(primapp list ,inner-x ,alias-name ,nested-name ,called-name
                                ,callbacks-name ,later-name ,vec-name)))
@@ -187,6 +187,21 @@
   (check-equal? (length (lifted-functions wasm)) 2
                 "the enclosing function and the captured port callback are lifted"))
 
+(test-case "an empty group around a sequence needs no administrative closure"
+  (define-values (wasm anf)
+    (compile/anf
+     #'(lambda (v x)
+         (let-values ([() (let () (vector-set! v 0 x) (values))]) v))))
+  (match-define
+    `(topbegin (#%expression
+                (λ (,v ,x) (let-values ([() (scoped-rhs ,sequence)]) ,returned))))
+    anf)
+  (check-equal? sequence
+                `(let-values () (begin (primapp vector-set! ,v '0 ,x) (primapp values))))
+  (check-equal? returned v)
+  (check-equal? (length (lifted-functions wasm)) 1)
+  (check-false (closure-storage? (first (lifted-functions wasm)))))
+
 (test-case "named-loop, mutual-recursion and case-lambda initializers"
   (define-values (_ anf)
     (compile/anf
@@ -205,9 +220,13 @@
                             (let-values ([(,callbacks) (closedapp (λ () (primapp list ,proc)))])
                               ,result))))))
     anf)
-  (match-define `(letrec-values ([(,loop) (λ (,_i) ,loop-body)]) ,entry) loop-group)
-  (check-not-false (member loop (flatten loop-body)))
-  (check-equal? entry `(app ,loop ,n))
+  (match-define `(local-loop ,loop ([,i ,initial]) ,loop-body) loop-group)
+  (check-equal? initial n)
+  (check-match loop-body
+               `(let-values ([(,test) (primapp zero? ,(== i))])
+                  (if ,test ,(== i)
+                      (let-values ([(,next) (primapp sub1 ,(== i))])
+                        (loop-jump ,(== loop) ,next)))))
   (match-define `(letrec-values ([(,a) (λ (,_k) ,_)] [(,b) (λ (,_j) ,_)]) ,first-call) pair-group)
   (check-equal? first-call `(app ,a ,n))
   (check-equal? (car proc) 'case-lambda)
@@ -261,11 +280,11 @@
                (let ([result (vector v x)]) result))
              #f))))
   ;; backing-arrays : datum? -> (listof symbol?)
-  ;;   Collect allocating local initializers for the vector, string, and case-lambda.
+  ;;   Collect vector storage and the string and case-lambda initializers.
   (define (backing-arrays form)
     (match form
       [`(local.set ,_ (array.new ,type ,_ ...)) (list type)]
-      [`(local.set ,_ (call $make-array ,_ ...)) '($make-array)]
+      [`(array.new_fixed $Array 2 ,_ ,_) '($Array)]
       [(list parts ...) (append-map backing-arrays parts)]
       [_ '()]))
   ;; taken-branches : datum? -> (listof datum?)
@@ -281,6 +300,6 @@
   (define allocations (backing-arrays fs))
   ;; Two i32 arrays hold string codepoints and case arities. The other
   ;; initializers allocate the case arms and the element storage for both vectors.
-  (check-equal? (sort allocations symbol<?) '($Array $I32Array $I32Array $make-array $make-array))
+  (check-equal? (sort allocations symbol<?) '($Array $Array $Array $I32Array $I32Array))
   (check-equal? (backing-arrays taken) allocations
                 "every backing allocation must execute inside the taken branch"))

@@ -11093,6 +11093,11 @@
       ;; locals and their initializers must stay inside the RHS region.
       [(if ,s ,ae0 ,e1 ,e2)     single-clause?]
       [(begin ,s ,e0 ,e1 ...)   single-clause?]
+      ;; An empty binding group around a sequence introduces no initializers.
+      ;; Keep the sequence inside the RHS and leave the outer value check intact.
+      [(let-values ,s () (begin ,s1 ,e0 ,e1 ...))
+       (and single-clause?
+            (not (current-debug-allocations?)) (not (current-debug-procedures?)))]
       ;; Keep the recursive closure and its initialization together inside the block.
       [(letrec-values ,s ([(,x) (λ ,s1 ,f ,e1)]) ,e0) single-clause?]
       [(let-values ,s () (let-values ,s1 ([(,x ...) ,ce] ...) ,e0))

@@ -52,6 +52,22 @@
         (define debug (check-program work "debug" empty-results expected '("--debug-allocations")))
         (check-false (string-contains? debug "$shared-empty-values"))
         (check-true (string-contains? debug "(array.new_fixed $Values 0)")))
+      (test-case "scoped sequences run only in the selected branch and still check zero values"
+        (define program
+          '(let ()
+             (define count 0)
+             (define (run enabled? extra?)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'wrong-count)])
+                 (if enabled?
+                     (let-values ([() (let ()
+                                        (set! count (add1 count))
+                                        (if extra? (values count) (values)))])
+                       count)
+                     'skipped)))
+             (list (run #f #t) count (run #t #f) (run #t #t) count)))
+        (define expected '(skipped 0 1 wrong-count 2))
+        (void (check-program work "sequence" program expected))
+        (void (check-program work "debug-sequence" program expected '("--debug-allocations"))))
       (test-case "binary unsafe addition evaluates its operands in order and leaves other arities alone"
         (define program
           '(let ()
