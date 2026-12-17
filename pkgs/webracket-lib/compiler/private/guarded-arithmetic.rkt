@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
+(require racket/match "wasm-utils.rkt" "discarded-arithmetic.rkt")
 (provide specialize-arithmetic-chains)
 
 ;; Each intermediate is either a normal Racket value and an unused f64,
@@ -158,10 +158,10 @@
       [else (map walk w)]))
   (walk f))
 
-;; candidates : datum? -> (values boolean? boolean?)
+;; candidates : datum? hash? hash? -> (values boolean? boolean?)
 ;;   Favor products in reductions, vector updates and floating-point code.
 ;;   Avoid expanding the slow branches of already unboxed arithmetic.
-(define (candidates f)
+(define (candidates f targets callers)
   (define comparison? #f)
   (define product? #f)
   (define consumer? #f)
@@ -176,6 +176,11 @@
                  (comparison-op (cadr w)) (literal-comparison w))
         (set! comparison? #t))
       (case (car w)
+        [(drop)
+         (define target (discarded-call-target w))
+         (when target
+           (hash-set! targets target #t)
+           (hash-set! callers (cadr f) #t))]
         [(f64.add f64.sub f64.mul) (set! decline? #t)]
         [(call)
          (case (cadr w)
@@ -299,14 +304,19 @@
 ;;   Share the materializer and only the arithmetic helpers used by this module.
 (define (specialize-arithmetic-chains functions)
   (define used (make-hasheq))
-  (define out
+  (define targets (make-hasheq))
+  (define callers (make-hasheq))
+  (define lowered
     (for/list ([f (in-list functions)])
       (cond
         [(eq? (car f) 'func)
-         (define-values (chains? comparisons?) (candidates f))
+         (define-values (chains? comparisons?) (candidates f targets callers))
          (define body (if chains? (rewrite-function f used) f))
          (if comparisons? (specialize-comparisons body) body)]
         [else f])))
+  (define out
+    (if (hash-empty? targets) lowered
+        (specialize-discarded-arithmetic lowered targets callers)))
   (if (hash-empty? used)
       out
       (cons materialize
