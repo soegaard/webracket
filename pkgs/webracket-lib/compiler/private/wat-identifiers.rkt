@@ -74,43 +74,76 @@
            (write-char c out))]))
   (display "\"" out))
 
+(define compact-buffer-size (* 32 1024))
+
 ;; write-compact-wat : any/c output-port? -> void?
-;;   Write compact folded WAT directly, avoiding a second identifier rewrite pass.
+;;   Batch delimiters and encoded tokens in a fixed-size buffer. Drain it
+;;   before delegating to the existing literal and custom port writers.
 (define (write-compact-wat wat out)
   (define symbol-token (make-wat-symbol-formatter))
-  (define decimal? (eq? (port-write-handler out) default-writer))
+  (define decimal?     (eq? (port-write-handler out) default-writer))
+  (define buffer       (make-bytes compact-buffer-size))
+  (define used         0)
+
+  ;; drain! : -> void?
+  ;;   Write the pending prefix without flushing or closing the caller's port.
+  (define (drain!)
+    (when (positive? used)
+      (write-bytes buffer out 0 used)
+      (set! used 0)))
+
+  ;; emit-byte : byte? -> void?
+  ;;   Append an ASCII delimiter or digit.
+  (define (emit-byte b)
+    (when (= used compact-buffer-size) (drain!))
+    (bytes-set! buffer used b)
+    (set! used (add1 used)))
+
+  ;; emit-token : bytes? -> void?
+  ;;   Send oversized tokens straight to the port after any preceding bytes.
+  (define (emit-token bs)
+    (define len (bytes-length bs))
+    (when (> (+ used len) compact-buffer-size) (drain!))
+    (cond
+      [(> len compact-buffer-size) (void (write-bytes bs out))]
+      [else
+       (bytes-copy! buffer used bs)
+       (set! used (+ used len))]))
+
   ;; write-list : pair? -> void?
-  ;;   Write a folded form using single bytes for its ASCII delimiters.
+  ;;   Emit a folded form, preserving dotted tails.
   (define (write-list xs)
-    (write-byte (char->integer #\() out)
-    (let loop ([xs xs] [first? #t])
+    (emit-byte (char->integer #\())
+    (write-one (car xs))
+    (let loop ([xs (cdr xs)])
       (cond
-        [(null? xs)
-         (write-byte (char->integer #\)) out)]
+        [(null? xs) (emit-byte (char->integer #\)))]
         [(pair? xs)
-         (unless first?
-           (write-byte (char->integer #\space) out))
+         (emit-byte (char->integer #\space))
          (write-one (car xs))
-         (loop (cdr xs) #f)]
+         (loop (cdr xs))]
         [else
+         (drain!)
          (display " . " out)
          (write-one xs)
-         (write-byte (char->integer #\)) out)])))
+         (emit-byte (char->integer #\)))])))
+
   ;; write-one : any/c -> void?
   ;;   Emit one datum, preserving the distinct escaping rules for string literals.
   (define (write-one v)
     (cond
-      [(syntax? v) (write-one (syntax->datum v))]
-      [(symbol? v) (void (write-bytes (symbol-token v) out))]
+      [(pair? v)   (write-list v)]
+      [(symbol? v) (emit-token (symbol-token v))]
       [(and decimal? (fixnum? v))
        (cond
-         [(<= 0 v 9) (write-byte (+ (char->integer #\0) v) out)]
-         [else (void (write-bytes (string->bytes/utf-8 (number->string v)) out))])]
-      [(string? v) (write-wat-string v out)]
-      [(pair? v)   (write-list v)]
-      [(null? v)   (display "()" out)]
-      [else        (write v out)]))
-  (write-one wat))
+         [(<= 0 v 9) (emit-byte (+ (char->integer #\0) v))]
+         [else (emit-token (string->bytes/utf-8 (number->string v)))])]
+      [(syntax? v) (write-one (syntax->datum v))]
+      [(string? v) (drain!) (write-wat-string v out)]
+      [(null? v)   (drain!) (display "()" out)]
+      [else        (drain!) (write v out)]))
+  (write-one wat)
+  (drain!))
 
 ;; rewrite-wat-identifiers-to-port : string? output-port? -> void?
 ;;   Write WAT text with invalid unquoted identifiers rewritten into quoted form.
@@ -347,6 +380,36 @@
     (port-write-handler out (lambda (x p) (fprintf p "<~a>" x)))
     (write-compact-wat '(i32.const 0 -12) out)
     (check-equal? (get-output-bytes out) #"(i32.const <0> <-12>)"))
+
+  (test-case "delimiters, oversized tokens and direct writes stay in order"
+    (for ([delta '(-3 -2 -1 0 1 2 3 32769)])
+      (define token (make-string (+ compact-buffer-size delta) #\x))
+      (define id (string->symbol token))
+      (check-equal? (compact (list id id "a\n" -17 +inf.0 '() (cons id 'tail)))
+                    (string-append "(" token " " token " \"a\\0a\" -17 +inf.0 () ("
+                                   token " . tail))"))))
+
+  (test-case "buffer boundaries count encoded bytes, including quoted names"
+    (for ([delta '(-1 0 1)])
+      (define name (make-string (+ (quotient compact-buffer-size 2) delta) #\λ))
+      (define id (string->symbol (string-append "$" name)))
+      (define out (open-output-string))
+      (display "prefix" out)
+      (write-compact-wat (list id 9) out)
+      (write-compact-wat 'end out)
+      (check-equal? (get-output-string out)
+                    (string-append "prefix($\"" name "\" 9)end"))))
+
+  (test-case "short writes on a custom port preserve all buffered bytes"
+    (define sink (open-output-bytes))
+    (define out
+      (make-output-port 'short always-evt
+                        (lambda (bs start end _non-block? _breakable?)
+                          (write-bytes bs sink start (min end (+ start 113))))
+                        void))
+    (define name (make-string (add1 compact-buffer-size) #\x))
+    (write-compact-wat (list 'a (string->symbol name) 'b) out)
+    (check-equal? (get-output-bytes sink) (string->bytes/utf-8 (string-append "(a " name " b)"))))
 
   (test-case "cached symbols retain identifier escapes and literal strings retain byte escapes"
     (define name "$x\"\\\t\u007f")
