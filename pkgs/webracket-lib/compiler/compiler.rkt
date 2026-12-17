@@ -19458,6 +19458,15 @@
     [(advance? alternative) 'advance-false]
     [else #f]))
 
+;; unsafe-mode-test : datum? -> datum?
+;;   Project the flag from a fresh reference, retaining validation for other
+;;   inputs. Keep this match outside generate-code. Inlining the match there
+;;   increases host allocation even for programs without variable references.
+(define (unsafe-mode-test arg)
+  (match arg
+    [`(struct.new $VariableReference (i32.const 0) (ref.i31 (i32.const ,_)) ,flag) flag]
+    [_ `(call $variable-reference-from-unsafe? ,arg)]))
+
 ;;;
 ;;; BATCHED TOP-LEVEL INITIALIZATION
 ;;;
@@ -21191,14 +21200,9 @@
             [else (raise-syntax-error 'primapp
                                       (primapp-arity-msg "wrong number of arguments: sort" s)
                                       s)])]
-         ;; A fresh reference contains only compiler constants. Project the flag
-         ;; directly, retaining validation for references supplied by the program.
          [(and (eq? sym 'variable-reference-from-unsafe?) (= (length ae1) 1)
                (not preserve-allocation-probes?))
-          (match (AExpr (car ae1))
-            [`(struct.new $VariableReference (i32.const 0) (ref.i31 (i32.const ,_)) ,flag)
-             flag]
-            [arg `(call $variable-reference-from-unsafe? ,arg)])]
+          (unsafe-mode-test (AExpr (car ae1)))]
          ;; The binary helper adds the same tagged operands without constructing
          ;; the variadic argument list. Keep the ordinary path for other arities.
          [(and (eq? sym 'unsafe-fx+) (= (length ae1) 2) (not preserve-allocation-probes?))
