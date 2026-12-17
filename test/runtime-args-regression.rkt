@@ -31,6 +31,25 @@
     void
     (lambda ()
       (check-program
+       work "search"
+       '(let ()
+          (define seen '())
+          (define (miss . xs)
+            (set! seen (cons xs seen))
+            #f)
+          (define (unexpected _) (error 'unexpected))
+          (define (run fail?)
+            (with-handlers ([miss unexpected]
+                            [miss unexpected]
+                            [symbol? (lambda (x) (values x 'caught))])
+              (if fail? (raise 'hi) (values 1 2))))
+          (list (call-with-values (lambda () (run #f)) list)
+                seen
+                (call-with-values (lambda () (run #t)) list)
+                seen
+                (with-handlers ([symbol? (lambda (x) x)])
+                  (with-handlers ([number? unexpected]) (raise 'original))))))
+      (check-program
        work "defaults"
        '(let ()
           (define h (make-hash))

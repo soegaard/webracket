@@ -416,7 +416,6 @@
 
                (local $handler-proc   (ref $Procedure))
                (local $handler-inv    (ref $ProcedureInvoker))
-               (local $handler-args   (ref $Args))
                (local $thunk-proc     (ref $Procedure))
                (local $thunk-inv      (ref $ProcedureInvoker))
                (local $exn-val        (ref eq))
@@ -445,8 +444,6 @@
                (local.set $thunk-inv
                           (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
 
-               (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
-
                (block $done (result (ref eq))
                       (block $handler-block (result (ref eq))
                              (try_table (result (ref eq))
@@ -458,18 +455,15 @@
                                                   (local.get $thunk-inv))
                                         (br $done)))
                       (local.set $exn-val)
-                      (array.set $Args (local.get $handler-args) (i32.const 0)
-                                 (local.get $exn-val))
                       ;; WebRacket currently ignores breaks, so this handler runs without break parameterization.
                       (local.set $handler-result
                                  (call_ref $ProcedureInvoker
                                            (local.get $handler-proc)
-                                           (local.get $handler-args)
+                                           (array.new_fixed $Args 1 (local.get $exn-val))
                                            (local.get $handler-inv)))
                       ;; Returning from the handler propagates the exception to enclosing handlers.
                       (throw $exn (local.get $handler-result))
                       (unreachable)))
-
 
          (func $catch:procedure-expected-for-predicate
                (param $v (ref eq))
@@ -499,8 +493,6 @@
                (local $pred-inv     (ref $ProcedureInvoker))
                (local $handler-inv  (ref $ProcedureInvoker))
                (local $thunk-inv    (ref $ProcedureInvoker))
-               (local $pred-args    (ref $Args))
-               (local $handler-args (ref $Args))
                (local $pred-result  (ref eq))
                (local $exn-val      (ref eq))
 
@@ -535,10 +527,6 @@
                (local.set $thunk-inv
                         (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
 
-               ;; Preallocate argument arrays.
-               (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
-               (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
-
                (block $done (result (ref eq))
                       (block $handler-block (result (ref eq))
                              (try_table (result (ref eq))
@@ -551,21 +539,17 @@
                                         (br $done)))
                       ; handler block
                       (local.set $exn-val) ; gets value from stack
-                      (array.set $Args (local.get $pred-args) (i32.const 0)
-                                 (local.get $exn-val))
                       (local.set $pred-result
                                  (call_ref $ProcedureInvoker
                                            (local.get $pred-proc)
-                                           (local.get $pred-args)
+                                           (array.new_fixed $Args 1 (local.get $exn-val))
                                            (local.get $pred-inv)))
                       (if (ref.eq (local.get $pred-result) (global.get $false))
                           (then (throw $exn (local.get $exn-val))))
-                      (array.set $Args (local.get $handler-args) (i32.const 0)
-                                 (local.get $exn-val))
                       (br $done
                           (return_call_ref $ProcedureInvoker
                                            (local.get $handler-proc)
-                                           (local.get $handler-args)
+                                           (array.new_fixed $Args 1 (local.get $exn-val))
                                            (local.get $handler-inv))))
                ; done block
                ;   - fall through to return the value
@@ -595,8 +579,7 @@
 
                (local $thunk-proc   (ref $Procedure))
                (local $thunk-inv    (ref $ProcedureInvoker))
-               (local $pred-args    (ref $Args))
-               (local $handler-args (ref $Args))
+               (local $pred-args    (ref null $Args))
                (local $pred-node    (ref eq))
                (local $handler-node (ref eq))
                (local $pred-pair    (ref $Pair))
@@ -669,11 +652,9 @@
                             (local.set $handler-node (struct.get $Pair $d (local.get $handler-pair)))
                             (br $validate)))
 
-               ;; Prepare invokers and argument arrays.
+               ;; Only the thunk is called on the normal path.
                (local.set $thunk-proc   (ref.cast (ref $Procedure) (local.get $thunk)))
                (local.set $thunk-inv    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $thunk-proc))))
-               (local.set $pred-args    (array.new $Args (global.get $null) (i32.const 1)))
-               (local.set $handler-args (array.new $Args (global.get $null) (i32.const 1)))
 
                (block $done (result (ref eq))
                       (block $handler (result (ref eq))
@@ -730,11 +711,15 @@
 
                             (local.set $pred-proc (ref.cast (ref $Procedure) (local.get $pred-val)))
                             (local.set $pred-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $pred-proc))))
-                            (array.set $Args (local.get $pred-args) (i32.const 0) (local.get $exn-val))
+                            ;; Reuse one private array across rejected predicates.
+                            ;; Restore the value before each subsequent invocation.
+                            (if (ref.is_null (local.get $pred-args))
+                                (then (local.set $pred-args (array.new_fixed $Args 1 (local.get $exn-val))))
+                                (else (array.set $Args (local.get $pred-args) (i32.const 0) (local.get $exn-val))))
                             (local.set $pred-result
                                        (call_ref $ProcedureInvoker
                                                  (local.get $pred-proc)
-                                                 (local.get $pred-args)
+                                                 (ref.as_non_null (local.get $pred-args))
                                                  (local.get $pred-inv)))
 
                             (if (ref.eq (local.get $pred-result) (global.get $false))
@@ -746,10 +731,9 @@
                                  (local.set $handler-node (local.get $handler-tail))
                                  (local.set $handler-proc (ref.cast (ref $Procedure) (local.get $handler-val)))
                                  (local.set $handler-inv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $handler-proc))))
-                                 (array.set $Args (local.get $handler-args) (i32.const 0) (local.get $exn-val))
                                  (return_call_ref $ProcedureInvoker
                                                   (local.get $handler-proc)
-                                                  (local.get $handler-args)
+                                                  (array.new_fixed $Args 1 (local.get $exn-val))
                                                   (local.get $handler-inv)))))
                       (unreachable)))
 
