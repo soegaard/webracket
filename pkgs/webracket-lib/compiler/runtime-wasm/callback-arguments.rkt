@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/list racket/match)
+(require racket/list racket/match "owned-reverse.rkt")
 
 (provide specialize-callbacks inline-callback? local-loop-call)
 
@@ -252,9 +252,11 @@
           ;; A local loop replaces one callback formal with its environment.
           (define hidden (if (receiver-body route) (hash-ref workers target) 1))
           (define g (group (hash-count groups) hidden type vars entry #f))
-          ;; build-loop : -> list?
+          ;; build-loop : hash? -> list?
           ;;   Share the loop across all receivers with this shape.
-          (define (build-loop)
+          (define (build-loop private)
+            ;; Only adapters and self transfers can enter these clones.
+            (when (receiver-body route) (hash-set! private (loop-name g) #t))
             `(func ,(loop-name g) ,@(instantiate (worker-body loop) g (or position 0))))
           (set! clones (cons build-loop clones))
           g)))
@@ -263,9 +265,9 @@
     ;;   Keep the receiver's own closure and forward the new operands.
     (define (make-adapter!)
       (define id (hash-count adapters))
-      ;; build-receiver : -> list?
+      ;; build-receiver : hash? -> list?
       ;;   Delay emission until the group's calling convention is known.
-      (define (build-receiver)
+      (define (build-receiver _private)
         `(func ,(adapter-name g id) (param $clos (ref $Closure))
                ,@(instantiate (receiver-body route) g)))
       (set! clones (cons build-receiver clones))
@@ -353,12 +355,14 @@
      `(func ,name ,@(if type `((type ,type)) '())
             ,@(parameters captures) ,@(parameters xs) (result (ref eq))
             ,@(rewrite body substitutions))))
+  (define private (make-hasheq))
   (append
    (append*
     (for/list ([f (in-list functions)])
       (define cb (hash-ref selected (cadr f) #f))
       (if cb (split (cadr f) cb) (list (rewrite f (hasheq))))))
-   (for/list ([build (in-list clones)]) (build))))
+   (specialize-owned-reversals
+    (for/list ([build (in-list clones)]) (build private)) private)))
 
 ;; specialize-callbacks : list? hash? hash? list? [(or/c #f hash?)] -> list?
 ;;   Rewrite only registered scalar calls with a proven one-hop consumer.

@@ -516,6 +516,10 @@
     (check-equal? (hash-ref row 'iterations) (job-iterations j))
     (when (memq (job-name j) '(sum1 read1))
       (check-true (hash-has-key? row 'provider)))
+    ;; Both selector workers start with a private empty spine. Copying
+    ;; either at the terminal reverse would exceed this bound.
+    (when (eq? (job-name j) 'lattice2)
+      (check-true (<= (hash-ref (hash-ref row 'counts) 'runtime.alloc.struct.$Pair) 2351886)))
     ;; Count across the client, provider and runtime. Only hash2 needs a
     ;; scratch array per traversal. Missing keys and unary exception callbacks
     ;; must not pack arguments.
