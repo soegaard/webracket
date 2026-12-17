@@ -52,6 +52,22 @@
         (define debug (check-program work "debug" empty-results expected '("--debug-allocations")))
         (check-false (string-contains? debug "$shared-empty-values"))
         (check-true (string-contains? debug "(array.new_fixed $Values 0)")))
+      (test-case "binary unsafe addition evaluates its operands in order and leaves other arities alone"
+        (define program
+          '(let ()
+             (define seen 0)
+             (define (record x) (set! seen (+ (* seen 10) x)) x)
+             (define (add x y) (unsafe-fx+ x y))
+             (define (many x y z) (unsafe-fx+ x y z))
+             (list (add (record 2) (record 3)) seen (add -12 7)
+                   (many 1 2 3) (unsafe-fx+) (unsafe-fx+ 9)
+                   (let ([unsafe-fx+ -]) (unsafe-fx+ 12 3)))))
+        (define expected '(5 23 -5 6 0 9 9))
+        (define wat (check-program work "addition" program expected))
+        (check-true (string-contains? wat "call $unsafe-fx+/2 "))
+        (check-true (string-contains? wat "call $unsafe-fx+ "))
+        (define debug (check-program work "debug-add" program expected '("--debug-procedures")))
+        (check-false (string-contains? debug "call $unsafe-fx+/2 ")))
       (test-case "omit the shared array when no expression returns zero values"
         (define wat (check-program work "single" '(values 17) 17))
         (check-false (string-contains? wat "$shared-empty-values"))))

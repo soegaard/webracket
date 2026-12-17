@@ -21169,6 +21169,10 @@
             [else (raise-syntax-error 'primapp
                                       (primapp-arity-msg "wrong number of arguments: sort" s)
                                       s)])]
+         ;; The binary helper adds the same tagged operands without constructing
+         ;; the variadic argument list. Keep the ordinary path for other arities.
+         [(and (eq? sym 'unsafe-fx+) (= (length ae1) 2) (not preserve-allocation-probes?))
+          (inline-prim/fixed 'unsafe-fx+/2 ae1 2)]
          [(eq? sym 'values)
           (define n   (length ae1))
           (define aes (AExpr* ae1))
