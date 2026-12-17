@@ -271,22 +271,35 @@
 (define (tail-call w)
   (if (and (pair? w) (eq? (car w) 'block) (pair? (cdr w))) (tail-call (last w)) w))
 
+;; forward-header : list? -> (values list? list? list?)
+;;   Keep a scalar closure's declared type on its public entry. The private
+;;   worker receives the same environment but adds an i32 result selector.
+(define (forward-header f)
+  (match (cddr f)
+    [(list* (and type (list 'type (or '$NullaryClosureCode '$UnaryClosureCode
+                                     '$BinaryClosureCode '$TernaryClosureCode)))
+            (and env '(param $clos (ref $Closure))) rest)
+     (define-values (args body) (splitf-at rest value-param?))
+     (values (list type) (cons env args) body)]
+    [rest
+     (define-values (params body) (splitf-at rest value-param?))
+     (values '() params body)]))
+
 ;; forward-target : list? hash? -> (or/c #f symbol?)
 ;;   A direct scalar wrapper may pass the requested representation on to
 ;;   its tail callee. The prefix still runs exactly once in the same frame.
 (define (forward-target f kernels)
-  (and (pair? (cddr f)) (value-param? (caddr f))
-       (let-values ([(params body) (splitf-at (cddr f) value-param?)])
-         (and (<= (length params) 4) (pair? body) (equal? (car body) '(result (ref eq)))
-              (match (tail-call (last f))
-                [`(return_call ,name . ,_) (and (hash-ref kernels name #f) name)]
-                [_ #f])))))
+  (define-values (types params body) (forward-header f))
+  (and (<= 1 (length params) 4) (pair? body) (equal? (car body) '(result (ref eq)))
+       (match (tail-call (last body))
+         [`(return_call ,name . ,_) (and (hash-ref kernels name #f) name)]
+         [_ #f])))
 
 ;; forward : list? -> list?
 ;;   Preserve the ordinary entry and specialize only the final tail call.
 (define (forward f)
   (define name (cadr f))
-  (define-values (params body) (splitf-at (cddr f) value-param?))
+  (define-values (types params body) (forward-header f))
   ;; finish : list? -> list?
   ;;   Select the packed worker at the already proven tail call.
   (define (finish w)
@@ -294,7 +307,7 @@
       [`(return_call ,target . ,args)
        `(return_call ,(packed-name target) ,@args (local.get $pack))]
       [_ (append (drop-right w 1) (list (finish (last w))))]))
-  `((func ,name ,@params (result (ref eq))
+  `((func ,name ,@types ,@params (result (ref eq))
       (return_call ,(packed-name name) ,@(for/list ([p params]) `(local.get ,(cadr p))) (i32.const 0)))
     (func ,(packed-name name) ,@params (param $pack i32)
       ,@(drop-right body 1) ,(finish (last body)))))

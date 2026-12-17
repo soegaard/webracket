@@ -162,3 +162,21 @@
                        (format "~s" (inspect (save (xy 2.0 3.0))))))
              (list '#(249.0 -54.0) result)))
       (check-false (regexp-match? #rx"array.new_fixed [$]F64Array" wat)))))
+
+(module+ test
+  (test-case "a scalar closure forwards its environment on ordinary and private calls"
+    (define wat
+      (run '((define (entry id m flags) (vector id m flags))
+             (define (read-entry r) (transform (vector-ref r 1)))
+             (define (make-run a b)
+               (define (forward p) (transform (xy (+ a (x p)) (+ b (y p)))))
+               (define (store p)
+                 (define m (forward p))
+                 (entry 1 m #f))
+               (lambda (p)
+                 (list (car (map forward (list p))) (read-entry (store p)))))
+             (format "~s" (list ((make-run 1.0 2.0) (xy 1.0 1.0))
+                                ((make-run 2 3) (xy 0 0)))))
+           '((#(15.0 -3.0) #(249.0 -54.0)) (#(15 -3) #(249 -54)))))
+    (check-true (regexp-match? #rx"func [^ ]+[.]scalar[.]packed [(]param [$]clos [(]ref [$]Closure" wat))
+    (check-true (regexp-match? #rx"return_call [^ ]+[.]packed [(]local.get [$]clos[)] [^)]*[)] [(]i32.const 0" wat))))
