@@ -108,6 +108,32 @@
         (check-true (string-contains? wat "call $unsafe-fx+ "))
         (define debug (check-program work "debug-add" program expected '("--debug-procedures")))
         (check-false (string-contains? debug "call $unsafe-fx+/2 ")))
+      (test-case "binary unsafe subtraction and multiplication avoid rest lists"
+        (define program
+          '(let ()
+             (define seen 0)
+             (define (record x) (set! seen (+ (* seen 10) x)) x)
+             (define (minus x y) (unsafe-fx- x y))
+             (define (times x y) (unsafe-fx* x y))
+             (list (minus (record 1) (record 2)) (times (record 3) (record 4)) seen
+                   (minus -10 -3) (minus -536870911 1) (times -7 6) (times -2 -1)
+                   (times 0 -12))))
+        (define expected '(-1 12 1234 -7 -536870912 -42 2 0))
+        (define wat (check-program work "unsafe-binary" program expected))
+        (check-true (string-contains? wat "ref.i31 (i32.sub "))
+        (check-true (string-contains? wat "call $unsafe-fx*/wraparound "))
+        (check-false (string-contains? wat "call $unsafe-fx- "))
+        (check-false (string-contains? wat "call $unsafe-fx* "))
+        (define debug (check-program work "debug-binary" program expected '("--debug-allocations")))
+        (check-true (string-contains? debug "call $unsafe-fx- "))
+        (check-true (string-contains? debug "call $unsafe-fx* ")))
+      (test-case "other unsafe arithmetic arities and shadowed names retain their behavior"
+        (define program
+          '(list (unsafe-fx- 7) (unsafe-fx- 10 2 3)
+                 (unsafe-fx*) (unsafe-fx* -4) (unsafe-fx* 2 3 4)
+                 (let ([unsafe-fx- +] [unsafe-fx* -])
+                   (list (unsafe-fx- 8 1) (unsafe-fx* 3 2)))))
+        (void (check-program work "unsafe-other" program '(-7 5 1 -4 24 (9 1)))))
       (test-case "only project the unsafe flag of an immediate variable reference"
         (define direct '(variable-reference-from-unsafe? (#%variable-reference)))
         (define wat (check-program work "immediate" direct #f))

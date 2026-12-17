@@ -18871,7 +18871,7 @@
          "private/numeric-loops.rkt"
          "private/strided-loop.rkt"
          (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact
-                  specialize-zero-test bitwise-disjoint-helper)
+                  specialize-zero-test bitwise-disjoint-helper tagged-fixnum)
          "private/byte-access.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
@@ -19480,6 +19480,16 @@
     [(let-values ,s ([(,x0) (primapp ,s1 ,pr ,x)]) ,e)
      (and (eq? (primitive-symbol pr) 'zero?) (id=? tmp x))]
     [else #f]))
+
+;; binary-unsafe-arithmetic : symbol? (list/c datum? datum?) -> datum?
+;;   Skip rest-list construction at exact binary calls. Subtraction preserves
+;;   the zero tag bit. The multiply helper unboxes one operand before i32.mul.
+(define (binary-unsafe-arithmetic op args)
+  (case op
+    [(unsafe-fx+) `(call $unsafe-fx+/2 ,@args)]
+    [(unsafe-fx-) `(ref.i31 (i32.sub ,(tagged-fixnum (car args))
+                                     ,(tagged-fixnum (cadr args))))]
+    [(unsafe-fx*) `(call $unsafe-fx*/wraparound ,@args)]))
 
 ;; unsafe-mode-test : datum? -> datum?
 ;;   Project the flag from a fresh reference, retaining validation for other
@@ -21227,10 +21237,9 @@
          [(and (eq? sym 'variable-reference-from-unsafe?) (= (length ae1) 1)
                (not preserve-allocation-probes?))
           (unsafe-mode-test (AExpr (car ae1)))]
-         ;; The binary helper adds the same tagged operands without constructing
-         ;; the variadic argument list. Keep the ordinary path for other arities.
-         [(and (eq? sym 'unsafe-fx+) (= (length ae1) 2) (not preserve-allocation-probes?))
-          (inline-prim/fixed 'unsafe-fx+/2 ae1 2)]
+         [(and (memq sym '(unsafe-fx+ unsafe-fx- unsafe-fx*))
+               (= (length ae1) 2) (not preserve-allocation-probes?))
+          (binary-unsafe-arithmetic sym (AExpr* ae1))]
          [(eq? sym 'values)
           (define n   (length ae1))
           (define aes (AExpr* ae1))
