@@ -186,6 +186,14 @@
         (job 'meteor 1 '() '(meteor 64))
         (job 'takr   8 '() '(tak0 18 12 6))))
 
+(define racket2-jobs
+  (list (job 'fibo        4 '() '(fib 22))
+        (job 'collatz-div 1 '() '(collatz-div 2501))
+        (job 'collatz-q   1 '() '(collatz-q 2501))
+        (job 'random      1 '() '(< (abs (- (random-sample 20000) 31.145690444)) 5e-10))
+        (job 'sieve       1 '() '(sieve 16))
+        (job 'strcat      1 '() '(strcat 4096))))
+
 ;; kernel-forms : symbol? -> list?
 ;;   Share the Boyer database and prover, replacing only the two rewriting procedures.
 (define (kernel-forms name)
@@ -225,6 +233,11 @@
     [(fft quicksort kd-tree matmul mergesort simpson range-query sparse-mv) (check-true answer)]
     [(fib)    (check-equal? answer 17711)]
     [(fibfp)  (check-equal? answer 17711.0)]
+    [(fibo)        (check-equal? answer 28657)]
+    [(collatz-div collatz-q) (check-equal? answer 28)]
+    [(random)      (check-true answer)]
+    [(sieve)       (check-equal? answer 1028)]
+    [(strcat)      (check-equal? answer 24576)]
     [(sum)    (check-equal? answer 50005000)]
     [(sumfp)  (check-equal? answer 50005000.0)]
     [(array1) (check-equal? answer '(1000000 0 500000 999999))]
@@ -384,6 +397,7 @@
         'representations (and (memq j representation-jobs) #t)
         'numbers_io (and (memq j numbers-io-jobs) #t)
         'racket (and (memq j racket-jobs) #t)
+        'racket2 (and (memq j racket2-jobs) #t)
         'reader_search (and (memq j reader-search-jobs) #t)
         'batches batches 'iterations (job-iterations j)
         'expected (format "~s" (make-list batches answer))))
@@ -429,7 +443,8 @@
   (define first78 (append first72 representation-jobs))
   (define first84 (append first78 numbers-io-jobs))
   (define first87 (append first84 reader-search-jobs))
-  (define all-jobs (append first87 racket-jobs))
+  (define first93 (append first87 racket-jobs))
+  (define all-jobs (append first93 racket2-jobs))
   ;; active? : job? -> boolean?
   ;;   Keep the indexed string parser available for historical runs and explicit requests.
   (define (active? j) (not (eq? (job-name j) 'parsing)))
@@ -457,6 +472,7 @@
     [(equal? names '(numbers-io)) numbers-io-jobs]
     [(equal? names '(reader-search)) reader-search-jobs]
     [(equal? names '(racket)) racket-jobs]
+    [(equal? names '(racket2)) racket2-jobs]
     [(equal? names '(r7rs))
      ;; Include adapted workload families in suite order. The upstream names
      ;; for lattice2, string-grow and triangle are lattice, string and triangl.
@@ -478,6 +494,7 @@
     [(equal? names '(active77)) (filter active? first78)]
     [(equal? names '(active83)) (filter active? first84)]
     [(equal? names '(active86)) (filter active? first87)]
+    [(equal? names '(active92)) (filter active? first93)]
     [(equal? names '(all)) (filter active? all-jobs)]
     [else
      (for ([name (in-list names)])
@@ -565,9 +582,29 @@
   (check-equal? active86 (append (selected-jobs "active83") (selected-jobs "reader-search")))
   (check-equal? (length active86) 86)
   (check-equal? (map job-name (selected-jobs "racket")) '(ary except hash hash2 meteor takr))
-  (check-equal? active (append active86 (selected-jobs "racket")))
-  (check-equal? (length (remove-duplicates (map job-name active))) 92)
+  (define active92 (selected-jobs "active92"))
+  (check-equal? active92 (append active86 (selected-jobs "racket")))
+  (check-equal? (length active92) 92)
+  (check-equal? (map job-name (selected-jobs "racket2"))
+                '(fibo collatz-div collatz-q random sieve strcat))
+  (check-equal? active (append active92 (selected-jobs "racket2")))
+  (check-equal? (length (remove-duplicates (map job-name active))) 98)
   (check-equal? (length (kernel-forms 'takr)) 100)
+  ;; Check every starting value, since the two upstream drivers keep only
+  ;; the final length. Both must include the starting value and the final 1.
+  (for ([name '(collatz-div collatz-q)])
+    (check-equal? (eval `(let () ,@(kernel-forms name)
+                           (build-list 2500 (lambda (i) (cycle-length (add1 i)))))
+                        (make-base-namespace))
+                  (eval `(let () ,@(kernel-forms 'collatz)
+                           (build-list 2500 (lambda (i) (cycle-length (add1 i)))))
+                        (make-base-namespace))))
+  (check-true (eval `(let () ,@(kernel-forms 'random)
+                       (= (random-sample 10) (random-sample 10)))
+                    (make-base-namespace)))
+  (check-equal? (eval `(let () ,@(kernel-forms 'sieve) (map sieve '(0 1 2)))
+                      (make-base-namespace))
+                '(0 1028 1028))
   ;; Vary the input between batches to expose stale counters and board extrema.
   (check-equal? (eval `(let () ,@(kernel-forms 'except)
                          (list (exceptions 3) (exceptions 2)))
@@ -593,6 +630,7 @@
                 (read1 (read-datums "#f (one two) ; ignored\n 42") (3 42))
                 (wc (word-count "") (0 0 0))
                 (wc (word-count "  a  b\nc") (1 3 8))
+                (strcat (list (strcat 1) (strcat 0) (strcat 2)) (6 0 12))
                 (cat (copy-text "a\nλ") "a\nλ")
                 (tail (reverse-lines "") "")
                 (tail (reverse-lines "first\n\nlast") "last\n\nfirst\n"))])

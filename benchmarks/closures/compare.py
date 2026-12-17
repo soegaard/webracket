@@ -119,7 +119,8 @@ def compare(racket, hoot, output):
                           shootout=case['shootout'], representations=case['representations'],
                           numbers_io=case.get('numbers_io', False),
                           reader_search=case.get('reader_search', False),
-                          racket=case.get('racket', False))
+                          racket=case.get('racket', False),
+                          racket2=case.get('racket2', False))
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
@@ -198,7 +199,8 @@ def metadata(report):
 def groups_for(rows, cases):
     groups = {}
     # Keep historical selections grouped by their last addition.
-    cohorts = ('racket', 'reader_search', 'numbers_io', 'representations', 'shootout', 'classic', 'contrast', 'numeric')
+    cohorts = ('racket2', 'racket', 'reader_search', 'numbers_io', 'representations',
+               'shootout', 'classic', 'contrast', 'numeric')
     cohort = next((key for key in cohorts
                    if any(c.get(key) for c in cases.values())), 'language')
     new = [r for r in rows if cases[r['name']].get(cohort)]

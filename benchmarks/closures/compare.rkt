@@ -34,6 +34,10 @@
   (write-to-file native (format "~a.native.rkt" name))
   (define extra
     (case name
+      [(strcat)
+       '((rename (only (scheme base) open-output-bytevector string->utf8 write-bytevector)
+                 (open-output-bytevector open-output-bytes) (string->utf8 string->bytes/utf-8)
+                 (write-bytevector display)))]
       [(hash hash2)
        '((rename (only (hoot hashtables) make-hashtable hashtable-set! hashtable-ref hashtable-for-each)
                  (make-hashtable make-hash) (hashtable-set! hash-set!)))]
@@ -71,6 +75,12 @@
       (writeln `(import (scheme base) (scheme cxr) ,@extra (hoot ffi)) out)
       (writeln '(define-foreign tick "bench" "tick" -> f64) out)
       (case name
+        [(strcat)
+         (writeln '(define (sub1 n) (- n 1)) out)
+         ;; Hoot 0.10's port-position fails on a bytevector port in append
+         ;; mode. The position is the length because this port never seeks.
+         (writeln '(define (file-position* port)
+                     (bytevector-length (get-output-bytevector port))) out)]
         [(hash hash2)
          ;; Preserve the lazy failure thunk even when the stored value is false.
          (for ([form '((define (add1 x) (+ x 1))

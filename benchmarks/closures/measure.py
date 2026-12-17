@@ -60,6 +60,14 @@ def profile(case, row=None):
         del extra['program.alloc.struct.$Closure'], extra['program.closure.0']
         if row is not None:
             row['first_batch_handler_closures'] = 1
+    # The first byte display initializes two runtime structure types.
+    # Require the entire observed delta, including the duplicate pair counter.
+    if case['name'] == 'strcat' and extra == {
+            'runtime.alloc.struct.$StructType': 2, 'runtime.alloc.struct.$HashEqMutable': 2,
+            'runtime.alloc.array.$Array': 2, 'runtime.alloc.struct.$Pair': 10, 'runtime.Pair': 10}:
+        if row is not None:
+            row['first_batch_strcat'] = {k: v for k, v in extra.items() if '.alloc.' in k}
+        extra = {}
     # The parser and reader intern identifiers on first use and can grow the symbol
     # table. Limit that exception to its initial batch, keeping all later
     # counters (including non-allocation counters) exactly reproducible.

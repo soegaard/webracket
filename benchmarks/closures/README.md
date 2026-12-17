@@ -1,9 +1,13 @@
 # Closure benchmarks
 
-These 92 active programs exercise closure allocation, calling conventions,
+These 98 active programs exercise closure allocation, calling conventions,
 multiple values, recursive helpers, symbolic dispatch, strings and numeric loops. Use them
 alongside the broader primitive checks in
 `test/test-basics.rkt`.
+
+The [deferred allocation plan](ALLOCATION-92.md) records the 92-program
+profile, experiments on lists used only for their lengths, and the tradeoffs
+of passing callback captures directly to `map`.
 
 ## Running the suite
 
@@ -19,7 +23,9 @@ such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
 | Selection | Workloads |
 | --- | --- |
-| `all` | All 92 active workloads |
+| `all` | All 98 active workloads |
+| `racket2` | Six Racket workloads from fibo through strcat |
+| `active92` | Previous active set through takr, excluding parsing |
 | `racket` | Six Racket workloads from ary through takr |
 | `active86` | Previous active set through read1, excluding parsing |
 | `reader-search` | Three workloads from nucleic through read1 |
@@ -460,7 +466,7 @@ Use `active83` to compare against the earlier suite.
 
 ### Racket benchmarks
 
-Select the six additions with `CLOSURE_CASES=racket`. The inputs below
+Select the first six with `CLOSURE_CASES=racket`. The inputs below
 keep repeated batches practical. The original programs use much larger
 command-line arguments and print their results. The local kernels return
 those results to the harness. The five Shootout reference answers were
@@ -486,6 +492,48 @@ comparison uses `with-exception-handler` with `#:unwind? #t` for the
 exception handlers, Hoot hash tables
 for the two hash workloads and [a sequence and bytevector preamble](hoot-meteor.scm)
 for the Racket forms used by Meteor.
+
+### Second group of Racket benchmarks
+
+Use `CLOSURE_CASES=racket2` for these six workloads. The four Shootout
+answers were checked against the compiled Racket originals at the inputs
+below. Both common benchmarks use the same reduced exclusive bound of
+2,501 in place of 1,000,000.
+
+| Kernel | One timed batch | Checked result |
+| --- | --- | --- |
+| fibo | Compute Fibonacci(22) four times, with both base cases equal to one and the smaller subtree first | 28,657 |
+| collatz-div | Visit 1 through 2,500 using exact `/` on even inputs | Last cycle length 28 |
+| collatz-q | Visit the same inputs using `quotient` | Last cycle length 28 |
+| random | Draw 20,000 values from a captured linear congruential generator, restarting at seed 42 | Last draw rounds to 31.145690444 |
+| sieve | Refill and sieve one 8,192-element vector 16 times | 1,028 primes |
+| strcat | Write the six bytes of `"hello\n"` to a fresh output port 4,096 times | 24,576 bytes |
+
+Use `CLOSURE_CASES='collatz-div collatz-q'` to isolate the division
+operation. The original `collatz` also tracks the sum and maximum. The
+host tests compare all 2,500 lengths from each variant with that kernel.
+
+`strcat` uses `file-position*` on the open byte port. Hoot 0.10.0's
+`port-position` fails on an append-only bytevector port. The Hoot preamble
+uses the length of the accumulated bytevector, which includes the cost of
+materializing it once per batch.
+
+**Unsupported candidate.** Shootout's `sumcol.rkt` produces 500 on the
+1,000-line upstream input under Racket. In the WebRacket script runner,
+`for/fold` over `in-lines` has an unbound `check-in-lines`. With the
+`webracket/base` module bridge, `"276\n-981\n"` yields one character per
+string, so `string->number` returns `#f` on the minus sign. In the string
+port path of [`$read-line`](../../pkgs/webracket-lib/compiler/runtime-wasm/core/ports.rkt),
+the loop exits when `$break` is zero. This ends a line after the first
+ordinary character in `'any` mode. Keep this program out of `all` until
+the original line iteration works. This small case should return −705.
+
+```racket
+#lang webracket/base
+(display
+ (for/fold ([acc 0]) ([n (in-lines (open-input-string "276\n-981\n"))])
+   (+ acc (string->number n))))
+```
 
 ## Measurement protocol
 
@@ -514,7 +562,8 @@ for the Racket forms used by Meteor.
   every batch after the first to have identical counters. First-use costs are
   reported separately for lazy `$ProcedureInfo` creation (`first_batch_metadata`),
   symbol interning and table growth in `parsing` and `read1` (`first_batch_interning`),
-  and the single cached handler in `except` (`first_batch_handler_closures`).
+  the single cached handler in `except` (`first_batch_handler_closures`),
+  and the 16 first-use objects in `strcat` (`first_batch_strcat`).
   Each receipt reports one steady-state batch. Missing keys have count zero.
 - `alloc.struct.$Type` and `alloc.array.$Type` count Wasm GC constructors by
   type. `allocations` sums those counters and subtracts the one flonum allocated
@@ -692,6 +741,12 @@ The `racket` group uses Richard Gabriel's public-domain
 [takr.sch](https://github.com/racket/racket/blob/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/common/takr.sch)
 and the [Racket Shootout](https://github.com/racket/racket/tree/f50aa3eeb305e8018b419da2517615d756cc06dd/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout)
 programs `ary.rkt`, `except.rkt`, `hash.rkt`, `hash2.rkt` and `meteor.rkt`
+under the [MIT license](kernels/LICENSE-MIT.txt).
+
+The `racket2` group adapts `collatz.sch` and `collatz-q.sch` from Racket's
+[common suite](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/common)
+and `fibo.rkt`, `random.rkt`, `sieve.rkt` and `strcat.rkt` from the
+[Racket Shootout](https://github.com/racket/racket/tree/54851be9557b7ac74ba39dbbbfa12dea4a5ba8e8/pkgs/racket-benchmarks/tests/racket/benchmarks/shootout)
 under the [MIT license](kernels/LICENSE-MIT.txt).
 
 Ten other kernels adapt the algorithms in Racket's
