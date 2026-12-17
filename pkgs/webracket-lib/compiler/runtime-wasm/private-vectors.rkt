@@ -172,9 +172,9 @@
 (define (array-get node index)
   `(array.get $Array (ref.cast (ref $Array) ,node) ,index))
 
-;; returning-builder : list? body? symbol? -> (or/c #f builder?)
+;; returning-builder : list? body? symbol? (or/c #f integer?) -> (or/c #f builder?)
 ;;   Each recursive result must go directly into one field of a returned vector.
-(define (returning-builder f b label)
+(define (returning-builder f b label width)
   (let/ec fail
     (define edits (make-hasheq))
     (define layouts
@@ -182,15 +182,32 @@
         (unless (eq? (car ret) 'return) (fail #f))
         (define v (cadr ret))
         (define xs (or (fields v) (fail #f)))
-        (hash-set! edits v (last v))
-        (for/list ([x (in-list xs)])
-          (define def (or (source b x) x))
-          (cond
-            [(recursive? b def)
-             (hash-set! edits def (redirect def label))
-             'child]
-            [(equal? x '(global.get $false)) 'end]
-            [else 'data]))))
+        (cond
+          ;; A Racket value cannot be a raw backing array. Use the payload
+          ;; itself, even when it is #f or an ordinary Racket vector.
+          [(and (equal? width 1) (null? (cdr xs)))
+           (hash-set! edits v (car xs))
+           '(data)]
+          ;; Only discard constants. The reader must prove that every
+          ;; observed field of the non-false sentinel would have been #f.
+          [(and (not width)
+                (for/and ([x (in-list xs)])
+                  (match x
+                    [(or '(global.get $false) `(ref.i31 (i32.const ,_))) #t]
+                    [_ #f])))
+           (hash-set! edits v '(ref.i31 (i32.const 0)))
+           (for/list ([x (in-list xs)])
+             (if (equal? x '(global.get $false)) 'end 'omitted))]
+          [else
+           (hash-set! edits v (last v))
+           (for/list ([x (in-list xs)])
+             (define def (or (source b x) x))
+             (cond
+               [(recursive? b def)
+                (hash-set! edits def (redirect def label))
+                'child]
+               [(equal? x '(global.get $false)) 'end]
+               [else 'data]))])))
     (for ([call (in-list (body-calls b))] #:when (recursive? b call))
       (unless (hash-has-key? edits call) (fail #f)))
     (and (pair? layouts) (builder (worker f label edits) layouts #f #f))))
@@ -266,24 +283,33 @@
             [_ #f])])]
       [_ #f])))
 
-;; reader : list? body? symbol? integer? list? builder? -> (or/c #f list?)
+;; reader : list? body? symbol? integer? list? builder? list? -> (or/c #f list?)
 ;;   Prove the slot kind on each arm. Data may be used normally, but child
 ;;   slots may flow only to the same argument of a direct recursive read.
-(define (reader f b label pos args tree)
+(define (reader f b label pos args tree split)
   (let/ec fail
     (define node (list-ref (body-params b) pos))
     (unless (immutable-param? b node) (fail #f))
-    (match-define (list branch width length-call) (or (split-test b node) (fail #f)))
+    (match-define (list branch width length-call) split)
     (when (and width (builder-input tree)) (fail #f))
     (define layouts (builder-layouts tree))
     (define yes (list-ref branch (- (length branch) 2)))
     (define no (last branch))
     (define edits (make-hasheq))
     (define selectors '())
-    (when width
-      (hash-set! edits length-call
-                 `(ref.i31 (i32.shl (array.len (ref.cast (ref $Array) (local.get ,node)))
-                                    (i32.const 1)))))
+    (define singleton? (equal? width 1))
+    (cond
+      [singleton?
+       ;; Both ANF results have just one use, the branch test. Replace
+       ;; their RHSs with inert values and discriminate by representation.
+       (define pred (list-ref branch (- (length branch) 3)))
+       (hash-set! edits length-call '(global.get $false))
+       (hash-set! edits (source b (cadr pred)) '(global.get $false))
+       (hash-set! edits pred `(ref.test (ref $Array) (local.get ,node)))]
+      [width
+       (hash-set! edits length-call
+                  `(ref.i31 (i32.shl (array.len (ref.cast (ref $Array) (local.get ,node)))
+                                     (i32.const 1))))])
     (for ([get (in-list (reads b node))])
       (define x (parent b get))
       (cond
@@ -321,7 +347,8 @@
              (unless (< k (length layout)) (fail #f))
              (list-ref layout k)))
          (unless (pair? kinds) (fail #f))
-         (unless (andmap (lambda (k) (eq? k 'data)) kinds)
+         (define payload? (andmap (lambda (k) (eq? k 'data)) kinds))
+         (unless payload?
            (unless (andmap (lambda (k) (or (eq? k 'child) (and (not width) (eq? k 'end)))) kinds)
              (fail #f))
            (define def (parent b x))
@@ -333,10 +360,18 @@
                            (eq? use (list-ref (cddr recur) pos))) (fail #f))
               (hash-set! edits recur (redirect recur label))]
              [_ (fail #f)]))
-         (define access
+         (define load
            (array-get get (if i `(i32.const ,i)
                               `(i32.shr_u (i31.get_u (ref.cast (ref i31) ,(cadddr x)))
                                           (i32.const 1)))))
+         (define access
+           (cond
+             [(and singleton? leaf?) get]
+             [(or width payload?) load]
+             [else
+              `(if (result (ref eq)) (ref.test (ref $Array) ,get)
+                   (then ,load)
+                   (else (global.get $false)))]))
          (hash-set! edits x (if (eq? (car x) 'return_call) `(return ,access) access))]))
     (for ([x (in-list (body-calls b))] #:when (recursive? b x))
       (unless (hash-has-key? edits x) (fail #f))
@@ -387,7 +422,8 @@
       (define pb (or (info p) (skip)))
       (define rb (or (info r) (skip)))
       (define pf (hash-ref by-name p))
-      (define tree (or (returning-builder pf pb (private-name p))
+      (define split (or (split-test rb (list-ref (body-params rb) pos)) (skip)))
+      (define tree (or (returning-builder pf pb (private-name p) (cadr split))
                        (filling-builder pf pb (private-name p)) (skip)))
       (define seed
         (and (builder-input tree)
@@ -395,7 +431,7 @@
                (unless (equal? v (builder-seed tree)) (skip))
                v)))
       (define read
-        (or (reader (hash-ref by-name r) rb (private-name r) pos (cddr call) tree)
+        (or (reader (hash-ref by-name r) rb (private-name r) pos (cddr call) tree split)
             (skip)))
       (define build (builder-function tree))
       (unless (and (not (eq? p r))
