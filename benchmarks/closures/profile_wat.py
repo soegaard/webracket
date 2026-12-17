@@ -54,6 +54,7 @@ def call_key(caller, head, children, text):
                 and target == caller.removesuffix('.scalar') + '.known1.scalar')
             or (head[1] == 'return_call' and target == caller + '.f64')
             or target == caller + '.count'
+            or target == caller + '.packed'
             or target.startswith(caller + '.env')
             or (target.startswith('$label.cb') and not caller.startswith('$label.lp'))):
         return None
@@ -75,7 +76,7 @@ def call_key(caller, head, children, text):
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
-        entry = target.removesuffix('.discard').removesuffix('.count').removesuffix('.private').removesuffix('.f64').removesuffix('.results')
+        entry = target.removesuffix('.packed').removesuffix('.discard').removesuffix('.count').removesuffix('.private').removesuffix('.f64').removesuffix('.results')
         if entry.endswith('.capture-f64'):
             arity = 1  # inline captures precede the unary argument
         elif entry.endswith(('.cps', '.rec-f64', '.try-f64')):
@@ -84,7 +85,7 @@ def call_key(caller, head, children, text):
             # Private tail helpers pass their captures before the source operands.
             worker = re.search(r'\.env([1-6])\.scalar$', entry)
             prefix = int(worker[1]) if worker else (0 if '.known0.' in entry else 1)
-            arity = len(children) - prefix - int(target.endswith('.count'))
+            arity = len(children) - prefix - int(target.endswith(('.count', '.packed')))
         else:
             args = children[1] if kind == 'indirect' else children[-1]
             # Rest procedures repack a fixed source argument list before entry.

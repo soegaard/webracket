@@ -73,3 +73,25 @@
     (for ([names (list (candidate '((call $effect)) '$z '$a)
                        (candidate '() '$y '$a) (candidate '() '$z '$b))])
       (check-equal? names '($get $pair $calc)))))
+
+(module+ test
+  (test-case "private projections, nested calls and a mixed outer fallback"
+    (define wat
+      (run '((define (norm p)
+               (let* ([q (transform p)] [a (x q)] [b (y q)])
+                 (sqrt (+ (* a a) (* b b) (* a a)))))
+             (define (twice p) (transform (transform p)))
+             (define (combine p q)
+               (xy (+ (* (x p) (x q)) (* (y p) (y q)) (x p))
+                   (- (* (x p) (y q)) (* (y p) (y q)))))
+             (define (mixed p q) (combine (transform p) q))
+             (define (escape p)
+               (define a (transform p))
+               (vector-set! a 0 42)
+               a)
+             (define v (xy 2.0 3.0))
+             (format "~s" (list (norm (xy 0.0 0.0)) (norm (xy 0 0))
+                                (twice v) (mixed v (xy 1 2)) (escape v))))
+           '(0.0 0 #(249.0 -54.0) #(24.0 36.0) #(42 -3.0))))
+    (check-true (regexp-match? #rx"array.new_fixed [$]F64Array 2 " wat))
+    (check-true (regexp-match? #rx"local [$]numeric.raw" wat))))
