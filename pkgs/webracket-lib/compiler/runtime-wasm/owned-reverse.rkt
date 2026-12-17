@@ -122,13 +122,21 @@
       [(? pair?) (for-each inspect d)]
       [(? symbol?) (hash-remove! positions d)]
       [_ (void)]))
-  ;; rewrite : datum? -> datum?
-  ;;   Redirect only the proved terminal transfer.
-  (define (rewrite w)
-    (match w
-      [`(return_call $reverse (local.get ,x)) `(return_call $reverse-owned (local.get ,x))]
-      [(? pair?) (map rewrite w)]
-      [_ w]))
+  ;; rewrite-worker : list? exact-nonnegative-integer? -> list?
+  ;;   Build the private spine directly and reverse it at the terminal transfer.
+  (define (rewrite-worker f pos)
+    (match-define `(param ,acc (ref eq)) (list-ref (cddr f) pos))
+    ;; rewrite : datum? -> datum?
+    ;;   Only the growth steps checked by owned-position may use acc as a tail.
+    (define (rewrite w)
+      (match w
+        [`(call $cons ,head (local.get ,(== acc)))
+         `(struct.new $Pair (i32.const 0) ,(rewrite head) (local.get ,acc))]
+        [`(return_call $reverse (local.get ,(== acc)))
+         `(return_call $reverse-owned (local.get ,acc))]
+        [(? pair?) (map rewrite w)]
+        [_ w]))
+    (rewrite f))
   (cond
     [(hash-empty? positions) clones]
     [else
@@ -136,7 +144,8 @@
      (define out
        (for/list ([f (in-list clones)])
          (define name (cadr f))
-         (if (and (hash-ref seeded name #f) (hash-has-key? positions name)) (rewrite f) f)))
+         (define pos (hash-ref positions name #f))
+         (if (and pos (hash-ref seeded name #f)) (rewrite-worker f pos) f)))
      (if (for/or ([f clones] [g out]) (not (eq? f g))) (cons reverse-helper out) clones)]))
 
 (module+ test
@@ -149,17 +158,34 @@
                        (then (local.set $tmp ,acc))
                        (else (local.set $tmp ,cons-step))))
   (define recur '(return_call $worker (local.get $tmp) (local.get $x)))
-  ;; worker : datum? ... -> list?
+  ;; worker : [#:exit datum?] datum? ... -> list?
   ;;   Model a private accumulator with a terminal reverse and a recursive path.
-  (define (worker . steps)
+  (define (worker #:exit [terminal exit] . steps)
     `(func $worker (param $acc (ref eq)) (param $x (ref eq)) (result (ref eq))
        (local $tmp (ref eq)) (local.set $tmp ,(Undefined))
-       (if (result (ref eq)) (i32.const 1) (then ,exit) (else ,@steps))))
+       (if (result (ref eq)) (i32.const 1) (then ,terminal) (else ,@steps))))
   (define entry '(func $adapter (return_call $worker (global.get $null) (local.get $input))))
   (define private (hasheq '$worker #t))
   (define good (worker advance recur))
   (define fs (list good entry))
-  (check-equal? (car (specialize-owned-reversals fs private)) reverse-helper)
+  (define direct-step `(struct.new $Pair (i32.const 0) (local.get $x) ,acc))
+  (define direct-advance `(if (i32.const 1)
+                              (then (local.set $tmp ,acc))
+                              (else (local.set $tmp ,direct-step))))
+  (define owned-exit `(return_call $reverse-owned ,acc))
+  (check-equal? (specialize-owned-reversals fs private)
+                (list reverse-helper
+                      (worker #:exit owned-exit direct-advance recur)
+                      entry))
+  ;; An unrelated cons in the head stays a call and its effects run once.
+  (define head '(call $cons (call $effect) (local.get $x)))
+  (define nested (worker `(return_call $worker (call $cons ,head ,acc) (local.get $x))))
+  (check-equal? (specialize-owned-reversals (list nested entry) private)
+                (list reverse-helper
+                      (worker #:exit owned-exit
+                              `(return_call $worker (struct.new $Pair (i32.const 0) ,head ,acc)
+                                            (local.get $x)))
+                      entry))
   (check-equal? (owned-position (worker `(return_call $worker ,cons-step (local.get $x)))) 0)
   (for ([bad (in-list
               (list (worker recur)
@@ -174,5 +200,7 @@
   (define aliases (cons '(func $second (return_call $worker (local.get $alias) (local.get $x))) fs))
   (check-eq? (specialize-owned-reversals aliases private) aliases)
   (check-eq? (specialize-owned-reversals fs (hasheq)) fs)
+  (parameterize ([current-debug-procedures? #t])
+    (check-eq? (specialize-owned-reversals fs private) fs))
   (parameterize ([current-debug-allocations? #t])
     (check-eq? (specialize-owned-reversals fs private) fs)))
