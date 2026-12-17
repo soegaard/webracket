@@ -6,21 +6,53 @@
 ;; Nonnegative integers fitting in two limbs are closed under these operations.
 (define updates (hasheq '$bitwise-ior/2 'i64.or '$bitwise-xor/2 'i64.xor '$bitwise-and/2 'i64.and))
 
-;; update-helper : symbol? symbol? boolean? -> datum?
-;;   Keep the slow result boxed. Never restart a recursion after a failed guard.
-(define (update-helper label op reversed?)
+(define predicates '($=/2 $bitwise-disjoint? $bitwise-bit-set?))
+
+;; word-test : symbol? -> datum?
+;;   Wasm masks shift counts. Explicitly exclude indices above 63 from a hit.
+(define (word-test op)
+  (case op
+    [($=/2) '(i64.eq (local.get $w) (local.get $b))]
+    [($bitwise-disjoint?) '(i64.eqz (i64.and (local.get $w) (local.get $b)))]
+    [($bitwise-bit-set?)
+     '(i32.and (i64.lt_u (local.get $b) (i64.const 64))
+               (i64.ne (i64.and (local.get $w) (i64.shl (i64.const 1) (local.get $b)))
+                       (i64.const 0)))]))
+
+;; binary-helper : symbol? symbol? boolean? -> datum?
+;;   Keep a slow update boxed. Call the original operation in source order
+;;   on failure, without replaying effects or restarting the recursion.
+(define (binary-helper label op reversed?)
   (define box '(call $u64.box (local.get $v) (local.get $w)))
   (define other '(local.get $y))
+  (define args (if reversed? (list other box) (list box other)))
+  (define update (hash-ref updates op #f))
   `(func ,label (param $v (ref null eq)) (param $w i64) (param $y (ref eq))
-     (result (ref null eq) i64)
+     ,(if update '(result (ref null eq) i64) '(result (ref eq)))
      (local $z (ref null eq)) (local $b i64)
      (block $fail
        (br_if $fail (i32.eqz (ref.is_null (local.get $v))))
        (call $u64.unpack (local.get $y)) (local.set $b) (local.set $z)
        (br_if $fail (i32.eqz (ref.is_null (local.get $z))))
-       (return (ref.null eq) (,(hash-ref updates op) (local.get $w) (local.get $b))))
-     (call ,op ,@(if reversed? (list other box) (list box other)))
-     (i64.const 0)))
+       ,(if update
+            `(return (ref.null eq) (,update (local.get $w) (local.get $b)))
+            `(return (select (result (ref eq)) (global.get $true) (global.get $false)
+                             ,(word-test op)))))
+     ,@(if update
+           `((call ,op ,@args) (i64.const 0))
+           `((return_call ,op ,@args)))))
+
+;; negated-bit-test? : datum? -> boolean?
+;;   Summarize only a closed scalar leaf whose entire body is a negated test.
+;;   A wrapper with additional work or reordered arguments must retain its call.
+(define (negated-bit-test? f)
+  (match f
+    [`(func ,_ (param ,x (ref eq)) (param ,y (ref eq)) (result (ref eq))
+        (local ,t (ref eq)) (local.set ,t ,(== (Undefined)))
+        (block (result (ref eq))
+          (block (local.set ,t (call $bitwise-bit-set? (local.get ,x) (local.get ,y))))
+          (return_call $not (local.get ,t)))) #t]
+    [_ #f]))
 
 ;; state-update : list? symbol? list? natural? -> (or/c #f list?)
 ;;   Follow a local update to the same argument of a direct self call. Use a
@@ -49,10 +81,10 @@
       (list position t (car operands) (eq? (cdr position) (caddr operands)))))
   (and (= (length candidates) 1) (car candidates)))
 
-;; word-worker : datum? natural? hash? -> (or/c #f list?)
+;; word-worker : datum? natural? hash? hash? -> (or/c #f list?)
 ;;   Retain the scalar entry and move its body into a private worker. Only
 ;;   the selected argument and its single-use successor change representation.
-(define (word-worker f prefix helpers)
+(define (word-worker f prefix helpers leaves)
   (let/ec reject
     ;; decline : -> none/c
     ;;   Abandon the entire rewrite on any unaccounted use or assignment.
@@ -71,7 +103,14 @@
     (match-define (list (cons index state) next op reversed?) plan)
     (unless (member `(local ,next (ref eq)) code) (decline))
     (define worker (string->symbol (format "$u64.~a" name)))
-    (define update (string->symbol (format "$u64.~a~a" op (if reversed? ".right" ""))))
+    (define pending (make-hasheq))
+    ;; request : symbol? boolean? -> symbol?
+    ;;   Delay helper emission until all uses in this worker have passed.
+    (define (request op reversed?)
+      (define label (string->symbol (format "$u64.~a~a" op (if reversed? ".right" ""))))
+      (hash-set! pending label (cons op reversed?))
+      label)
+    (define update (request op reversed?))
     (define input `(local.get ,state))
     (define pair `(,input (local.get $u64.bits)))
     (define stored? #f)
@@ -106,18 +145,20 @@
              [else (decline)]))
          `(,kind ,worker ,@(map walk (take args index)) ,arg ,bits
                          ,@(map walk (drop args (add1 index))))]
-        [`(,(and kind (or 'call 'return_call)) ,(and test (or '$=/2 '$bitwise-disjoint? '$bitwise-bit-set?))
-           ,a ,b)
-         #:when (or (equal? a input) (and (not (eq? test '$bitwise-bit-set?)) (equal? b input)))
-         (define box `(call $u64.box ,@pair))
-         (if (equal? a input)
-             `(,kind ,test ,box ,(walk b))
-             `(,kind ,test ,(walk a) ,box))]
+        [`(,(and kind (or 'call 'return_call)) ,test ,a ,b)
+         #:when (and (memq test predicates)
+                     (or (equal? a input) (and (not (eq? test '$bitwise-bit-set?)) (equal? b input))))
+         (define right? (equal? b input))
+         `(,kind ,(request test right?) ,@pair ,(walk (if right? a b)))]
+        [`(,(and kind (or 'call 'return_call)) ,test ,(== input) ,index)
+         #:when (hash-has-key? leaves test)
+         `(,kind $not (call ,(request '$bitwise-bit-set? #f) ,@pair ,(walk index)))]
         [(? pair?) (map walk x)]
         [_ x]))
     (define rewritten (map walk code))
     (unless (and stored? forwarded?) (decline))
-    (hash-ref! helpers update (lambda () (update-helper update op reversed?)))
+    (for ([(label spec) (in-hash pending)])
+      (hash-ref! helpers label (lambda () (binary-helper label (car spec) (cdr spec)))))
     (define args (for/list ([p (in-list params)]) `(local.get ,(cadr p))))
     (define expanded (splice params `((param ,state (ref null eq)) (param $u64.bits i64))))
     (list `(func ,name ,@head
@@ -133,11 +174,14 @@
     [(not candidates) functions]
     [else
      (define helpers (make-hasheq))
+     (define leaves
+       (for/hasheq ([f (in-list functions)] #:when (negated-bit-test? f))
+         (values (cadr f) #t)))
      (define result
        (append-map
         (lambda (f)
           (define prefix (and (eq? (car f) 'func) (hash-ref candidates (cadr f) #f)))
-          (or (and prefix (word-worker f prefix helpers)) (list f)))
+          (or (and prefix (word-worker f prefix helpers leaves)) (list f)))
         functions))
      (if (hash-empty? helpers)
          functions

@@ -58,3 +58,21 @@
     (define fs (list (procedure '$f union '(nop))))
     (check-eq? (specialize-recursive-bitwise fs (hasheq)) fs)
     (check-eq? (specialize-recursive-bitwise fs (hasheq 'recursive-bitwise (hasheq '$f 2))) fs)))
+
+(module+ test
+  (test-case "only a pure negated bit test can consume word state through a helper"
+    (define leaf
+      `(func $test (param $v (ref eq)) (param $p (ref eq)) (result (ref eq))
+         (local $t (ref eq)) (local.set $t ,(Undefined))
+         (block (result (ref eq))
+           (block (local.set $t (call $bitwise-bit-set? (local.get $v) (local.get $p))))
+           (return_call $not (local.get $t)))))
+    (define body (procedure '$f union '(drop (call $test (local.get $state) (local.get $mask)))))
+    (define fs (specialize-recursive-bitwise (list body leaf) used))
+    (check-not-false
+     (member '(drop (call $not (call $u64.$bitwise-bit-set? (local.get $state)
+                                    (local.get $u64.bits) (local.get $mask))))
+             (second fs)))
+    (define effectful (append (drop-right leaf 1) `((call $log) ,(last leaf))))
+    (define ordinary (list body effectful))
+    (check-eq? (specialize-recursive-bitwise ordinary used) ordinary)))

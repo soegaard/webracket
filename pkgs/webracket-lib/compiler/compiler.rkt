@@ -18869,6 +18869,7 @@
          "private/guarded-arithmetic.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
+         "private/recursive-bitwise.rkt"
          "private/strided-loop.rkt"
          (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact
                   specialize-zero-test bitwise-disjoint-helper tagged-fixnum)
@@ -23217,6 +23218,10 @@
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
       (λ () (specialize-vector-indices numeric-dls diagnostic-tms diagnostic-entry))))
+  (define word-dls
+    (if (hash-has-key? used-loop-helpers 'recursive-bitwise)
+        (time-gen "recursive-bitwise" (λ () (specialize-recursive-bitwise dls* used-loop-helpers)))
+        dls*))
   (when (pair? diagnostic-helpers) (record-used-primitive! 'string->symbol))
 
   (define primitives-also-declared-as-variables-at-top-level
@@ -23246,7 +23251,7 @@
                         (and (current-pass-timings?) '())])
           (define mod
             (generate-runtime
-             (append dls* diagnostic-helpers) ; lifted procedures and initializer helpers
+             (append word-dls diagnostic-helpers) ; lifted procedures and initializer helpers
              tms*                             ; top modules
              entry-body*                      ; expressions and general top-level forms
              result                           ; variable that holds the result (in $entry)
