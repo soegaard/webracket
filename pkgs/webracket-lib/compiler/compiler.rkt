@@ -21169,6 +21169,14 @@
             [else (raise-syntax-error 'primapp
                                       (primapp-arity-msg "wrong number of arguments: sort" s)
                                       s)])]
+         ;; A fresh reference contains only compiler constants. Project the flag
+         ;; directly, retaining validation for references supplied by the program.
+         [(and (eq? sym 'variable-reference-from-unsafe?) (= (length ae1) 1)
+               (not preserve-allocation-probes?))
+          (match (AExpr (car ae1))
+            [`(struct.new $VariableReference (i32.const 0) (ref.i31 (i32.const ,_)) ,flag)
+             flag]
+            [arg `(call $variable-reference-from-unsafe? ,arg)])]
          ;; The binary helper adds the same tagged operands without constructing
          ;; the variadic argument list. Keep the ordinary path for other arities.
          [(and (eq? sym 'unsafe-fx+) (= (length ae1) 2) (not preserve-allocation-probes?))
