@@ -36,6 +36,12 @@
       (define first '(let () (read (open-input-string "42"))))
       (define provider (build! "first" first "42"))
       (check-not-false provider)
+      (define intermediate (build-path work "providers" "module-bridge-provider-compiled-fragments"))
+      (check-false (directory-exists? intermediate))
+      ;; The next script must materialize the missing output from the Wasm cache.
+      (define binary (build-path work provider))
+      (define initial (file->bytes binary))
+      (delete-file binary)
       (check-equal?
        (build! "second"
                '(let ([p (open-input-string "1 2")])
@@ -43,6 +49,8 @@
                   (list (r p) (let ([read add1]) (read 2)) (r p)))
                "(1 3 2)")
        provider)
+      (check-equal? (file->bytes binary) initial)
+      (check-false (directory-exists? intermediate))
       ;; The same provider may need different exports for the next client.
       (define other
         (build! "number" '(let () (string->number "123")) "123"))

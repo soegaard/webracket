@@ -6248,6 +6248,19 @@
        #:split-runtime-ffi-module? provider-fragment-split-runtime-ffi-module?
        #:letrec-strategy letrec-strategy
        #:provider-owned-primitive-aliases provider-owned-primitive-aliases))
+    ;; compile-provider-fragment : -> list?
+    ;;   Compile the isolated provider with the exact interface in the cache key.
+    (define (compile-provider-fragment)
+      (compiled-fragment->program-wat
+       (parameterize ([current-console-bridge? #f]
+                      [current-console-bridge-root-export-bindings #f]
+                      [current-console-bridge-root-source-path #f])
+         (compile-top-level
+          (datum->syntax #f provider-datum)
+          #:exported-top-level-globals interface-symbols
+          #:extra-used-primitives provider-fragment-extra-used-primitives
+          #:split-runtime-ffi-in-core? provider-runtime-ffi-in-core?
+          #:split-runtime-ffi-module? provider-fragment-split-runtime-ffi-module?))))
     (define provider-wat/cache #f)
     (define (compiled-provider-wat!)
       (or provider-wat/cache
@@ -6256,19 +6269,7 @@
             (define-values (provider-cache-status _provider-wat-path)
               (ensure-module-bridge-provider-compiled-fragment-wat-cache!
                compiled-cache-key
-               (lambda ()
-                 (compiled-fragment->program-wat
-                   (parameterize ([current-console-bridge? #f]
-                                  [current-console-bridge-root-export-bindings #f]
-                                  [current-console-bridge-root-source-path #f])
-                     (compile-top-level
-                      (datum->syntax #f provider-datum)
-                      #:exported-top-level-globals interface-symbols
-                      #:extra-used-primitives provider-fragment-extra-used-primitives
-                      #:split-runtime-ffi-in-core?
-                      provider-runtime-ffi-in-core?
-                      #:split-runtime-ffi-module?
-                      provider-fragment-split-runtime-ffi-module?))))))
+               compile-provider-fragment))
             (record-provider-fragment-timing! "provider-fragment-cache"
                                               provider-cache-start)
             (hash-set! (current-webify-bridge-stats)
@@ -6314,10 +6315,13 @@
                1
                (core ,(split-runtime-modules-core-cache-key program-compiled))
                (compiled-provider ,compiled-cache-key)))
-       ;; A Wasm cache hit must not even read or regenerate provider WAT.
+       ;; Reader scripts only consume the assembled sidecar. On a miss, feed
+       ;; the in-memory fragment directly to the assembler. Module clients
+       ;; can also splice or merge the fragment, so keep their shared cache.
+       (define provider-fragment
+         (if reader-info compile-provider-fragment compiled-provider-wat!))
        (set! split-provider-module-thunk
-             (lambda ()
-               (prepare-provider-module (compiled-provider-wat!))))
+             (lambda () (prepare-provider-module (provider-fragment))))
        (split-runtime-modules-with-program
         program-compiled
         (strip-split-runtime-program-entry-init
