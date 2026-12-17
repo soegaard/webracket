@@ -4298,16 +4298,65 @@
           names)]
     [_ #f]))
 
-;; reader-script-split : datum? (listof symbol?) -> (or/c #f module-bridge-fragment-split?)
-;;   Expose only public provider bindings. Private names require joint compilation.
+;; Keep only the most recent provider analysis. Never retain a client's
+;; syntax, namespace, requested exports or instantiated globals.
+(struct reader-analysis (datum definitions fingerprint ffi-primitives))
+(struct reader-plan (analysis interface))
+(define last-reader-analysis (box #f))
+
+;; reader-analysis-key : -> any/c
+;;   Validate the same sources as the lowered caches and detect replaced files.
+;;   Compiler options and the client interface still key the compiled artifact.
+(define (reader-analysis-key)
+  (define root (runtime-provider-cache-root))
+  (define paths (list (webify-regexp-lowered-provider-cache-path #t root)
+                      (webify-read-lowered-provider-cache-path root)))
+  (and (andmap file-exists? paths)
+       (list root (io-print-source-fingerprint)
+             (webify-regexp-source-fingerprint) (webify-read-source-fingerprint)
+             (foreigns->primitive-names (current-ffi-foreigns))
+             (for/list ([path (in-list paths)])
+               (call-with-input-file path sha256-bytes)))))
+
+;; analyze-reader-provider : -> reader-analysis?
+;;   Analyze an empty client so the fingerprint is independent of the script.
+(define (analyze-reader-provider)
+  (define datum (cons 'begin (reader-provider-forms #f)))
+  (define split (module-bridge-fragment-split datum '(begin) '() '() '()))
+  (reader-analysis datum
+                   (module-bridge-top-define-symbols datum)
+                   (module-bridge-provider-fragment-fingerprint split)
+                   (module-bridge-provider-ffi-primitive-symbols datum)))
+
+;; cached-reader-analysis : -> reader-analysis?
+;;   Publish the key and result together, after successful lowering only.
+(define (cached-reader-analysis)
+  (define cached (unbox last-reader-analysis))
+  (cond
+    [(and cached (not (current-provider-cache-force?))
+          (equal? (car cached) (reader-analysis-key)))
+     (provider-cache-log "reader provider analysis hit")
+     (cdr cached)]
+    [else
+     (define info (analyze-reader-provider))
+     (define key (reader-analysis-key))
+     (set-box! last-reader-analysis (and key (cons key info)))
+     info]))
+
+;; reader-script-split : datum? (listof symbol?) -> (or/c #f reader-plan?)
+;;   Check the client's names on every hit. A private dependency requires
+;;   joint compilation, even if a previous client used only public names.
 (define (reader-script-split program aliases)
   (define names (reader-script-symbols program))
   (and names
-       (let* ([provider (cons 'begin (reader-provider-forms #f))]
-              [defs     (module-bridge-top-define-symbols provider)])
-         (and (for/and ([name (in-list (set->list names))])
-                (or (not (set-member? defs name)) (memq name aliases)))
-              (module-bridge-fragment-split provider program '() '() '())))))
+       (let* ([info (cached-reader-analysis)]
+              [defs (reader-analysis-definitions info)]
+              [used (for/list ([name (in-list (set->list names))]
+                               #:when (set-member? defs name))
+                      name)])
+         (and (pair? used)
+              (andmap (lambda (name) (memq name aliases)) used)
+              (reader-plan info (list->seteq used))))))
 
 (module+ test
   (require rackunit)
@@ -6134,24 +6183,30 @@
        'drive-compilation
        "module-bridge fragment manifest missing for split provider-fragment compile"
        "source" filename))
+    (define reader-info (and reader-split (reader-plan-analysis reader-split)))
     (define fragment-split
-      (or reader-split
-          (module-bridge-split-lowered-datum (syntax->datum stx-with-stdlib)
-                                             fragment-manifest)))
+      (and (not reader-info)
+           (module-bridge-split-lowered-datum (syntax->datum stx-with-stdlib)
+                                              fragment-manifest)))
     (define provider-datum
-      (module-bridge-fragment-split-provider-datum fragment-split))
+      (if reader-info
+          (reader-analysis-datum reader-info)
+          (module-bridge-fragment-split-provider-datum fragment-split)))
     (define program-datum
-      (module-bridge-fragment-split-program-datum fragment-split))
+      (and fragment-split (module-bridge-fragment-split-program-datum fragment-split)))
     (define interface-symbols
-      (module-bridge-provider-program-interface-symbols provider-datum
-                                                        program-datum
-                                                        provider-owned-primitive-aliases))
+      (if reader-info
+          (reader-plan-interface reader-split)
+          (module-bridge-provider-program-interface-symbols provider-datum
+                                                           program-datum
+                                                           provider-owned-primitive-aliases)))
     (define external-providers?
       (or split-runtime-provider-runtime? split-runtime-provider-module?))
     (define provider-runtime-ffi-primitives
-      (if external-providers?
-          (module-bridge-provider-ffi-primitive-symbols provider-datum)
-          '()))
+      (cond
+        [reader-info (reader-analysis-ffi-primitives reader-info)]
+        [external-providers? (module-bridge-provider-ffi-primitive-symbols provider-datum)]
+        [else '()]))
     (define provider-fragment-extra-used-primitives
       (if (and external-providers?
                (memq 'unsafe-ffi-primitive provider-runtime-ffi-primitives))
@@ -6171,7 +6226,9 @@
       (and split-runtime-ffi-module/provider-effective?
            (not split-runtime-provider-runtime?)))
     (define provider-fragment-fingerprint
-      (module-bridge-provider-fragment-fingerprint fragment-split))
+      (if reader-info
+          (reader-analysis-fingerprint reader-info)
+          (module-bridge-provider-fragment-fingerprint fragment-split)))
     (define compiled-cache-key
       (module-bridge-provider-compiled-fragment-cache-key
        provider-fragment-fingerprint

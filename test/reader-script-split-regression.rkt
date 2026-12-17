@@ -43,5 +43,19 @@
                   (list (r p) (let ([read add1]) (read 2)) (r p)))
                "(1 3 2)")
        provider)
+      ;; The same provider may need different exports for the next client.
+      (define other
+        (build! "number" '(let () (string->number "123")) "123"))
+      (check-not-false other)
+      (check-not-equal? other provider)
+      (define log (open-output-string))
+      (parameterize ([current-error-port log])
+        (check-equal? (build! "again" first "42" "--verbose") provider))
+      (check-true (string-contains? (get-output-string log) "reader provider analysis hit"))
+      ;; Removing a lowered file invalidates the in-memory analysis.
+      (define lowered (build-path work "runtime" "expander-read-provider.rktd"))
+      (delete-file lowered)
+      (check-equal? (build! "rebuilt" first "42") provider)
+      (check-true (file-exists? lowered))
       (check-false (build! "inline" first "42" "--no-split-runtime-provider-module")))
     (lambda () (delete-directory/files work))))
