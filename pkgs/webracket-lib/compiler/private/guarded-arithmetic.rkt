@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt" "discarded-arithmetic.rkt")
+(require racket/match "wasm-utils.rkt" "discarded-arithmetic.rkt" "numeric-vectors.rkt")
 (provide specialize-arithmetic-chains)
 
 ;; Each intermediate is either a normal Racket value and an unused f64,
@@ -306,12 +306,15 @@
   (define used (make-hasheq))
   (define targets (make-hasheq))
   (define callers (make-hasheq))
+  (define vector-candidates '())
   (define lowered
     (for/list ([f (in-list functions)])
       (cond
         [(eq? (car f) 'func)
          (define-values (chains? comparisons?) (candidates f targets callers))
          (define body (if chains? (rewrite-function f used) f))
+         (when (and chains? (not (eq? f body)))
+           (set! vector-candidates (cons (cadr f) vector-candidates)))
          (if comparisons? (specialize-comparisons body) body)]
         [else f])))
   (define out
@@ -323,7 +326,7 @@
             (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
                       (apply chain-helper spec))
                     (if (hash-ref used '$chain-sqrt #f) (list chain-sqrt) '())
-                    out))))
+                    (specialize-numeric-vectors out vector-candidates)))))
 
 (module+ test
   (require rackunit (only-in racket/list last))
