@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 from statistics import median
 import subprocess
 import sys
@@ -11,11 +12,21 @@ import sys
 from profile_wat import instrument
 
 
+# provider_for : dict -> Path | None
+#   Find the provider used by this host even when the directory has stale sidecars.
+def provider_for(case):
+    host = Path(case['name'] + '.js').read_text()
+    match = re.search(r'webracket-providers-[0-9a-f]+\.wasm', host)
+    return Path(match[0]) if match else None
+
+
 # execute : dict, bool -> dict
 #   Check every answer, including warmups and intermediate batches.
 def execute(case, probe=False):
     env = os.environ.copy()
     env['BENCH_PROBE'] = '1' if probe else ''
+    provider = provider_for(case)
+    env['BENCH_PROVIDER'] = '1' if provider else ''
     result = subprocess.run(['node', '--require', Path(__file__).with_suffix('.cjs'),
                              case['name'] + '.js'], env=env, capture_output=True,
                             text=True, timeout=180)
@@ -24,7 +35,7 @@ def execute(case, probe=False):
                          f"got {result.stdout} {result.stderr[:1200]}")
     line, = [s for s in result.stderr.splitlines() if s.startswith('BENCH ')]
     data = json.loads(line.removeprefix('BENCH '))
-    if len(data['compileMs']) != 2 or len(data['samples']) != case.get('batches', 5):
+    if len(data['compileMs']) != (3 if provider else 2) or len(data['samples']) != case.get('batches', 5):
         raise ValueError(f"Unexpected compilation or clock markers for {case['name']}")
     if any(bool(sample['counts']) != probe for sample in data['samples']):
         raise ValueError('Timing and profiling builds must be separate')
@@ -35,6 +46,9 @@ def execute(case, probe=False):
 #   Check steady counts and record lazily created metadata separately.
 def profile(case, row=None):
     instrument(Path(case['name'] + '.wat'), 'program.probe.wasm', 'program')
+    provider = provider_for(case)
+    if provider:
+        instrument(provider.with_suffix('.compact.wat'), 'provider.probe.wasm', 'provider')
     samples = execute(case, probe=True)['samples']
     initial = samples[0]['counts']
     counts = samples[1]['counts']
@@ -73,17 +87,25 @@ def main(output):
     runtime, = Path.cwd().glob('webracket-runtime-*.wasm')
     rows = {}
     core_ms = []
+    providers = {}
     for case in cases:
         name = case['name']
         rows[name] = dict(iterations=case['iterations'], build_ms=config['builds'][name],
                           wasm_bytes=Path(name + '.wasm').stat().st_size,
                           engine_ms=[], batches_ms=[], run_ms=[], cumulative_ms=[], sustained_ms=[])
+        provider = provider_for(case)
+        if provider:
+            providers[provider.name] = provider.stat().st_size
+            rows[name]['provider'] = provider.name
+            rows[name]['provider_engine_ms'] = []
     for round_no in range(3):
         offset = round_no % len(cases)
         for case in cases[offset:] + cases[:offset]:
             data = execute(case)
             row = rows[case['name']]
-            core, program = data['compileMs']
+            core, *support, program = data['compileMs']
+            if support:
+                row['provider_engine_ms'].extend(support)
             core_ms.append(core)
             row['engine_ms'].append(program)
             times = [s['ms'] for s in data['samples']]
@@ -123,7 +145,9 @@ def main(output):
     print_row('Programs', totals)
     print(f'Shared runtime: {runtime.stat().st_size} bytes, {median(core_ms):.3f} ms V8')
 
-    report = dict(racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
+    for name, size in providers.items():
+        print(f'Shared provider {name}: {size} bytes')
+    report = dict(provider_bytes=providers, racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
                   platform=platform.platform(), runtime_bytes=runtime.stat().st_size,
                   runtime_engine_ms=core_ms, cases=rows)
     output.write_text(json.dumps(report, indent=2) + '\n')

@@ -4269,21 +4269,63 @@
         regexp-form ...
         #,stx)))
 
+;; reader-provider-forms : boolean? -> (listof datum?)
+;;   Keep the same dependencies, aliases and initialization order in both layouts.
+(define (reader-provider-forms syntax?)
+  (append
+   (regexp-provider-forms #:public-aliases? #t
+                          #:cache-context (if syntax? 'read-syntax 'default))
+   (provider-slice-forms 'expander/read #:public-aliases? #t)
+   (if syntax? (provider-slice-forms 'expander/read-syntax) '())))
+
+;; reader-script-symbols : datum? -> (or/c #f (set/c symbol?))
+;;   Limit automatic splitting to expressions with a lexical body. In particular
+;;   no script definition may supply or replace a binding in the provider.
+(define (reader-script-symbols program)
+  (match program
+    [`(begin (,(or 'let 'let* 'letrec 'let-values 'let*-values 'letrec-values) . ,_) ...)
+     (define names (module-bridge-datum-symbols program))
+     (and (for/or ([name (in-list webify-read-public-alias-symbols)])
+            (set-member? names name))
+          (not (for/or ([name (in-list '(set! set!-values define-syntax define-syntaxes
+                                         define-syntax-rule let-syntax letrec-syntax
+                                         letrec-syntaxes+values begin-for-syntax
+                                         require #%require include include-lib eval
+                                         dynamic-require namespace-variable-value
+                                         namespace-set-variable-value! variable-reference
+                                         #%variable-reference))])
+                 (set-member? names name)))
+          names)]
+    [_ #f]))
+
+;; reader-script-split : datum? (listof symbol?) -> (or/c #f module-bridge-fragment-split?)
+;;   Expose only public provider bindings. Private names require joint compilation.
+(define (reader-script-split program aliases)
+  (define names (reader-script-symbols program))
+  (and names
+       (let* ([provider (cons 'begin (reader-provider-forms #f))]
+              [defs     (module-bridge-top-define-symbols provider)])
+         (and (for/and ([name (in-list (set->list names))])
+                (or (not (set-member? defs name)) (memq name aliases)))
+              (module-bridge-fragment-split provider program '() '() '())))))
+
+(module+ test
+  (require rackunit)
+  (test-case "reader sharing requires an isolated expression"
+    (check-not-false (reader-script-symbols '(begin (let () (read p)))))
+    (for ([form (in-list '((begin (define read values) (let () (read p)))
+                           (begin (let () (set! read values) (read p)))
+                           (begin (let () (define-syntax-rule (m) (read p)) (m)))
+                           (begin (let () (eval x) (read p)))
+                           (begin (let () (+ x 1)))))])
+      (check-false (reader-script-symbols form)))))
+
 ;; add-expander-read-provider : syntax? #:expander-read-syntax-provider? boolean? -> syntax?
-;;   Prepend regexp plus staged expander providers for focused replacement trials.
+;;   Prepend regexp plus staged expander providers for joint compilation.
 (define (add-expander-read-provider stx
                                     #:expander-read-syntax-provider?
                                     [expander-read-syntax-provider? #f])
-  (define provider-forms
-    (append
-     (regexp-provider-forms #:public-aliases? #t
-                            #:cache-context (if expander-read-syntax-provider?
-                                                'read-syntax
-                                                'default))
-     (provider-slice-forms 'expander/read #:public-aliases? #t)
-     (if expander-read-syntax-provider?
-         (provider-slice-forms 'expander/read-syntax)
-         '())))
+  (define provider-forms (reader-provider-forms expander-read-syntax-provider?))
   (with-syntax ([(provider-form ...) (map (lambda (form) (datum->syntax stx form stx))
                                           provider-forms)])
     #`(begin
@@ -5407,7 +5449,8 @@
          #:split-runtime-cache-reference? [split-runtime-cache-reference? #f]
          #:split-runtime-core-url [split-runtime-core-url #f]
          #:split-runtime-core-only? [split-runtime-core-only? #f]
-         #:split-runtime-provider-module? [split-runtime-provider-module? #f]
+         #:split-runtime-provider-module? [requested-provider-module? #f]
+         #:split-runtime-provider-module-explicit? [provider-module-explicit? #f]
          #:split-runtime-provider-runtime? [split-runtime-provider-runtime? #f]
          #:split-runtime-ffi-module? [split-runtime-ffi-module? #f]
          #:split-runtime-ffi-module-explicit? [split-runtime-ffi-module-explicit? #f]
@@ -5711,6 +5754,22 @@
         split-runtime-ffi-module?
         (and split-runtime?
              (not split-runtime-core-only?))))
+  ;; Scripts normally compile providers inline. Only the plain Node reader
+  ;; configuration has an independent, known provider boundary here.
+  (define reader-split
+    (and effective-expander-read-provider? split-runtime? node?
+         (not (or module-input? (current-module-unit-interface)
+                  effective-legacy-stdlib? effective-io-format-provider?
+                  effective-expander-read-syntax-provider? effective-formatting-numbers-slice?
+                  split-runtime-core-only? split-runtime-provider-runtime?
+                  split-runtime-cache-reference? provider-module-explicit? requested-provider-module?
+                  closed-world? console-bridge? print-top-level-results?
+                  debug-allocations? debug-procedures? effective-frontend-cache?
+                  internal-bind-treelist-debug-shape? internal-bind-immutable-hash-debug-shape?
+                  dump-passes-dir tree-shake-report alpha-rename-profile? simplify-profile?))
+         (null? ffi-files) (= (length resolved-ffi-files) 1)
+         (reader-script-split (syntax->datum stx-for-compile) provider-owned-primitive-aliases)))
+  (define split-runtime-provider-module? (or requested-provider-module? (and reader-split #t)))
   (define output-cache-expected-sidecar-count
     (+ (if (and split-runtime? (not split-runtime-core-url)) 2 0)
        (if (and split-runtime-ffi-module/effective? (pair? ffi-foreigns)) 2 0)
@@ -5853,6 +5912,7 @@
                                #:regexp-provider? effective-regexp-provider?
                                #:expander-read-provider? effective-expander-read-provider?
                                #:expander-read-syntax-provider? effective-expander-read-syntax-provider?)]
+      [reader-split stx-for-compile]
       [effective-expander-read-provider?
        (when verbose?
          (displayln "Composing module stdlib-free `expander/read` provider"
@@ -5918,7 +5978,7 @@
     (error 'drive-compilation
            "`--split-runtime-core-only` requires `--split-runtime`"))
   (when split-runtime-provider-module?
-    (unless (and split-runtime? module-input? (not split-runtime-core-only?))
+    (unless (and split-runtime? (or module-input? reader-split) (not split-runtime-core-only?))
       (error 'drive-compilation
              "`--split-runtime-provider-module` requires module input and a classified split runtime"))
     (when split-runtime-provider-runtime?
@@ -5996,7 +6056,7 @@
   (define t-compile-start (now-ms))
   (define split-runtime-provider-fragment-cache?
     (and split-runtime?
-         module-input?
+         (or module-input? reader-split)
          (not split-runtime-core-only?)
          (or split-runtime-cache-reference?
              split-runtime-provider-runtime?
@@ -6069,14 +6129,15 @@
       (hash-ref (current-webify-bridge-stats)
                 'module-bridge-fragment-manifest
                 #f))
-    (unless fragment-manifest
+    (unless (or reader-split fragment-manifest)
       (raise-arguments-error
        'drive-compilation
        "module-bridge fragment manifest missing for split provider-fragment compile"
        "source" filename))
     (define fragment-split
-      (module-bridge-split-lowered-datum (syntax->datum stx-with-stdlib)
-                                         fragment-manifest))
+      (or reader-split
+          (module-bridge-split-lowered-datum (syntax->datum stx-with-stdlib)
+                                             fragment-manifest)))
     (define provider-datum
       (module-bridge-fragment-split-provider-datum fragment-split))
     (define program-datum
@@ -6173,7 +6234,7 @@
     (define program-compile-start (now-ms))
     (define program-compiled
       (compile-top-level
-       (datum->syntax #f program-datum)
+       (if reader-split stx-for-compile (datum->syntax #f program-datum))
        #:imported-top-level-globals interface-symbols
        #:extra-used-primitives provider-runtime-ffi-primitives
        #:split-runtime-ffi-in-core?

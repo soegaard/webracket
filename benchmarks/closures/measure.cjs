@@ -27,7 +27,8 @@ function clock() {
 
 WebAssembly.compile = async (...args) => {
   if (process.env.BENCH_PROBE) {
-    const name = compileMs.length === 0 ? "runtime" : "program";
+    const modules = process.env.BENCH_PROVIDER ? ['runtime', 'provider', 'program'] : ['runtime', 'program'];
+    const name = modules[compileMs.length];
     args[0] = require("node:fs").readFileSync(name + ".probe.wasm");
   }
   const before = performance.now();

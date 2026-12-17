@@ -69,6 +69,7 @@
    split-runtime-provider-module?          ; emit cached module-bridge providers as a separate Wasm module
    split-runtime-provider-runtime?         ; merge module-bridge providers into the split runtime
    split-runtime-ffi-module?               ; place direct split FFI wrappers in a separate FFI Wasm module
+   split-runtime-provider-module-explicit?      ; user explicitly selected/disabled separate provider mode
    split-runtime-ffi-module-explicit?      ; user explicitly selected/disabled split FFI module mode
    letrec-strategy                        ; letrec lowering strategy symbol
    print-top-level-results?               ; print top-level results for script-style runs
@@ -130,6 +131,7 @@
     (split-runtime-provider-module? . ,(webracket-compile-config-split-runtime-provider-module? cfg))
     (split-runtime-provider-runtime? . ,(webracket-compile-config-split-runtime-provider-runtime? cfg))
     (split-runtime-ffi-module? . ,(webracket-compile-config-split-runtime-ffi-module? cfg))
+    (split-runtime-provider-module-explicit? . ,(webracket-compile-config-split-runtime-provider-module-explicit? cfg))
     (split-runtime-ffi-module-explicit? . ,(webracket-compile-config-split-runtime-ffi-module-explicit? cfg))
     (letrec-strategy . ,(webracket-compile-config-letrec-strategy cfg))
     (print-top-level-results? . ,(webracket-compile-config-print-top-level-results? cfg))
@@ -198,6 +200,7 @@
    (ref/default 'split-runtime-provider-module? #f)
    (ref/default 'split-runtime-provider-runtime? #f)
    (ref/default 'split-runtime-ffi-module? #f)
+   (ref/default 'split-runtime-provider-module-explicit? #f)
    (ref/default 'split-runtime-ffi-module-explicit? #f)
    (ref 'letrec-strategy)
    (ref 'print-top-level-results?)
@@ -422,6 +425,7 @@
   (define split-runtime-provider-module? #f)
   (define split-runtime-provider-runtime? #f)
   (define split-runtime-ffi-module? #f)
+  (define split-runtime-provider-module-explicit? #f)
   (define split-runtime-ffi-module-explicit? #f)
   (define letrec-strategy 'waddell)
   (define print-top-level-results? #f)
@@ -676,9 +680,11 @@
      #:once-each
      [("--split-runtime-provider-module")
       "Emit cached module-bridge providers as a separate Wasm module (experimental)"
+      (set! split-runtime-provider-module-explicit? #t)
       (set! split-runtime-provider-module? #t)]
      [("--no-split-runtime-provider-module")
-      "Disable the separate provider Wasm module (default)"
+      "Disable separate provider Wasm, including automatic reader sharing"
+      (set! split-runtime-provider-module-explicit? #t)
       (set! split-runtime-provider-module? #f)]
      [("--split-runtime-provider-runtime")
       "In module split-runtime mode, merge cached provider fragments into the runtime module"
@@ -994,6 +1000,7 @@
        split-runtime-provider-module?
        split-runtime-provider-runtime?
        split-runtime-ffi-module?
+       split-runtime-provider-module-explicit?
        split-runtime-ffi-module-explicit?
        letrec-strategy
        print-top-level-results?
@@ -1077,6 +1084,8 @@
                        (webracket-compile-config-split-runtime-provider-runtime? cfg)
                        #:split-runtime-ffi-module?
                        (webracket-compile-config-split-runtime-ffi-module? cfg)
+                       #:split-runtime-provider-module-explicit?
+                       (webracket-compile-config-split-runtime-provider-module-explicit? cfg)
                        #:split-runtime-ffi-module-explicit?
                        (webracket-compile-config-split-runtime-ffi-module-explicit? cfg)
                        #:print-top-level-results? (webracket-compile-config-print-top-level-results? cfg)
@@ -1358,6 +1367,12 @@
     (check-true (webracket-compile-config-split-runtime-ffi-module-explicit?
                  round-tripped)))
 
+  (test-case "explicit provider opt-out survives compile-server serialization"
+    (define cfg (parse-compile-config '("--no-split-runtime-provider-module" "source.rkt")))
+    (define restored (datum->compile-config (compile-config->datum cfg)))
+    (check-true (webracket-compile-config-split-runtime-provider-module-explicit? restored))
+    (check-false (webracket-compile-config-split-runtime-provider-module? restored)))
+
   (test-case "explicit no-split-runtime-ffi-module disables auto split FFI"
     (define cfg
       (parse-compile-config
@@ -1441,6 +1456,7 @@
         split-runtime-provider-module?
         split-runtime-provider-runtime?
         split-runtime-ffi-module?
+        split-runtime-provider-module-explicit?
         split-runtime-ffi-module-explicit?))
     (define legacy-datum
       (for/list ([entry (in-list (compile-config->datum cfg))]

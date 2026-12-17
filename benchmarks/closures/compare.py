@@ -12,7 +12,7 @@ from statistics import geometric_mean, median
 import subprocess
 import sys
 
-from measure import execute, profile
+from measure import execute, profile, provider_for
 from profile_wat import instrument
 
 HERE = Path(__file__).resolve().parent
@@ -126,6 +126,10 @@ def compare(racket, hoot, output):
                 raise ValueError(f'Invalid build samples for {name} on {engine}')
             rows[name][engine] = dict(build_ms=builds, bytes=Path(name + suffix).stat().st_size,
                                       batches_ms=[])
+        provider = provider_for(case)
+        if provider:
+            rows[name]['web']['provider'] = provider.name
+            rows[name]['web']['provider_bytes'] = provider.stat().st_size
     for i in range(3):
         for j in range(len(cases)):
             index = (j + i) % len(cases)
@@ -220,6 +224,12 @@ def add_comparisons(r, members, report):
         main = r[engine + '_bytes']
         r[engine + '_standalone_bytes'] = main + support * len(members)
         r[engine + '_shared_bytes'] = main + support
+    # A standalone deployment needs each program's provider. A shared
+    # deployment only needs one copy of each distinct provider.
+    web = [report['cases'][item['name']]['web'] for item in members]
+    r['web_standalone_bytes'] += sum(item.get('provider_bytes', 0) for item in web)
+    r['web_shared_bytes'] += sum({item['provider']: item['provider_bytes']
+                                  for item in web if 'provider' in item}.values())
     r['web_vs_hoot_pct'] = 100 * (r['web_ms'] / r['hoot_ms'] - 1)
     for metric in ('build_ms', 'v8_ms', 'bytes', 'standalone_bytes', 'shared_bytes', 'objects'):
         baseline = r['hoot_' + metric]
