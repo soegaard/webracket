@@ -20444,6 +20444,28 @@
 	                                 ,@(for/list ([m (in-list markers)])
 	                                     `(i32.const ,m))))]))
 
+    ;; Repeated execution of one literal site may reuse its immutable value.
+    ;; Keep top-level and module initialization inline, and keep distinct sites
+    ;; separate. Naming and recording a site take constant time.
+    (define generating-procedures? (make-parameter #f))
+    (define bignum-globals '())
+    (define bignum-sites (make-hasheq))
+
+    ;; emit-bignum-literal : AExpr exact-integer? -> datum?
+    ;;   Emit a non-fixnum literal inline or load it from a private instance global.
+    (define (emit-bignum-literal site v)
+      (cond
+        [(and (generating-procedures?) (not (current-module-initializer?))
+              (not preserve-allocation-probes?))
+         ;; Generic and direct entries can visit the same expression twice.
+         (hash-ref! bignum-sites site
+                    (lambda ()
+                      (define name (string->symbol (~a "$bignum-literal." (hash-count bignum-sites))))
+                      (define init `(global ,name (ref $Bignum) ,(bignum-literal->expr v)))
+                      (set! bignum-globals (cons init bignum-globals))
+                      `(global.get ,name)))]
+        [else (bignum-literal->expr v)]))
+
     (define (real-number-literal->expr v)
       (cond
         [(wr-signed-fixnum? v)
@@ -20665,7 +20687,7 @@
 	                              (complex-number-literal->expr v)]
                              [(and (exact-integer? v)
                                    (not (wr-signed-fixnum? v)))
-                              (bignum-literal->expr v)]
+                              (emit-bignum-literal ae v)]
                              [(and (number? v)
                                    (rational? v)
                                    (exact? v))
@@ -22832,7 +22854,8 @@
        (define label-functions
          ;; Continuations qualify for outlining, but retain their ordinary
          ;; prologue until the existing cell-wrapper recognizers have run.
-         (parameterize ([current-module-initializer-labels initializer-labels])
+         (parameterize ([current-module-initializer-labels initializer-labels]
+                        [generating-procedures? #t])
            (flatten-func-forms (TopLevelForm* dls dd))))
        (define literal-targets
          (for/seteq ([form (in-list ts)]
@@ -23179,6 +23202,7 @@
              (id-set->list top-vars)          ; top level variables (list of variables)
              console-bridge-bindings          ; top-level bindings exposed through globalThis.WR
              (append top-level-variable-declarations
+                     (reverse bignum-globals)
                      (if needs-empty-values?
                          '((global $shared-empty-values (ref $Values) (array.new_fixed $Values 0)))
                          '())

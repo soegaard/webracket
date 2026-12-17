@@ -87,6 +87,20 @@
         (define checked (check-program work "reference" program '(#t #f invalid shadow)))
         (check-true (string-contains? checked "(struct.new $VariableReference "))
         (check-true (string-contains? checked "call $variable-reference-from-unsafe? ")))
+      (test-case "procedure-local bignums are initialized once per literal site"
+        (define program
+          '(let ()
+             (define (choose x) (if x #x3FFFFFFFFFFFF -536870913))
+             (list (choose #t) (choose #f) (choose #t) (choose #f))))
+        (define expected (eval program (make-base-namespace)))
+        (define wat (check-program work "large" program expected))
+        (check-equal? (length (regexp-match* #rx"[(]global [$]bignum-literal[.]" wat)) 2)
+        (check-equal? (length (regexp-match* #rx"[(]global.get [$]bignum-literal[.]" wat)) 2)
+        (check-equal? (length (regexp-match* #rx"struct.new [$]Bignum " wat)) 2)
+        (define debug (check-program work "debug-large" program expected '("--debug-procedures")))
+        (check-false (string-contains? debug "$bignum-literal."))
+        (define once (check-program work "once" #x3FFFFFFFFFFFF #x3FFFFFFFFFFFF))
+        (check-false (string-contains? once "$bignum-literal.")))
       (test-case "omit the shared array when no expression returns zero values"
         (define wat (check-program work "single" '(values 17) 17))
         (check-false (string-contains? wat "$shared-empty-values"))))
