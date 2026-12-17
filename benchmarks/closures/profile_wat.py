@@ -74,7 +74,7 @@ def call_key(caller, head, children, text):
         kind = 'indirect'
     elif target == '$ProcedureInvoker' or target.startswith('$label.'):
         kind = 'indirect' if target == '$ProcedureInvoker' else 'direct'
-        entry = target.removesuffix('.f64').removesuffix('.results')
+        entry = target.removesuffix('.private').removesuffix('.f64').removesuffix('.results')
         if entry.endswith('.capture-f64'):
             arity = 1  # inline captures precede the unary argument
         elif entry.endswith(('.cps', '.rec-f64', '.try-f64')):

@@ -110,6 +110,7 @@
                   split-startup-initializers)
          "runtime-wasm/direct-arguments.rkt"
          "runtime-wasm/virtual-callbacks.rkt"
+         "runtime-wasm/private-vectors.rkt"
          "runtime-wasm/shared-types.rkt"
          "runtime-wasm/case-arm.rkt"
          (only-in "runtime-wasm/private-undefined-diagnostics.rkt"
@@ -19570,6 +19571,7 @@
     (define tail-helper-sites (make-hasheq))
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
+    (define has-vector-constructor? #f)
     (define needs-literal-division? #f)
     (define needs-bitwise-disjoint? #f)
     (define needs-empty-values? #f)
@@ -21468,6 +21470,7 @@
                                      (i32.const 0) ; mutable
                                      (ref.cast (ref $I32Array) ,$a))))]          
          [(vector vector-immutable)
+          (set! has-vector-constructor? #t)
           `(struct.new $Vector
                        (i32.const 0)
                        (i32.const ,(if (eq? sym 'vector-immutable) 1 0))
@@ -23058,17 +23061,21 @@
                 (if needs-bitwise-disjoint? (list (bitwise-disjoint-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (byte-access-helpers used-loop-helpers)
-                (specialize-late-arithmetic
-                 (specialize-vector-loops
-                  (specialize-arithmetic-calls
-                   (specialize-affine-calls recursive-functions affine-producers scalar-loops)
-                   combined-products)
-                  used-loop-helpers
-                  #:fresh-local (lambda () (LocalVar (new-var 's)))
-                  #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
-                                       (not (current-debug-procedures?))
-                                       (not (current-debug-allocations?))))
-                 used-loop-helpers)))))
+                (let ([lowered
+                       (specialize-late-arithmetic
+                        (specialize-vector-loops
+                         (specialize-arithmetic-calls
+                          (specialize-affine-calls recursive-functions affine-producers scalar-loops)
+                          combined-products)
+                         used-loop-helpers
+                         #:fresh-local (lambda () (LocalVar (new-var 's)))
+                         #:dot-products? (and (hash-ref used-primitives-ht 'vector-ref #f)
+                                              (not (current-debug-procedures?))
+                                              (not (current-debug-allocations?))))
+                        used-loop-helpers)])
+                  (if (and has-vector-constructor? (not preserve-allocation-probes?))
+                      (specialize-private-vectors lowered scalar-prefixes)
+                      lowered))))))
   (define top-level-variable-declarations
     (time-gen "top-level-globals"
       (λ ()
