@@ -1320,9 +1320,11 @@
                                                            [runtime-index #f])
   (define program-global-form-by-name
     (constant-global-definition-index program-index))
+  ;; The program lookup below already restricts names to constants.
+  ;; Probe the runtime definitions directly, including on cache hits.
   (define runtime-global-form-by-name
     (and runtime-index
-         (constant-global-definition-index runtime-index)))
+         (split-form-indexes-global-defs runtime-index)))
   (for/list ([name (in-list runtime-symbol-refs)]
              #:when (and (hash-ref program-global-form-by-name name #f)
                          (not (and runtime-global-form-by-name
@@ -1335,12 +1337,13 @@
 ;;   split-form-indexes? split-form-indexes? -> (listof symbol?)
 ;;   Return program constant globals that duplicate runtime-owned constants.
 (define (runtime-owned-program-constant-global-names runtime-index program-index)
+  ;; Only program constants are enumerated, so no runtime filter is needed.
   (define runtime-global-form-by-name
-    (constant-global-definition-index runtime-index))
+    (split-form-indexes-global-defs runtime-index))
   (define program-global-form-by-name
     (constant-global-definition-index program-index))
   (sort
-   (for/list ([name (in-list (hash-keys program-global-form-by-name))]
+   (for/list ([name (in-hash-keys program-global-form-by-name)]
               #:when (hash-ref runtime-global-form-by-name name #f))
      name)
    symbol<?))
@@ -2342,6 +2345,46 @@
      #:core-module '(module)))
   (check-equal? (split-runtime-modules-imported-names sample-pruned-split)
                 '($sample-add))
+
+  (test-case "constant ownership uses only runtime definition lookups"
+    (define runtime-index
+      (build-split-form-indexes
+       '((global $state i32 (i32.const 0))
+         (global $string:shared i32 (i32.const 1))
+         (global $symbol:shared i32 (i32.const 2))
+         (global $bytes:imported (import "env" "buffer") i32))))
+    (define program-index
+      (build-split-form-indexes
+       '((global $state i32 (i32.const 3))
+         (global $symbol:shared i32 (i32.const 2))
+         (global $bytes:imported i32 (i32.const 4))
+         (global $string:shared i32 (i32.const 1))
+         (global $string:local i32 (i32.const 5))
+         (global $symbol:imported (import "env" "symbol") i32))))
+    (define refs
+      '($state $symbol:shared $string:local $string:missing
+        $symbol:imported $bytes:imported $string:shared))
+    (check-equal? (runtime-referenced-program-global-names/from-refs refs program-index)
+                  '($symbol:shared $string:local $bytes:imported $string:shared))
+    (for ([index (in-list (list runtime-index
+                                (datum->split-form-indexes
+                                 (split-form-indexes->datum runtime-index))))])
+      ;; Fail on enumeration even if rebuilding the filtered index would
+      ;; produce the same answers. Check fresh and cached boundaries.
+      (define lookup-only
+        (chaperone-hash
+         (split-form-indexes-global-defs index)
+         (lambda (_h k) (values k (lambda (_h _k v) v)))
+         (lambda (_h k v) (values k v))
+         (lambda (_h k) k)
+         (lambda (_h k) (error 'global-defs "unexpected runtime index scan at ~a" k))))
+      (define guarded (struct-copy split-form-indexes index [global-defs lookup-only]))
+      (check-equal?
+       (runtime-referenced-program-global-names/from-refs refs program-index
+                                                          #:runtime-index guarded)
+       '($string:local $bytes:imported))
+      (check-equal? (runtime-owned-program-constant-global-names guarded program-index)
+                    '($string:shared $symbol:shared))))
 
   (define boundary-runtime-forms
     '((tag $boundary-exn (param i32))
