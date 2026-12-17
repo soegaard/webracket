@@ -1171,6 +1171,7 @@
     (define eq-call? #f)
     (define self-tail? #f)
     (define self-call? #f)
+    (define bitwise-update? #f)
     (define increment? #f)
     (define local-product? #f)
     (define flonum-seed? #f)
@@ -1197,6 +1198,7 @@
                     (set! decrements (add1 decrements)))
                 (unless late-mode (set! late-mode 'steps))]
                [else (set! late-mode 'binary)])]
+            [($bitwise-ior/2 $bitwise-and/2 $bitwise-xor/2) (set! bitwise-update? #t)]
             [($*/2) (set! late-mode 'binary)]))
         (case (car x)
           [(local.set)
@@ -1243,6 +1245,11 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
+    ;; Record only uninstrumented direct scalar recurrences. Recheck the
+    ;; final operands after other arithmetic and loop rewrites.
+    (when (and bitwise-update? (or self-call? self-tail?) (hash-has-key? scalar-prefixes name))
+      (hash-set! (hash-ref! used 'recursive-bitwise make-hasheq) name
+                 (hash-ref scalar-prefixes name)))
     ;; Defer until loop transformations have had their opportunity.
     (when (and (>= arithmetic-sites 2) (member '(result (ref eq)) (cddr f)))
       (hash-set! (hash-ref! used 'fixnum-regions make-hasheq) name #t))
