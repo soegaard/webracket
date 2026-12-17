@@ -19255,6 +19255,14 @@
   (define observer (current-flow-observer))
   (define start (and observer (current-inexact-monotonic-milliseconds)))
 
+  ;; Imported values may carry case closures whose arms are invisible here.
+  ;; Enable the checked lookup only in dispatchers the client already needs.
+  ;; The nullary fallback already shares its empty argument array.
+  (when (positive? (set-count (current-imported-top-level-globals)))
+    (for ([sig (in-list scalar-signatures)])
+      (define argc (length (scalar-signature-params sig)))
+      (when (positive? argc) (hash-set! dispatch-features argc #t))))
+
   ;; binding : variable? -> cell?
   ;;   Share the original lexical binding across all captures of it.
   (define (binding x)
@@ -19307,7 +19315,7 @@
       [(variable-reference ,s ,vrx) unknown]
       [(closure ,s ,k ,in ,l ,ar ,ae1 ...) (target l)]
       [(case-closure ,s ,in ,l [,ar ,ca] ...)
-       ;; Only emit scalar case lookups for arities present in this module.
+       ;; Local case arms also request a lookup at their exact arities.
        (for ([arm (in-list ca)] [m (in-list ar)])
          (when (scalar-signature-for m) (hash-set! dispatch-features m #t))
          (expose! (sub arm)))
