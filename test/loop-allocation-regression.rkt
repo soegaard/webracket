@@ -1,0 +1,58 @@
+#lang racket/base
+
+(require rackunit racket/file racket/port racket/runtime-path racket/string racket/system
+         (only-in webracket do)
+         "../pkgs/webracket-lib/compiler/cli-lib.rkt")
+
+(define-runtime-path repo "..")
+
+;; check-program : path? string? datum? datum? [list?] -> string?
+;;   Execute an ordinary split build and return its program WAT for allocation checks.
+(define (check-program work name program expected [flags '()])
+  (define source (build-path work (string-append name ".rkt")))
+  (write-to-file (list 'format "~s" program) source)
+  (define args
+    (append flags
+            (list "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+                  "--no-expander-read-provider" "--no-expander-read-syntax-provider"
+                  "--provider-cache-dir" (path->string (build-path work "providers"))
+                  "--runtime-provider-cache-dir" (path->string (build-path work "runtime"))
+                  "--dest" (path->string work) (path->string source))))
+  (parameterize ([current-directory repo])
+    (check-equal? (run-webracket-cli-command (parse-webracket-cli (list->vector args))) 0))
+  (define output
+    (parameterize ([current-directory work])
+      (with-output-to-string
+        (lambda () (check-true (system* (find-executable-path "node") (string-append name ".js")))))))
+  (check-equal? output (format "~s\n" expected))
+  (file->string (build-path work (string-append name ".wat"))))
+
+(define empty-results
+  '(let ()
+     (define (produce x) (if x (values) (values 1 2)))
+     (define (consume x)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'wrong-count)])
+         (let-values ([() (produce x)]) 'empty)))
+     (list (consume #t) (consume #f)
+           (call-with-values (lambda () (produce #t)) list)
+           (call-with-values (lambda () (produce #f)) list))))
+
+(module+ test
+  (define root (build-path repo "local"))
+  (make-directory* root)
+  (define work (make-temporary-file "loop-allocation-~a" 'directory root))
+  (dynamic-wind
+    void
+    (lambda ()
+      (test-case "a private empty result preserves arity checks and forwarding"
+        (define expected '(empty wrong-count () (1 2)))
+        (define wat (check-program work "empty" empty-results expected))
+        (check-equal? (length (regexp-match* #rx"array.new_fixed [$]Values 0" wat)) 1)
+        (check-true (string-contains? wat "(global.get $shared-empty-values)"))
+        (define debug (check-program work "debug" empty-results expected '("--debug-allocations")))
+        (check-false (string-contains? debug "$shared-empty-values"))
+        (check-true (string-contains? debug "(array.new_fixed $Values 0)")))
+      (test-case "omit the shared array when no expression returns zero values"
+        (define wat (check-program work "single" '(values 17) 17))
+        (check-false (string-contains? wat "$shared-empty-values"))))
+    (lambda () (delete-directory/files work))))

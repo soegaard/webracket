@@ -19520,6 +19520,9 @@
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
     (define needs-literal-division? #f)
+    (define needs-empty-values? #f)
+    (define preserve-allocation-probes?
+      (or (current-debug-allocations?) (current-debug-procedures?)))
     (define has-flonum-literal? #f)
     (define affine-producers (make-hasheq))
     (define combined-products (make-hasheq))
@@ -20258,13 +20261,19 @@
     (define fixed-results? #f)
     (define fixed-receiver? #f)
     ;; generated-values-array : natural? (listof any/c) -> any/c
-    ;;   Allocate a generated $Values array, optionally with a budget probe.
+    ;;   Share only the empty result bundle. It has no writable slots and is
+    ;;   unpacked by the receiver, so it never escapes as a Racket value.
     (define (generated-values-array n values)
       (when (memv n '(2 3)) (set! fixed-results? #t))
-      (with-debug-allocation-tick
-       8
-       '(ref $Values)
-       `(array.new_fixed $Values ,n ,@values)))
+      (cond
+        [(and (zero? n) (not preserve-allocation-probes?))
+         (set! needs-empty-values? #t)
+         '(global.get $shared-empty-values)]
+        [else
+         (with-debug-allocation-tick
+          8
+          '(ref $Values)
+          `(array.new_fixed $Values ,n ,@values))]))
 
     ;; closure-struct-type : (or/c 1 2 3 #f) list? -> symbol?
     ;;   Select the concrete layout for ordinary allocations and recursive shells.
@@ -23158,6 +23167,9 @@
              (id-set->list top-vars)          ; top level variables (list of variables)
              console-bridge-bindings          ; top-level bindings exposed through globalThis.WR
              (append top-level-variable-declarations
+                     (if needs-empty-values?
+                         '((global $shared-empty-values (ref $Values) (array.new_fixed $Values 0)))
+                         '())
                      ;; One private array per instance, outside the per-call
                      ;; allocation budget. Omit it with the nullary dispatcher.
                      (if (hash-has-key? dispatch-types '$NullaryClosureCode)
