@@ -25,7 +25,6 @@
     (define parents (make-hasheq))
     (define paths (make-hasheq))
     (define positions (make-hasheq))
-    (define loops (make-hasheq))
     (define count 0)
     ;; visit : datum? list? list? -> void?
     ;;   A branch may only restart a loop, never skip a defining assignment.
@@ -33,8 +32,10 @@
       (when (pair? x)
         (define op (car x))
         (case op
-          [(loop) (hash-set! loops (cadr x) #t)]
-          [(br br_if) (unless (hash-ref loops (cadr x) #f) (stop #f))]
+          [(br br_if)
+           (unless (for/or ([scope (in-list path)])
+                     (and (eq? (car scope) 'loop) (eq? (cadr scope) (cadr x))))
+             (stop #f))]
           [(br_table br_on_cast br_on_cast_fail br_on_null br_on_non_null try try_table catch local.tee) (stop #f)])
         (define inner (if (memq op '(then else loop)) (cons x path) path))
         (for ([a (in-list (cdr x))]) (visit a x inner))
@@ -111,7 +112,7 @@
 ;;   Require all normal exits to be explicit returns.
 (define (terminal? x)
   (match x
-    [(list* (or 'return 'return_call) _) #t]
+    [(list* (or 'return 'return_call 'br) _) #t]
     [(list* (or 'block 'loop 'then 'else) _ (? pair?)) (terminal? (last x))]
     [`(if ,_ ... (then ,a ...) (else ,b ...))
      (and (pair? a) (pair? b) (terminal? (last a)) (terminal? (last b)))]
@@ -380,6 +381,160 @@
           (fail #f))))
     (worker f label edits)))
 
+;; Count workers share the original body. Closure entries and ordinary calls
+;; still request lists. Only a proven length consumer may set the hidden flag.
+(define count-flag '(local.get $count-only))
+(define empty-accumulator
+  `(if (result (ref eq)) ,count-flag
+       (then (ref.i31 (i32.const 0)))
+       (else (global.get $null))))
+
+;; count-name : symbol? -> symbol?
+;;   Name the internal worker with an extra i32 argument.
+(define (count-name name) (string->symbol (format "~a.count" name)))
+
+;; count-call : list? list? -> list?
+;;   Preserve the source arguments, including the closure and any captures.
+(define (count-call call mode)
+  `(,(car call) ,(count-name (cadr call)) ,@(cddr call) ,mode))
+
+;; count-worker : list? body? hash? -> list?
+;;   Keep the original typed entry as a small adapter to the common body.
+(define (count-worker f b edits)
+  (define name (body-name b))
+  (define-values (header body)
+    (splitf-at (cddr f) (lambda (d) (memq (car d) '(type export param result)))))
+  (define params (filter (lambda (d) (eq? (car d) 'param)) header))
+  (define args (for/list ([id (in-list (body-params b))]) `(local.get ,id)))
+  (list `(func ,name ,@header (return_call ,(count-name name) ,@args (i32.const 0)))
+        `(func ,(count-name name) ,@params (param $count-only i32) (result (ref eq))
+               ,@(for/list ([x (in-list body)]) (apply-edits x edits)))))
+
+;; count-family : body? list? hash? procedure? hash? -> (or/c #f hash?)
+;;   Prove every path from empty-list seeds through an acyclic chain of
+;;   recursive accumulators to a vector consumed exclusively by length.
+(define (count-family owner length-call by-name info unavailable)
+  (let/ec skip
+    (define changes (make-hasheq))
+    (define edits (make-hasheq))
+    ;; reject : -> none/c
+    ;;   Abandon this family without changing any callers.
+    (define (reject) (skip #f))
+    ;; convert : symbol? procedure? -> void?
+    ;;   Reserve a bounded, disjoint family. Publish edits only on full success.
+    (define (convert name plan)
+      (when (or (eq? name (body-name owner)) (hash-has-key? unavailable name)
+                (hash-has-key? changes name) (>= (hash-count changes) 16))
+        (reject))
+      (define f (or (hash-ref by-name name #f) (reject)))
+      (unless (and (terminal? (last f)) (member '(result (ref eq)) f)) (reject))
+      (define b (or (info name) (reject)))
+      (define instructions (make-hasheq))
+      (hash-set! changes name #f)
+      (plan b instructions)
+      (hash-set! changes name (count-worker f b instructions)))
+    ;; accumulator : body? hash? -> void?
+    ;;   The incoming list can only be returned or forwarded to self. Its
+    ;;   recursive result must feed one cons or the next accumulator.
+    (define (accumulator b edits)
+      (unless (pair? (body-params b)) (reject))
+      (define acc (last (body-params b)))
+      (unless (and (immutable-param? b acc) (= (length (reads b acc)) 2)) (reject))
+      (define-values (bases steps)
+        (partition (lambda (ret) (equal? ret `(return (local.get ,acc)))) (body-returns b)))
+      (unless (and (= 1 (length bases)) (= 1 (length steps))) (reject))
+      (define step (car steps))
+      (unless (and (eq? (car step) 'return_call) (pair? (cddr step))) (reject))
+      (define tail (last step))
+      (define self (source b tail))
+      (unless (and (recursive? b self) (equal? (last self) `(local.get ,acc))) (reject))
+      (hash-set! edits self (count-call self count-flag))
+      (match step
+        [`(return_call $cons ,head ,_)
+         (define v (result-expression (source b head)))
+         (define xs (or (fields v) (reject)))
+         ;; Keep all operand computations, exceptions and effects in order.
+         ;; Only local/global reads and immediate constants may disappear.
+         (for ([x (in-list xs)])
+           (match x
+             [(or `(local.get ,_) `(global.get ,_) `(ref.i31 (i32.const ,_))) (void)]
+             [_ (reject)]))
+         ;; Rewrite only the constructor at the end of the RHS. Its
+         ;; ordinary arm uses a fresh root so the edit cannot match itself.
+         (hash-set! edits v
+                    `(if (result (ref eq)) ,count-flag
+                         (then (global.get $false))
+                         (else (struct.new ,@(cdr v)))))
+         ;; $length shifts an i32 count into an i31. Incrementing the
+         ;; tagged count modulo 2^31 has the same result, including wrap.
+         (hash-set! edits step
+                    `(if (result (ref eq)) ,count-flag
+                         (then (return (ref.i31 (i32.add (i31.get_s (ref.cast (ref i31) ,tail))
+                                                         (i32.const 2)))))
+                         (else (return_call $cons ,head ,tail))))]
+        [_
+         (convert (cadr step) accumulator)
+         (hash-set! edits step (count-call step count-flag))]))
+    ;; generator : body? hash? -> void?
+    ;;   Demand a proper list on every exit and preserve ordinary list seeds.
+    (define (generator b edits)
+      (define started? #f)
+      (for ([ret (in-list (body-returns b))])
+        (match ret
+          ['(return (global.get $null)) (hash-set! edits ret `(return ,empty-accumulator))]
+          [`(return_call ,name ,args ... (global.get $null))
+           (convert name accumulator)
+           (set! started? #t)
+           (hash-set! edits ret
+                      `(return_call ,(count-name name) ,@args ,empty-accumulator ,count-flag))]
+          [_ (reject)]))
+      (unless started? (reject)))
+    (define load (source owner (caddr length-call)))
+    (match-define `(local.get ,id)
+      (match load
+        [`(call ,(or '$vector-ref '$loop-vector-ref '$loop-vector-ref/i32) ,(and v `(local.get ,_)) ,_) v]
+        [_ (reject)]))
+    (define def (hash-ref (body-sources owner) id #f))
+    (unless (and def (= 1 (hash-ref (body-writes owner) id))
+                 (not (memq id (body-params owner)))) (reject))
+    (define make (result-expression (caddr def)))
+    (unless (and (pair? make) (eq? (car make) 'call)) (reject))
+    ;; product : body? hash? -> void?
+    ;;   Change all result fields together, leaving the vector itself intact.
+    (define (product b instructions)
+      (define xs
+        (match (body-returns b)
+          [(list `(return ,v)) (or (fields v) (reject))]
+          [_ (reject)]))
+      (for ([use (in-list (reads owner id))])
+        (define ref (parent owner use))
+        (unless (and (dominates? owner def use) (eq? (car ref) 'call)
+                     (memq (cadr ref) '($vector-ref $loop-vector-ref $loop-vector-ref/i32))
+                     (eq? (caddr ref) use) (< (or (read-index ref) (reject)) (length xs)))
+          (reject))
+        (match (parent owner ref)
+          [`(local.set ,tmp ,_)
+           (match (reads owner tmp)
+             [(list arg)
+              (define len (parent owner arg))
+              (unless (and (eq? (source owner arg) ref)
+                           (memq (car len) '(call return_call)) (eq? (cadr len) '$length))
+                (reject))
+              (hash-set! edits len (if (eq? (car len) 'call) arg `(return ,arg)))]
+             [_ (reject)])]
+          [_ (reject)]))
+      (for ([x (in-list xs)])
+        (define call (source b x))
+        (unless (and call (eq? (car call) 'call)) (reject))
+        (convert (cadr call) generator)
+        (hash-set! instructions call (count-call call count-flag))))
+    (convert (cadr make) product)
+    (hash-set! edits make (count-call make '(i32.const 1)))
+    (define name (body-name owner))
+    (hash-set! changes name (list (apply-edits (hash-ref by-name name) edits)))
+    changes))
+
+
 ;; specialize-private-vectors : list? hash? -> list?
 ;;   Consider direct, single-use producer/reader edges in bounded scalar bodies.
 ;;   Each accepted worker has one private copy, independent of caller count.
@@ -389,6 +544,7 @@
   (define recursive (make-hasheq))
   (define bodies (make-hasheq))
   (define copies (make-hasheq))
+  (define length-users (make-hasheq))
   (define remaining 32)
   (for ([f (in-list functions)] #:when (hash-has-key? scalar-prefixes (cadr f)))
     (define name (cadr f))
@@ -398,7 +554,9 @@
     (define (scan x)
       (when (pair? x)
         (case (car x)
-          [(call return_call) (when (eq? (cadr x) name) (hash-set! recursive name #t))]
+          [(call return_call)
+           (when (eq? (cadr x) '$length) (hash-set! length-users name #t))
+           (when (eq? (cadr x) name) (hash-set! recursive name #t))]
           [(struct.new) (when (eq? (cadr x) '$Vector) (set! vectors? #t))])
         (for-each scan (cdr x))))
     (hash-set! by-name name f)
@@ -446,7 +604,7 @@
   ;;   Only an isolated ANF result may change representation.
   (define (specialize f)
     (define name (cadr f))
-    (define b (and (positive? remaining) (hash-has-key? by-name name) (info name)))
+    (define b (and (not (hash-empty? producers)) (positive? remaining) (hash-has-key? by-name name) (info name)))
     (define edits (make-hasheq))
     (when b
       (for* ([call (in-list (body-calls b))]
@@ -458,10 +616,28 @@
           (set! remaining (sub1 remaining))
           (attempt b call pos make edits))))
     (if (hash-empty? edits) f (apply-edits f edits)))
-  (cond
-    [(hash-empty? producers) functions]
-    [else
-     (define revised (map specialize functions))
-     (append revised
-             (for/list ([f (in-list functions)] #:when (hash-has-key? copies (cadr f)))
-               (hash-ref copies (cadr f))))]))
+  (define revised (if (hash-empty? producers) functions (map specialize functions)))
+  (define changes (make-hasheq))
+  (define attempts 8)
+  (unless (hash-empty? length-users)
+    (for ([f (in-list revised)] [old (in-list functions)])
+      (unless (eq? f old) (hash-set! changes (cadr f) (list f))))
+    (for ([f (in-list revised)] #:break (zero? attempts))
+      (define name (cadr f))
+      (when (and (hash-has-key? length-users name) (not (hash-has-key? changes name)))
+        (define b (info name))
+        (when b
+          (for ([call (in-list (body-calls b))]
+                #:break (or (zero? attempts) (hash-has-key? changes name))
+                #:when (eq? (cadr call) '$length))
+            (set! attempts (sub1 attempts))
+            (define family (count-family b call by-name info changes))
+            (when family
+              (for ([(key fs) (in-hash family)]) (hash-set! changes key fs))))))))
+  (define main
+    (if (hash-empty? changes) revised
+        (append-map (lambda (f) (hash-ref changes (cadr f) (lambda () (list f)))) revised)))
+  (if (hash-empty? copies) main
+      (append main
+              (for/list ([f (in-list functions)] #:when (hash-has-key? copies (cadr f)))
+                (hash-ref copies (cadr f))))))

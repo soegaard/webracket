@@ -32,6 +32,22 @@
        ,result)
      (format "~s" (run 6))))
 
+;; list-program : datum? datum? -> datum?
+;;   Check that list demand and payload effects are independent.
+(define (list-program seed consumer)
+  `(let ()
+     (define log (box '()))
+     (define (generate n)
+       (let loop ([i n] [acc ,seed])
+         (if (zero? i) acc
+             (let ([v (begin (set-box! log (cons i (unbox log))) (vector i))])
+               (cons v (loop (sub1 i) acc))))))
+     (define (product n) (vector (generate n)))
+     (define (count n)
+       (define result (product n))
+       ,consumer)
+     (format "~s" (list (count 3) (count 0) (vector-ref (product 1) 0) (unbox log)))))
+
 (module+ test
   (define local (build-path root "local"))
   (make-directory* local)
@@ -39,6 +55,22 @@
   (dynamic-wind
     void
     (lambda ()
+      (define counted
+        (check-program work "counted"
+                       (list-program ''() '(length (vector-ref result 0)))
+                       '(3 0 (#(1)) (1 1 2 3))))
+      (check-true (regexp-match? #rx"scalar[.]count" counted))
+      (define observed
+        (check-program work "observed"
+                       (list-program ''() '(list (length (vector-ref result 0))
+                                                 (vector-ref result 0)))
+                       '((3 (#(3) #(2) #(1))) (0 ()) (#(1)) (1 1 2 3))))
+      (check-false (regexp-match? #rx"scalar[.]count" observed))
+      (define seeded
+        (check-program work "seeded"
+                       (list-program ''(9) '(length (vector-ref result 0)))
+                       '(4 1 (#(1) 9) (1 1 2 3))))
+      (check-false (regexp-match? #rx"scalar[.]count" seeded))
       (define filled
         (check-program
          work "filled"
