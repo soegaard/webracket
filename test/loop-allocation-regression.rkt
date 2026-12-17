@@ -44,6 +44,27 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "square roots consume private arithmetic results with exact and negative fallbacks"
+        (define program
+          '(let ()
+             (define effects 0)
+             (define (mark x) (set! effects (+ 1 effects)) x)
+             (define (root x y z) (sqrt (+ (* x y) (* z z) 0.0)))
+             (define (distance x y) (sqrt (+ (* x x) (* y y) 0)))
+             (define (scaled x y) (* 2.0 (sqrt (+ (* x x) (* y y) 0.0))))
+             (list (root (mark 3.0) (mark 3.0) (mark 4.0))
+                   (scaled 3.0 4.0) (distance 3 4) (distance 3/5 4/5)
+                   (imag-part (root -4.0 1.0 0.0))
+                   (eqv? (distance +nan.0 1.0) +nan.0)
+                   (distance +inf.0 0.0)
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'invalid)])
+                     (distance 'bad 3.0))
+                   effects)))
+        (define expected (eval program (make-base-namespace)))
+        (define wat (check-program work "roots" program expected))
+        (check-true (string-contains? wat "call $chain-sqrt "))
+        (define debug (check-program work "roots-debug" program expected '("--debug-procedures")))
+        (check-false (string-contains? debug "$chain-sqrt")))
       (test-case "literal comparisons preserve ordering, mixed numbers and contract errors"
         (define program
           '(let ()

@@ -12,6 +12,25 @@
          (then (struct.new $Flonum (i32.const 0) (local.get $d)))
          (else (ref.as_non_null (local.get $v))))))
 
+;; Use the same host operation and negative test as $sqrt. In particular,
+;; -0.0 and NaN follow the real-valued path. Keep exact and complex cases
+;; and promotion of negative inputs in the ordinary runtime.
+(define chain-sqrt
+  '(func $chain-sqrt (param $v (ref null eq)) (param $d f64) (result (ref eq))
+     (if (ref.is_null (local.get $v))
+         (then
+          (if (i32.eqz (f64.lt (local.get $d) (f64.const 0.0)))
+              (then (return (struct.new $Flonum (i32.const 0)
+                                        (call $js-raw-math-sqrt (local.get $d))))))))
+     (return_call $sqrt (call $chain-box (local.get $v) (local.get $d)))))
+
+;; sqrt-local : datum? -> (or/c #f list?)
+;;   Recognize a single already evaluated argument in either call position.
+(define (sqrt-local w)
+  (match w
+    [`(,(or 'call 'return_call) $sqrt ,(and v (list 'local.get _))) v]
+    [_ #f]))
+
 (define operations
   '(($chain-add f64.add $+/2)
     ($chain-sub f64.sub $-/2)
@@ -222,7 +241,8 @@
            (or (memq (car w) '(loop then else try catch catch_all try_table))
                (and (eq? (car w) 'block) (pair? (cdr w)) (symbol? (cadr w)))))
          (when boundary? (set! region (add1 region)))
-         (for ([v (in-list (cdr w))]) (scan v op))
+         (define input (or op (and (memq (car w) '(call return_call)) (sqrt-local w))))
+         (for ([v (in-list (cdr w))]) (scan v input))
          (when boundary? (set! region (add1 region)))])))
   (scan f #f)
 
@@ -252,6 +272,10 @@
             (operation (caddr w)))
        (define x (cadr w))
        `(block (local.set ,(hash-ref eligible x) ,(chain (caddr w))) (local.set ,x))]
+      [(and (memq (car w) '(call return_call)) (sqrt-local w) (raw-local (caddr w)))
+       => (lambda (d)
+            (hash-set! used '$chain-sqrt #t)
+            `(,(car w) $chain-sqrt ,(caddr w) (local.get ,d)))]
       [(and (operation w)
             (or (operation (caddr w)) (operation (cadddr w))
                 (raw-local (caddr w)) (raw-local (cadddr w))))
@@ -272,7 +296,7 @@
        v)]))
 
 ;; specialize-arithmetic-chains : list? -> list?
-;;   Share at most three guarded helpers and a materializer in a module.
+;;   Share the materializer and only the arithmetic helpers used by this module.
 (define (specialize-arithmetic-chains functions)
   (define used (make-hasheq))
   (define out
@@ -288,6 +312,7 @@
       (cons materialize
             (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
                       (apply chain-helper spec))
+                    (if (hash-ref used '$chain-sqrt #f) (list chain-sqrt) '())
                     out))))
 
 (module+ test
@@ -324,6 +349,16 @@
   (define (worker . instructions)
     `(func $test (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
        (local $t (ref eq)) (local.set $t ,(Undefined)) ,@instructions))
+
+  (test-case "only a dominated, private square root input can cross the boundary unboxed"
+    (define root '(return_call $sqrt (local.get $t)))
+    (define used (make-hasheq))
+    (check-equal? (last (rewrite-function (worker store root) used))
+                  '(return_call $chain-sqrt (local.get $t) (local.get $chain.$t)))
+    (check-true (hash-ref used '$chain-sqrt))
+    (for ([other '((drop (local.get $t)) (local.set $t (local.get $x)) (loop $again (nop)))])
+      (define original (worker store other root))
+      (check-eq? (rewrite-function original (make-hasheq)) original)))
 
   (define transformed (rewrite-function (worker store consumer) (make-hasheq)))
   (check-not-false (member '(local $t (ref null eq)) transformed))
