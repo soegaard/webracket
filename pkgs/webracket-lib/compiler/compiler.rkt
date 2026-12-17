@@ -18870,7 +18870,8 @@
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
          "private/strided-loop.rkt"
-         (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact)
+         (only-in "private/bitwise.rkt" specialize-bitwise integer-result-fact
+                  specialize-zero-test bitwise-disjoint-helper)
          "private/byte-access.rkt"
          "private/continuation-records.rkt"
          "private/vector-loops.rkt")
@@ -19470,6 +19471,16 @@
     [(advance? alternative) 'advance-false]
     [else #f]))
 
+;; immediate-zero-test? : variable? LANF+closure-Expr -> boolean?
+;;   Recognize a direct test or a test whose result has its own ANF binding.
+(define (immediate-zero-test? tmp body)
+  (nanopass-case (LANF+closure Expr) body
+    [(primapp ,s ,pr ,x)
+     (and (eq? (primitive-symbol pr) 'zero?) (id=? tmp x))]
+    [(let-values ,s ([(,x0) (primapp ,s1 ,pr ,x)]) ,e)
+     (and (eq? (primitive-symbol pr) 'zero?) (id=? tmp x))]
+    [else #f]))
+
 ;; unsafe-mode-test : datum? -> datum?
 ;;   Project the flag from a fresh reference, retaining validation for other
 ;;   inputs. Keep this match outside generate-code. Inlining the match there
@@ -19541,6 +19552,7 @@
     (define loop-parameters (make-hasheq))
     (define used-loop-helpers (make-hasheq))
     (define needs-literal-division? #f)
+    (define needs-bitwise-disjoint? #f)
     (define needs-empty-values? #f)
     (define preserve-allocation-probes?
       (or (current-debug-allocations?) (current-debug-procedures?)))
@@ -21537,13 +21549,7 @@
      (define work
        (cond
          [(not operand-bounds) generic-work]
-         [(eq? sym 'zero?)
-          (match generic-work
-            [`(call $zero? (local.get ,id))
-             #:when (hash-ref operand-bounds id #f)
-             `(select (result (ref eq)) ,(Imm #t) ,(Imm #f)
-                      (ref.eq (local.get ,id) ,(Imm 0)))]
-            [_ generic-work])]
+         [(eq? sym 'zero?) (specialize-zero-test generic-work operand-bounds)]
          [(memq sym '(arithmetic-shift bitwise-and bitwise-ior bitwise-xor bitwise-not))
           (specialize-bitwise generic-work operand-bounds)]
          [(and (memq sym '(bytes-ref bytes-set!)) (not (hash-empty? loop-parameters)))
@@ -22037,6 +22043,26 @@
          ,return-it))])                               ; return the result                
   (Expr2 : Expr (e dd cd direct-test) -> * ()
     [,ce (CExpr2 ce dd cd direct-test)]
+
+    ;; Fuse only a single-use ANF operand. Keep the existing tagged-zero
+    ;; path when the AND is already known to produce a fixnum.
+    [(let-values ,s ([(,x) (primapp ,s0 ,pr ,ae0 ,ae1)]) ,e)
+     (guard (and operand-bounds (eq? (primitive-symbol pr) 'bitwise-and)
+                 (syntax? s) (syntax-property s operand-temp-key)
+                 (local-variable? x) (immediate-zero-test? x e)
+                 (not (operand-bound (with-output-language (LANF+closure CExpr)
+                                       `(primapp ,s0 ,pr ,ae0 ,ae1))))))
+     (define-values (dest body)
+       (nanopass-case (LANF+closure Expr) e
+         [(let-values ,s1 ([(,x1) ,ce]) ,e1) (values x1 e1)]
+         [else (values x x)]))
+     (set! needs-bitwise-disjoint? #t)
+     (emit-local dest)
+     (define work `(call $bitwise-disjoint? ,(AExpr ae0) ,(AExpr ae1)))
+     (record-used-primitives-in-wat! work)
+     `(block ,@(if (eq? cd <stat>) '() '((result (ref eq))))
+        ,(Store! dest work)
+        ,(Expr body dd cd))]
 
     ;; Only Expr/name marks a temporary as single-use. An expanded or, for example,
     ;; tests the binding and also returns it on the true path.
@@ -23011,6 +23037,7 @@
                            #:when (hash-ref constructor-widths n #f))
                   (constructor-dispatch n))
                 (if needs-literal-division? (list (literal-division-helper)) '())
+                (if needs-bitwise-disjoint? (list (bitwise-disjoint-helper)) '())
                 (numeric-loop-helpers used-loop-helpers)
                 (byte-access-helpers used-loop-helpers)
                 (specialize-late-arithmetic

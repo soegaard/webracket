@@ -2,9 +2,49 @@
 
 (require racket/match
          (only-in "bounded-induction.rkt" fixnum-literal)
+         (only-in "wasm-utils.rkt" Imm)
          (only-in "immediates.rkt" fixnum-mask fixnum-shift most-positive-fixnum))
 
-(provide specialize-bitwise operand-limit integer-result-fact (rename-out [tagged tagged-fixnum]))
+(provide specialize-bitwise specialize-zero-test bitwise-disjoint-helper
+         operand-limit integer-result-fact (rename-out [tagged tagged-fixnum]))
+
+;; specialize-zero-test : datum? hash? -> datum?
+;;   Test a proven fixnum directly. Keep matching outside the large code generator.
+(define (specialize-zero-test call bounds)
+  (match call
+    [`(call $zero? (local.get ,id))
+     #:when (hash-ref bounds id #f)
+     `(select (result (ref eq)) ,(Imm #t) ,(Imm #f)
+              (ref.eq (local.get ,id) ,(Imm 0)))]
+    [_ call]))
+
+;; bitwise-disjoint-helper : -> datum?
+;;   Test common limbs without constructing an integer. The checked fallback
+;;   handles negative operands, fixnums and contract errors in source order.
+(define (bitwise-disjoint-helper)
+  '(func $bitwise-disjoint? (param $x (ref eq)) (param $y (ref eq)) (result (ref eq))
+     (local $a (ref $I32Array)) (local $b (ref $I32Array)) (local $i i32)
+     (block $fallback
+       (br_if $fallback (i32.eqz (ref.test (ref $Bignum) (local.get $x))))
+       (br_if $fallback (i32.eqz (ref.test (ref $Bignum) (local.get $y))))
+       (br_if $fallback (i32.lt_s (struct.get $Bignum $sign (ref.cast (ref $Bignum) (local.get $x)))
+                                  (i32.const 0)))
+       (br_if $fallback (i32.lt_s (struct.get $Bignum $sign (ref.cast (ref $Bignum) (local.get $y)))
+                                  (i32.const 0)))
+       (local.set $a (struct.get $Bignum $limbs (ref.cast (ref $Bignum) (local.get $x))))
+       (local.set $b (struct.get $Bignum $limbs (ref.cast (ref $Bignum) (local.get $y))))
+       (local.set $i (select (array.len (local.get $a)) (array.len (local.get $b))
+                             (i32.lt_u (array.len (local.get $a)) (array.len (local.get $b)))))
+       (loop $seek
+         (if (i32.eqz (local.get $i)) (then (return (global.get $true))))
+         (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+         (if (i32.and (array.get $I32Array (local.get $a) (local.get $i))
+                      (array.get $I32Array (local.get $b) (local.get $i)))
+             (then (return (global.get $false))))
+         (br $seek)))
+     ;; Exact integer zero is always the tagged fixnum zero.
+     (select (result (ref eq)) (global.get $true) (global.get $false)
+             (ref.eq (call $bitwise-and/2 (local.get $x) (local.get $y)) (ref.i31 (i32.const 0))))))
 
 (define payload-bits (integer-length most-positive-fixnum))
 
