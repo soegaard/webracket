@@ -135,3 +135,30 @@
              (format "~s" (list (bad (xy 1.0 1.0)) (unknown mutate (xy 1.0 0.0)))))
            '(raised (#t #t 17))))
     (check-false (regexp-match? #rx"array.new_fixed [$]F64Array" wat))))
+
+(module+ test
+  (define entries
+    '((define (entry id m flags) (vector id m flags))
+      (define (matrix r) (vector-ref r 1))
+      (define (save p)
+        (define m (transform p))
+        (entry 1 m #f))
+      (define (read-entry r) (transform (matrix r)))))
+
+  (test-case "a private field crosses list and callback boundaries, including exact fallback"
+    (define wat
+      (run (append entries
+                   '((define (unused-setter r) (vector-set! r 1 #f))
+                     (format "~s" (map read-entry (list (save (xy 2.0 3.0)) (save (xy 2 3)))))))
+           '(#(249.0 -54.0) #(249 -54))))
+    (check-true (regexp-match? #rx"array.new_fixed [$]F64Array 2 " wat)))
+
+  (test-case "a second observer or mutation vetoes packing for every store"
+    (for ([observer (in-list '((matrix r) (begin (vector-set! (matrix r) 0 'ok) (matrix r))))]
+          [result (in-list '(#(15.0 -3.0) #(ok -3.0)))])
+      (define wat
+        (run (append entries
+                     `((define (inspect r) (list (read-entry r) ,observer))
+                       (format "~s" (inspect (save (xy 2.0 3.0))))))
+             (list '#(249.0 -54.0) result)))
+      (check-false (regexp-match? #rx"array.new_fixed [$]F64Array" wat)))))

@@ -299,10 +299,10 @@
     (func ,(packed-name name) ,@params (param $pack i32)
       ,@(drop-right body 1) ,(finish (last body)))))
 
-;; plan-packing : hash? hash? hash? -> (values hash? hash? hash? hash?)
+;; plan-packing : hash? hash? hash? (or/c #f procedure?) -> (values hash? hash? hash? hash?)
 ;;   Index functions once. Bound the depth, argument position and width of
 ;;   memoized summaries, then mark the reachable summaries only once.
-(define (plan-packing definitions kernels getters)
+(define (plan-packing definitions kernels getters approve-record?)
   (define forwards (make-hasheq))
   (define requested (make-hasheq))
   (define packed (make-hasheq))
@@ -354,6 +354,27 @@
          (or (and (eq? (car v) 'call)
                   (or (hash-has-key? kernels (cadr v)) (hash-has-key? forwards (cadr v))))
              (ormap candidate? (cdr v)))))
+  (define records (make-hash))
+  (define max-groups 4)
+  ;; record-slot : flow? symbol? -> (or/c #f pair?)
+  ;;   Require one use in a fresh constructor with fields in parameter order.
+  (define (record-slot info x)
+    (and (hash-has-key? (flow-locals info) x)
+         (match (hash-ref (flow-reads info) x '())
+           [(list (use (list* (or 'call 'return_call) name args) i _ _))
+            #:when (< -1 i max-width)
+            (define width (length args))
+            (and (<= 1 width max-width) (< i width)
+                 (constructor? (hash-ref definitions name #f) width)
+                 (cons name i))]
+           [_ #f])))
+  ;; request! : symbol? symbol? symbol? symbol? -> void?
+  ;;   Rewrite the producer and retain the ordinary result ABI elsewhere.
+  (define (request! name x producer target)
+    (hash-set! requested producer #t)
+    (hash-set! requested target #t)
+    (hash-ref! fields name make-hasheq)
+    (hash-set! (hash-ref! packed name make-hasheq) x #t))
   (for ([(name f) (in-hash definitions)] #:when (candidate? f))
     (for ([(x rhs) (in-hash (flow-stores (lookup name)))]
           #:when (and rhs (eq? (car rhs) 'call)))
@@ -362,11 +383,18 @@
       (define k (hash-ref kernels producer #f))
       (when k
         (define s (prove name x (length (kernel-results k)) 2))
-        (when s
-          (select! s)
-          (hash-set! requested producer #t)
-          (hash-set! requested target #t)
-          (hash-set! (hash-ref! packed name make-hasheq) x #t)))))
+        (cond
+          [s (select! s) (request! name x producer target)]
+          [(and approve-record? (<= (hash-count records) max-groups) (record-slot (lookup name) x))
+           => (lambda (key)
+                (hash-update! records key
+                              (lambda (sites) (cons (list name x producer target) sites)) '()))]))))
+  ;; Group by constructor and slot, never by allocation site. If there are
+  ;; too many groups, skip all of them independently of hash iteration order.
+  (when (<= (hash-count records) max-groups)
+    (for ([(key sites) (in-hash records)])
+      (when (approve-record? (car key) (cdr key) kernels)
+        (for ([site (in-list sites)]) (apply request! site)))))
   (values forwards requested packed fields))
 
 ;; payload : symbol? -> symbol?
@@ -500,9 +528,9 @@
         ,@(if accepts-packed? (for/list ([x args]) `(call $numeric.vector ,x)) args)))
     `(func ,original ,@(cddr f)))))
 
-;; specialize-numeric-vectors : list? list? [hash?] -> list?
+;; specialize-numeric-vectors : list? list? [hash?] [procedure?] -> list?
 ;;   Limit analysis to arithmetic candidates and emit helpers only on success.
-(define (specialize-numeric-vectors forms candidates [used (make-hasheq)])
+(define (specialize-numeric-vectors forms candidates [used (make-hasheq)] [approve-record? #f])
   (define definitions (make-hasheq))
   (define getters (make-hasheq))
   (for ([f forms] #:when (eq? (car f) 'func))
@@ -519,7 +547,7 @@
   (cond
     [(hash-empty? kernels) forms]
     [else
-     (define-values (forwards requested packed fields) (plan-packing definitions kernels getters))
+     (define-values (forwards requested packed fields) (plan-packing definitions kernels getters approve-record?))
      (define packed? (not (hash-empty? requested)))
      (append (if packed? (list materialize-input) '())
              (for/list ([n (sort (hash-keys widths) <)]) (loader n packed?))

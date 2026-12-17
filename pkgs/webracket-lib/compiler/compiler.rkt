@@ -18868,6 +18868,7 @@
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
          "private/guarded-arithmetic.rkt"
+         "private/private-record.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
          "private/recursive-bitwise.rkt"
@@ -19240,6 +19241,77 @@
     [else
      (for ([v (in-list args)]) (flow-escape! g v))
      unknown]))
+
+;; private-numeric-record? : LANF+closure procedure? symbol? natural? hash? -> boolean?
+;;   Describe reachable nodes lazily. Use the same scalar names as code
+;;   generation, and binding identity rather than printed variable names.
+(define (private-numeric-record? tree scalar-name constructor slot kernels)
+  (and (eq? (α-rename-mode) 'full)
+       (not (current-module-unit-interface))
+       (zero? (set-count (current-imported-top-level-globals)))
+       (let/ec reject
+         (define vars (make-free-id-table))
+         (define forms '())
+         ;; key : variable? -> symbol?
+         ;;   Preserve the binding when a lifted body reads its environment.
+         (define (key x)
+           (free-id-table-ref! vars (variable-id x) gensym))
+         ;; single : list? -> symbol?
+         ;;   Require a single binding, including in recursive groups.
+         (define (single xs)
+           (unless (= (length xs) 1) (reject #f))
+           (key (car xs)))
+         ;; describe : Expr -> datum?
+         ;;   Keep children in LANF+closure until the proof demands them.
+         (define (describe e)
+           (nanopass-case (LANF+closure Expr) e
+             [,x (key x)]
+             [(free-ref ,x ,i) (key x)]
+             [(quote ,s ,d) (list 'quote (datum-value d))]
+             [(closure ,s ,k ,in ,l ,ar ,ae ...) (list* 'closure (scalar-name l) ae)]
+             [(let-values ,s ([(,x ...) ,ce] ...) ,e0) (list 'bind (map single x) ce e0)]
+             [(letrec-values ,s ([(,x ...) ,ce] ...) ,e0) (list 'bind (map single x) ce e0)]
+             [(if ,s ,ae ,e1 ,e2) (list 'if ae e1 e2)]
+             [(scoped-rhs ,s ,e0) (describe e0)]
+             [(begin ,s ,e0 ,e1 ...) (list* 'begin e0 e1)]
+             [(local-loop ,s ,x ([,x1 ,ae] ...) ,e0) (list 'loop (key x) (map key x1) ae e0)]
+             [(loop-jump ,s ,x ,ae ...) (list* 'jump (key x) ae)]
+             [(primapp ,s ,pr ,ae ...)
+              (define op (primitive-symbol pr))
+              (when (ffi-primitive? op) (reject #f))
+              (list* 'primitive op ae)]
+             [(app ,s ,ae ,ae1 ...) (list* 'invoke ae ae1)]
+             [(closedapp ,s ,ca ,ae1 ...) (list* 'invoke ca ae1)]
+             ;; Only known0app enters the exact kernel verified by the WAT
+             ;; pass. Other direct entries still propagate arguments normally.
+             [(known0app ,s ,l ,ar ,ae ...) (list* 'call (scalar-name l) #t ae)]
+             [(direct0app ,s ,l ,ar ,ae ...) (list* 'call (scalar-name l) #f ae)]
+             [(selfapp ,s ,l ,ar ,ae ...) (list* 'call (scalar-name l) #f ae)]
+             [(directapp ,s ,l ,ar ,ae0 ,ae ...) (list* 'call (scalar-name l) #f ae)]
+             [(known1app ,s ,l ,ar ,ae0 ,ae ...) (list* 'call (scalar-name l) #f ae)]
+             [else (reject #f)]))
+         ;; register! : TopLevelForm -> void?
+         ;;   Index fixed-arity bodies without assuming that unused setters
+         ;;   are reachable. Imports and module boundaries require a new proof.
+         (define (register! form)
+           (nanopass-case (LANF+closure TopLevelForm) form
+             [(topbegin ,s ,t ...) (for-each register! t)]
+             [(define-label ,l ,cab)
+              (nanopass-case (LANF+closure ConvertedAbstraction) cab
+                [(λ ,s ,ar ,f ,e)
+                 (nanopass-case (LANF+closure Formals) f
+                   [(formals (,x ...))
+                    (set! forms (cons (list 'procedure (scalar-name l) (map key x) e) forms))]
+                   [else (void)])])]
+             [(#%expression ,s ,e) (set! forms (cons (list 'root e) forms))]
+             [(topmodule ,s ,mn ,mp ,mf ...) (reject #f)]
+             [,g (nanopass-case (LANF+closure GeneralTopLevelForm) g
+                   [(define-values ,s (,x ...) ,e)
+                    (set! forms (cons (list 'global (single x) e) forms))]
+                   [,e (set! forms (cons (list 'root e) forms))]
+                   [else (reject #f)])]))
+         (register! tree)
+         (private-record? forms describe constructor slot kernels))))
 
 ;; analyze-procedure-flow : LANF+closure procedure? procedure? hasheq? -> (values hasheq? hasheq? hasheq?)
 ;;   Solve lexical value flow after flattening. Only local bindings participate.
@@ -23222,10 +23294,15 @@
                                              diagnostic-symbols symbol-constants))))
   (match-define (list diagnostic-dls diagnostic-tms diagnostic-entry) diagnostic-forms)
   ;; A floating literal is a cheap profitability hint, never a type proof.
+  ;; approve-record? : symbol? natural? hash? -> boolean?
+  ;;   Pay for whole-program flow only for an actual candidate store.
+  (define (approve-record? name slot kernels)
+    (private-numeric-record? T (lambda (l) (string->symbol (~a (known0-code-label l) ".scalar")))
+                             name slot kernels))
   (define chain-dls
     (if (and has-flonum-literal? (not (current-debug-allocations?))
              (not (current-debug-procedures?)))
-        (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains diagnostic-dls)))
+        (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains diagnostic-dls approve-record?)))
         diagnostic-dls))
   (define numeric-dls
     (time-gen "uniform-fixnum-operands"

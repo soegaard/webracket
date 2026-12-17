@@ -300,9 +300,9 @@
                        [else (list (rewrite w))]))])
        v)]))
 
-;; specialize-arithmetic-chains : list? -> list?
+;; specialize-arithmetic-chains : list? [procedure?] -> list?
 ;;   Share the materializer and only the arithmetic helpers used by this module.
-(define (specialize-arithmetic-chains functions)
+(define (specialize-arithmetic-chains functions [approve-record? #f])
   (define used (make-hasheq))
   (define targets (make-hasheq))
   (define callers (make-hasheq))
@@ -322,7 +322,7 @@
         (specialize-discarded-arithmetic lowered targets callers)))
   (if (hash-empty? used)
       out
-      (let ([vectors (specialize-numeric-vectors out vector-candidates used)])
+      (let ([vectors (specialize-numeric-vectors out vector-candidates used approve-record?)])
         (cons materialize
               (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
                         (apply chain-helper spec))
