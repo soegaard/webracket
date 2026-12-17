@@ -40,7 +40,10 @@
         [(br_table) (set! params #f)]
         [(local.get) (hash-update! reads (cadr w) add1 0)]
         [(local.set local.tee)
-         (unless (and (eq? (car w) 'local.set) (equal? (caddr w) undefined))
+         ;; A stack-form store has no folded operand and still counts as a write.
+         (unless (and (eq? (car w) 'local.set)
+                      (pair? (cddr w))
+                      (equal? (caddr w) undefined))
            (hash-update! writes (cadr w) add1 0))])
       (for-each scan (cdr w))))
   ;; simple? : datum? -> boolean?
@@ -107,3 +110,34 @@
        (splitf-at (cddr changed) (lambda (x) (memq (car x) '(type export param result local)))))
      `(func ,name ,@header (loop $scalar-again (result (ref eq)) ,@body))]
     [else changed]))
+
+(module+ test
+  (require rackunit)
+
+  (define condition '(ref.eq (local.get $x) (global.get $true)))
+  (define arms '((then (global.get $false)) (else (global.get $true))))
+  (define test-block
+    `(block (result (ref eq))
+       (block (local.set $flag
+                (select (result (ref eq)) (global.get $true) (global.get $false) ,condition)))
+       (if (result (ref eq)) (ref.eq (local.get $flag) (global.get $false)) ,@arms)))
+
+  ;; function : list? list? -> list?
+  ;;   Place a candidate for forwarding after the given local writes.
+  (define (function writes body)
+    `(func $test (param $x (ref eq)) (result (ref eq))
+       (local $flag (ref eq))
+       ,@writes
+       ,body))
+
+  (test-case "a folded undefined initializer still allows forwarding"
+    (define init `((local.set $flag ,(Undefined))))
+    (check-equal? (simplify-scalar-control (function init test-block) #f)
+                  (function init `(if (result (ref eq)) (i32.eqz ,condition) ,@arms))))
+
+  (test-case "stack writes count as producers and prevent forwarding"
+    (for ([writes '(((global.get $true) (local.set $flag))
+                    ((global.get $true) (local.tee $flag) (drop))
+                    ((local.set $flag (global.get $true))))])
+      (define f (function writes test-block))
+      (check-equal? (simplify-scalar-control f #f) f))))
