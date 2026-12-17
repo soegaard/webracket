@@ -526,6 +526,19 @@
       (define core (generate-core-runtime))
       (check-equal? (pair? (find-forms allocation-tick? core)) debug?)))
 
+  (test-case "shared binary division converts fixnums directly and boxes only the quotient"
+    (define divide
+      (findf (match-lambda [`(func $/2 ,_ ...) #t] [_ #f])
+             (cdr (generate-core-runtime))))
+    (check-not-false divide)
+    (check-equal? (length (find-forms (match-lambda
+                                        [`(struct.new $Flonum ,_ ...) #t]
+                                        [_ #f])
+                                      divide))
+                  1)
+    (check-equal? (length (find-forms (lambda (x) (eq? x 'f64.div)) divide)) 1)
+    (check-equal? (length (find-forms (lambda (x) (eq? x 'f64.convert_i32_s)) divide)) 1))
+
   (define local-root (build-path repo-root "local"))
   (make-directory* local-root)
   (define work (make-temporary-file "debug-allocation-~a" 'directory local-root))
@@ -1600,8 +1613,15 @@
                  (divide -536870912 -1) (divide -536870912 -536870912)
                  (divide 7 3) (divide 6 -4) (divide -7 -3)
                  (divide 536870912 2) (divide 1/2 4) (divide 2+4i 2)
-                 (divide 1.0 -0.0) (divide 1 0.0) (divide 10.0 2)
-                 (divide 0 0) (divide 3 0) (divide #f 2) (divide 1 #t))))
+                 (divide 7.5 -2.5) (divide 10.0 2) (divide 7.5 -3)
+                 (divide 536870912.0 -536870912) (divide 536870911.0 536870911)
+                 (divide 0.0 -3) (divide -0.0 -3) (divide -0.0 3.0)
+                 (divide 1.0 0.0) (divide 1.0 -0.0) (divide 0.0 0.0)
+                 (divide +inf.0 -2) (divide 2.0 -inf.0) (divide +nan.0 2)
+                 (divide 0 0.0) (divide 1 0.0) (divide 1.0 1/2)
+                 (divide 536870912.0 536870912) (divide 5.0 2+1i)
+                 (divide 0 0) (divide 3 0) (divide 1.0 0) (divide +nan.0 0)
+                 (divide #f 2) (divide 1 #t) (divide 1.0 #f) (divide 1.0 #\a))))
       (write-program source program)
       (define-values (status stdout stderr wat)
         (compile-and-run source (build-path work (format "exact-division-~a" lane))

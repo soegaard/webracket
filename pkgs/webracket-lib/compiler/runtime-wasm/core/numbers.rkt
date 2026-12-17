@@ -5916,7 +5916,7 @@
 
 
         ;; $/2 : number? number? -> number?
-        ;;   Preserve exact quotients and use rational arithmetic for fractions.
+        ;;   Fast paths for integral fixnum quotients and flonums over flonums or fixnums.
         (func $/2 (type $Prim2)
                (param $x (ref eq)) ;; numerator
                (param $y (ref eq)) ;; denominator
@@ -5930,6 +5930,7 @@
                (local $y/complex i32)
                (local $x/tag i32)
                (local $y/tag i32)
+               (local $den f64)
 
                ;; Both signed tags are twice their fixnum values. The factor
                ;; cancels in the quotient and preserves the zero-remainder test.
@@ -5948,6 +5949,27 @@
                                (call $integer-from-i64
                                      (i64.extend_i32_s
                                       (i32.div_s (local.get $x/tag) (local.get $y/tag)))))))))))
+
+               ;; Every fixnum converts exactly to f64. Leave exact zero to the
+               ;; division-by-zero check below, but preserve both floating zeros.
+               (block $miss
+                      (if (ref.test (ref $Flonum) (local.get $x))
+                          (then
+                           (local.set $den
+                                      (if (result f64) (ref.test (ref $Flonum) (local.get $y))
+                                          (then (struct.get $Flonum $v
+                                                            (ref.cast (ref $Flonum) (local.get $y))))
+                                          (else
+                                           (br_if $miss (i32.eqz (call $fx?/i32 (local.get $y))))
+                                           (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
+                                           (br_if $miss (i32.eqz (local.get $y/tag)))
+                                           (f64.convert_i32_s (i32.shr_s (local.get $y/tag) (i32.const 1))))))
+                           (return
+                            (struct.new $Flonum
+                                        (i32.const 0)
+                                        (f64.div (struct.get $Flonum $v
+                                                             (ref.cast (ref $Flonum) (local.get $x)))
+                                                 (local.get $den)))))))
 
                (local.set $x/complex (ref.test (ref $Complex) (local.get $x)))
                (local.set $y/complex (ref.test (ref $Complex) (local.get $y)))
