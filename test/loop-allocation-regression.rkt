@@ -68,6 +68,30 @@
         (define expected '(skipped 0 1 wrong-count 2))
         (void (check-program work "sequence" program expected))
         (void (check-program work "debug-sequence" program expected '("--debug-allocations"))))
+      (test-case "immediate rest-only lambdas can return an independent binding"
+        (define program
+          '(let ()
+             (define (choose x y) ((lambda ignored x) y x))
+             (list (choose 3 4) (choose #f 5))))
+        (define expected '(3 #f))
+        (define wat (check-program work "rest" program expected))
+        (check-false (string-contains? wat "struct.new $Closure1 "))
+        (check-false (string-contains? wat "array.new_fixed $Args 2 "))
+        (define debug (check-program work "rest-debug" program expected '("--debug-procedures")))
+        (check-true (string-contains? debug "struct.new $Closure1 ")))
+      (test-case "rest arguments retain their values, effects, and arity errors"
+        (define program
+          '(let ()
+             (define seen 0)
+             (define (record x) (set! seen (+ (* seen 10) x)) x)
+             (define (run x y)
+               (list ((lambda ignored x) (record 1) (record 2)) seen
+                     ((lambda x x) y x)
+                     (with-handlers ([exn:fail:contract? (lambda (_) 'wrong-count)])
+                       ((lambda ignored x) (values x y) (record 3)))
+                     seen))
+             (run 7 8)))
+        (void (check-program work "rest-effects" program '(7 12 (8 7) wrong-count 12))))
       (test-case "binary unsafe addition evaluates its operands in order and leaves other arities alone"
         (define program
           '(let ()

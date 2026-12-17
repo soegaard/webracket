@@ -11216,6 +11216,13 @@
            `(letrec-values ,s ([(,x ...) ,ce] ...) ,(Expr e0 k)))]
         [(primapp   ,s ,pr ,e1 ...)
          (Expr*/names e1 (λ (ae1) (k `(primapp   ,s ,pr ,ae1 ...))))]
+        ;; A rest-only lambda returning another binding can neither escape
+        ;; nor observe the rest list here. Accept only variable operands.
+        ;; Expr/name still binds any potentially failing reads in order.
+        [(closedapp ,s (λ ,s1 (formals ,x) ,x0) ,x1 ...)
+         (guard (and (eq? (α-rename-mode) 'full) (not (id=? x x0))
+                     (not (current-debug-procedures?)) (not (current-debug-allocations?))))
+         (Expr*/names x1 (λ (_) (k x0)))]
         [(closedapp ,s ,ab ,e1 ...)
          (Expr*/names e1 (λ (ae1) (k `(closedapp ,s ,(Abstraction ab id) ,ae1 ...))))]
         [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
