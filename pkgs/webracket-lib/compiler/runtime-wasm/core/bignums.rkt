@@ -2399,8 +2399,8 @@
 
            (local $x-len   i32)
            (local $y-len   i32)
-           (local $out-len i32)
            (local $out     (ref $I32Array))
+           (local $word    i32)
            (local $i       i32)
 
            ;; AND only needs limbs present in both finite magnitudes.
@@ -2408,33 +2408,42 @@
                                    (local.get $x)))
            (local.set $y-len (call $integer-nonnegative-limb-count/i32
                                    (local.get $y)))
-           (local.set $out-len
+           (local.set $i
                       (select (local.get $x-len)
                               (local.get $y-len)
                               (i32.lt_u (local.get $x-len)
                                         (local.get $y-len))))
-           (if (i32.eqz (local.get $out-len))
-               (then (return (ref.i31 (i32.const 0)))))
-           (local.set $out (array.new_default $I32Array
-                                              (local.get $out-len)))
 
-           ;; Combine each finite limb pair with bitwise AND.
+           ;; Find the highest nonzero limb before allocating. Disjoint masks
+           ;; and results that fit a positive fixnum need no limb storage.
+           (block $found
+                  (loop $seek
+                        (if (i32.eqz (local.get $i))
+                            (then (return (ref.i31 (i32.const 0)))))
+                        (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+                        (local.set $word
+                                   (i32.and
+                                    (call $integer-nonnegative-limb/u32 (local.get $x) (local.get $i))
+                                    (call $integer-nonnegative-limb/u32 (local.get $y) (local.get $i))))
+                        (br_if $found (local.get $word))
+                        (br $seek)))
+           (if (i32.and (i32.eqz (local.get $i))
+                        (i32.le_u (local.get $word) (i32.const 536870911)))
+               (then (return (ref.i31 (i32.shl (local.get $word) (i32.const 1))))))
+
+           ;; Keep the first nonzero limb and visit each lower limb just once.
+           (local.set $out (array.new_default $I32Array (i32.add (local.get $i) (i32.const 1))))
+           (array.set $I32Array (local.get $out) (local.get $i) (local.get $word))
            (block $done
                   (loop $loop
-                        (br_if $done
-                               (i32.ge_u (local.get $i)
-                                         (local.get $out-len)))
+                        (br_if $done (i32.eqz (local.get $i)))
+                        (local.set $i (i32.sub (local.get $i) (i32.const 1)))
                         (array.set $I32Array
                                    (local.get $out)
                                    (local.get $i)
                                    (i32.and
-                                    (call $integer-nonnegative-limb/u32
-                                          (local.get $x)
-                                          (local.get $i))
-                                    (call $integer-nonnegative-limb/u32
-                                          (local.get $y)
-                                          (local.get $i))))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                                    (call $integer-nonnegative-limb/u32 (local.get $x) (local.get $i))
+                                    (call $integer-nonnegative-limb/u32 (local.get $y) (local.get $i))))
                         (br $loop)))
            (call $bignum-normalize (i32.const 1) (local.get $out)))
 

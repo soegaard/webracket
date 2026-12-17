@@ -1855,6 +1855,22 @@
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"
         (void (check-program work "bitwise-integers" bitwise-integers)))
+      (test-case "bitwise-and normalizes disjoint, short and sparse multi-limb results"
+        ;; Compare every pair with Racket, including both signs around the fixnum
+        ;; boundary, bit 31 of a limb, and runs of zero limbs above and below it.
+        (define masks
+          (cons 0 (for*/list ([bit '(0 28 29 30 31 32 49 50 63 64 96 128 257)]
+                              [delta '(-1 0 1)]
+                              [sign '(1 -1)])
+                    (* sign (+ (arithmetic-shift 1 bit) delta)))))
+        (define program
+          `(let ([masks ',masks])
+             (define (row x ys)
+               (if (null? ys) '()
+                   (cons (bitwise-and x (car ys)) (row x (cdr ys)))))
+             (map (lambda (x) (row x masks)) masks)))
+        (define wat (check-program work "and-limbs" program))
+        (check-true (string-contains? wat "call $bitwise-and/2 ")))
       (test-case "nonnegative mask and byte bounds prove signed shifts fit"
         (define wat (check-program work "bounded-shifts" bounded-shifts))
         (check-regexp-match #rx"i32.shl [(]i32.const 2[)] [(]i32.shr_u " wat)
