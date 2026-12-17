@@ -34,6 +34,38 @@
 (define too-large-port-index 536870912)
 
 (list
+ (list "display bytes preserves contents, position and line tracking across growth"
+       (let ([port (open-output-bytes)]
+             [src (make-bytes 128 65)])
+         (port-count-lines! port)
+         (and (void? (display #"" port))
+              (void? (display src port))
+              (void? (display (bytes 0 127 10 66) port))
+              (equal? (file-position* port) 132)
+              (equal? (get-output-bytes port) (bytes-append src (bytes 0 127 10 66)))
+              (let-values ([(line col pos) (port-next-location port)])
+                (equal? (list line col pos) '(2 1 133))))))
+ (list "display checks the whole byte string before writing the ASCII prefix"
+       (let ([port (open-output-bytes)]
+             [expected (open-output-bytes)]
+             [src (bytes 65 66 67 128 255)])
+         (write-string (bytes->string/latin-1 src) expected)
+         (display src port)
+         (equal? (get-output-bytes port) (get-output-bytes expected))))
+ (list "display bytes keeps custom output isolated from mutable source bytes"
+       (let* ([src (bytes 65 66)]
+              [port (make-output-port
+                     'sink always-evt
+                     (lambda (bs start end non-block? breakable?)
+                       (when (eq? bs src) (bytes-set! src start 88))
+                       (- end start))
+                     void)])
+         (and (void? (display src port)) (equal? src #"AB"))))
+ (list "display bytes validates the port and preserves closed-port errors"
+       (let ([port (open-output-bytes)])
+         (close-output-port port)
+         (and (catch-contract/contains? (lambda () (display #"a" 0)) "display" "output-port?")
+              (catch-fail/contains? (lambda () (display #"a" port)) "output port is closed"))))
  (list "basic output port contracts are catchable"
        (and
         (catch-contract/contains?

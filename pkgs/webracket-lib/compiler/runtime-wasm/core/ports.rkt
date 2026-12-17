@@ -5165,6 +5165,10 @@
            (param $out (ref eq)) ;; output-port? (optional, default = (current-output-port))
            (result     (ref eq))
 
+           (local $port (ref $OutputStringPort))
+           (local $buf  (ref $I8Array))
+           (local $idx  i32)
+
            (if (ref.eq (local.get $out) (global.get $missing))
                (then (local.set $out (call $current-output-port
                                            (global.get $missing)))))
@@ -5173,6 +5177,31 @@
                            (global.get $symbol:display)
                            (global.get $string:output-port?)
                            (local.get $out))))
+           ;; format/display decodes bytes as Latin-1 and write-string
+           ;; encodes the result as UTF-8. Only ASCII survives unchanged.
+           ;; Finish checking before writing, and retain snapshot semantics
+           ;; for aliased buffers and ports that can invoke user code.
+           (block $format
+             (br_if $format (i32.eqz (ref.test (ref $Bytes) (local.get $v))))
+             (br_if $format (i32.eqz (ref.test (ref $OutputStringPort) (local.get $out))))
+             (br_if $format (ref.eq (local.get $out) (global.get $discard-output-port-value)))
+             (local.set $port (ref.cast (ref $OutputStringPort) (local.get $out)))
+             (br_if $format (struct.get $OutputStringPort $closed (local.get $port)))
+             (local.set $buf (struct.get $Bytes $bs (ref.cast (ref $Bytes) (local.get $v))))
+             (br_if $format
+                    (ref.eq (local.get $buf)
+                            (struct.get $Bytes $bs
+                                        (struct.get $OutputStringPort $bytes (local.get $port)))))
+             (block $ascii
+               (loop $scan
+                 (br_if $ascii (i32.ge_u (local.get $idx) (array.len (local.get $buf))))
+                 (br_if $format (i32.ge_u (array.get_u $I8Array (local.get $buf) (local.get $idx))
+                                           (i32.const 128)))
+                 (local.set $idx (i32.add (local.get $idx) (i32.const 1)))
+                 (br $scan)))
+             (drop (call $write-bytes (local.get $v) (local.get $out)
+                         (global.get $missing) (global.get $missing)))
+             (return (global.get $void)))
            (drop (call $write-string
                        (call $format/display (local.get $v))
                        (local.get $out)
