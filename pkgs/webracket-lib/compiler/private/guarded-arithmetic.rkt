@@ -59,10 +59,91 @@
     [(list 'call (or '$-/2 '$loop-fx-sub) _ _) '$chain-sub]
     [_ #f]))
 
-;; profitable? : datum? -> boolean?
+;; comparison-op : symbol? -> (or/c #f symbol?)
+;;   Map generic binary comparisons to their two-flonum operation.
+(define (comparison-op op)
+  (case op
+    [($=/2) 'f64.eq] [($</2) 'f64.lt] [($<=/2) 'f64.le]
+    [($>/2) 'f64.gt] [($>=/2) 'f64.ge]
+    [else #f]))
+
+;; literal-comparison : datum? -> (or/c #f list?)
+;;   Restrict speculation to evaluated locals and fresh literals.
+(define (literal-comparison w)
+  (match w
+    [`(,(or 'call 'return_call) ,op ,x ,y)
+     #:when (comparison-op op)
+     (match* (x y)
+       [(`(local.get ,id) `(struct.new $Flonum (i32.const 0) (f64.const ,v)))
+        (list id (comparison-op op) v #f)]
+       [(`(struct.new $Flonum (i32.const 0) (f64.const ,v)) `(local.get ,id))
+        (list id (comparison-op op) v #t)]
+       [(_ _) #f])]
+    [_ #f]))
+
+;; specialize-comparisons : list? -> list?
+;;   Forward a private guarded result straight to an adjacent comparison.
+;;   Otherwise guard the local and leave the generic call on a miss.
+(define (specialize-comparisons f)
+  (define reads (make-hasheq))
+  (define writes (make-hasheq))
+  (let scan ([w f])
+    (when (pair? w)
+      (case (car w)
+        [(local.get) (hash-update! reads (cadr w) add1 0)]
+        [(local.set local.tee)
+         (unless (and (pair? (cddr w)) (equal? (caddr w) (Undefined)))
+           (hash-update! writes (cadr w) add1 0))])
+      (for-each scan (cdr w))))
+  ;; compare : list? datum? -> datum?
+  ;;   Preserve operand order, including for unordered comparisons.
+  (define (compare info raw)
+    (match-define (list _ op v left?) info)
+    (define lit `(f64.const ,v))
+    `(select (result (ref eq)) (global.get $true) (global.get $false)
+             ,(if left? `(,op ,lit ,raw) `(,op ,raw ,lit))))
+  ;; fuse : datum? -> (or/c #f datum?)
+  ;;   Keep the producer guard and run its fallback once in the same order.
+  (define (fuse w)
+    (match w
+      [`(block (block (local.set ,x
+                        (if (result (ref eq)) ,guard
+                            (then (struct.new $Flonum (i32.const 0) ,raw))
+                            (else ,slow))))
+               (local.set ,dest ,call))
+       (define info (literal-comparison call))
+       (and info (eq? (car call) 'call) (eq? (car info) x)
+            (= (hash-ref reads x 0) 1) (= (hash-ref writes x 0) 1)
+            `(local.set ,dest
+               (if (result (ref eq)) ,guard
+                   (then ,(compare info raw))
+                   (else (call ,(cadr call)
+                               ,@(if (cadddr info)
+                                     (list (caddr call) slow)
+                                     (list slow (cadddr call))))))))]
+      [_ #f]))
+  ;; walk : datum? -> datum?
+  ;;   Do not specialize calls again inside their own fallback.
+  (define (walk w)
+    (cond
+      [(not (pair? w)) w]
+      [(and (eq? (car w) 'block) (fuse w)) => values]
+      [(and (memq (car w) '(call return_call)) (literal-comparison w))
+       => (lambda (info)
+            (define x `(local.get ,(car info)))
+            (define result
+              `(if (result (ref eq)) (ref.test (ref $Flonum) ,x)
+                   (then ,(compare info (flonum-payload x)))
+                   (else (call ,@(cdr w)))))
+            (if (eq? (car w) 'return_call) `(return ,result) result))]
+      [else (map walk w)]))
+  (walk f))
+
+;; candidates : datum? -> (values boolean? boolean?)
 ;;   Favor products in reductions, vector updates and floating-point code.
 ;;   Avoid expanding the slow branches of already unboxed arithmetic.
-(define (profitable? f)
+(define (candidates f)
+  (define comparison? #f)
   (define product? #f)
   (define consumer? #f)
   (define vector-read? #f)
@@ -71,7 +152,10 @@
   ;; scan : datum? -> void?
   ;;   Inspect only immediate operands at each node.
   (define (scan w)
-    (when (and (pair? w) (not decline?))
+    (when (and (pair? w) (not (and decline? comparison?)))
+      (when (and (not comparison?) (memq (car w) '(call return_call))
+                 (comparison-op (cadr w)) (literal-comparison w))
+        (set! comparison? #t))
       (case (car w)
         [(f64.add f64.sub f64.mul) (set! decline? #t)]
         [(call)
@@ -86,7 +170,8 @@
            (set! consumer? #t))])
       (for-each scan (cdr w))))
   (scan f)
-  (and product? (not decline?) (or consumer? (and vector-read? vector-write?))))
+  (values (and product? (not decline?) (or consumer? (and vector-read? vector-write?)))
+          comparison?))
 
 ;; rewrite-function : list? hash? -> list?
 ;;   Prove single use and dominance within one straight-line region. A second
@@ -192,9 +277,14 @@
   (define used (make-hasheq))
   (define out
     (for/list ([f (in-list functions)])
-      (if (and (eq? (car f) 'func) (profitable? f)) (rewrite-function f used) f)))
+      (cond
+        [(eq? (car f) 'func)
+         (define-values (chains? comparisons?) (candidates f))
+         (define body (if chains? (rewrite-function f used) f))
+         (if comparisons? (specialize-comparisons body) body)]
+        [else f])))
   (if (hash-empty? used)
-      functions
+      out
       (cons materialize
             (append (for/list ([spec (in-list operations)] #:when (hash-ref used (car spec) #f))
                       (apply chain-helper spec))
@@ -202,6 +292,29 @@
 
 (module+ test
   (require rackunit (only-in racket/list last))
+
+  (define lit '(struct.new $Flonum (i32.const 0) (f64.const 2.0)))
+  (define guard '(ref.test (ref $Flonum) (local.get $x)))
+  (define raw '(f64.add (f64.const 1.0) (f64.const 0.0)))
+  (define boxed `(struct.new $Flonum (i32.const 0) ,raw))
+  (define branch `(if (result (ref eq)) ,guard (then ,boxed) (else (call $fallback))))
+  (define test-call `(call $>/2 (local.get $tmp) ,lit))
+  (define pair-code
+    `(block (block (local.set $tmp ,branch)) (local.set $answer ,test-call)))
+  (test-case "a private result goes straight to its comparison, preserving the slow path"
+    (check-equal?
+     (specialize-comparisons pair-code)
+     `(local.set $answer
+        (if (result (ref eq)) ,guard
+            (then (select (result (ref eq)) (global.get $true) (global.get $false)
+                          (f64.gt ,raw (f64.const 2.0))))
+            (else (call $>/2 (call $fallback) ,lit)))))
+    (for ([other '((drop (local.get $tmp)) (local.set $tmp (local.get $x)))])
+      (check-equal? (cadr (cadr (specialize-comparisons `(block ,pair-code ,other))))
+                    `(block (local.set $tmp ,branch)))))
+  (test-case "comparison guards never duplicate a call"
+    (define expr `(call $</2 (call $effect) ,lit))
+    (check-equal? (specialize-comparisons expr) expr))
 
   (define product '(call $*/2 (local.get $x) (local.get $y)))
   (define store `(local.set $t ,product))

@@ -44,6 +44,21 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "literal comparisons preserve ordering, mixed numbers and contract errors"
+        (define program
+          '(let ()
+             (define (compare x)
+               (list (= x -0.0) (< 0.5 x) (> x 0.25) (<= x 1.0) (>= +inf.0 x)))
+             (define (below x) (< x 3.125))
+             (list (compare -0.0) (compare 0.0) (compare +nan.0) (compare +inf.0)
+                   (compare -inf.0) (compare 1/2) (compare 3) (compare 9007199254740993)
+                   (below 3.0) (below 25/8)
+                   (with-handlers ([exn:fail:contract? (lambda (_) 'invalid)]) (below 'bad)))))
+        (define expected (eval program (make-base-namespace)))
+        (define wat (check-program work "comparisons" program expected))
+        (check-true (string-contains? wat "f64.lt"))
+        (check-true (string-contains? wat "(f64.const 3.125)"))
+        (void (check-program work "comparisons-debug" program expected '("--debug-allocations"))))
       (test-case "a private empty result preserves arity checks and forwarding"
         (define expected '(empty wrong-count () (1 2)))
         (define wat (check-program work "empty" empty-results expected))
