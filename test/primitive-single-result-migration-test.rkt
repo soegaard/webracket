@@ -122,6 +122,7 @@
     name))
 
 (define reviewed-positional-refinements '(reverse string-find))
+(define unsafe-vector-refinements '(unsafe-vector-ref unsafe-vector*-ref))
 (define reviewed-reflection-fallback-proofs
   '(continuation-prompt-available? error floating-point-bytes->real fx-/wraparound
     instance-set-variable-value! make-inspector raise raise-argument-error
@@ -145,6 +146,7 @@
 (test-case "the projection contains only reviewed proofs and refusals"
   (define expected
     (append '(not fixnum? make-vector box boxed unboxed current-output-port vector-ref)
+            unsafe-vector-refinements
             (map constructor-example-name constructor-examples)
             unary-predicate-names typed-count-primitives arithmetic-primitives pair-list-primitives list-call-primitives
             comparison-primitives collection-primitives pair-selector-primitives mutability-predicate-primitives
@@ -185,6 +187,7 @@
   (for ([name (in-list reviewed-positional-names)]
         #:unless (or (memq name reviewed-positional-agreements)
                      (memq name reviewed-positional-refinements)
+                     (memq name unsafe-vector-refinements)
                      (memq name reviewed-reflection-fallback-proofs)
                      (memq name reviewed-refusal-names)))
     (define key (list 'core name))
@@ -196,7 +199,8 @@
 
 (test-case "reviewed normal-result facts agree with the independent legacy answers"
   (for ([name (in-list primitive-single-result-pilot-names)]
-        #:unless (memq name (append '(boxed unboxed vector-ref string->symbol) reviewed-positional-refinements
+        #:unless (memq name (append '(boxed unboxed vector-ref string->symbol)
+                                    reviewed-positional-refinements unsafe-vector-refinements
                                     list-call-result-refinements
                                     comparison-result-refinements collection-result-refinements
                                     hash-single-result-refinements numeric-predicate-refinements
@@ -218,6 +222,16 @@
     (parameterize ([current-primitive-single-result-mode 'metadata])
       (check-true (primitive-single-result-ref (list 'core name) (lambda () (error 'legacy "unexpected reflection")))))
     (printf "single-result agreement ~s: legacy ~s, metadata ~s\n" name legacy (hash-ref results (list 'core name)))))
+
+(test-case "unsafe core vector reads return one value and retain provider ownership"
+  (for ([name (in-list unsafe-vector-refinements)])
+    (check-false (compiler:single-valued-primitive?/legacy name))
+    (parameterize ([current-primitive-single-result-mode 'compare])
+      (check-false (primitive-single-result-ref (list 'core name) (lambda () #f))))
+    (parameterize ([current-primitive-single-result-mode 'metadata])
+      (check-true (compiler:single-valued-primitive? name))
+      (parameterize ([current-provider-owned-primitive-aliases (seteq name)])
+        (check-false (compiler:single-valued-primitive? name))))))
 
 (test-case "compiler box proofs apply only to the internal helpers"
   (for ([name '(boxed unboxed)])
@@ -341,7 +355,7 @@
 (test-case "unreviewed primitives match the conservative reference answer"
   (define undecided
     (filter (lambda (name) (not (hash-has-key? results (list 'core name)))) core-primitive-registration-names))
-  (check-equal? (length undecided) 487)
+  (check-equal? (length undecided) 485)
   (for ([name (in-list undecided)])
     (check-false (compiler:single-valued-primitive?/legacy name) (~a name)))
   (for ([mode '(legacy compare metadata)])

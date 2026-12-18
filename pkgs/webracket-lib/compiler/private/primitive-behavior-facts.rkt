@@ -297,7 +297,7 @@
      [signatures [([b bytes]) -> (values exact-nonnegative-integer)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-vector-ref unsafe-vector*-ref)
+    [([unsafe-vector-ref single-result] [unsafe-vector*-ref single-result])
      [signatures [([v vector] [i exact-nonnegative-integer]) -> (values any)
                   [requires (vector-index-in-range v i)]]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]]

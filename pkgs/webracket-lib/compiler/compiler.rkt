@@ -19564,15 +19564,31 @@
      (and (eq? (primitive-symbol pr) 'zero?) (id=? tmp x))]
     [else #f]))
 
-;; binary-unsafe-arithmetic : symbol? (list/c datum? datum?) -> datum?
-;;   Skip rest-list construction at exact binary calls. Subtraction preserves
-;;   the zero tag bit. The multiply helper unboxes one operand before i32.mul.
-(define (binary-unsafe-arithmetic op args)
+;; binary-unsafe-operation : symbol? (list/c datum? datum?) -> datum?
+;;   Lower direct binary calls on evaluated operands. The zero fixnum tag
+;;   preserves addition, subtraction and signed order. Vector indices need
+;;   the unshifted integer, and array.get still checks the array bounds.
+(define (binary-unsafe-operation op args)
+  (define x (car args))
+  (define y (cadr args))
   (case op
-    [(unsafe-fx+) `(call $unsafe-fx+/2 ,@args)]
-    [(unsafe-fx-) `(ref.i31 (i32.sub ,(tagged-fixnum (car args))
-                                     ,(tagged-fixnum (cadr args))))]
-    [(unsafe-fx*) `(call $unsafe-fx*/wraparound ,@args)]))
+    [(unsafe-fx+) `(ref.i31 (i32.add ,(tagged-fixnum x) ,(tagged-fixnum y)))]
+    [(unsafe-fx-) `(ref.i31 (i32.sub ,(tagged-fixnum x) ,(tagged-fixnum y)))]
+    [(unsafe-fx*) `(call $unsafe-fx*/wraparound ,x ,y)]
+    [(unsafe-vector-ref unsafe-vector*-ref)
+     `(array.get $Array (struct.get $Vector $arr (ref.cast (ref $Vector) ,x))
+                 (i32.shr_s ,(tagged-fixnum y) (i32.const ,fixnum-shift)))]
+    [else
+     (define cmp
+       (case op
+         [(unsafe-fx=)  'i32.eq]
+         [(unsafe-fx<)  'i32.lt_s]
+         [(unsafe-fx>)  'i32.gt_s]
+         [(unsafe-fx<=) 'i32.le_s]
+         [(unsafe-fx>=) 'i32.ge_s]))
+     `(if (result (ref eq)) (,cmp ,(tagged-fixnum x) ,(tagged-fixnum y))
+          (then (global.get $true))
+          (else (global.get $false)))]))
 
 ;; unsafe-mode-test : datum? -> datum?
 ;;   Project the flag from a fresh reference, retaining validation for other
@@ -21330,9 +21346,11 @@
          [(and (eq? sym 'variable-reference-from-unsafe?) (= (length ae1) 1)
                (not preserve-allocation-probes?))
           (unsafe-mode-test (AExpr (car ae1)))]
-         [(and (memq sym '(unsafe-fx+ unsafe-fx- unsafe-fx*))
+         [(and (memq sym '(unsafe-fx+ unsafe-fx- unsafe-fx*
+                           unsafe-fx= unsafe-fx< unsafe-fx> unsafe-fx<= unsafe-fx>=
+                           unsafe-vector-ref unsafe-vector*-ref))
                (= (length ae1) 2) (not preserve-allocation-probes?))
-          (binary-unsafe-arithmetic sym (AExpr* ae1))]
+          (binary-unsafe-operation sym (AExpr* ae1))]
          [(eq? sym 'values)
           (define n   (length ae1))
           (define aes (AExpr* ae1))
