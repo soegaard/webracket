@@ -1174,7 +1174,7 @@
      [signatures [([v any]) -> (values boolean)]]
      [effects (read heap)] [allocation may] [raises checks-only] [termination guaranteed]]
 
-    [(unsafe-struct? unsafe-sealed-struct?)
+    [([unsafe-struct? single-result] [unsafe-sealed-struct? single-result])
      [signatures [([v any] [descriptor any]) -> (values boolean)]]
      [effects (read heap)] [allocation none] [raises checks-only] [termination guaranteed]
      [notes "The sealed-structure helper delegates to the same subtype test."]]

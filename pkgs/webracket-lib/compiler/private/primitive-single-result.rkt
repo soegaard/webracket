@@ -71,6 +71,7 @@
      (define reviewed-refinement?
        (and (member key '((core boxed) (core unboxed)
                           (core unsafe-vector-ref) (core unsafe-vector*-ref)
+                          (core unsafe-struct?) (core unsafe-sealed-struct?)
                           (core vector-ref) (core string->symbol) (core reverse) (core string-find)
                           (core append) (core member) (core assoc) (core assq) (core assv)
                           (core remove) (core remq) (core remv)

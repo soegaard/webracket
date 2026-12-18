@@ -89,6 +89,9 @@ separators in `string-trim`.
 
 ### `expander/read` Slice
 
+See [Updating WebRacket’s Racket reader](READER.md) for the local changes,
+their motivation and how to carry them forward.
+
 ```text
 racket-src/expander/common/
 racket-src/expander/host/string-to-number.rkt
