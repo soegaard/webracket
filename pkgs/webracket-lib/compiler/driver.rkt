@@ -36,6 +36,7 @@
 ;;;
 
 (require "runtime-wasm/packed-constants.rkt"
+         "private/compiler-fingerprint.rkt"
          "private/wasm-sections.rkt"
          "private/require-paths.rkt"
          (only-in syntax/modread    with-module-reading-parameterization)
@@ -4708,18 +4709,10 @@
 ;; compilation-output-cache-compiler-fingerprint : -> any/c
 ;;   Fingerprint compiler and generated-host sources so development edits
 ;;   invalidate output bundles.
-(define (compilation-output-cache-compiler-fingerprint)
-  (define (compiler-source-file? path)
-    (and (file-exists? path)
-         (member (path-get-extension path) '(#".rkt" #".rktl" #".js"))))
-  (path-fingerprint
-   'compilation-output-cache-compiler
-   1
-   (append
-    (find-files compiler-source-file?
-                (build-path webracket-root "pkgs" "webracket-lib"))
-    (find-files compiler-source-file?
-                (build-path webracket-root "pkgs" "webracket")))))
+(define compilation-output-cache-compiler-fingerprint
+  (make-compiler-fingerprint
+   (list (build-path webracket-root "pkgs" "webracket-lib")
+         (build-path webracket-root "pkgs" "webracket"))))
 
 ;; compilation-output-cache-key-fingerprint : any/c -> string?
 ;;   Encode an output-cache key into a directory-safe content address.
