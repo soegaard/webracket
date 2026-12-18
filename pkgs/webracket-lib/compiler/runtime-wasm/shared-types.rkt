@@ -538,7 +538,7 @@
                        (field $properties       (ref eq))             ;; Property table: hash table
                        (field $inspector        (ref eq))             ;; Inspector object or #f
                        (field $immutables       (ref eq))             ;; Immutables descriptor or #f
-                       (field $guard            (ref eq))             ;; Guard procedure or #f
+                       (field $guard            (ref eq))             ;; Local procedure, nearest guarded $StructType, or #f
                        (field $constructor-name (ref eq)))))          ;; For error reporting / printing ($Symbol or #f)
 
           (type $StructConstructorProcedure

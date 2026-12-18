@@ -1301,6 +1301,15 @@
                 (local.set $super-typed (ref.cast (ref $StructType) (local.get $super)))
                 (local.set $stfc (struct.get $StructType $field-count (local.get $super-typed)))
 
+                ;; A procedure guards this type's init prefix. Otherwise share
+                ;; the nearest guarding descriptor, or #f for a plain hierarchy.
+                ;; Never mistake an inherited guard for a local one.
+                (if (ref.eq (local.get $guard) (global.get $false))
+                    (then
+                     (local.set $guard (struct.get $StructType $guard (local.get $super-typed)))
+                     (if (ref.test (ref $Procedure) (local.get $guard))
+                         (then (local.set $guard (local.get $super))))))
+
                 (local.set $init-indices
                            (call $append/2
                                  (struct.get $StructType $init-indices (local.get $super-typed))
@@ -6127,93 +6136,55 @@
            (param $args (ref $Args))
            (result (ref eq))
 
-           (local $free         (ref $Free))
-           (local $std          (ref $StructType))
-           (local $init-indices (ref eq))
-           (local $auto-indices (ref eq))
-           (local $auto-values  (ref eq))
-           (local $name         (ref eq))
-           (local $field-count  i32)
-           (local $init-count   i32)
-           (local $i            i32)
-           (local $arr          (ref $Array))
-           (local $g-args       (ref $Args))
-           (local $init-args    (ref $Args))
-           (local $guard        (ref $Procedure))
-           (local $guard-invoke (ref $ProcedureInvoker))
-           (local $result       (ref eq))
-           (local $vals         (ref $Values))
+           (local $free      (ref $Free))
+           (local $std       (ref $StructType))
+           (local $name      (ref eq))
+           (local $link      (ref eq))
+           (local $guard     (ref $Procedure))
+           (local $count     i32)
+           (local $init-args (ref $Args))
+           (local $g-args    (ref $Args))
+           (local $result    (ref eq))
 
-           (local.set $free         (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
-           (local.set $std          (ref.cast (ref $StructType) (array.get $Free (local.get $free) (i32.const 0))))
-           (local.set $init-indices (array.get $Free (local.get $free) (i32.const 1)))
-           (local.set $auto-indices (array.get $Free (local.get $free) (i32.const 2)))
-           (local.set $auto-values  (array.get $Free (local.get $free) (i32.const 3)))
-           (local.set $name         (array.get $Free (local.get $free) (i32.const 4)))
-           (local.set $field-count  (struct.get $StructType $field-count (local.get $std)))
-           (local.set $init-count   (call $length/i32 (local.get $init-indices)))
-           (local.set $guard        (ref.cast (ref $Procedure) (struct.get $StructType $guard (local.get $std))))
-           (local.set $guard-invoke (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $guard))))
-
-           ;; Call guard with all constructor init arguments plus the struct name.
-           (local.set $g-args (array.new $Args (global.get $false)
-                                          (i32.add (local.get $init-count) (i32.const 1))))
-           (local.set $i (i32.const 0))
-           (block $done-copy-guard-args
-                  (loop $copy-guard-args
-                        (br_if $done-copy-guard-args (i32.ge_u (local.get $i) (local.get $init-count)))
-                        (array.set $Args (local.get $g-args) (local.get $i)
-                                   (array.get $Args (local.get $args) (local.get $i)))
-                        (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                        (br $copy-guard-args)))
-           (array.set $Args (local.get $g-args) (local.get $init-count) (local.get $name))
-           (local.set $result
-                      (call_ref $ProcedureInvoker
-                                (local.get $guard)
-                                (local.get $g-args)
-                                (local.get $guard-invoke)))
-
-           ;; The guard returns the replacement init arguments.
-           (local.set $init-args (array.new $Args (global.get $false) (local.get $init-count)))
-           (if (i32.eqz (local.get $init-count))
-               (then (drop (call $expect-zero-values (local.get $result))))
-               (else
-                (if (i32.eq (local.get $init-count) (i32.const 1))
-                    (then
-                     (array.set $Args (local.get $init-args) (i32.const 0)
-                                (call $expect-one-value (local.get $result))))
-                    (else
-                     (local.set $vals (call $expect-n-values
-                                            (local.get $result)
-                                            (local.get $init-count)))
-                     (local.set $i (i32.const 0))
-                     (block $done-copy-results
-                            (loop $copy-results
-                                  (br_if $done-copy-results (i32.ge_u (local.get $i) (local.get $init-count)))
-                                  (array.set $Args (local.get $init-args) (local.get $i)
-                                             (array.get $Values (local.get $vals) (local.get $i)))
-                                  (local.set $i (i32.add (local.get $i) (i32.const 1)))
-                                  (br $copy-results)))))))
-
-           ;; Make $arr and fill it from guarded init results.
-           (local.set $arr (array.new $Array (global.get $false) (local.get $field-count)))
-           (call $fill-fields-from-args (local.get $arr) (local.get $init-indices) (local.get $init-args))
-           (call $fill-fields-from-values (local.get $arr) (local.get $auto-indices) (local.get $auto-values))
-
-           (struct.new $Struct
-                       ; $Heap
-                       (i32.const 0)             ;; hash
-                       ; $Procedure
-                       (local.get $name)         ;; $false or a $Symbol
-                       (struct.new $ProcedureInfo
-                         (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                         (ref.i31 (i32.const 31))                 ;; $false or $Symbol
-                         (ref.func $invoke-struct))
-                       ; $Struct
-                       (local.get $std)
-                       (local.get $arr)))
-
-     ; (call $fill-fields-from-args   (local.get $arr) (local.get $init-indices) (local.get $args))
+           (local.set $free (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
+           (local.set $std (ref.cast (ref $StructType) (array.get $Free (local.get $free) (i32.const 0))))
+           (local.set $name (struct.get $StructType $name (local.get $std)))
+           ;; Preserve the caller's array. Each guard replaces only its own
+           ;; prefix, leaving the derived fields for final construction.
+           (local.set $init-args (array.new $Args (global.get $false) (array.len (local.get $args))))
+           (array.copy $Args $Args (local.get $init-args) (i32.const 0)
+                       (local.get $args) (i32.const 0) (array.len (local.get $args)))
+           (block $done
+             (loop $guards
+               (local.set $link (struct.get $StructType $guard (local.get $std)))
+               (br_if $done (ref.eq (local.get $link) (global.get $false)))
+               (if (ref.test (ref $StructType) (local.get $link))
+                   (then
+                    (local.set $std (ref.cast (ref $StructType) (local.get $link)))
+                    (br $guards)))
+               (local.set $guard (ref.cast (ref $Procedure) (local.get $link)))
+               (local.set $count (call $length/i32 (struct.get $StructType $init-indices (local.get $std))))
+               (local.set $g-args (array.new $Args (global.get $false) (i32.add (local.get $count) (i32.const 1))))
+               (array.copy $Args $Args (local.get $g-args) (i32.const 0)
+                           (local.get $init-args) (i32.const 0) (local.get $count))
+               (array.set $Args (local.get $g-args) (local.get $count) (local.get $name))
+               (local.set $result
+                          (call_ref $ProcedureInvoker (local.get $guard) (local.get $g-args)
+                                    (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $guard)))))
+               (if (i32.eq (local.get $count) (i32.const 1))
+                   (then
+                    (array.set $Args (local.get $init-args) (i32.const 0)
+                               (call $expect-one-value (local.get $result))))
+                   (else
+                    ;; This also checks the zero-value case.
+                    (array.copy $Args $Values (local.get $init-args) (i32.const 0)
+                                (call $expect-n-values (local.get $result) (local.get $count))
+                                (i32.const 0) (local.get $count))))
+               (local.set $link (struct.get $StructType $super (local.get $std)))
+               (br_if $done (ref.eq (local.get $link) (global.get $false)))
+               (local.set $std (ref.cast (ref $StructType) (local.get $link)))
+               (br $guards)))
+           (return_call $struct-constructor/no-guard (local.get $clos) (local.get $init-args)))
 
      (func $fill-fields-from-args
            (param $fields  (ref $Array)) ;; struct field array
