@@ -36,6 +36,13 @@
     (unsafe-flvector-set! v 0 diff))
   (work))
 
+;; flvector-subtract! : flvector? any/c -> void?
+;;   Check the right operand before storing a new value.
+(define (flvector-subtract! v k)
+  (define x (unsafe-flvector-ref v 0))
+  (define diff (fl- x k))
+  (unsafe-flvector-set! v 0 diff))
+
 ;; flvector-root : flonum? -> flonum?
 ;;   Pass the square root through a private numeric local and a vector store.
 (define (flvector-root x)
@@ -45,6 +52,12 @@
   (flvector-ref v 0))
 
 (list
+ (list "failed right operand leaves the destination intact"
+       (let ([v (flvector 3.0)])
+         (and (flvector-contract? (lambda () (flvector-subtract! v 1)) "fl-" "flonum?")
+              (eqv? (flvector-ref v 0) 3.0)
+              (void? (flvector-subtract! v 5.0))
+              (eqv? (flvector-ref v 0) -2.0))))
  (list "unboxed flsqrt"
        (eqv? (flvector-root -0.0) -0.0)
        (eqv? (flvector-root 0.0) 0.0)

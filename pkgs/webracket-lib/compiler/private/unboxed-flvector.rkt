@@ -211,11 +211,14 @@
            (set! guards (add1 guards))
            `(block (result f64)
                    (local.set $flvector.operand ,other)
-                   (if (result f64) (ref.test (ref $Flonum) ,tmp)
-                       (then (,(hash-ref binary-ops op)
-                              ,(or left (unbox tmp)) ,(or (operand y) (unbox tmp))))
-                       (else ,(unbox `(call ,op ,(if left (rewrite x) tmp)
-                                                ,(if left tmp (rewrite y))))))))))
+                   ;; Each checked binary flonum primitive raises on a non-flonum.
+                   ;; Only the error path needs to reconstruct the boxed arguments.
+                   (if (i32.eqz (ref.test (ref $Flonum) ,tmp))
+                       (then (drop (call ,op ,(if left (rewrite x) tmp)
+                                             ,(if left tmp (rewrite y))))
+                             (unreachable)))
+                   (,(hash-ref binary-ops op)
+                    ,(or left (unbox tmp)) ,(or (operand y) (unbox tmp)))))))
 
   ;; result : datum? -> list?
   ;;   Change the result type along the proven path, retaining checked calls
@@ -315,12 +318,23 @@
       `(func $f ,_ ,_ ,_ ,_ (local $flvector.operand (ref eq)) ,_
              (local.set $y
                (block (result f64) (local.set $flvector.operand ,capture)
-                      (if (result f64) (ref.test (ref $Flonum) (local.get $flvector.operand))
-                          (then (f64.div ,_ (local.get $x)))
-                          (else (struct.get $Flonum $v
-                                 (ref.cast (ref $Flonum)
-                                   (call $fl//2 (local.get $flvector.operand)
-                                         (struct.new $Flonum (i32.const 0) (local.get $x)))))))))
+                      (if (i32.eqz (ref.test (ref $Flonum) (local.get $flvector.operand)))
+                          (then (drop (call $fl//2 (local.get $flvector.operand)
+                                            (struct.new $Flonum (i32.const 0) (local.get $x))))
+                                (unreachable)))
+                      (f64.div ,_ (local.get $x))))
+             ,_)))
+
+  (test-case "a failed right operand check cannot supply the arithmetic result"
+    (define diff '(local.set $y (call $fl-/2 (local.get $x) (local.get $v))))
+    (check-match (specialize-function `(,@header ,@locals ,read-x ,diff ,store1))
+      `(func $f ,_ ,_ ,_ ,_ ,_ ,_
+             (local.set $y
+               (block (result f64) (local.set $flvector.operand (local.get $v))
+                      (if ,_ (then (drop (call $fl-/2 (struct.new $Flonum ,_ (local.get $x))
+                                               (local.get $flvector.operand)))
+                                   (unreachable)))
+                      (f64.sub (local.get $x) ,_)))
              ,_)))
 
   (test-case "effectful operands keep their checked call"
