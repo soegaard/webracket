@@ -70,7 +70,7 @@
     $immutable-hamt-packed-key-slot
     $immutable-hamt-packed-value-slot
     $immutable-hamt-empty-packed-node
-    $immutable-hamt-store-packed-bnode-metadata
+    $immutable-hamt-packed-update
     $immutable-hamt-key-hash/kind
     $immutable-hamt-wrap-inline-key/kind
     $immutable-hamt-inline-key-unwrap
@@ -230,7 +230,7 @@
     $immutable-hasheqv-iterate-first
     $immutable-hasheqv-iterate-entry
     $immutable-hasheqv-iterate-next
-    $immutable-hash-iterate-index->entry/public
+    $immutable-hash-iterate-ref/public
     $immutable-hash-iterate-first/public
     $immutable-hash-iterate-next/public
     $immutable-hash-iterate-key/public
@@ -971,18 +971,51 @@
              (struct.set $StencilVector $hash (local.get $sv) (i32.const 1))
              (local.get $sv))))
 
-   ;; immutable-hamt-store-packed-bnode-metadata : stencil-vector? -> stencil-vector?
-   ;;   Cache the physical packed bnode mask as metadata.
+   ;; immutable-hamt-packed-update : packed-node mask mask any/c any/c -> packed-node
+   ;;   Copy a persistent node, inserting zero, one or two slots in mask order.
+   ;;   The private callers supply disjoint retained and added bits. Public
+   ;;   stencil updates still validate masks and variadic arguments separately.
    (core-runtime-helper
-    '$immutable-hamt-store-packed-bnode-metadata
-    "$immutable-hamt-store-packed-bnode-metadata"
+    '$immutable-hamt-packed-update
+    "$immutable-hamt-packed-update"
     (lambda ()
-      `(func $immutable-hamt-store-packed-bnode-metadata
-             (param $sv (ref $StencilVector))
-             (result    (ref $StencilVector))
-             (struct.set $StencilVector $hash
-                         (local.get $sv)
-                         (struct.get $StencilVector $mask (local.get $sv)))
+      `(func $immutable-hamt-packed-update
+             (param $sv     (ref $StencilVector))
+             (param $remove i32)
+             (param $add    i32)
+             (param $first  (ref eq)) ;; child or key, unused for removal
+             (param $second (ref eq)) ;; value when inserting a binding
+             (result (ref $StencilVector))
+             (local $old   i32)
+             (local $mask  i32)
+             (local $bits  i32)
+             (local $bit   i32)
+             (local $i     i32)
+             (local $slots (ref $Array))
+             (local.set $old (call $immutable-hamt-bnode-metadata (local.get $sv)))
+             (local.set $mask (i32.or (i32.and (local.get $old) (i32.xor (local.get $remove) (i32.const -1)))
+                                     (local.get $add)))
+             ;; Slot zero is reserved. A new node must never inherit the old
+             ;; subtree count, even when replacing a child at the same bit.
+             (local.set $slots (array.new $Array (global.get $missing) (i32.popcnt (local.get $mask))))
+             (local.set $bits (i32.and (local.get $mask) (i32.const -2)))
+             (local.set $i (i32.const 1))
+             (block $done
+               (loop $copy
+                 (br_if $done (i32.eqz (local.get $bits)))
+                 (local.set $bit (i32.and (local.get $bits) (i32.sub (i32.const 0) (local.get $bits))))
+                 (if (i32.and (local.get $add) (local.get $bit))
+                     (then
+                      (array.set $Array (local.get $slots) (local.get $i) (local.get $first))
+                      (local.set $first (local.get $second)))
+                     (else
+                      (array.set $Array (local.get $slots) (local.get $i)
+                                 (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit)))))
+                 (local.set $bits (i32.xor (local.get $bits) (local.get $bit)))
+                 (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                 (br $copy)))
+             (local.set $sv (call $$make-stencil-vector/checked (i32.const 2) (local.get $mask) (local.get $slots)))
+             (struct.set $StencilVector $hash (local.get $sv) (local.get $mask))
              (local.get $sv))))
 
    ;; immutable-hamt-key-hash/kind : kind key -> i32
@@ -1775,15 +1808,11 @@
                                    (local.get $key)
                                    (local.get $hash)
                                    (i32.add (local.get $shift) (i32.const 3))))
-                  (return_call $immutable-hamt-store-packed-bnode-metadata
-                               (ref.cast
-                                (ref $StencilVector)
-                                (call $$stencil-vector-update/core
-                                      (local.get $sv)
-                                      (local.get $child-bit)
-                                      (local.get $child-bit)
-                                      (call $cons (local.get $child) (global.get $null))
-                                      (i32.const 2))))))
+                  (return_call $immutable-hamt-packed-update (local.get $sv)
+                               (local.get $child-bit)
+                               (local.get $child-bit)
+                               (local.get $child)
+                               (global.get $missing))))
              (if (i32.ne (i32.and (local.get $metadata) (local.get $key-bit))
                          (i32.const 0))
                  (then
@@ -1802,24 +1831,16 @@
                             (local.get $stored-key)
                             (local.get $key))
                       (then
-                       (return_call $immutable-hamt-store-packed-bnode-metadata
-                                    (ref.cast
-                                     (ref $StencilVector)
-                                     (call $$stencil-vector-update/core
-                                           (local.get $sv)
-                                           (i32.or (local.get $key-bit) (local.get $value-bit))
-                                           (i32.or (local.get $key-bit) (local.get $value-bit))
-                                           (call $cons
-                                                 (call $immutable-hamt-wrap-inline-key/kind
-                                                       (local.get $kind)
-                                                       (struct.get $ImmutableHashEntry $key
-                                                                   (local.get $entry))
-                                                       (struct.get $ImmutableHashEntry $key-hash
-                                                                   (local.get $entry)))
-                                                 (call $cons
-                                                       (struct.get $ImmutableHashEntry $value (local.get $entry))
-                                                       (global.get $null)))
-                                           (i32.const 2))))))
+                       (return_call $immutable-hamt-packed-update (local.get $sv)
+                                    (i32.or (local.get $key-bit) (local.get $value-bit))
+                                    (i32.or (local.get $key-bit) (local.get $value-bit))
+                                    (call $immutable-hamt-wrap-inline-key/kind
+                                          (local.get $kind)
+                                          (struct.get $ImmutableHashEntry $key
+                                                      (local.get $entry))
+                                          (struct.get $ImmutableHashEntry $key-hash
+                                                      (local.get $entry)))
+                                    (struct.get $ImmutableHashEntry $value (local.get $entry)))))
                   (local.set $old-entry
                              (call $immutable-hamt-entry-for-key/kind
                                    (local.get $kind)
@@ -1851,31 +1872,19 @@
                                               (local.get $old-entry)
                                               (global.get $null))
                                         (local.get $entry)))))
-                  (return_call $immutable-hamt-store-packed-bnode-metadata
-                               (ref.cast
-                                (ref $StencilVector)
-                                (call $$stencil-vector-update/core
-                                      (local.get $sv)
-                                      (i32.or (local.get $key-bit) (local.get $value-bit))
-                                      (local.get $child-bit)
-                                      (call $cons (local.get $child) (global.get $null))
-                                      (i32.const 2))))))
-             (return_call $immutable-hamt-store-packed-bnode-metadata
-                          (ref.cast
-                           (ref $StencilVector)
-                           (call $$stencil-vector-update/core
-                                 (local.get $sv)
-                                 (i32.const 0)
-                                 (i32.or (local.get $key-bit) (local.get $value-bit))
-                                 (call $cons
-                                       (call $immutable-hamt-wrap-inline-key/kind
-                                             (local.get $kind)
-                                             (struct.get $ImmutableHashEntry $key (local.get $entry))
-                                             (struct.get $ImmutableHashEntry $key-hash (local.get $entry)))
-                                       (call $cons
-                                             (struct.get $ImmutableHashEntry $value (local.get $entry))
-                                             (global.get $null)))
-                                 (i32.const 2)))))))))
+                  (return_call $immutable-hamt-packed-update (local.get $sv)
+                               (i32.or (local.get $key-bit) (local.get $value-bit))
+                               (local.get $child-bit)
+                               (local.get $child)
+                               (global.get $missing))))
+             (return_call $immutable-hamt-packed-update (local.get $sv)
+                          (i32.const 0)
+                          (i32.or (local.get $key-bit) (local.get $value-bit))
+                          (call $immutable-hamt-wrap-inline-key/kind
+                                (local.get $kind)
+                                (struct.get $ImmutableHashEntry $key (local.get $entry))
+                                (struct.get $ImmutableHashEntry $key-hash (local.get $entry)))
+                          (struct.get $ImmutableHashEntry $value (local.get $entry))))))))
 
 ;; immutable-hash-packed-node-remove-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate physical packed-node remove and collapse helpers.
@@ -1973,50 +1982,34 @@
                       (then
                        (return_call $immutable-hamt-packed-bnode-collapse-if-single/kind
                                     (local.get $kind)
-                                    (call $immutable-hamt-store-packed-bnode-metadata
-                                          (ref.cast
-                                           (ref $StencilVector)
-                                           (call $$stencil-vector-update/core
-                                                 (local.get $sv)
-                                                 (local.get $child-bit)
-                                                 (i32.const 0)
-                                                 (global.get $null)
-                                                 (i32.const 2)))))))
+                                    (call $immutable-hamt-packed-update (local.get $sv)
+                                          (local.get $child-bit)
+                                          (i32.const 0)
+                                          (global.get $missing)
+                                          (global.get $missing)))))
                   (if (ref.test (ref $ImmutableHashEntry) (local.get $newslot))
                       (then
                        (return_call $immutable-hamt-packed-bnode-collapse-if-single/kind
                                     (local.get $kind)
-                                    (call $immutable-hamt-store-packed-bnode-metadata
-                                          (ref.cast
-                                           (ref $StencilVector)
-                                           (call $$stencil-vector-update/core
-                                                 (local.get $sv)
-                                                 (local.get $child-bit)
-                                                 (i32.or (local.get $key-bit) (local.get $value-bit))
-                                                 (call $cons
-                                                       (call $immutable-hamt-wrap-inline-key/kind
-                                                             (local.get $kind)
-                                                             (struct.get $ImmutableHashEntry $key
-                                                                         (ref.cast (ref $ImmutableHashEntry)
-                                                                                   (local.get $newslot)))
-                                                             (struct.get $ImmutableHashEntry $key-hash
-                                                                         (ref.cast (ref $ImmutableHashEntry)
-                                                                                   (local.get $newslot))))
-                                                       (call $cons
-                                                             (struct.get $ImmutableHashEntry $value
-                                                                         (ref.cast (ref $ImmutableHashEntry)
-                                                                                   (local.get $newslot)))
-                                                             (global.get $null)))
-                                                 (i32.const 2)))))))
-                  (return_call $immutable-hamt-store-packed-bnode-metadata
-                               (ref.cast
-                                (ref $StencilVector)
-                                (call $$stencil-vector-update/core
-                                      (local.get $sv)
-                                      (local.get $child-bit)
-                                      (local.get $child-bit)
-                                      (call $cons (local.get $newslot) (global.get $null))
-                                      (i32.const 2))))))
+                                    (call $immutable-hamt-packed-update (local.get $sv)
+                                          (local.get $child-bit)
+                                          (i32.or (local.get $key-bit) (local.get $value-bit))
+                                          (call $immutable-hamt-wrap-inline-key/kind
+                                                (local.get $kind)
+                                                (struct.get $ImmutableHashEntry $key
+                                                            (ref.cast (ref $ImmutableHashEntry)
+                                                                      (local.get $newslot)))
+                                                (struct.get $ImmutableHashEntry $key-hash
+                                                            (ref.cast (ref $ImmutableHashEntry)
+                                                                      (local.get $newslot))))
+                                          (struct.get $ImmutableHashEntry $value
+                                                (ref.cast (ref $ImmutableHashEntry)
+                                                          (local.get $newslot)))))))
+                  (return_call $immutable-hamt-packed-update (local.get $sv)
+                               (local.get $child-bit)
+                               (local.get $child-bit)
+                               (local.get $newslot)
+                               (global.get $missing))))
              (if (i32.eqz (i32.and (local.get $metadata) (local.get $key-bit)))
                  (then (return (local.get $sv))))
              (local.set $slot
@@ -2032,15 +2025,11 @@
                  (then (return (local.get $sv))))
              (return_call $immutable-hamt-packed-bnode-collapse-if-single/kind
                           (local.get $kind)
-                          (call $immutable-hamt-store-packed-bnode-metadata
-                                (ref.cast
-                                 (ref $StencilVector)
-                                 (call $$stencil-vector-update/core
-                                       (local.get $sv)
-                                       (i32.or (local.get $key-bit) (local.get $value-bit))
-                                       (i32.const 0)
-                                       (global.get $null)
-                                       (i32.const 2))))))))))
+                          (call $immutable-hamt-packed-update (local.get $sv)
+                                (i32.or (local.get $key-bit) (local.get $value-bit))
+                                (i32.const 0)
+                                (global.get $missing)
+                                (global.get $missing))))))))
 
 ;; immutable-hash-node-lookup-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate generic HAMT node lookup helpers.
@@ -4840,6 +4829,12 @@
               (local $child-bit i32)
               (local $key-bit   i32)
               (local $count     i32)
+              (local $cached (ref eq))
+              ;; Private packed nodes are immutable. Memoize the subtree size
+              ;; lazily in the reserved slot so shared descendants stay valid.
+              (local.set $cached (array.get $Array (struct.get $StencilVector $slots (local.get $sv)) (i32.const 0)))
+              (if (i32.eqz (ref.eq (local.get $cached) (global.get $missing)))
+                  (then (return (call $fixnum->i32 (local.get $cached)))))
               (local.set $metadata (call $immutable-hamt-bnode-metadata (local.get $sv)))
               (local.set $group (i32.const 0))
               (local.set $count (i32.const 0))
@@ -4870,6 +4865,8 @@
                                 (local.set $count (i32.add (local.get $count) (i32.const 1)))))
                            (local.set $group (i32.add (local.get $group) (i32.const 1)))
                            (br $loop)))
+              (array.set $Array (struct.get $StencilVector $slots (local.get $sv)) (i32.const 0)
+                         (ref.i31 (i32.shl (local.get $count) (i32.const 1))))
               (local.get $count))
 
         ;; immutable-hamt-packed-node-child-count : packed-bnode counter-id -> exact-nonnegative-integer?
@@ -5532,78 +5529,100 @@
                   (then (return (local.get $rest))))
               (global.get $false))
 
-        ;; immutable-hash-iterate-index->entry/public : hash? exact-nonnegative-integer? [any/c] -> entry-or-bad
-        ;;   Resolve a public exact-nonnegative integer iterator index for an immutable hash.
-        (func $immutable-hash-iterate-index->entry/public
-              (param $ht        (ref eq)) ;; immutable hash table
-              (param $who       (ref eq)) ;; public iterator accessor name
-              (param $pos       (ref eq)) ;; public iteration index
-              (param $bad-index (ref eq)) ;; optional bad-index value, default = raise
-              (result           (ref eq))
-              (local $view    (ref $HashEqvImmutable))
-              (local $entries (ref eq))
-              (local $pair    (ref $Pair))
-              (local $index   i32)
-              (local.set $view (call $immutable-hash-as-hasheqv (local.get $ht)))
-              ;; Decode and validate position before considering bad-index.
-              (if (ref.eq (call $exact-nonnegative-integer? (local.get $pos))
-                          (global.get $false))
-                  (then (call $raise-exact-nonnegative-integer-expected/who
-                              (local.get $who)
-                              (local.get $pos))
+        ;; immutable-hash-iterate-ref/public : hash? symbol? position any/c -> any
+        ;;   Select a binding by its public rank, skipping entire packed subtrees.
+        (func $immutable-hash-iterate-ref/public
+              (param $ht        (ref eq))
+              (param $who       (ref eq)) ;; requested projection
+              (param $pos       (ref eq))
+              (param $bad-index (ref eq)) ;; optional default, missing means raise
+              (result (ref eq))
+              (local $node  (ref eq))
+              (local $sv    (ref $StencilVector))
+              (local $index i32)
+              (local $group i32)
+              (local $meta  i32)
+              (local $bit   i32)
+              (local $child (ref eq))
+              (local $size  i32)
+              (local $key   (ref eq))
+              (local $val   (ref eq))
+              (local $entry (ref $ImmutableHashEntry))
+              (if (ref.eq (call $exact-nonnegative-integer? (local.get $pos)) (global.get $false))
+                  (then (call $raise-exact-nonnegative-integer-expected/who (local.get $who) (local.get $pos))
                         (unreachable)))
-              (local.set $index
-                         (if (result i32)
-                             (ref.test (ref i31) (local.get $pos))
-                             (then
-                              (call $exact-nonnegative-integer->i32/saturating
-                                    (local.get $pos)))
-                             (else
-                              ;; Bignum positions satisfy the contract, then
-                              ;; fall through to the invalid-index path below.
-                              (i32.const 536870911))))
-              (block $bad
-                     (if (ref.eq (struct.get $HashEqvImmutable $root (local.get $view))
-                                 (global.get $missing))
-                         (then (br $bad)))
-                     (if (i32.ge_u (local.get $index)
-                                   (struct.get $HashEqvImmutable $count (local.get $view)))
-                         (then (br $bad)))
-                     (local.set $entries
-                                (call $immutable-hamt-node->entries
-                                      (struct.get $HashEqvImmutable $root (local.get $view))
-                                      (global.get $null)))
-                     (block $found
-                            (loop $walk
-                                  (br_if $bad
-                                         (i32.eqz (ref.test (ref $Pair)
-                                                            (local.get $entries))))
-                                  (if (i32.eqz (local.get $index))
-                                      (then (br $found)))
-                                  (local.set $pair (ref.cast (ref $Pair)
-                                                             (local.get $entries)))
-                                  (local.set $entries (struct.get $Pair $d
-                                                                   (local.get $pair)))
-                                  (local.set $index (i32.sub (local.get $index)
-                                                             (i32.const 1)))
-                                  (br $walk)))
-                     (local.set $pair (ref.cast (ref $Pair) (local.get $entries)))
-                     (return (struct.get $Pair $a (local.get $pair))))
-              (if (ref.eq (local.get $bad-index) (global.get $missing))
-                  (then (call $raise-mutable-hash-iterate-bad-index
-                              (local.get $who)
-                              (local.get $pos))
-                        (unreachable)))
-              (local.get $bad-index))
+              (local.set $key (local.get $bad-index))
+              (local.set $val (local.get $bad-index))
+              (block $found
+                (block $bad
+                  ;; Bignums satisfy the position contract but exceed any table size.
+                  (br_if $bad (i32.eqz (ref.test (ref i31) (local.get $pos))))
+                  (local.set $index (call $fixnum->i32 (local.get $pos)))
+                  (br_if $bad (i32.ge_u (local.get $index) (call $fixnum->i32 (call $hash-count (local.get $ht)))))
+                  (local.set $node (call $immutable-hash-root (local.get $ht)))
+                  (block $fallback
+                    (loop $descend
+                      (br_if $fallback (i32.eqz (ref.test (ref $StencilVector) (local.get $node))))
+                      (local.set $sv (ref.cast (ref $StencilVector) (local.get $node)))
+                      (br_if $fallback (i32.eqz (call $immutable-hamt-packed-bnode? (local.get $sv))))
+                      (local.set $meta (call $immutable-hamt-bnode-metadata (local.get $sv)))
+                      (local.set $group (i32.const 8))
+                      ;; Match the reverse group order of immutable-hash-fold.
+                      (loop $scan
+                        (local.set $group (i32.sub (local.get $group) (i32.const 1)))
+                        (local.set $bit (call $immutable-hamt-packed-key-bit (local.get $group) (i32.const 0)))
+                        (if (i32.and (local.get $meta) (local.get $bit))
+                            (then
+                             (if (i32.eqz (local.get $index))
+                                 (then
+                                  (local.set $key (call $immutable-hamt-inline-key-unwrap
+                                                        (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit))))
+                                  (local.set $val (call $immutable-hamt-packed-value-slot
+                                                        (local.get $sv) (local.get $group) (i32.const 0)))
+                                  (br $found)))
+                             (local.set $index (i32.sub (local.get $index) (i32.const 1)))))
+                        (local.set $bit (call $immutable-hamt-packed-child-bit (local.get $group) (i32.const 0)))
+                        (if (i32.and (local.get $meta) (local.get $bit))
+                            (then
+                             (local.set $child (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit)))
+                             (local.set $size (call $immutable-hamt-node-entry-count (local.get $child)))
+                             (if (i32.lt_u (local.get $index) (local.get $size))
+                                 (then (local.set $node (local.get $child))
+                                       (br $descend)))
+                             (local.set $index (i32.sub (local.get $index) (local.get $size)))))
+                        (br_if $scan (local.get $group)))
+                      (br $bad)))
+                  ;; Only materialize the selected collision bucket or legacy node.
+                  (local.set $node (call $immutable-hamt-node->entries (local.get $node) (global.get $null)))
+                  (loop $bucket
+                    (br_if $bad (i32.eqz (ref.test (ref $Pair) (local.get $node))))
+                    (if (local.get $index)
+                        (then
+                         (local.set $node (struct.get $Pair $d (ref.cast (ref $Pair) (local.get $node))))
+                         (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+                         (br $bucket))))
+                  (local.set $entry (ref.cast (ref $ImmutableHashEntry)
+                                             (struct.get $Pair $a (ref.cast (ref $Pair) (local.get $node)))))
+                  (local.set $key (struct.get $ImmutableHashEntry $key (local.get $entry)))
+                  (local.set $val (struct.get $ImmutableHashEntry $value (local.get $entry)))
+                  (br $found))
+                (if (ref.eq (local.get $bad-index) (global.get $missing))
+                    (then (call $raise-mutable-hash-iterate-bad-index (local.get $who) (local.get $pos))
+                          (unreachable))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-iterate-key))
+                  (then (return (local.get $key))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-iterate-value))
+                  (then (return (local.get $val))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-iterate-pair))
+                  (then (return_call $cons (local.get $key) (local.get $val))))
+              (array.new_fixed $Values 2 (local.get $key) (local.get $val)))
 
         ;; immutable-hash-iterate-first/public : hash? -> (or/c #f exact-nonnegative-integer?)
         ;;   Public immutable hash iterator first index.
         (func $immutable-hash-iterate-first/public (type $Prim1)
               (param $ht (ref eq)) ;; immutable hash table
               (result    (ref eq))
-              (local $view (ref $HashEqvImmutable))
-              (local.set $view (call $immutable-hash-as-hasheqv (local.get $ht)))
-              (if (i32.eqz (struct.get $HashEqvImmutable $count (local.get $view)))
+              (if (i32.eqz (call $fixnum->i32 (call $hash-count (local.get $ht))))
                   (then (return (global.get $false))))
               (ref.i31 (i32.const 0)))
 
@@ -5613,9 +5632,7 @@
               (param $ht  (ref eq)) ;; immutable hash table
               (param $pos (ref eq)) ;; public iteration index
               (result     (ref eq))
-              (local $view  (ref $HashEqvImmutable))
               (local $index i32)
-              (local.set $view (call $immutable-hash-as-hasheqv (local.get $ht)))
               ;; Decode and validate position.
               (if (ref.eq (call $exact-nonnegative-integer? (local.get $pos))
                           (global.get $false))
@@ -5633,97 +5650,53 @@
                               (i32.const 536870911))))
               (local.set $index (i32.add (local.get $index) (i32.const 1)))
               (if (i32.ge_u (local.get $index)
-                            (struct.get $HashEqvImmutable $count (local.get $view)))
+                            (call $fixnum->i32 (call $hash-count (local.get $ht))))
                   (then (return (global.get $false))))
               (ref.i31 (i32.shl (local.get $index) (i32.const 1))))
 
-        ;; immutable-hash-iterate-key/public : hash? exact-nonnegative-integer? [any/c] -> any/c
-        ;;   Public immutable hash iterator key accessor.
+        ;; immutable-hash-iterate-key/public : hash? position [any/c] -> any
+        ;;   Project the key at a public integer position.
         (func $immutable-hash-iterate-key/public (type $Prim23)
-              (param $ht        (ref eq)) ;; immutable hash table
-              (param $pos       (ref eq)) ;; public iteration index
-              (param $bad-index (ref eq)) ;; optional bad-index value, default = raise
-              (result           (ref eq))
-              (local $entry (ref eq))
-              (local.set $entry
-                         (call $immutable-hash-iterate-index->entry/public
-                               (local.get $ht)
-                               (global.get $symbol:hash-iterate-key)
-                               (local.get $pos)
-                               (local.get $bad-index)))
-              (if (i32.eqz (ref.test (ref $ImmutableHashEntry) (local.get $entry)))
-                  (then (return (local.get $entry))))
-              (struct.get $ImmutableHashEntry $key
-                          (ref.cast (ref $ImmutableHashEntry) (local.get $entry))))
+              (param $ht        (ref eq))
+              (param $pos       (ref eq))
+              (param $bad-index (ref eq)) ;; optional default, missing means raise
+              (result (ref eq))
+              (return_call $immutable-hash-iterate-ref/public
+                           (local.get $ht) (global.get $symbol:hash-iterate-key)
+                           (local.get $pos) (local.get $bad-index)))
 
-        ;; immutable-hash-iterate-value/public : hash? exact-nonnegative-integer? [any/c] -> any/c
-        ;;   Public immutable hash iterator value accessor.
+        ;; immutable-hash-iterate-value/public : hash? position [any/c] -> any
+        ;;   Project the value at a public integer position.
         (func $immutable-hash-iterate-value/public (type $Prim23)
-              (param $ht        (ref eq)) ;; immutable hash table
-              (param $pos       (ref eq)) ;; public iteration index
-              (param $bad-index (ref eq)) ;; optional bad-index value, default = raise
-              (result           (ref eq))
-              (local $entry (ref eq))
-              (local.set $entry
-                         (call $immutable-hash-iterate-index->entry/public
-                               (local.get $ht)
-                               (global.get $symbol:hash-iterate-value)
-                               (local.get $pos)
-                               (local.get $bad-index)))
-              (if (i32.eqz (ref.test (ref $ImmutableHashEntry) (local.get $entry)))
-                  (then (return (local.get $entry))))
-              (struct.get $ImmutableHashEntry $value
-                          (ref.cast (ref $ImmutableHashEntry) (local.get $entry))))
+              (param $ht        (ref eq))
+              (param $pos       (ref eq))
+              (param $bad-index (ref eq)) ;; optional default, missing means raise
+              (result (ref eq))
+              (return_call $immutable-hash-iterate-ref/public
+                           (local.get $ht) (global.get $symbol:hash-iterate-value)
+                           (local.get $pos) (local.get $bad-index)))
 
-        ;; immutable-hash-iterate-pair/public : hash? exact-nonnegative-integer? [any/c] -> pair?
-        ;;   Public immutable hash iterator pair accessor.
+        ;; immutable-hash-iterate-pair/public : hash? position [any/c] -> any
+        ;;   Project the pair at a public integer position.
         (func $immutable-hash-iterate-pair/public (type $Prim23)
-              (param $ht        (ref eq)) ;; immutable hash table
-              (param $pos       (ref eq)) ;; public iteration index
-              (param $bad-index (ref eq)) ;; optional bad-index value, default = raise
-              (result           (ref eq))
-              (local $entry (ref eq))
-              (local.set $entry
-                         (call $immutable-hash-iterate-index->entry/public
-                               (local.get $ht)
-                               (global.get $symbol:hash-iterate-pair)
-                               (local.get $pos)
-                               (local.get $bad-index)))
-              (if (i32.eqz (ref.test (ref $ImmutableHashEntry) (local.get $entry)))
-                  (then
-                   (return (call $cons (local.get $entry) (local.get $entry)))))
-              (call $cons
-                    (struct.get $ImmutableHashEntry $key
-                                (ref.cast (ref $ImmutableHashEntry) (local.get $entry)))
-                    (struct.get $ImmutableHashEntry $value
-                                (ref.cast (ref $ImmutableHashEntry) (local.get $entry)))))
+              (param $ht        (ref eq))
+              (param $pos       (ref eq))
+              (param $bad-index (ref eq)) ;; optional default, missing means raise
+              (result (ref eq))
+              (return_call $immutable-hash-iterate-ref/public
+                           (local.get $ht) (global.get $symbol:hash-iterate-pair)
+                           (local.get $pos) (local.get $bad-index)))
 
-        ;; immutable-hash-iterate-key+value/public : hash? exact-nonnegative-integer? [any/c] -> values
-        ;;   Public immutable hash iterator key/value accessor.
+        ;; immutable-hash-iterate-key+value/public : hash? position [any/c] -> any
+        ;;   Project the key+value at a public integer position.
         (func $immutable-hash-iterate-key+value/public (type $Prim23)
-              (param $ht        (ref eq)) ;; immutable hash table
-              (param $pos       (ref eq)) ;; public iteration index
-              (param $bad-index (ref eq)) ;; optional bad-index value, default = raise
-              (result           (ref eq))
-              (local $entry (ref eq))
-              (local.set $entry
-                         (call $immutable-hash-iterate-index->entry/public
-                               (local.get $ht)
-                               (global.get $symbol:hash-iterate-key+value)
-                               (local.get $pos)
-                               (local.get $bad-index)))
-              (if (i32.eqz (ref.test (ref $ImmutableHashEntry) (local.get $entry)))
-                  (then
-                   (return (array.new_fixed $Values 2
-                                            (local.get $entry)
-                                            (local.get $entry)))))
-              (array.new_fixed $Values 2
-                               (struct.get $ImmutableHashEntry $key
-                                           (ref.cast (ref $ImmutableHashEntry)
-                                                     (local.get $entry)))
-                               (struct.get $ImmutableHashEntry $value
-                                           (ref.cast (ref $ImmutableHashEntry)
-                                                     (local.get $entry)))))
+              (param $ht        (ref eq))
+              (param $pos       (ref eq))
+              (param $bad-index (ref eq)) ;; optional default, missing means raise
+              (result (ref eq))
+              (return_call $immutable-hash-iterate-ref/public
+                           (local.get $ht) (global.get $symbol:hash-iterate-key+value)
+                           (local.get $pos) (local.get $bad-index)))
 
         (func $unsafe-immutable-hash-iterate-first (type $Prim1)
               (param $ht (ref eq)) ;; immutable hash table
@@ -5962,7 +5935,7 @@
     $immutable-hamt-packed-key-slot
     $immutable-hamt-packed-value-slot
     $immutable-hamt-empty-packed-node
-    $immutable-hamt-store-packed-bnode-metadata
+    $immutable-hamt-packed-update
     $immutable-hamt-key-hash/kind
     $immutable-hamt-wrap-inline-key/kind
     $immutable-hamt-inline-key-unwrap
@@ -6021,7 +5994,7 @@
     $immutable-hamt-node-slot-count
     $immutable-hamt-node-max-depth
     $immutable-hasheqv-iterate-first
-    $immutable-hash-iterate-index->entry/public
+    $immutable-hash-iterate-ref/public
     $immutable-hash-iterate-first/public
     $immutable-hash-iterate-next/public
     $immutable-hash-iterate-key/public

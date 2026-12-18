@@ -44,6 +44,10 @@
         (set! ok? (and ok? pos
                        (eq? k (hash-iterate-key h pos))
                        (equal? v (hash-iterate-value h pos))
+                       (equal? (cons k v) (hash-iterate-pair h pos))
+                       (equal? (cons k v) (call-with-values
+                                           (lambda () (hash-iterate-key+value h pos))
+                                           cons))
                        (equal? v (hash-ref h k))))
         (set! count (add1 count))
         (set! pos (and pos (hash-iterate-next h pos)))
@@ -164,10 +168,31 @@
        (exercise 7)
        (exercise 12)))
 
+;; immutable-rank-persistence? : -> boolean?
+;;   Populate counts before updating a deep child, then revisit every version.
+(define (immutable-rank-persistence?)
+  (define original (insert-range 64 (hasheq) (lambda (i) (* 512 i)) add1))
+  (and (immutable-walk-agrees? original)
+       (let* ([larger (hash-set original (* 512 64) 'extra)]
+              [changed (hash-set larger 512 #f)]
+              [smaller (hash-remove changed 1024)])
+         (and (immutable-walk-agrees? larger)
+              (immutable-walk-agrees? changed)
+              (immutable-walk-agrees? smaller)
+              (immutable-walk-agrees? original)
+              (equal? (hash-ref original 512) 2)
+              (not (hash-ref changed 512))
+              (not (hash-has-key? smaller 1024))
+              (equal? (hash-count smaller) 64)
+              (equal? (hash-count larger) 65)))))
+
 (define (immutable-iterator-invalid-index-defaults)
   (define h (hash 'a 1 'b 2))
   (define pos (hash-iterate-first h))
   (and (fixnum? pos)
+       (equal? (hash-iterate-key h (expt 2 80) 'bad) 'bad)
+       (equal? (hash-iterate-value (hash) 0 'empty) 'empty)
+       (not (hash-iterate-next h 1))
        (equal? (hash-iterate-key h 999 'bad) 'bad)
        (equal? (hash-iterate-value h 999 'bad) 'bad)
        (equal? (hash-iterate-pair h 999 'bad) '(bad . bad))
@@ -303,6 +328,7 @@
               (collision/subtree-lookup-and-remove))
         (list "shifted integer immutable stress"
               (shifted-integer-immutable-stress))
+        (list "cached ranks across persistent updates" (immutable-rank-persistence?))
         (list "immutable iterator invalid index defaults"
               (immutable-iterator-invalid-index-defaults))
         (list "hash-ref-key retained key for equal immutable hash"
