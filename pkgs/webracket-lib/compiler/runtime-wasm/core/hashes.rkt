@@ -2554,7 +2554,7 @@
                  (struct.set $Heap $hash (local.get $heap) (i32.const 0))
                  (return (local.get $h))))
             (local.set $h      (call $eqv-hash/i32 (local.get $type)))
-            (local.set $fields (struct.get $Struct $fields (local.get $s)))
+            (local.set $fields (call $struct-fields/array (local.get $s)))
             (local.set $len    (array.len (local.get $fields)))
             (local.set $i      (i32.const 0))
             (block $done

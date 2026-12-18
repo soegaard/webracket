@@ -411,9 +411,7 @@
                (param $v (ref eq))
                (param $k (ref eq))
                (result (ref eq))
-               (array.get $Array
-                          (struct.get $Struct $fields
-                                      (ref.cast (ref $Struct) (local.get $v)))
+               (call $struct-ref/raw (ref.cast (ref $Struct) (local.get $v))
                           (i32.shr_s (i31.get_s (ref.cast (ref i31)
                                                           (local.get $k)))
                                      (i32.const 1))))
@@ -425,9 +423,7 @@
                (param $v (ref eq))
                (param $k (ref eq))
                (result (ref eq))
-               (array.get $Array
-                          (struct.get $Struct $fields
-                                      (ref.cast (ref $Struct) (local.get $v)))
+               (call $struct-ref/raw (ref.cast (ref $Struct) (local.get $v))
                           (i32.shr_s (i31.get_s (ref.cast (ref i31)
                                                           (local.get $k)))
                                      (i32.const 1))))
@@ -559,9 +555,7 @@
               (param $val    (ref eq))
               (result        (ref eq))
 
-              (array.set $Array
-                         (struct.get $Struct $fields
-                                     (ref.cast (ref $Struct) (local.get $struct)))
+              (call $struct-set/raw (ref.cast (ref $Struct) (local.get $struct))
                          (i32.shr_s (i31.get_s (ref.cast (ref i31)
                                                          (local.get $idx)))
                                     (i32.const 1))
@@ -577,9 +571,7 @@
               (param $val    (ref eq))
               (result        (ref eq))
 
-              (array.set $Array
-                         (struct.get $Struct $fields
-                                     (ref.cast (ref $Struct) (local.get $struct)))
+              (call $struct-set/raw (ref.cast (ref $Struct) (local.get $struct))
                          (i32.shr_s (i31.get_s (ref.cast (ref i31)
                                                          (local.get $idx)))
                                     (i32.const 1))
@@ -601,7 +593,7 @@
               (local $i      i32)
 
               (local.set $fields
-                         (struct.get $Struct $fields
+                         (call $struct-fields/array
                                      (ref.cast (ref $Struct) (local.get $struct))))
               (local.set $i
                          (i32.shr_s (i31.get_s (ref.cast (ref i31)

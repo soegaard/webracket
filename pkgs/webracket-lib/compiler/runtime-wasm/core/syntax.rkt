@@ -447,7 +447,7 @@
                (if (i32.eqz (local.get $ok))
                    (then (call $raise-argument-error:correlated-expected (local.get $who) (local.get $v))
                          (unreachable)))
-               (struct.get $Struct $fields (local.get $struct)))
+               (call $struct-fields/array (local.get $struct)))
 
          (func $correlated-source (type $Prim1)
                (param $crlt (ref eq))
@@ -1035,7 +1035,7 @@
           (if (i32.eqz (local.get $ok))
               (then (call $raise-argument-error:syntax-expected (local.get $who) (local.get $v))
                     (unreachable)))
-          (struct.get $Struct $fields (local.get $struct)))
+          (call $struct-fields/array (local.get $struct)))
 
     (func $syntax-e (type $Prim1)
           (param $stx (ref eq))

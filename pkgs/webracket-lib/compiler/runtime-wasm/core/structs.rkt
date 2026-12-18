@@ -841,6 +841,9 @@
     $raise-make-struct-field-accessor:contract-str
     $raise-make-struct-field-accessor:realm
     $make-struct-field-accessor
+    $struct-fields/array
+    $struct-ref/raw
+    $struct-set/raw
     $struct-field-accessor/specialized))
 
 ;; struct-procedure-predicate-runtime-only-helper-names : (listof symbol?)
@@ -1105,7 +1108,7 @@
 
            ;; Convert accessible struct fields to a list.
            (local.set $s      (ref.cast (ref $Struct) (local.get $v)))
-           (local.set $fields (struct.get $Struct $fields (local.get $s)))
+           (local.set $fields (call $struct-fields/array (local.get $s)))
            (local.set $count  (array.len (local.get $fields)))
            (local.set $acc    (global.get $null))
            (local.set $i      (i32.sub (local.get $count) (i32.const 1)))
@@ -1159,7 +1162,7 @@
 
            ;; Extract struct information.
            (local.set $s        (ref.cast (ref $Struct) (local.get $v)))
-           (local.set $fields   (struct.get $Struct $fields (local.get $s)))
+           (local.set $fields   (call $struct-fields/array (local.get $s)))
            (local.set $count    (array.len (local.get $fields)))
            (local.set $type     (struct.get $Struct $type (local.get $s)))
            (local.set $name     (struct.get $StructType $name (local.get $type)))
@@ -1482,7 +1485,7 @@
            (local.set $s      (ref.cast (ref $Struct) (local.get $v)))
            (local.set $type   (struct.get $Struct     $type   (local.get $s)))
            (local.set $name   (struct.get $StructType $name   (local.get $type)))
-           (local.set $fields (struct.get $Struct     $fields (local.get $s)))
+           (local.set $fields (call $struct-fields/array (local.get $s)))
            (local.set $n      (array.len (local.get $fields)))
 
            ;; Start output
@@ -5003,7 +5006,6 @@
            (local $struct         (ref $Struct))
            (local $index          i32)
            (local $skip           i32)
-           (local $fields         (ref $Array))
            (local $who            (ref eq))
            (local $accessible-count i32)
 
@@ -5045,7 +5047,6 @@
                            (local.get $target))))
 
            ;; Get and return field
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
            (local.set $accessible-count
                       (i32.sub (struct.get $StructType $field-count (local.get $std))
                                (local.get $skip)))
@@ -5055,7 +5056,7 @@
                            (local.get $std)
                            (local.get $index)
                            (local.get $accessible-count))))
-           (array.get $Array (local.get $fields)
+           (call $struct-ref/raw (local.get $struct)
                       (i32.add (local.get $skip) (local.get $index))))
      )))
 
@@ -5334,7 +5335,6 @@
            (local $struct    (ref $Struct)) ;  = (cast $Struct $target)
            (local $index     i32)           ;  = decoded $index-fx
 
-           (local $fields    (ref $Array))  ; fields of the received struct
            (local $skip      i32)
            (local $who       (ref eq))
            (local $accessible-count i32)
@@ -5375,7 +5375,6 @@
                            (local.get $std)
                            (local.get $target))))
            ;; --- Set field ---
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
            (local.set $accessible-count
                       (i32.sub (struct.get $StructType $field-count (local.get $std))
                                (local.get $skip)))
@@ -5392,7 +5391,7 @@
                            (local.get $who)
                            (local.get $target)
                            (local.get $index))))
-           (array.set $Array (local.get $fields)
+           (call $struct-set/raw (local.get $struct)
                       (i32.add (local.get $skip) (local.get $index))
                       (local.get $val))
            ;; --- Return #<void> ---
@@ -5450,7 +5449,6 @@
            (local $index          i32)
 
            (local $struct   (ref $Struct))
-           (local $fields   (ref $Array))
            (local $skip     i32)
            (local $who      (ref eq))
            (local $accessible-count i32)
@@ -5490,7 +5488,6 @@
                            (local.get $target))))
 
            ;; --- Set field ---
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
            (local.set $accessible-count
                       (i32.sub (struct.get $StructType $field-count (local.get $std))
                                (local.get $skip)))
@@ -5507,7 +5504,7 @@
                            (local.get $who)
                            (local.get $target)
                            (local.get $index))))
-           (array.set $Array (local.get $fields)
+           (call $struct-set/raw (local.get $struct)
                       (i32.add (local.get $skip) (local.get $index))
                       (local.get $val))
 
@@ -6044,6 +6041,21 @@
                        (ref.func $struct-field-accessor/specialized)
                        (local.get $free)))
 
+     ;; $struct-fields/array : Struct -> Array
+     ;;   Provide the authoritative array to consumers that require contiguous fields.
+     (func $struct-fields/array (param $s (ref $Struct)) (result (ref $Array))
+           (struct.get $Struct $fields (local.get $s)))
+
+     ;; $struct-ref/raw : Struct i32 -> eq
+     ;;   Read an absolute field index after the caller has checked the receiver and offset.
+     (func $struct-ref/raw (param $s (ref $Struct)) (param $i i32) (result (ref eq))
+           (array.get $Array (call $struct-fields/array (local.get $s)) (local.get $i)))
+
+     ;; $struct-set/raw : Struct i32 eq -> void
+     ;;   Write an absolute field index with mutability enforced by the checked callers.
+     (func $struct-set/raw (param $s (ref $Struct)) (param $i i32) (param $v (ref eq))
+           (array.set $Array (call $struct-fields/array (local.get $s)) (local.get $i) (local.get $v)))
+
      (func $struct-field-accessor/specialized (type $UnaryClosureCode)
            (param $clos   (ref $Closure))
            (param $target (ref eq))
@@ -6057,7 +6069,6 @@
            (local $super-count       i32)
            (local $field-index       i32)
            (local $struct            (ref $Struct))
-           (local $fields            (ref $Array))
            (local $who               (ref eq))
 
            (local.set $free              (struct.get $ArrayClosure $free (ref.cast (ref $ArrayClosure) (local.get $clos))))
@@ -6089,8 +6100,7 @@
                            (local.get $who)
                            (local.get $expected-contract)
                            (local.get $target))))
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
-           (array.get $Array (local.get $fields)
+           (call $struct-ref/raw (local.get $struct)
                       (i32.add (local.get $super-count) (local.get $field-index))))
      )))
 
@@ -7782,7 +7792,7 @@
                     (then (local.set $super-type (ref.cast (ref $StructType) (local.get $super)))
                           (local.set $super-count
                                      (struct.get $StructType $field-count (local.get $super-type)))))
-                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                (local.set $fields (call $struct-fields/array (local.get $struct)))
                 (local.set $abs-index (i32.add (local.get $super-count) (local.get $idx)))
                 (local.set $target (array.get $Array (local.get $fields) (local.get $abs-index)))
                 (if (ref.eq (call $procedure? (local.get $target))
@@ -7921,7 +7931,7 @@
                      (local.set $super-count
                                 (struct.get $StructType $field-count
                                             (local.get $super-type)))))
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+           (local.set $fields (call $struct-fields/array (local.get $struct)))
            (local.set $abs-index (i32.add (local.get $super-count) (local.get $idx)))
            (if (i32.ge_u (local.get $abs-index) (array.len (local.get $fields)))
                (then (return (global.get $false) (i32.const 0))))
@@ -8109,7 +8119,7 @@
                                  (local.get $args3)
                                  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $fallback))))))
 
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+           (local.set $fields (call $struct-fields/array (local.get $struct)))
            (local.set $checker-raw
                       (array.get $Array (local.get $fields) (i32.const 0)))
            (if (ref.eq (call $procedure? (local.get $checker-raw))

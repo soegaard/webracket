@@ -439,8 +439,8 @@
 
                (if (ref.eq (local.get $t1) (local.get $t2))
                    (then
-                    (local.set $a1  (struct.get $Struct $fields (local.get $s1)))
-                    (local.set $a2  (struct.get $Struct $fields (local.get $s2)))
+                    (local.set $a1  (call $struct-fields/array (local.get $s1)))
+                    (local.set $a2  (call $struct-fields/array (local.get $s2)))
                     (local.set $len (array.len (local.get $a1)))
                     (local.set $i   (i32.const 0))
                     (block $done

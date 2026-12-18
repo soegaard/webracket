@@ -134,3 +134,27 @@
              (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
                (child 1 2 3))))
      '(7 42 11 8 11 arity))))
+
+(module+ test
+  (test-case "field access agrees across inherited offsets, reflection and aliases"
+    (check-program
+     '((struct parent (x) #:transparent #:mutable)
+       (struct child parent (y z) #:transparent #:mutable)
+       (struct large child (q) #:transparent #:mutable)
+       (define a (child 1 2 3))
+       (define b (large 2 3 4 5))
+       (define same a)
+       (set-parent-x! a 7)
+       (set-child-y! same 200)
+       (set-child-z! b 42)
+       (define before (list (parent-x a) (child-y a) (child-z a) (child-z b)))
+       (define snap (struct->vector a))
+       (set-child-z! a 'ok)
+       (set-parent-x! same 100)
+       (define other (apply child '(100 200 ok)))
+       (list before snap (child-z same) (parent-x a) (large-q b)
+             (equal? a other) (eq? a same)
+             (= (equal-hash-code a) (equal-hash-code other))
+             (struct->vector same)))
+     '((7 200 3 42) #(struct:child 7 200 3) ok 100 5 #t #t #t
+       #(struct:child 100 200 ok)))))

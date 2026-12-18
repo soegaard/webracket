@@ -312,7 +312,7 @@
           (if (i32.eqz (local.get $ok))
               (then (call $raise-argument-error:srcloc-expected (local.get $who) (local.get $v))
                     (unreachable)))
-          (struct.get $Struct $fields (local.get $struct)))
+          (call $struct-fields/array (local.get $struct)))
 
     (func $srcloc-source (type $Prim1)
           (param $loc (ref eq))

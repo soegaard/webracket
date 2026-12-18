@@ -483,7 +483,7 @@
                                                   (local.set $super-count
                                                              (struct.get $StructType $field-count
                                                                          (local.get $super-type)))))
-                                             (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                                             (local.set $fields (call $struct-fields/array (local.get $struct)))
                                              (local.set $abs-index (i32.add (local.get $super-count) (local.get $idx)))
                                              (return (array.get $Array (local.get $fields) (local.get $abs-index))))
                                        (else (if (ref.eq (call $procedure? (local.get $prop-val))

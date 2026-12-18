@@ -1206,7 +1206,7 @@
                (local $fields (ref $Array))
 
                (local.set $struct (call $exn-ensure (global.get $symbol:exn-message) (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 0)))
 
          ;; exn-continuation-marks : exn -> continuation-mark-set?
@@ -1220,7 +1220,7 @@
                (local.set $struct (call $exn-ensure
                                             (global.get $symbol:exn-continuation-marks)
                                             (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 1)))
 
          ;; ---
@@ -1288,7 +1288,7 @@
                           (call $exn:break-ensure
                                 (global.get $symbol:exn:break-continuation)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; exn:break:hang-up : string? continuation-mark-set? continuation? -> exn:break:hang-up
@@ -2189,7 +2189,7 @@
                           (call $exn:fail:contract:variable-ensure
                                 (global.get $symbol:exn:fail:contract:variable-id)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; Kernel exception fail:read struct type descriptor cache
@@ -2521,7 +2521,7 @@
                           (call $exn:fail:read-ensure
                                 (global.get $symbol:exn:fail:read-srclocs)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; exn:srclocs? : any/c -> boolean?
@@ -3258,7 +3258,7 @@
                           (call $exn:fail:filesystem:errno-ensure
                                 (global.get $symbol:exn:fail:filesystem:errno-errno)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; Kernel exception fail:filesystem:missing-module struct type descriptor cache
@@ -3425,7 +3425,7 @@
                           (call $exn:fail:filesystem:missing-module-ensure
                                 (global.get $symbol:exn:fail:filesystem:missing-module-path)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; Kernel exception fail:network struct type descriptor cache
@@ -3708,7 +3708,7 @@
                           (call $exn:fail:network:errno-ensure
                                 (global.get $symbol:exn:fail:network:errno-errno)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; Kernel exception fail:out-of-memory struct type descriptor cache
@@ -4395,7 +4395,7 @@
                           (call $exn:fail:syntax-ensure
                                 (global.get $symbol:exn:fail:syntax-exprs)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 2)))
 
          ;; exn:fail:syntax:missing-module : string? continuation-mark-set? (listof syntax?) any/c -> exn:fail:syntax:missing-module
@@ -4479,7 +4479,7 @@
                           (call $exn:fail:syntax:missing-module-ensure
                                 (global.get $symbol:exn:fail:syntax:missing-module-path)
                                 (local.get $v)))
-               (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+               (local.set $fields (call $struct-fields/array (local.get $struct)))
                (array.get $Array (local.get $fields) (i32.const 3)))
 
          ;; exn:fail:syntax:unbound : string? continuation-mark-set? (listof syntax?) -> exn:fail:syntax:unbound

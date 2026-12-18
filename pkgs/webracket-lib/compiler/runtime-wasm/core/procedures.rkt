@@ -2905,7 +2905,7 @@
            (local.set $struct (call $arity-at-least-unwrap
                                      (global.get $symbol:arity-at-least-value)
                                      (local.get $v)))
-           (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+           (local.set $fields (call $struct-fields/array (local.get $struct)))
            (array.get $Array (local.get $fields) (i32.const 0)))
 
      (func $procedure-arity-entry->marker/i32
@@ -2926,7 +2926,7 @@
            (if (ref.eq (call $arity-at-least? (local.get $v)) (global.get $true))
                (then
                 (local.set $struct (call $arity-at-least-unwrap (local.get $who) (local.get $v)))
-                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                (local.set $fields (call $struct-fields/array (local.get $struct)))
                 (local.set $value  (array.get $Array (local.get $fields) (i32.const 0)))
                 (local.set $value-i32
                            (call $exact-nonnegative-integer->i32/saturating
@@ -3006,7 +3006,7 @@
                 (local.set $struct (call $arity-at-least-unwrap
                                          (local.get $who)
                                          (local.get $arity)))
-                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                (local.set $fields (call $struct-fields/array (local.get $struct)))
                 (local.set $value (array.get $Array (local.get $fields) (i32.const 0)))
                 (local.set $value-i32
                            (call $exact-nonnegative-integer->i32/saturating
@@ -3071,7 +3071,7 @@
                                               (local.get $who)
                                               (local.get $entry)))
                              (local.set $fields
-                                        (struct.get $Struct $fields
+                                        (call $struct-fields/array
                                                     (local.get $struct)))
                              (local.set $value
                                         (array.get $Array
@@ -3215,7 +3215,7 @@
                 (local.set $struct (call $arity-at-least-unwrap
                                          (global.get $symbol:procedure-arity-includes?)
                                          (local.get $a)))
-                (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                (local.set $fields (call $struct-fields/array (local.get $struct)))
                 (local.set $value  (array.get $Array (local.get $fields) (i32.const 0)))
                 (return
                  (i32.le_s (call $integer-compare/i32

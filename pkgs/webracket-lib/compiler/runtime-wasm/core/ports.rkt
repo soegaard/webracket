@@ -678,7 +678,7 @@
                       (local.set $idx
                                  (i32.shr_u (i31.get_u (ref.cast (ref i31) (local.get $prop-val)))
                                             (i32.const 1)))
-                      (local.set $fields (struct.get $Struct $fields (local.get $struct)))
+                      (local.set $fields (call $struct-fields/array (local.get $struct)))
                       (if (i32.ge_u (local.get $idx) (array.len (local.get $fields)))
                           (then (return (global.get $false))))
                       (local.set $v (array.get $Array (local.get $fields) (local.get $idx))))

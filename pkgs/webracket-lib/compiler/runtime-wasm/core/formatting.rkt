@@ -2370,7 +2370,7 @@
 
                (local.set $type   (struct.get $Struct     $type   (local.get $s)))
                (local.set $name   (struct.get $StructType $name   (local.get $type)))
-               (local.set $fields (struct.get $Struct     $fields (local.get $s)))
+               (local.set $fields (call $struct-fields/array (local.get $s)))
                (local.set $n      (array.len (local.get $fields)))
                (local.set $cw-name
                           (ref.cast (ref $Symbol)
