@@ -9,7 +9,21 @@
     (thunk)
     #f))
 
+;; flvector-snapshot : flvector? -> (-> flonum?)
+;;   Check that a load occurs before a mutation, even when the value escapes.
+(define (flvector-snapshot v)
+  (define old (unsafe-flvector-ref v 0))
+  (define x (unsafe-flvector-ref v 1))
+  (unsafe-flvector-set! v 0 17.0)
+  (unsafe-flvector-set! v 1 (fl+ old (flsqrt (fl* x x))))
+  (lambda () old))
+
 (list
+ (list "private arithmetic and escaping snapshot"
+       (let* ([v (flvector -0.0 -3.0)] [saved (flvector-snapshot v)])
+         (and (eqv? (saved) -0.0)
+              (= (flvector-ref v 0) 17.0)
+              (= (flvector-ref v 1) 3.0))))
  (list "unsafe scalar comparison repro"
        (unsafe-fl< -1.0 0.0) (unsafe-fl> 1.0 0.0)
        (not (unsafe-fl< -0.0 0.0)) (not (unsafe-fl> -0.0 0.0))

@@ -18868,6 +18868,7 @@
          "private/affine-calls.rkt"
          "private/unboxed-arithmetic.rkt"
          "private/guarded-arithmetic.rkt"
+         "private/unboxed-flvector.rkt"
          "private/private-record.rkt"
          "private/multiple-results.rkt"
          "private/numeric-loops.rkt"
@@ -19650,6 +19651,7 @@
     (define preserve-allocation-probes?
       (or (current-debug-allocations?) (current-debug-procedures?)))
     (define has-flonum-literal? #f)
+    (define has-unsafe-flvector-read? #f)
     (define affine-producers (make-hasheq))
     (define combined-products (make-hasheq))
     (define scalar-loops (make-hasheq))
@@ -21274,6 +21276,7 @@
                                (global.get ,(program-primitive-global-name sym)))
                      (i32.const ,(length aes)))))
 
+     (when (eq? sym 'unsafe-flvector-ref) (set! has-unsafe-flvector-read? #t))
      (define spec (primitive-inline-spec-ref sym))
      (define generic-work
        (cond
@@ -23311,9 +23314,13 @@
              (not (current-debug-procedures?)))
         (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains diagnostic-dls approve-record?)))
         diagnostic-dls))
+  (define flvector-dls
+    (if (and has-unsafe-flvector-read? (not preserve-allocation-probes?))
+        (time-gen "flvector-locals" (λ () (specialize-flvector-locals chain-dls)))
+        chain-dls))
   (define numeric-dls
     (time-gen "uniform-fixnum-operands"
-      (λ () (specialize-uniform-fixnums chain-dls diagnostic-tms diagnostic-entry))))
+      (λ () (specialize-uniform-fixnums flvector-dls diagnostic-tms diagnostic-entry))))
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
       (λ () (specialize-vector-indices numeric-dls diagnostic-tms diagnostic-entry))))
