@@ -1866,6 +1866,22 @@
                      (expt 2 -3) (expt 2.0 3) (expt 9 1/2)
                      (expt 2 129) (expt 16 60)))))
         (check-equal? (length (regexp-match* #rx"call [$]expt " wat)) 7))
+      (test-case "exact powers dispatch both products through binary multiplication"
+        (define program
+          '(let ()
+             (define (powers x)
+               (map (lambda (k)
+                      (with-handlers ([exn:fail:contract:divide-by-zero? (lambda (_) 'zero)])
+                        (expt x k)))
+                    '(-4 -3 -2 -1 0 1 2 3 4 5 8 13)))
+             (map powers '(0 1 -1 2 -2 17 536870911 536870912 -536870912 -536870913
+                           4294967296 18446744073709551617 2/3 -5/7 -536870913/17))))
+        (void (check-program work "exact-powers-split" program))
+        (define wat (check-program work "exact-powers-full" program #f))
+        (define body
+          (car (string-split (cadr (string-split wat "(func $exact-rational-expt/integer ")) "(func ")))
+        (check-equal? (length (regexp-match* #rx"[(]call [$][*]/2 " body)) 2)
+        (check-false (string-contains? body "$exact-rational-mul/2")))
       (test-case "exact comparison uses canonical bignum signs without boxing fixnums"
         (define program
           '(let ()

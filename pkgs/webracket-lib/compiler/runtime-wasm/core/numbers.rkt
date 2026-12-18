@@ -958,6 +958,8 @@
                    (local.set $e (local.get $exp))))
               (local.set $factor (local.get $base))
               (local.set $result (ref.i31 (i32.const 2)))
+              ;; $*/2 keeps integer products on the integer paths and still
+              ;; cross-cancels when either operand is a fraction.
               (block $done
                      (loop $loop
                            (br_if $done
@@ -966,7 +968,7 @@
                                 (call $integer-even?/i32 (local.get $e)))
                                (then
                                 (local.set $result
-                                           (call $exact-rational-mul/2
+                                           (call $*/2
                                                  (local.get $result)
                                                  (local.get $factor)))))
                            (call $integer-divmod (local.get $e) (ref.i31 (i32.const 4)))
@@ -975,7 +977,7 @@
                            (br_if $done
                                   (call $integer-zero?/i32 (local.get $e)))
                            (local.set $factor
-                                      (call $exact-rational-mul/2
+                                      (call $*/2
                                             (local.get $factor)
                                             (local.get $factor)))
                            (br $loop)))
