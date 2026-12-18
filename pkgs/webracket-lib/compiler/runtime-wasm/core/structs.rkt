@@ -5421,9 +5421,10 @@
                        (local.get $free)))
 
      (func $struct-mutator/specialized ; closure code
-           (type $ClosureCode)
+           (type $BinaryClosureCode)
            (param $clos (ref $Closure))
-           (param $args (ref $Args))
+           (param $target (ref eq))
+           (param $val (ref eq))
            (result (ref eq))
 
            (local $free           (ref $Free))
@@ -5434,9 +5435,7 @@
            (local $super-count    i32)
            (local $index          i32)
 
-           (local $target   (ref eq))      ; args[0]
            (local $struct   (ref $Struct))
-           (local $val      (ref eq))      ; args[1]
            (local $fields   (ref $Array))
            (local $skip     i32)
            (local $who      (ref eq))
@@ -5458,16 +5457,13 @@
                                        (i32.const 1)))
            (local.set $skip           (local.get $super-count))
 
-           ;; --- Get arguments ---
-           (local.set $target (array.get $Args (local.get $args) (i32.const 0)))
+           ;; --- Validate the target ---
            (if (i32.eqz (ref.test (ref $Struct) (local.get $target)))
                (then (call $raise-argument-error1
                            (local.get $who)
                            (local.get $expected-contract)
                            (local.get $target))))
            (local.set $struct (ref.cast (ref $Struct) (local.get $target)))
-
-           (local.set $val (array.get $Args (local.get $args) (i32.const 1)))
 
            ;; --- Type check ---
            ;; Is $struct a subtype of $std
@@ -5503,7 +5499,6 @@
 
            ;; --- Return #<void> ---
            (global.get $void))
-
 
      (func $build-structure-field-mutator-name
            ; Builds set-<struct-name>-<field-name>!

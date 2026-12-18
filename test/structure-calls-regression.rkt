@@ -62,3 +62,20 @@
              (attempt (lambda () (b 1 2)))
              (attempt (lambda () (c 1 2 3)))))
      '(42 arity arity arity))))
+
+(module+ test
+  (test-case "field mutators retain their identity, receiver checks and generic entry"
+    (check-program
+     '((struct p (x) #:mutable)
+       (struct c p (y) #:mutable)
+       (define v (c 1 2))
+       (define (update! setter value) (setter v value))
+       (define changed (update! set-p-x! 3))
+       (apply set-c-y! (list v 4))
+       (list (void? changed) (p-x v) (c-y v)
+             (struct-mutator-procedure? set-p-x!) (procedure-arity set-p-x!)
+             (with-handlers ([exn:fail:contract? (lambda (_) 'receiver)])
+               (set-c-y! (p 0) 7))
+             (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+               (set-p-x! v))))
+     '(#t 3 4 #t 2 receiver arity))))

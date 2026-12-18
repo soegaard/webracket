@@ -861,11 +861,11 @@
       (check-regexp-match #rx"[(]return_call [$]dispatch-ternary " wat)
       (check-regexp-match #rx"[(]return_call_ref [$]TernaryClosureCode " wat))
 
-    (test-case (format "structure predicates and field accessors take unary operands ~a" lane)
+    (test-case (format "structure procedures use scalar operands ~a" lane)
       (define source (build-path work "unary-structures.rkt"))
       (write-program source
         '(let ()
-           (struct point (x))
+           (struct point (x) #:mutable)
            (struct colored point (color))
            (define p (point 5))
            (define c (colored 7 'blue))
@@ -880,10 +880,12 @@
            (let* ([yes (point? c)] [no (colored? p)] [other (point? 42)]
                   [x (point-x c)] [color (colored-color c)] [field (get-second item)]
                   [unary (webracket-debug-allocation-counters)]
+                  [changed (set-point-x! c 8)]
+                  [updated (webracket-debug-allocation-counters)]
                   [indexed (indexed-ref item 0)]
                   [both (webracket-debug-allocation-counters)])
              (webracket-debug-invoke-budget! 0)
-             (list unary both yes no other x color field indexed
+             (list unary updated both (void? changed) yes no other x color field indexed
                    (map point-x (list p c)) (apply colored-color (list c))
                    (apply point? (list c)) (procedure-arity indexed-ref)
                    (procedure-arity get-second)
@@ -899,11 +901,13 @@
         (compile-and-run source (build-path work (format "unary-structures-~a" lane))
                          cache lane #t #:extra-flags '("--debug-procedures")))
       (check-equal? status 0 stderr)
-      (match-define (list* unary both results) (read (open-input-string stdout)))
+      (match-define (list* unary updated both results) (read (open-input-string stdout)))
       (check-equal? (second (assq 'arg-arrays unary)) 0)
       (check-equal? (second (assq 'invocations unary)) 6)
+      (check-equal? (second (assq 'arg-arrays updated)) 0)
+      (check-equal? (second (assq 'invocations updated)) 7)
       (check-equal? (second (assq 'arg-arrays both)) 1)
-      (check-equal? results '(#t #f #f 7 blue 20 10 (5 7) blue #t 2 1 wrong-type missing extra indexed)))
+      (check-equal? results '(#t #t #f #f 7 blue 20 10 (5 8) blue #t 2 1 wrong-type missing extra indexed)))
 
     (test-case (format "direct scalar arguments and checked fallbacks ~a" lane)
       (define source (build-path work "direct-arguments.rkt"))

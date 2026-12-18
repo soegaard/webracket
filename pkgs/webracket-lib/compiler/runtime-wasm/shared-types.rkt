@@ -581,7 +581,9 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
-                       (field $code   (ref $ClosureCode))
+                       ;; Indexed mutators use $ClosureCode, field-specific
+                       ;; mutators use $BinaryClosureCode.
+                       (field $code   (ref func))
                        (field $free   (ref $Free)))))
 
           (type $StructTypeProperty

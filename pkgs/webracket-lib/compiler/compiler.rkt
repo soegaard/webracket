@@ -20350,6 +20350,20 @@
              ,(plain-constructor-call args)
              ,(dispatch-fallback args)))
 
+    ;; scalar-dispatch-probes : symbol? -> (listof datum?)
+    ;;   Keep unary probes and count runtime mutators that bypass $invoke-closure.
+    ;;   Generated binary code already records its own invocation.
+    (define (scalar-dispatch-probes type)
+      (define tick '((global.set $debug-current-procedure (local.get $proc))
+                     (call $debug-invoke-tick)))
+      (cond
+        [(not (current-debug-procedures?)) '()]
+        [(eq? type '$UnaryClosureCode) tick]
+        [(eq? type '$BinaryClosureCode)
+         `((if (ref.test (ref $StructMutatorProcedure) (local.get $clos))
+               (then ,@tick)))]
+        [else '()]))
+
     ;; dispatch-function : symbol? symbol? (listof symbol?) -> datum?
     ;;   Tail-call matching scalar code. Pack only the generic fallback.
     (define (dispatch-function label type params)
@@ -20372,12 +20386,7 @@
                   (local.set $code (struct.get $Closure $code (local.get $clos)))
                   (if (ref.test (ref ,type) (local.get $code))
                       (then
-                       ;; Generated code already enters a body with its
-                       ;; own probe. Preserve the existing unary probe policy.
-                       ,@(if (and (eq? type '$UnaryClosureCode) (current-debug-procedures?))
-                             '((global.set $debug-current-procedure (local.get $proc))
-                               (call $debug-invoke-tick))
-                             '())
+                       ,@(scalar-dispatch-probes type)
                        (return_call_ref ,type (local.get $clos) ,@args
                                         (ref.cast (ref ,type) (local.get $code)))))))
              ,@(primitive-dispatch type args)
