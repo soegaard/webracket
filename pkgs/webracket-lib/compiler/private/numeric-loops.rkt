@@ -367,7 +367,7 @@
   ;;   Visit surviving calls only after unboxing has seen the original operators.
   ;;   The enclosing compiler has already emitted the earlier loop helpers.
   (define (rewrite-fixnums body mode)
-    (define hints (if (eq? mode 'binary) (arithmetic-hints body) (hasheq)))
+    (define hints (if (eq? mode 'steps) (hasheq) (arithmetic-hints body)))
     ;; walk : datum? [(or/c #f symbol?)] -> datum?
     ;;   Retain the destination only for the immediate right-hand side.
     (define (walk w [dest #f])
@@ -377,6 +377,9 @@
          (match w
            [(list (and store (or 'local.set 'local.tee)) name rhs)
             (list store name (walk rhs name))]
+           [(list 'call '$</2 (and a (list 'local.get _)) (? fixnum-literal? b))
+            #:when (eq? mode 'recursive-lt)
+            (inline-recursive-lt a b)]
            [(list (and kind (or 'call 'return_call)) (and op (or '$+/2 '$-/2 '$*/2)) x y)
             (define a (walk x))
             (define b (walk y))
@@ -1178,6 +1181,7 @@
     (define shared-reads 0)
     (define indexed-reads 0)
     (define late-mode #f)
+    (define unit-step? #f)
     (define arithmetic-sites 0)
     (let scan ([x f])
       (when (pair? x)
@@ -1193,6 +1197,7 @@
             [($+/2 $-/2)
              (cond
                [(equal? (cadddr x) one)
+                (set! unit-step? #t)
                 (if (eq? (cadr x) '$+/2)
                     (set! increments (add1 increments))
                     (set! decrements (add1 decrements)))
@@ -1254,7 +1259,15 @@
     (when (and (>= arithmetic-sites 2) (member '(result (ref eq)) (cddr f)))
       (hash-set! (hash-ref! used 'fixnum-regions make-hasheq) name #t))
     (when late-mode
-      (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name late-mode))
+      ;; Limit code growth to a single comparison in a non-tail scalar
+      ;; recurrence. A unit step suggests integer arithmetic but proves
+      ;; nothing about the operand. Recheck the surviving call and its tags.
+      (define inline?
+        (and self-call? (not self-tail?) unit-step? (eq? late-mode 'binary)
+             (not flonum-seed?) (zero? indexed-reads) (zero? shared-reads)
+             (hash-has-key? scalar-prefixes name) (= 1 (hash-ref lt-counts name 0))))
+      (hash-set! (hash-ref! used 'late-arithmetic make-hasheq) name
+                 (if inline? 'recursive-lt late-mode)))
     (when (and local-product? flonum-seed? (not instrumented?))
       (hash-set! (hash-ref! used 'product-updates make-hasheq) name #t))
     ;; Direct-call specialization can already have redirected some reads

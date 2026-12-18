@@ -1603,6 +1603,41 @@
         (check-false (inline? '$+/2 '(local.get $m)))
         (for ([p '(0 -2 31 1073741824)])
           (check-false (inline? '$+/2 `(ref.i31 (i32.const ,p))))))
+      (test-case "direct scalar recursion compares signed fixnums and keeps the numeric fallback"
+        (define wat
+          (check-program work "recursive-literal"
+            '(let ()
+               (define (sum n)
+                 (if (< n 2) n (+ n (sum (- n 1)))))
+               (list (sum -536870912) (sum -536870913) (sum 1) (sum 2)
+                     (sum 6) (sum 5/2) (sum 3.5)))))
+        (check-regexp-match #rx"[(]i32.lt_s [(]i31.get_s " wat)
+        (check-regexp-match #rx"[(]call [$]</2 " wat))
+      (test-case "inline only a single stable comparison in an uninstrumented scalar recurrence"
+        (define x '(local.get $x))
+        (define one '(ref.i31 (i32.const 2)))
+        (define test `(call $</2 ,x ,one))
+        ;; inline? : datum? [list? hash?] -> boolean?
+        ;;   Run discovery and the late rewrite with a configurable comparison.
+        (define (inline? condition [extra '()] [entries (hasheq '$walk 1)])
+          (define used (make-hasheq))
+          (define forms
+            `((func $walk (result (ref eq))
+                (local.set $flag ,condition) ,@extra
+                (local.set $next (call $-/2 ,x ,one))
+                (local.set $r (call $walk (local.get $next)))
+                (return_call $+/2 ,x (local.get $r)))))
+          (define fs (specialize-recursive-arithmetic forms used entries))
+          (regexp-match? #rx"[(]i32.lt_s " (format "~s" (specialize-late-arithmetic fs used))))
+        (check-true (inline? test))
+        (check-false (inline? test '() (hasheq)))
+        (check-false (inline? test `((drop ,test))))
+        (check-false (inline? `(call $</2 (call $effect) ,one)))
+        (check-false (inline? `(call $</2 ,x (local.get $limit))))
+        (for ([bits '(31 1073741824 -1073741826)])
+          (check-false (inline? `(call $</2 ,x (ref.i31 (i32.const ,bits))))))
+        (for ([debug (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug #t]) (check-false (inline? test)))))
       (test-case "a single recursive comparison with a literal needs no helper"
         (define wat
           (check-program work "recursive-arithmetic"
