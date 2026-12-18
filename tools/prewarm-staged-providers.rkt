@@ -16,7 +16,7 @@
 ;;   racket tools/prewarm-staged-providers.rkt \
 ;;     --provider-cache-dir path/to/provider-cache \
 ;;     --runtime-provider-cache-dir path/to/runtime-provider-cache \
-;;     --mode read
+;;     --mode read-compiled
 ;;
 ;; It prints the prewarmed mode and cache path. The selected artifacts are
 ;; written into the cache, and repeated runs reuse the existing artifacts unless
@@ -152,6 +152,36 @@
                                       #:owner 'prewarm-expander-read)
   ((driver-ref 'read-provider-forms) #:public-aliases? #t
                                     #:owner 'prewarm-expander-read))
+
+(define-runtime-path cli-module-path "../pkgs/webracket-lib/compiler/cli-lib.rkt")
+
+;; prewarm-compiled-reader! : path? path? boolean? boolean? -> void?
+;;   Use a real Node client so the driver owns the interface, keys and locks.
+(define (prewarm-compiled-reader! cache-dir runtime-dir force? verbose?)
+  (define parse (dynamic-require cli-module-path 'parse-webracket-cli))
+  (define run   (dynamic-require cli-module-path 'run-webracket-cli-command))
+  (define work  (make-temporary-file "reader-prewarm-~a" 'directory (tool-temp-dir)))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define source (build-path work "reader.rkt"))
+      (write-to-file '(let () (read (open-input-string "42"))) source)
+      (define args
+        (append (list "--split-runtime" "--no-stdlib" "--no-io-format-provider"
+                      "--expander-read-provider" "--no-expander-read-syntax-provider"
+                      "--provider-cache-dir" (path->string cache-dir)
+                      "--runtime-provider-cache-dir" (path->string runtime-dir)
+                      "--dest" (path->string work))
+                (if force? '("--force-provider-cache-refresh") '())
+                (if verbose? '("--verbose" "--timings") '())
+                (list (path->string source))))
+      (define status
+        (parameterize ([current-directory repo-root])
+          (run (parse (list->vector args)))))
+      (unless (and (zero? status)
+                   (= 1 (length (content-sidecar-paths work "webracket-providers"))))
+        (error 'prewarm-compiled-reader! "expected a split reader provider (exit ~a)" status)))
+    (lambda () (delete-directory/files work))))
 
 ;; prewarm-io-format-provider! : -> any/c
 ;;   Populate the public io/format provider cache used by script compiles.
@@ -464,6 +494,9 @@
              (not (memq mode '(module-bridge provider-runtime))))
     (raise-user-error 'prewarm-staged-providers!
                       "--source requires --mode module-bridge or provider-runtime"))
+  (when (and (eq? mode 'read-compiled) (or core-only? (not (eq? host 'node))))
+    (raise-user-error 'prewarm-staged-providers!
+                      "--mode read-compiled requires the default Node split runtime"))
   (when (and core-only?
              (eq? mode 'provider-runtime))
     (raise-user-error 'prewarm-staged-providers!
@@ -499,6 +532,8 @@
                       [(driver-ref 'current-provider-cache-force?) force?]
                       [(driver-ref 'current-provider-cache-verbose?) verbose?])
          (prewarm-regexp-provider!))]
+      ['read-compiled
+       (prewarm-compiled-reader! cache-dir runtime-cache-dir force? verbose?)]
       ['read
        (parameterize ([(driver-ref 'current-provider-cache-dir) cache-dir]
                       [(driver-ref 'current-provider-cache-force?) force?]
@@ -545,10 +580,10 @@
 (define (parse-mode s)
   (define mode
     (string->symbol s))
-  (unless (memq mode '(regexp read io-format module-bridge all split-runtime provider-runtime))
+  (unless (memq mode '(regexp read read-compiled io-format module-bridge all split-runtime provider-runtime))
     (raise-user-error
      'prewarm-staged-providers
-     (format "expected mode regexp, read, io-format, module-bridge, split-runtime, provider-runtime, or all; got ~a" s)))
+     (format "expected mode regexp, read, read-compiled, io-format, module-bridge, split-runtime, provider-runtime, or all; got ~a" s)))
   mode)
 
 ;; parse-host : string? -> symbol?
@@ -575,6 +610,12 @@
   (check-false (module-bridge-lang-line? "#lang webracket"))
   (check-false (module-bridge-lang-line? "#lang racket/base"))
   (check-false (module-bridge-lang-line? 'not-a-line))
+  (check-eq? (parse-mode "read-compiled") 'read-compiled)
+  (for ([host '(browser node)])
+    (check-exn #rx"default Node split runtime"
+               (lambda ()
+                 (prewarm-staged-providers! "." "." 'read-compiled host
+                                            #f #f (eq? host 'node) #f #f))))
   (check-eq? (parse-mode "provider-runtime") 'provider-runtime))
 
 
@@ -604,7 +645,7 @@
     "Write stable runtime-provider artifacts to <dir>."
     (set! runtime-provider-cache-dir dir)]
    [("--mode") which
-    "Prewarm one of: regexp, read, io-format, module-bridge, split-runtime, provider-runtime, all."
+    "Prewarm one of: regexp, read, read-compiled, io-format, module-bridge, split-runtime, provider-runtime, all."
     (set! mode (parse-mode which))]
    [("--host") which
     "Split-runtime target host: node or browser. Defaults to node."

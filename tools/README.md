@@ -685,6 +685,24 @@ user program compile. By default, split-runtime prewarm targets Node output and
 runs the generated program; use `--host browser` when warming the browser
 runtime cache.
 
+Use `--mode read-compiled` to prepare the lowered regexp and reader forms
+and the compiled provider for plain Node scripts using `read`. For example,
+
+```sh
+racket -S pkgs tools/prewarm-staged-providers.rkt \
+  --mode read-compiled \
+  --provider-cache-dir local/providers \
+  --runtime-provider-cache-dir local/runtime
+```
+
+Use the same Racket installation and cache directories for later compiles.
+This mode compiles a temporary client with `--split-runtime --no-stdlib
+--no-io-format-provider --expander-read-provider --no-expander-read-syntax-provider`.
+It also warms the shared runtime. The driver validates cache entries as usual,
+so other export sets or compiler settings can require a separate build.
+Use `--verbose` for timings and cache decisions or `--force` to refresh.
+The `read` and `all` modes still stop at lowered forms for the reader.
+
 Repeated split-runtime prewarm first checks the cached runtime wasm and
 split-boundary metadata directly; when both match, it skips the dummy compile.
 Use `--force` to rebuild the cached artifact anyway.
