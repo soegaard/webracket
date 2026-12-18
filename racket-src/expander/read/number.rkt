@@ -2,7 +2,7 @@
 (require racket/private/check
          racket/fixnum
          racket/extflonum
-         (only-in "webracket-fast.rkt" short-decimal)
+         (only-in "webracket-fast.rkt" short-decimal ascii-letter-start?)
          "parse-case.rkt"
          "parameter.rkt"
          ;; Used only to coerce strings to extflonums
@@ -48,15 +48,17 @@
   (unchecked-string->number s radix convert-mode decimal-mode single-mode))
 
 (define (unchecked-string->number s radix convert-mode decimal-mode single-mode)
-  (or (and (eqv? radix 10)
-           (eq? decimal-mode 'decimal-as-inexact)
-           (eq? single-mode 'double)
-           (short-decimal s))
-      (do-string->number s 0 (string-length s)
-                         radix #:radix-set? #f
-                         decimal-mode
-                         convert-mode
-                         single-mode)))
+  (define decimal? (eqv? radix 10))
+  (and (not (and decimal? (eq? convert-mode 'read) (ascii-letter-start? s)))
+       (or (and decimal?
+                (eq? decimal-mode 'decimal-as-inexact)
+                (eq? single-mode 'double)
+                (short-decimal s))
+           (do-string->number s 0 (string-length s)
+                              radix #:radix-set? #f
+                              decimal-mode
+                              convert-mode
+                              single-mode))))
 
 ;; ----------------------------------------
 

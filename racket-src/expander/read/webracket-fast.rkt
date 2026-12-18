@@ -2,7 +2,7 @@
 ;; Local reader helpers. See ../../READER.md before refreshing the upstream files.
 (require racket/fixnum)
 
-(provide short-decimal)
+(provide short-decimal ascii-letter-start?)
 
 ;; short-decimal : string? -> (or/c flonum? #f)
 ;;   Convert [+-]?[0-9]+[.][0-9]+ in decimal-as-inexact double mode.
@@ -34,3 +34,11 @@
                      [(and (char=? c #\.) (fx= scale 0) (fx< start i))
                       (loop (fx+ i 1) n 1)]
                      [else #f])]))))))
+
+;; ascii-letter-start? : string? -> boolean?
+;;   Recognize a token that cannot start a base-ten Racket number.
+(define (ascii-letter-start? s)
+  (and (positive? (string-length s))
+       (let ([v (char->integer (string-ref s 0))])
+         (or (and (fx<= 97 v) (fx<= v 122))   ; a-z
+             (and (fx<= 65 v) (fx<= v 90)))))) ; A-Z

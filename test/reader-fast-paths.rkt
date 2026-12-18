@@ -23,3 +23,14 @@
            [precision '(single double)])
       (check-equal? (staged:string->number "1.1" radix 'read mode precision)
                     (string->number "1.1" radix 'read mode precision)))))
+
+(module+ test
+  (test-case "only ASCII letters at the beginning rule out a decimal number"
+    (for ([i (in-range 128)])
+      (define s (string (integer->char i) #\1))
+      (check-equal? (ascii-letter-start? s) (char-alphabetic? (integer->char i)))
+      (check-equal? (staged:string->number s 10 'read) (string->number s 10 'read)))
+    (for ([s '("" "λ" "i" "Inf.0" "NaN.0" "a1" "#xdead" "+inf.0" "-i" "1e2")])
+      (check-equal? (staged:string->number s 10 'read) (string->number s 10 'read) s))
+    (check-equal? (staged:string->number "dead" 16 'read) #xdead)
+    (check-equal? (staged:string->number "Face" 16 'read) #xface)))

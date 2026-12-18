@@ -57,3 +57,21 @@ does the rounding. Negative zero must be returned explicitly.
 Keep tests for rounding, signed zero, the length boundary and fallback
 syntax in [reader-fast-paths.rkt](../test/reader-fast-paths.rkt) and the
 compiled [split reader test](../test/reader-script-split-regression.rkt).
+
+### 3. Reject impossible decimal candidates early
+
+Import `ascii-letter-start?` from the same helper into
+[unchecked-string->number](expander/read/number.rkt). For radix 10 and
+conversion mode `'read`, immediately return `#f` for an initial ASCII letter.
+The general parser's initial dispatch accepts a decimal digit, sign, dot or
+`#` prefix. A leading letter otherwise reaches `bad-digit`, which returns
+`#f` in this mode. This avoids launching either number parser for ordinary
+identifiers. Recheck that dispatch and the failure convention on every sync.
+
+Keep the check inside the number entry. This preserves the order of the
+reader's parameter-cache accesses. The existing
+[symbol-or-number.rkt](expander/read/symbol-or-number.rkt) still handles
+custom readtables, quoting, escaped characters, keywords, case conversion
+and constructing prefixed strings. For example, `#xface` starts with
+`#` when it reaches the number parser and `"face"` in radix 16 remains
+numeric. Signs still introduce infinities, NaNs and imaginary numbers.

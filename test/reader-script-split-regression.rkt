@@ -73,6 +73,12 @@
                         (eqv? (read p) 0.01)))
                "(#t #t #t #t #t)")
        provider)
+      (check-equal?
+       (build! "symbols"
+               '(let ([p (open-input-string "(alpha i A1 |123| #xface 1e2)")])
+                  (equal? (read p) '(alpha i A1 |123| 64206 100.0)))
+               "#t")
+       provider)
       (define log (open-output-string))
       (define warm-log (open-output-string))
       (parameterize ([current-error-port log] [current-output-port warm-log])
