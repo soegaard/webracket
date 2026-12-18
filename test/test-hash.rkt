@@ -32,6 +32,44 @@
        (list-subset-equal? xs ys)
        (list-subset-equal? ys xs)))
 
+;; immutable-walk-agrees? : immutable-hash? -> boolean?
+;;   Compare callback order and key identity with the public integer positions.
+(define (immutable-walk-agrees? h)
+  (define pos (hash-iterate-first h))
+  (define count 0)
+  (define ok? #t)
+  (define result
+    (hash-for-each h
+      (lambda (k v)
+        (set! ok? (and ok? pos
+                       (eq? k (hash-iterate-key h pos))
+                       (equal? v (hash-iterate-value h pos))
+                       (equal? v (hash-ref h k))))
+        (set! count (add1 count))
+        (set! pos (and pos (hash-iterate-next h pos)))
+        (values k v))))
+  (and ok? (not pos) (void? result) (= count (hash-count h))))
+
+;; immutable-walk-reentrant? : -> boolean?
+;;   Traverse distinct versions of a persistent tree from inside a callback.
+(define (immutable-walk-reentrant?)
+  (define outer (insert-range 48 (hasheq) (lambda (i) (* 8 i)) add1))
+  (define inner (hash-remove outer 16))
+  (define calls 0)
+  (hash-for-each outer
+    (lambda (k v)
+      (hash-for-each inner
+        (lambda (k2 v2)
+          (when (and (= v (hash-ref outer k)) (= v2 (hash-ref inner k2)))
+            (set! calls (add1 calls)))))))
+  (and (= calls (* 48 47))
+       (immutable-walk-agrees? outer)
+       (immutable-walk-agrees? inner)
+       (immutable-walk-agrees? (hash))
+       (immutable-walk-agrees? (hash (vector 33) 1 "key" 2))
+       (immutable-walk-agrees? (hasheqv 1 11 2 22))
+       (immutable-walk-agrees? (hashalw "key" 3 "foo" 4))))
+
 (define (collision/subtree-lookup-and-remove)
   (struct a (hash n)
     #:property prop:equal+hash
@@ -51,7 +89,10 @@
   (define ht3 (hash (a 1 0) #t
                     (a 33 0) #t))
   (define ht2* (hash-remove ht2 (a 1 2)))
-  (and (equal? (hash-count ht0) 1)
+  (and (immutable-walk-agrees? ht0)
+       (immutable-walk-agrees? ht1)
+       (immutable-walk-agrees? ht2)
+       (equal? (hash-count ht0) 1)
        (equal? (hash-count ht1) 2)
        (equal? (hash-count ht2) 3)
        (equal? (hash-count ht3) 2)
@@ -218,6 +259,8 @@
 (list
  (list "immutable hash upstream-derived HAMT regressions"
        (list
+        (list "immutable nested traversal and key identity"
+              (immutable-walk-reentrant?))
         (list "collision/subtree lookup and remove"
               (collision/subtree-lookup-and-remove))
         (list "shifted integer immutable stress"
