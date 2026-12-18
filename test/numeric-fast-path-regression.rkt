@@ -1851,6 +1851,21 @@
                    (calc -4 1/2) (calc 1+2i 2) (calc 536870912 0.5)
                    (invalid? (lambda () (+ #f 0))) (invalid? (lambda () (- 0 #t)))
                    (invalid? (lambda () (* 0 'bad))) (invalid? (lambda () (* #\a 0))))))))
+      (test-case "bounded exact powers become literals after primitive resolution"
+        (define wat
+          (check-program work "bounded-powers"
+            '(list (expt 2 50) (expt 2 100) (expt 640320 3)
+                   (expt -3 13) (expt 0 0) (expt 0 10) (expt 2 128)
+                   (let ([expt (lambda (x y) (- x y))]) (expt 2 100)))))
+        (check-false (regexp-match? #rx"call [$]expt " wat)))
+      (test-case "dynamic powers, non-integer cases and large powers keep their runtime calls"
+        (define wat
+          (check-program work "runtime-powers"
+            '(let ([v (vector 3 4)])
+               (list (expt (vector-ref v 0) 3) (expt 2 (vector-ref v 1))
+                     (expt 2 -3) (expt 2.0 3) (expt 9 1/2)
+                     (expt 2 129) (expt 16 60)))))
+        (check-equal? (length (regexp-match* #rx"call [$]expt " wat)) 7))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"

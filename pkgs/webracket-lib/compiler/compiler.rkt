@@ -10678,13 +10678,38 @@
       (nanopass-case (LFE3 Expr) arg
         [(λ ,s ,f ,e) #t]
         [else #f]))
+    ;; literal-integer : LFE3-Expr -> (or/c exact-integer? #f)
+    ;;   Extract an exact integer without evaluating the operand.
+    (define (literal-integer arg)
+      (nanopass-case (LFE3 Expr) arg
+        [(quote ,s ,d)
+         (define v (datum-value d))
+         (and (exact-integer? v) v)]
+        [else #f]))
+    ;; bounded-power : (listof LFE3-Expr) -> (or/c exact-integer? #f)
+    ;;   Bound both the host computation and the emitted integer before raising
+    ;;   a literal base to a nonnegative literal power.
+    (define (bounded-power args)
+      (and (= (length args) 2)
+           (let ([base (literal-integer (car args))]
+                 [power (literal-integer (cadr args))])
+             (and base power (<= 0 power 128)
+                  (<= (integer-length base) 128)
+                  (<= (* power (integer-length (abs base))) 256)
+                  (expt base power)))))
     ;; Prim : syntax? variable? (listof LFE3-Expr) -> LFE3-Expr
-    ;;   Skip the binding pass entirely in programs without literal pairs.
+    ;;   Fold bounded powers only after primitive resolution and flag literal
+    ;;   producer/consumer pairs for the binding pass.
     (define (Prim s x args)
-      (when (and (eq? (primitive-symbol x) 'call-with-values)
+      (define op (primitive-symbol x))
+      (define folded (and (eq? op 'expt) (bounded-power args)))
+      (when (and (eq? op 'call-with-values)
                  (= (length args) 2) (andmap literal? args))
         (set! candidates? #t))
-      (with-output-language (LFE3 Expr) `(primapp ,s ,x ,args ...))))
+      (with-output-language (LFE3 Expr)
+        (if folded
+            `(quote ,s ,(datum s folded))
+            `(primapp ,s ,x ,args ...)))))
   (Formals             : Formals             (F) -> Formals             ())
   (TopLevelForm        : TopLevelForm        (T) -> TopLevelForm        ())
   (ModuleLevelForm     : ModuleLevelForm     (M) -> ModuleLevelForm     ())
