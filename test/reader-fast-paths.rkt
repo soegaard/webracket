@@ -1,5 +1,9 @@
 #lang racket/base
 (require rackunit
+         (prefix-in staged: "../racket-src/expander/read/config.rkt")
+         (prefix-in staged: "../racket-src/expander/read/delimiter.rkt")
+         (prefix-in staged: "../racket-src/expander/read/parameter.rkt")
+         (prefix-in staged: "../racket-src/expander/read/readtable.rkt")
          (prefix-in staged: "../racket-src/expander/read/number.rkt")
          "../racket-src/expander/read/webracket-fast.rkt")
 
@@ -34,3 +38,25 @@
       (check-equal? (staged:string->number s 10 'read) (string->number s 10 'read) s))
     (check-equal? (staged:string->number "dead" 16 'read) #xdead)
     (check-equal? (staged:string->number "Face" 16 'read) #xface)))
+
+(module+ test
+  (test-case "fixed delimiters, read-cdot and readtable overrides"
+    (define rt
+      (staged:make-readtable #f #\a #\( #f #\; #\a #f #\b #\. #f
+                             #\! 'terminating-macro void
+                             #\) 'non-terminating-macro void))
+    (for ([cdot '(#f #t)])
+      (define cfg (staged:override-parameter staged:read-cdot (staged:make-read-config) cdot))
+      (for ([i (in-range 128)])
+        (check-equal? (staged:char-delimiter? (integer->char i) cfg)
+                      (or (and cdot (= i 46))
+                          (and (memv i '(9 10 11 12 13 32 34 39 40 41 44 59 91 93 96 123 125)) #t))
+                      (number->string i)))
+      (for ([c (list #\uFEFF #\u2003 eof)])
+        (check-true (staged:char-delimiter? c cfg)))
+      (check-false (staged:char-delimiter? #\λ cfg))
+      (check-true (staged:readtable-char-delimiter? rt #\a cfg))
+      (check-false (staged:readtable-char-delimiter? rt #\; cfg))
+      (check-equal? (staged:readtable-char-delimiter? rt #\b cfg) cdot)
+      (check-true (staged:readtable-char-delimiter? rt #\! cfg))
+      (check-false (staged:readtable-char-delimiter? rt #\) cfg)))))

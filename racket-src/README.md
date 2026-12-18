@@ -97,13 +97,13 @@ racket-src/expander/common/
 racket-src/expander/host/string-to-number.rkt
 racket-src/expander/read/
 racket-src/expander/read-provider-root.rkt
+racket-src/expander/read-syntax-provider-root.rkt
 ```
 
-The reader is staged as a provider candidate before replacing WebRacket's old
-stdlib reader. The copied `read/` tree is mostly self-contained, but it needs a
-small set of `expander/common/` helpers and the host `string-to-number` helper
-for number parsing. `read-provider-root.rkt` is WebRacket-local glue: it
-re-exports the upstream reader entry points under `webify-expander-*` names so
+The reader supplies the datum and syntax providers. The copied `read/`
+tree needs a small set of `expander/common/` helpers and the host
+`string-to-number` helper for number parsing. The local adapter
+`read-provider-root.rkt` re-exports entry points under `webify-expander-*` names so
 the demodularized linklet has Webify-owned exports and does not collide with
 existing public names such as `read` and `string->number`.
 

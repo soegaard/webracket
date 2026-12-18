@@ -1,7 +1,8 @@
 #lang racket/base
 (require "config.rkt"
          "readtable.rkt"
-         "parameter.rkt")
+         "parameter.rkt"
+         (only-in "webracket-fast.rkt" fixed-delimiter?))
 
 (provide readtable-char-delimiter?
          char-delimiter?)
@@ -13,22 +14,9 @@
   (cond
    [(eq? dc 'no-delimit) #f]
    [(not (char? dc)) #t]
-   [else
-    (or (char-whitespace? dc)
-        (char=? dc #\()
-        (char=? dc #\))
-        (char=? dc #\[)
-        (char=? dc #\])
-        (char=? dc #\{)
-        (char=? dc #\})
-        (char=? dc #\')
-        (char=? dc #\`)
-        (char=? dc #\,)
-        (char=? dc #\;)
-        (char=? dc #\")
-        (char=? dc #\uFEFF) ; treat BOM as comment-like whitespace
-        (and (char=? dc #\.)
-             (check-parameter read-cdot config)))]))
+   ;; WebRacket keeps the dynamic dot rule separate from the fixed table.
+   [(char=? dc #\.) (check-parameter read-cdot config)]
+   [else (fixed-delimiter? dc)]))
 
 (define (char-delimiter? c config)
   (readtable-char-delimiter? (read-config-readtable config) c config))

@@ -79,6 +79,12 @@
                   (equal? (read p) '(alpha i A1 |123| 64206 100.0)))
                "#t")
        provider)
+      (check-equal?
+       (build! "delimiters"
+               '(let ([p (open-input-string "(λ\u2003a.b[x] 'y; comment\n|a b|)")])
+                  (equal? (read p) '(λ a.b (x) (quote y) |a b|)))
+               "#t")
+       provider)
       (define log (open-output-string))
       (define warm-log (open-output-string))
       (parameterize ([current-error-port log] [current-output-port warm-log])

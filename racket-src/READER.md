@@ -6,6 +6,13 @@ Before these optimizations, all 39 files in `read/`, the seven staged
 `common/` helpers and `host/string-to-number.rkt` matched that revision
 byte for byte. The pre-optimization WebRacket commit is `47b56f3f6`.
 
+The goal is to reduce the cost of reading numbers and symbols in Wasm.
+The compiler change applies generally. Only two upstream source files
+have local edits, [number.rkt](expander/read/number.rkt) and
+[delimiter.rkt](expander/read/delimiter.rkt). All new parsing and table
+code lives in [webracket-fast.rkt](expander/read/webracket-fast.rkt).
+The token scanner, input ports and source-location accounting are unchanged.
+
 ## What to preserve
 
 The two WebRacket-owned entry points are
@@ -75,3 +82,68 @@ custom readtables, quoting, escaped characters, keywords, case conversion
 and constructing prefixed strings. For example, `#xface` starts with
 `#` when it reaches the number parser and `"face"` in radix 16 remains
 numeric. Signs still introduce infinities, NaNs and imaginary numbers.
+
+### 4. Classify fixed ASCII delimiters once
+
+Import `fixed-delimiter?` in [delimiter.rkt](expander/read/delimiter.rkt).
+In `readtable-char-delimiter?` keep the existing readtable lookup, the
+`'no-delimit` case and the non-character case (including EOF). For the
+resolved character, consult `check-parameter` for a dot and use
+`fixed-delimiter?` otherwise. A readtable can map a letter to a delimiter
+or override a punctuation character. Looking at the raw input first would
+miss those mappings.
+
+The reader checks token boundaries for almost every input character.
+Repeated whitespace tests and a chain of character comparisons are costly
+on ordinary letters and digits. The local helper generates a 128-byte
+literal at expansion time from ASCII whitespace and the upstream punctuation
+list. Non-ASCII characters still use `char-whitespace?` and the explicit
+U+FEFF rule. Keep the table independent of reader parameters and check for
+changes to the upstream punctuation, whitespace and dot rules on each sync.
+
+## Refresh checklist
+
+1. From the WebRacket repository root, save the local reader patch before
+   replacing any files. The following commands show the exact edits to the
+   two upstream files and the changes in the corresponding Racket sources.
+   Set `next` to the new upstream revision.
+
+   ```sh
+   mkdir -p local
+   old=39bb8e670cfc32eee930b9eaab7d7bf27aedfd80
+   git diff 47b56f3f6 HEAD -- racket-src/expander/read/number.rkt \
+     racket-src/expander/read/delimiter.rkt > local/reader.patch
+   git -C ../racket diff "$old" "$next" -- racket/src/expander/read \
+     racket/src/expander/common racket/src/expander/host/string-to-number.rkt
+   ```
+
+2. Copy the new upstream reader and its required dependencies into the staged
+   tree. Check for renamed, removed and newly required files. Keep the two
+   local provider roots and `read/webracket-fast.rkt`. Review the changes
+   before reapplying any shortcut. Drop a shortcut if upstream now provides
+   it or its assumptions no longer hold.
+3. Check `git apply --check local/reader.patch` against the fresh sources.
+   If it applies and the assumptions still hold, use `git apply local/reader.patch`.
+   Otherwise port the two imports and the guarded calls by hand as described
+   above. Leave the upstream parser and its error branches intact. The
+   compiler proof in step 1 survives a reader refresh independently.
+4. Compare the patched tree with a clean copy of the new revision. For
+   `unchecked-string->number` compare returned values, signed zero, rejection
+   and errors across radices, conversion modes, precision and exactness.
+   For delimiters compare all Unicode scalar values with both settings of
+   `read-cdot`. Exercise custom readtables and EOF separately.
+5. Set `R` to the installed Racket executable. Check cold builds of both
+   providers and the split reader's cache reuse and invalidation.
+
+   ```sh
+   python3 tools/verify-separate.py tests --racket "$R" --fresh \
+     test/reader-fast-paths.rkt test/reader-script-split-regression.rkt \
+     test/test-expander-read-provider.rkt webify/test-read-syntax-provider.rkt \
+     test/primitive-single-result-migration-test.rkt
+   ```
+
+6. Run the full closure suite and `test-basics`. Look at `sum1` for short
+   decimals and `read1` for symbols and delimiters. Report the shared
+   provider size once and distinguish its first build from warm client
+   builds. Update this guide and the staging manifest with the new
+   revision, local differences and the new clean baseline for step 1.

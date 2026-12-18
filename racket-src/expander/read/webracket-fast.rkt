@@ -1,8 +1,9 @@
 #lang racket/base
 ;; Local reader helpers. See ../../READER.md before refreshing the upstream files.
-(require racket/fixnum)
+(require racket/fixnum
+         (for-syntax racket/base))
 
-(provide short-decimal ascii-letter-start?)
+(provide short-decimal ascii-letter-start? fixed-delimiter?)
 
 ;; short-decimal : string? -> (or/c flonum? #f)
 ;;   Convert [+-]?[0-9]+[.][0-9]+ in decimal-as-inexact double mode.
@@ -42,3 +43,23 @@
        (let ([v (char->integer (string-ref s 0))])
          (or (and (fx<= 97 v) (fx<= v 122))   ; a-z
              (and (fx<= 65 v) (fx<= v 90)))))) ; A-Z
+
+;; ascii-delimiter-table : syntax? -> syntax?
+;;   Generate an immutable byte literal from the fixed upstream rules.
+(define-syntax (ascii-delimiter-table stx)
+  (define entries
+    (for/list ([i (in-range 128)])
+      (define c (integer->char i))
+      (if (or (char-whitespace? c)
+              (memv c '(#\( #\) #\[ #\] #\{ #\} #\' #\u0060 #\, #\; #\")))
+          1
+          0)))
+  (datum->syntax stx (bytes->immutable-bytes (list->bytes entries))))
+
+;; fixed-delimiter? : char? -> boolean?
+;;   Classify a readtable-resolved character after handling read-cdot.
+(define (fixed-delimiter? c)
+  (define v (char->integer c))
+  (if (fx< v 128)
+      (fx= (bytes-ref (ascii-delimiter-table) v) 1)
+      (or (char-whitespace? c) (char=? c #\uFEFF))))
