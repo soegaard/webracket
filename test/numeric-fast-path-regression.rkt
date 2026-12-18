@@ -1866,6 +1866,23 @@
                      (expt 2 -3) (expt 2.0 3) (expt 9 1/2)
                      (expt 2 129) (expt 16 60)))))
         (check-equal? (length (regexp-match* #rx"call [$]expt " wat)) 7))
+      (test-case "exact comparison uses canonical bignum signs without boxing fixnums"
+        (define program
+          '(let ()
+             (define (compare x y)
+               (list (< x y) (<= x y) (= x y) (>= x y) (> x y)))
+             (define (boundary lo hi)
+               (define xs
+                 (list -18446744073709551616 (sub1 lo) lo -1 0 1 hi (add1 hi)
+                       18446744073709551616 (- lo) (- (add1 hi))
+                       (+ (sub1 lo) 1) (- (add1 hi) 1)))
+               (map (lambda (x) (map (lambda (y) (compare x y)) xs)) xs))
+             (boundary -536870912 536870911)))
+        (define wat (check-program work "integer-comparisons" program #f))
+        (define body
+          (car (string-split (cadr (string-split wat "(func $integer-compare/i32 ")) "(func ")))
+        (check-false (string-contains? body "$nonzero-fixnum->bignum"))
+        (check-true (string-contains? body "$bignum-compare/i32")))
       (test-case "two flonums and generic arithmetic fallbacks"
         (void (check-program work "arithmetic" arithmetic)))
       (test-case "bitwise operations preserve signed fixnum bits and mixed bignum results"

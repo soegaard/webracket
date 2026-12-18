@@ -3525,72 +3525,32 @@
            (param $y (ref eq))
            (result i32)
 
-           (local $xv i32)
-           (local $yv i32)
-           (local $yb (ref $Bignum))
+           (local $x/tag i32)
+           (local $y/tag i32)
 
-           ;; Fixnum-vs-fixnum comparison uses decoded signed payloads.
+           ;; A canonical bignum lies strictly outside the fixnum range.
+           ;; The transient one-limb boxes used by $bignum-add and $bignum-sub
+           ;; are private to those operations and never enter this comparator.
            (if (ref.test (ref i31) (local.get $x))
                (then
-                (local.set $xv
-                           (i32.shr_s
-                            (i31.get_s (ref.cast (ref i31) (local.get $x)))
-                            (i32.const 1)))
-                (if (ref.test (ref i31) (local.get $y))
-                    (then
-                     (local.set $yv
-                                (i32.shr_s
-                                 (i31.get_s
-                                  (ref.cast (ref i31) (local.get $y)))
-                                 (i32.const 1)))
-                     (return
-                      (if (result i32)
-                          (i32.lt_s (local.get $xv) (local.get $yv))
-                          (then (i32.const -1))
-                          (else
-                           (if (result i32)
-                               (i32.gt_s (local.get $xv) (local.get $yv))
-                               (then (i32.const 1))
-                               (else (i32.const 0))))))))
-
-                ;; Fixnum zero compares against bignum sign without boxing.
-                (local.set $yb (ref.cast (ref $Bignum) (local.get $y)))
-                (if (i32.eqz (local.get $xv))
+                (if (i32.eqz (ref.test (ref i31) (local.get $y)))
                     (then
                      (return
-                      (if (result i32)
-                          (i32.gt_s (struct.get $Bignum $sign (local.get $yb))
-                                    (i32.const 0))
-                          (then (i32.const -1))
-                          (else (i32.const 1))))))
+                      (i32.sub (i32.const 0)
+                               (struct.get $Bignum $sign
+                                           (ref.cast (ref $Bignum) (local.get $y)))))))
 
-                ;; Nonzero fixnums promote to one-limb bignums for mixed comparison.
+                ;; Both operands are fixnums. Their signed tags preserve order.
+                (local.set $x/tag (i31.get_s (ref.cast (ref i31) (local.get $x))))
+                (local.set $y/tag (i31.get_s (ref.cast (ref i31) (local.get $y))))
                 (return
-                 (call $bignum-compare/i32
-                       (call $nonzero-fixnum->bignum (local.get $x))
-                       (local.get $yb)))))
+                 (i32.sub (i32.gt_s (local.get $x/tag) (local.get $y/tag))
+                          (i32.lt_s (local.get $x/tag) (local.get $y/tag))))))
 
-           ;; Bignum-vs-fixnum mirrors the mixed comparison above.
            (if (ref.test (ref i31) (local.get $y))
                (then
-                (local.set $yv
-                           (i32.shr_s
-                            (i31.get_s (ref.cast (ref i31) (local.get $y)))
-                            (i32.const 1)))
-                (if (i32.eqz (local.get $yv))
-                    (then
-                     (return
-                      (if (result i32)
-                          (i32.gt_s
-                           (struct.get $Bignum $sign
-                                       (ref.cast (ref $Bignum) (local.get $x)))
-                           (i32.const 0))
-                          (then (i32.const 1))
-                          (else (i32.const -1))))))
-                (return
-                 (call $bignum-compare/i32
-                       (ref.cast (ref $Bignum) (local.get $x))
-                       (call $nonzero-fixnum->bignum (local.get $y))))))
+                (return (struct.get $Bignum $sign
+                                    (ref.cast (ref $Bignum) (local.get $x))))))
 
            ;; Bignum-vs-bignum delegates to signed bignum comparison.
            (call $bignum-compare/i32
