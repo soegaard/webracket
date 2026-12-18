@@ -50,20 +50,30 @@
 ;; discover : (listof path?) -> (listof entry?)
 ;;   Record directories before visiting children, including empty directories.
 (define (discover roots)
-  ;; visit : path? symbol? (listof entry?) -> (listof entry?)
-  ;;   Watch live links separately, including links to non-source files.
-  (define (visit p kind acc)
+  ;; visit : path? (listof entry?) -> (listof entry?)
+  ;;   Classify ordinary paths once. Only links need target existence checks.
+  (define (visit p acc)
+    (define kind (file-or-directory-type p #t))
+    (define linked? (memq kind '(link directory-link)))
+    (define dir? (or (eq? kind 'directory) (and linked? (directory-exists? p))))
+    (define input? (and (not dir?) (source? p)))
     (cond
-      [(eq? kind 'link) (cons (entry p 'dangling #f) acc)]
+      [(and linked? (not dir?) (not (file-exists? p)))
+       (cons (entry p 'dangling #f) acc)]
+      [(not (or dir? linked? input?)) acc]
       [else
-       (define linked? (link-exists? p))
-       (define rest (if linked? (cons (entry p 'linked (file-stamp p)) acc) acc))
+       ;; Even a link to a non-source file can later point to a directory.
+       (define stamp (file-stamp p))
+       (define rest (if linked? (cons (entry p 'linked stamp) acc) acc))
        (cond
-         [(eq? kind 'dir) (cons (entry p 'dir (file-stamp p)) rest)]
-         [(source? p)     (cons (entry p 'source (file-stamp p)) rest)]
+         [dir?
+          (for/fold ([seen (cons (entry p 'dir stamp) rest)])
+                    ([child (in-list (directory-list p #:build? #t))])
+            (visit child seen))]
+         [input? (cons (entry p 'source stamp) rest)]
          [else rest])]))
   (for/fold ([acc '()]) ([root (in-list roots)])
-    (fold-files visit acc root)))
+    (visit root acc)))
 
 ;; content-key : hash? -> list?
 ;;   Use timestamps only to decide which sources need reading. Keep the
@@ -242,7 +252,33 @@
     (delete-directory/files sub)
     (put! (build-path nested "output.zo") "ignored")
     (check-equal? edited (get)))
+  (test-case "discovery distinguishes source files from directories with source extensions"
+    (define dir (build-path nested "generated.js"))
+    (define input (build-path dir "include.rktl"))
+    (make-directory dir)
+    (put! input "included")
+    (put! (build-path dir "ignored.zo") "ignored")
+    (define entries (discover (list dir)))
+    (check-equal? (map entry-path entries) (list input dir))
+    (check-equal? (map entry-kind entries) '(source dir))
+    (delete-directory/files dir))
   (unless (eq? (system-type 'os) 'windows)
+    (test-case "a link to an ignored file can acquire a directory of compiler sources"
+      (define target (build-path temp "target"))
+      (define link (build-path nested "external"))
+      (define initial (get))
+      (put! target "ignored")
+      (make-file-or-directory-link target link)
+      (check-equal? initial (get))
+      (check-false (reusable? (discover (list root))))
+      (delete-file target)
+      (make-directory target)
+      (put! (build-path target "host.js") "new")
+      (check-not-equal? initial (get))
+      (check-false (reusable? (discover (list root))))
+      (delete-file link)
+      (delete-directory/files target)
+      (check-equal? initial (get)))
     (test-case "a dangling link can acquire or lose a source outside the tree"
       (define target (build-path temp "external"))
       (define initial (get))
