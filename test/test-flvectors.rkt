@@ -18,7 +18,22 @@
   (unsafe-flvector-set! v 1 (fl+ old (flsqrt (fl* x x))))
   (lambda () old))
 
+;; flvector-swap-loop! : flvector? exact-nonnegative-integer? -> void?
+;;   Exercise simultaneous loop transfers and the zero-iteration exit.
+(define (flvector-swap-loop! v n)
+  (let loop ([i n] [x (unsafe-flvector-ref v 0)] [y (unsafe-flvector-ref v 1)])
+    (if (zero? i)
+        (begin (unsafe-flvector-set! v 0 x) (unsafe-flvector-set! v 1 y))
+        (loop (sub1 i) y x))))
+
 (list
+ (list "parallel flonum loop updates"
+       (let ([v (flvector -0.0 2.5)])
+         (flvector-swap-loop! v 0)
+         (and (eqv? (flvector-ref v 0) -0.0)
+              (begin (flvector-swap-loop! v 3)
+                     (and (eqv? (flvector-ref v 0) 2.5)
+                          (eqv? (flvector-ref v 1) -0.0))))))
  (list "private arithmetic and escaping snapshot"
        (let* ([v (flvector -0.0 -3.0)] [saved (flvector-snapshot v)])
          (and (eqv? (saved) -0.0)

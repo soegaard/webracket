@@ -47,6 +47,7 @@
   (define declared (make-hasheq))
   (define rejected (make-hasheq))
   (define producers (make-hasheq))
+  (define copies (make-hasheq))
   (define written (make-hasheq))
   (define ready (make-hasheq))
   (define additions '())
@@ -56,6 +57,23 @@
   ;; reject! : symbol? -> void?
   ;;   Preserve the original value at all uses if a single use needs its identity.
   (define (reject! x) (hash-set! rejected x #t))
+
+  ;; link! : symbol? symbol? -> void?
+  ;;   Record a representation constraint without moving the copy itself.
+  (define (link! x y)
+    (hash-update! copies x (lambda (ys) (cons y ys)) '()))
+
+  ;; spread! : hash? -> void?
+  ;;   Visit each reached local once, including cycles through loop temporaries.
+  (define (spread! table)
+    (let loop ([pending (hash-keys table)])
+      (unless (null? pending)
+        (define more
+          (for/fold ([work (cdr pending)]) ([y (in-list (hash-ref copies (car pending) '()))])
+            (cond
+              [(hash-ref table y #f) work]
+              [else (hash-set! table y #t) (cons y work)])))
+        (loop more))))
 
   ;; in-region : (-> void?) -> void?
   ;;   Definitions in a branch, loop or jump target cannot establish dominance
@@ -87,6 +105,10 @@
       [(or (? arithmetic?) (? literal))
        (hash-set! producers x #t)
        (walk e)]
+      [`(local.get ,y)
+       (link! x y)
+       (link! y x)
+       (operand! e)]
       [`(block $anf-rhs-region (result (ref eq)) ,body ... ,last)
        (in-region (lambda () (for-each walk body) (result! last x)))]
       [`(block (result (ref eq)) ,body ... ,last)
@@ -129,6 +151,13 @@
       [_ (void)]))
 
   (walk f)
+  ;; Either the entire component has a numeric source and no boxed uses,
+  ;; or every copy keeps its original representation and object identity.
+  (when (and supported? has-load? (positive? (hash-count copies)))
+    (for ([x (in-hash-keys copies)] #:unless (hash-ref declared x #f))
+      (reject! x))
+    (spread! rejected)
+    (spread! producers))
   ;; raw? : symbol? -> boolean?
   ;;   Never change a parameter, escaping binding or unproven local.
   (define (raw? x)
@@ -221,6 +250,17 @@
                        `(,read-x (drop (local.tee $x (local.get $v))) ,square ,store1)))])
       (check-match (specialize-function `(,@header ,@locals ,@body))
                    `(func $f ,_ ,_ (local $x (ref eq)) . ,_))))
+  (test-case "loop transfers use one representation for the entire cycle"
+    (define copy '(local.set $y (local.get $x)))
+    (define cycle `(loop $again ,copy (local.set $x (local.get $y)) (br_if $again (i32.const 0))))
+    (check-match (specialize-function `(,@header ,@locals ,read-x ,copy ,cycle ,store1))
+                 `(func $f ,_ ,_ (local $x f64) (local $y f64) ,_ ,copy ,cycle ,_))
+    (for ([extra (in-list '((drop (call $observe (local.get $y)))
+                            (local.set $v (local.get $y))
+                            (if (i32.const 0) (then (local.set $y (local.get $v))))))])
+      (define input `(,@header ,@locals ,read-x ,copy ,cycle ,extra ,store1))
+      (check-eq? (specialize-function input) input)))
+
   (test-case "a branch can supply a boxed result to its target"
     (define input
       `(,@header ,@locals
