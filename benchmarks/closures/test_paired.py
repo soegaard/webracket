@@ -45,14 +45,16 @@ class PairedTests(unittest.TestCase):
         one = dict(base=process(100), final=dict(process(100), v8=3))
         rounds = dict(both=[both]*4, one=[one]*4, stable=[stable]*4)
         builds = dict(cases=cases, threshold=3, initial_count=4, repeat_count=16,
-                      initial={}, repeats={}, racket='Racket')
+                      initial={}, repeats={}, racket='Racket',
+                      baseline='abcdef123456', candidate='123456789abc')
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
             (out / 'builds.json').write_text(json.dumps(builds))
             with patch.object(paired, 'measure', side_effect=[rounds, {}]) as measure, \
                     patch.object(paired, 'profile_arm', return_value={}), \
                     patch.object(paired.subprocess, 'check_output', return_value='node'):
-                result = paired.collect(out, 'Before', 'After')
+                result = paired.collect(out, None, None)
+            self.assertEqual((result['baseline'], result['candidate']), ('abcdef123', '123456789'))
             self.assertEqual(measure.call_count, 2)
             self.assertEqual(measure.call_args_list[0].args[2], 4)
             self.assertEqual(measure.call_args_list[1].args[2], 16)

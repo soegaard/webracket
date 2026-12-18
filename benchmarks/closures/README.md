@@ -80,18 +80,16 @@ dispatch with a separate extension to direct calls.
 
 ## Comparing two WebRacket revisions
 
-Use the paired runner for compiler changes. The baseline directory needs the
-same benchmark runner API and a complete compiler and language installation.
-The current runner prepares the inputs once, so both versions compile the
-same sources. For example, from the repository root, with the selected Racket
-version and Node on PATH, run
+The paired runner exports two Git commits to fresh sibling directories.
+Set `WEBRACKET_BASELINE` to a revision and optionally set
+`WEBRACKET_CANDIDATE` (defaults to `HEAD`). Commit candidate changes first.
+Both revisions need the same benchmark runner API. The current runner
+prepares the benchmark inputs once. Both compilers use their own expansion
+batch and cache directories, and neither scans the working checkout for
+provider cache keys. Run from the repository root with Node on PATH.
 
 ```sh
-rev=b822b932e
-mkdir -p local/closure-benchmarks
-old=$(mktemp -d "$PWD/local/closure-benchmarks/baseline.XXXXXXXX")
-git archive "$rev" benchmarks/closures pkgs/webracket-lib pkgs/webracket racket-src webracket.rkt | tar -x -C "$old"
-WEBRACKET_BASELINE="$old" CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/paired.rkt
+WEBRACKET_BASELINE=HEAD~1 CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/paired.rkt
 ```
 
 Read the `Paired builds in` line in the test's stdout log and use that
@@ -100,8 +98,13 @@ remove them. Keep the two timed phases free of competing benchmark runs.
 
 ```sh
 work=local/closure-benchmarks/paired-REPLACE_WITH_RUN_ID
-python3 -B benchmarks/closures/paired.py "$work" --baseline "$rev" --candidate "$(git rev-parse --short HEAD)"
+python3 -B benchmarks/closures/paired.py "$work"
 ```
+
+The runner removes its source trees after the build. `builds.json` records
+the resolved commits and the initial and repeat pairs of cumulative Racket
+allocation bytes (`allocations` and `repeat_allocations`) alongside times.
+These measure the compiler process, excluding external tools.
 
 Open `$work/index.html`. The same directory contains `comparison.csv`,
 `summary.json` and `samples.json`. Use `paired.py "$work" --render` to

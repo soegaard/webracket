@@ -132,7 +132,8 @@ def collect(work, baseline, candidate):
             for n, rows in initial.items()}
     todo = {n: cases[n] for n in cases if slow[n]}
     print('Execution rechecks:', len(todo), *todo, flush=True)
-    receipt = dict(baseline=baseline, candidate=candidate, racket=builds['racket'],
+    receipt = dict(baseline=baseline or builds.get('baseline', 'Baseline')[:9],
+                   candidate=candidate or builds.get('candidate', 'Final')[:9], racket=builds['racket'],
                    node=subprocess.check_output(['node', '-v'], text=True).strip(),
                    initial_count=builds['initial_count'], repeat_count=builds['repeat_count'],
                    threshold=threshold, names=list(cases), initial=initial, triggers=slow,
@@ -288,8 +289,8 @@ def publish(summary, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path)
-    parser.add_argument('--baseline', default='Baseline')
-    parser.add_argument('--candidate', default='Final')
+    parser.add_argument('--baseline')
+    parser.add_argument('--candidate')
     parser.add_argument('--render', action='store_true', help='reuse saved measurements')
     args = parser.parse_args()
     work = args.work.resolve()
