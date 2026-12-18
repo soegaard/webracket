@@ -9,7 +9,7 @@
          "../webify/provider-cache.rkt")
 
 (struct entry (path kind stamp) #:prefab)
-(struct snapshot (entries key) #:prefab)
+(struct snapshot (entries key digests) #:prefab)
 
 ;; source? : path? -> boolean?
 ;;   Include the same compiler and generated host sources as the output cache.
@@ -65,21 +65,37 @@
   (for/fold ([acc '()]) ([root (in-list roots)])
     (fold-files visit acc root)))
 
-;; scan : (listof path?) -> snapshot?
-;;   Avoid publishing a mixture of states if a source changes during discovery.
-(define (scan roots)
+;; content-key : hash? -> list?
+;;   Use timestamps only to decide which sources need reading. Keep the
+;;   downstream key independent of directory order and metadata-only edits.
+(define (content-key digests)
+  (define sources
+    (sort (for/list ([(e digest) (in-hash digests)])
+            ;; FASL can intern equal digests on read and encode shared
+            ;; objects as references. Encode each occurrence independently.
+            (list (path->bytes (entry-path e)) (bytes-copy digest)))
+          bytes<? #:key car))
+  (list 'compilation-output-cache-compiler 2
+        (bytes->immutable-bytes (sha256-bytes (s-exp->fasl sources)))))
+
+;; scan : (listof path?) (or/c snapshot? #f) -> snapshot?
+;;   Index by the entire entry, including path and stamp. Recheck after
+;;   hashing so that a concurrent edit cannot publish an inconsistent key.
+(define (scan roots prior)
   (let loop ([remaining 2])
     (define entries (discover roots))
-    (define key
-      (path-fingerprint 'compilation-output-cache-compiler 1
-                        (for/list ([e (in-list entries)] #:when (eq? (entry-kind e) 'source))
-                          (entry-path e))))
+    (define previous
+      (if (and prior (reusable? entries)) (snapshot-digests prior) (hash)))
+    (define digests
+      (for/hash ([e (in-list entries)] #:when (eq? (entry-kind e) 'source))
+        (values e (hash-ref previous e
+                            (lambda () (call-with-input-file (entry-path e) sha256-bytes))))))
     (cond
-      [(current? entries) (snapshot entries key)]
+      [(current? entries) (snapshot entries (content-key digests) digests)]
       [(positive? remaining) (loop (sub1 remaining))]
       [else (error 'compiler-fingerprint "compiler sources changed during discovery")])))
 
-(define manifest-version 1)
+(define manifest-version 2)
 (define max-manifest-bytes (* 16 1024 1024))
 
 ;; manifest-name : (listof path?) -> string?
@@ -97,11 +113,16 @@
          (let ([data (file->bytes path)])
            (and (bytes=? (subbytes data 0 32) (sha256-bytes data 32))
                 (match (fasl->s-exp (subbytes data 32))
-                  [(list (== manifest-version) (== roots) (and saved (snapshot entries _)))
+                  [(list (== manifest-version) (== roots) (and saved (snapshot entries key digests)))
                    (and (list? entries) (andmap entry? entries)
                         (for/and ([root (in-list roots)])
                           (for/or ([e (in-list entries)])
                             (and (eq? (entry-kind e) 'dir) (equal? root (entry-path e)))))
+                        (hash? digests)
+                        (= (hash-count digests)
+                           (for/sum ([e (in-list entries)] #:when (eq? (entry-kind e) 'source))
+                             (if (= (bytes-length (hash-ref digests e)) 32) 1 0)))
+                        (equal? key (content-key digests))
                         (reusable? entries)
                         saved)]
                   [_ #f]))))))
@@ -145,7 +166,7 @@
        (set! last (cons path prior))
        (snapshot-key prior)]
       [else
-       (define fresh (scan roots))
+       (define fresh (scan roots prior))
        (when local?
          (define safe? (reusable? (snapshot-entries fresh)))
          (set! last (and safe? (cons path fresh)))
@@ -168,13 +189,41 @@
   (define (put! p text)
     (display-to-file text p #:exists 'truncate/replace))
   (put! src "initial")
-  (test-case "reuse retains the original sorted compiler key and respects refresh"
+  (test-case "reuse returns a compact versioned key and respects refresh"
     (define first (get))
-    (check-equal? first (path-fingerprint 'compilation-output-cache-compiler 1 (list src)))
+    (check-match first (list 'compilation-output-cache-compiler 2 (? bytes?)))
+    (check-equal? (bytes-length (caddr first)) 32)
     (when (reusable? (discover (list root)))
       (check-eq? first (get)))
     (parameterize ([current-provider-cache-force? #t])
-      (check-not-eq? first (get))))
+      (check-not-eq? first (get))
+      (check-equal? first (get))))
+  (test-case "same-size edits, replacements, and metadata-only changes across instances"
+    (define cache (build-path temp "edits"))
+    (define lookup (make-compiler-fingerprint (list root) (lambda () cache)))
+    (define original (lookup))
+    (file-or-directory-modify-seconds src 1000000000)
+    (check-equal? original (lookup))
+    (put! src "changed")
+    (file-or-directory-modify-seconds src 1000000000)
+    (define changed ((make-compiler-fingerprint (list root) (lambda () cache))))
+    (check-not-equal? original changed)
+    (check-equal? (lookup) changed)
+    (put! js "initial")
+    (file-or-directory-modify-seconds js 1000000000)
+    (rename-file-or-directory js src #t)
+    (check-equal? original (lookup)))
+  (test-case "rediscovery reuses unchanged digests and keeps the key deterministic"
+    (put! js "first")
+    (define before (scan (list root) #f))
+    (put! js "second")
+    (define after (scan (list root) before))
+    (check-not-equal? (snapshot-key before) (snapshot-key after))
+    (check-equal? (snapshot-key after) (snapshot-key (scan (list root) #f)))
+    (when (reusable? (snapshot-entries after))
+      (for ([(e digest) (in-hash (snapshot-digests after))] #:when (equal? (entry-path e) src))
+        (check-eq? digest (hash-ref (snapshot-digests before) e))))
+    (delete-file js))
   (test-case "in-place edits, new subdirectories, renames, removals and ignored files"
     (define init (get))
     (put! src "longer source")
@@ -204,6 +253,19 @@
       (delete-file target)
       (check-equal? initial (get))
       (delete-file js)))
+  (test-case "identical source contents survive digest sharing on disk"
+    (define cache (build-path temp "duplicates"))
+    (define paths (list root))
+    (define path (build-path cache "compiler-inputs" (manifest-name paths)))
+    (put! js (file->string src))
+    (define key ((make-compiler-fingerprint paths (lambda () cache))))
+    (define shared (bytes->immutable-bytes (sha256-bytes (file->bytes src))))
+    (define digests (snapshot-digests (scan paths #f)))
+    (check-equal? (hash-count digests) 2)
+    (check-equal? key (content-key (for/hash ([e (in-hash-keys digests)]) (values e shared))))
+    (when (reusable? (discover paths))
+      (check-equal? (snapshot-key (read-manifest path paths)) key))
+    (delete-file js))
   (test-case "cold restoration, root isolation, corruption and forced refresh"
     (define cache (build-path temp "cache"))
     (define paths (list root))
