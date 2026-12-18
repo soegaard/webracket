@@ -4712,7 +4712,8 @@
 (define compilation-output-cache-compiler-fingerprint
   (make-compiler-fingerprint
    (list (build-path webracket-root "pkgs" "webracket-lib")
-         (build-path webracket-root "pkgs" "webracket"))))
+         (build-path webracket-root "pkgs" "webracket"))
+   runtime-provider-cache-root))
 
 ;; compilation-output-cache-key-fingerprint : any/c -> string?
 ;;   Encode an output-cache key into a directory-safe content address.
