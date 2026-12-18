@@ -26,6 +26,11 @@
      `(define expected-bitmap (apply bytevector ',(bytes->list bs)))]
     [_ form]))
 
+;; hoot-supported? : symbol? -> boolean?
+;;   Require the representation being benchmarked on the target itself.
+(define (hoot-supported? name)
+  (not (eq? name 'nbody-flvector)))
+
 ;; emit-inputs! : symbol? list? procedure? -> void?
 ;;   Use ordinary Racket modules and Hoot's Scheme base library. Neither
 ;;   module setup nor writing the 36 answers is part of a timed batch.
@@ -52,6 +57,12 @@
                   (samples (sub1 left) (cons answer answers)))))))
        (for ([v (in-vector bench-samples)]) (eprintf "SAMPLE ~a\n" v))))
   (write-to-file native (format "~a.native.rkt" name))
+  (when (hoot-supported? name)
+    (emit-hoot! name bindings local-bindings batch top-level?)))
+
+;; emit-hoot! : symbol? list? list? procedure? boolean? -> void?
+;;   Emit only workloads supported by the Hoot target libraries.
+(define (emit-hoot! name bindings local-bindings batch top-level?)
   (define extra
     (case name
       [(nbody-struct) '((scheme inexact))]
@@ -59,13 +70,6 @@
        '((rename (only (hoot records) define-record-type) (define-record-type define-tree-type))
          (rename (only (scheme base) = + - *)
                  (= unsafe-fx=) (+ unsafe-fx+) (- unsafe-fx-) (* unsafe-fx*)))]
-      [(nbody-flvector)
-       '((rename (only (scheme base) + - * / < = vector-ref)
-                 (+ fl+) (- fl-) (* fl*) (/ fl/) (< unsafe-fx<) (= unsafe-fx=)
-                 (vector-ref unsafe-vector*-ref))
-         (rename (only (scheme base) +) (+ unsafe-fx+))
-         (rename (only (scheme inexact) sqrt) (sqrt flsqrt))
-         (only (hoot bytevectors) bytevector-ieee-double-native-ref bytevector-ieee-double-native-set!))]
       [(hash-remove hash-iterate)
        '((rename (only (hoot hashtables) make-eq-hashtable hashtable-size hashtable-copy
                        hashtable-delete! hashtable-set! hashtable-for-each)
@@ -117,7 +121,7 @@
     (lambda (out)
       (writeln `(import (scheme base) (scheme cxr) ,@extra (hoot ffi)) out)
       (writeln '(define-foreign tick "bench" "tick" -> f64) out)
-      (when (memq name '(nbody-struct nbody-flvector binarytrees-struct
+      (when (memq name '(nbody-struct binarytrees-struct
                          mandelbrot-generic hash-remove hash-iterate))
         (display (file->string (build-path here "hoot-racket3.scm")) out))
       (case name
@@ -129,16 +133,6 @@
                      (write-bytevector
                       (string->utf8 (string-append "P4\n" (number->string width) " "
                                                    (number->string height) "\n")) port)) out)]
-        [(nbody-flvector)
-         ;; A bytevector with aligned native doubles keeps the payload unboxed.
-         (for ([form '((define (unsafe-flvector-ref v i) (bytevector-ieee-double-native-ref v (* 8 i)))
-                       (define (unsafe-flvector-set! v i x) (bytevector-ieee-double-native-set! v (* 8 i) x))
-                       (define (flvector . xs)
-                         (let ((v (make-bytevector (* 8 (length xs)))))
-                           (do ((i 0 (+ i 1)) (xs xs (cdr xs)))
-                               ((null? xs) v)
-                             (unsafe-flvector-set! v i (car xs))))))])
-           (writeln form out))]
         [(strcat)
          (writeln '(define (sub1 n) (- n 1)) out)
          ;; Hoot 0.10's port-position fails on a bytevector port in append
@@ -209,8 +203,6 @@
   (define hoot
     (path->complete-path
      (or (getenv "HOOT_RUNTIME") ".local-tools/hoot-0.10.0/share/guile-hoot/0.10.0") root))
-  (unless (and (file-exists? guile) (file-exists? (build-path hoot "reflect-js" "reflect.js")))
-    (error 'compare! "set GUILE_HOOT and HOOT_RUNTIME to the Hoot compiler wrapper and runtime directory"))
   (define executable (find-system-path 'exec-file))
   (printf "Comparison output ~a\n" output)
   (flush-output)
@@ -218,6 +210,14 @@
     (for/list ([j (in-list (selected-jobs))])
       (prepare! j work #:batches 36 #:emit emit-inputs!)))
   (define names (map (lambda (row) (hash-ref row 'name)) cases))
+  (define-values (shared excluded)
+    (partition (lambda (n) (hoot-supported? (string->symbol n))) names))
+  (for ([n excluded])
+    (printf "Skipping Hoot for ~a (no native flvectors)\n" n)
+    (check-false (file-exists? (string-append n ".scm"))))
+  (unless (or (null? shared)
+              (and (file-exists? guile) (file-exists? (build-path hoot "reflect-js" "reflect.js"))))
+    (error 'compare! "set GUILE_HOOT and HOOT_RUNTIME to the Hoot compiler wrapper and runtime directory"))
   (define native
     (parameterize ([current-namespace (make-base-namespace)])
       (builds names native-build!)))
@@ -233,21 +233,27 @@
   (call-with-output-file "inputs.json"
     (lambda (out)
       (write-json (hash 'cases cases 'racket (version) 'vm (symbol->string (system-type 'vm))
-                        'native native 'web web) out)))
+                        'native native 'web web 'hoot_excluded excluded) out)))
   (parameterize ([current-environment-variables
                   (environment-variables-copy (current-environment-variables))])
     (putenv "GUILE_AUTO_COMPILE" "0")
     (putenv "XDG_CACHE_HOME" (path->string (build-path work "cache")))
-    (unless (apply system* guile (build-path here "compile-hoot.scm") names)
+    (unless (or (null? shared) (apply system* guile (build-path here "compile-hoot.scm") shared))
       (error 'compare! "Hoot build failed")))
   (unless (system* (find-executable-path "python3") "-B" (build-path here "compare.py")
                    executable hoot output)
     (error 'compare! "benchmark verification failed"))
   (define report (call-with-input-file (build-path output "samples.json") read-json))
   (check-equal? (hash-count (hash-ref report 'cases)) (length names))
+  (unless (null? excluded)
+    (check-true (file-exists? (build-path output "without-hoot.csv")))
+    (for ([n excluded])
+      (define row (hash-ref (hash-ref report 'cases) (string->symbol n)))
+      (check-false (hash-has-key? row 'hoot))))
   (for ([file '("index.html" "web-vs-hoot.html" "results.md" "comparison.csv")])
     (check-true (positive? (file-size (build-path output file))) file))
-  (for* ([name (in-list names)] [engine '(web hoot native)])
+  (for* ([name (in-list names)] [engine '(web hoot native)]
+         #:unless (and (eq? engine 'hoot) (member name excluded)))
     (define row (hash-ref (hash-ref (hash-ref report 'cases) (string->symbol name)) engine))
     (check-equal? (length (hash-ref row 'build_ms)) 3)
     (check-equal? (map length (hash-ref row 'batches_ms)) '(36 36 36))))

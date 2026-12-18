@@ -617,9 +617,15 @@ upstream unsafe numeric bindings. WebRacket supplies its own `fl+`, `fl*`,
 fixed five updates in the same order as the upstream syntax transformer.
 The checked bitmap comes from `mandelbrot-generic.rkt 101`.
 
-Hoot uses inherited records for the tree, mutable records for planets
-and a bytevector of aligned native doubles for each flvector. The hash
-iteration preamble builds a fresh table before traversing it read-only.
+Hoot uses inherited records for the tree and mutable records for
+`nbody-struct`. Its 0.10.0 target libraries lack native flvectors, so
+`compare.rkt` skips Hoot for `nbody-flvector`. WebRacket and compiled
+Racket still run it. Their measurements appear in `samples.json` and
+`without-hoot.csv`, outside the shared comparison totals. Selecting
+only this benchmark also writes those results to `comparison.csv`.
+The 104-program WebRacket suite is unchanged.
+
+The hash iteration preamble builds a fresh table before traversing it read-only.
 Hoot's functional hash updates copy the input before each mutation to
 preserve earlier versions. Those copies are timed and counted. The
 hash traversal retains the constant `'ok` callback. Its final size

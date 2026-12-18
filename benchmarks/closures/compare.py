@@ -2,6 +2,7 @@
 
 import csv
 from datetime import date
+from html import escape
 import json
 import math
 import os
@@ -76,10 +77,11 @@ def instrument_hoot(source, destination, tag):
 #   Keep native estimated bytes separate from Wasm GC constructor counts.
 def allocations(cases, rows, runtime, hoot, racket):
     instrument(runtime.with_suffix('.compact.wat'), 'runtime.probe.wasm', 'runtime')
-    Path('helpers').mkdir()
-    for module in ('reflect', 'wtf8'):
-        file = module + '.wasm'
-        instrument_hoot(hoot / 'reflect-wasm' / file, Path('helpers') / file, module)
+    if any('hoot' in row for row in rows.values()):
+        Path('helpers').mkdir()
+        for module in ('reflect', 'wtf8'):
+            file = module + '.wasm'
+            instrument_hoot(hoot / 'reflect-wasm' / file, Path('helpers') / file, module)
     for case in cases:
         name = case['name']
         row = rows[name]
@@ -89,15 +91,18 @@ def allocations(cases, rows, runtime, hoot, racket):
         row['web']['closures'] = sum(v for k, v in counts.items() if '.closure.' in k)
         row['web']['args'] = sum(v for k, v in counts.items() if k.endswith('.Args'))
         row['web']['objects'] = sum(v for k, v in counts.items() if '.alloc.' in k) - 1
+        native = native_run(racket, case, True)
+        if len(native) != case['batches'] or min(native) < 0:
+            raise ValueError(f'Invalid Racket byte counts for {name}')
+        row['native']['allocated_bytes'] = native
+        if 'hoot' not in row:
+            continue
         instrument_hoot(name + '.hoot.wasm', 'hoot.probe.wasm', 'main')
         probes = [s['counts'] for s in hoot_run(hoot, case, True)['samples']]
         if not probes[1] or any(x != probes[1] for x in probes[2:]):
             raise ValueError(f'Unstable or missing Hoot counters for {name}')
         row['hoot']['objects'] = sum(probes[1].values())
-        native = native_run(racket, case, True)
-        if len(native) != case['batches'] or min(native) < 0:
-            raise ValueError(f'Invalid Racket byte counts for {name}')
-        row['native']['allocated_bytes'] = native
+
 
 
 # compare : Path, Path, Path -> None
@@ -106,11 +111,14 @@ def compare(racket, hoot, output):
     config = json.loads(Path('inputs.json').read_text())
     cases = config['cases']
     runtime, = Path.cwd().glob('webracket-runtime-*.wasm')
-    helpers = [hoot / 'reflect-wasm' / (x + '.wasm') for x in ('wtf8', 'reflect')]
+    excluded = set(config.get('hoot_excluded', []))
+    helpers = []
     config['hoot'] = {c['name']: [] for c in cases}
-    for line in Path('hoot-builds.txt').read_text().splitlines():
-        name, ms = line.split()
-        config['hoot'][name].append(float(ms))
+    if any(c['name'] not in excluded for c in cases):
+        helpers = [hoot / 'reflect-wasm' / (x + '.wasm') for x in ('wtf8', 'reflect')]
+        for line in Path('hoot-builds.txt').read_text().splitlines():
+            name, ms = line.split()
+            config['hoot'][name].append(float(ms))
     rows = {}
     for case in cases:
         name = case['name']
@@ -123,6 +131,8 @@ def compare(racket, hoot, output):
                           racket2=case.get('racket2', False),
                           racket3=case.get('racket3', False))
         for engine, suffix in zip(ENGINES, ('.wasm', '.hoot.wasm', '.zo')):
+            if engine == 'hoot' and name in excluded:
+                continue
             builds = config[engine][name]
             if len(builds) != 3 or not all(math.isfinite(x) and x > 0 for x in builds):
                 raise ValueError(f'Invalid build samples for {name} on {engine}')
@@ -139,6 +149,8 @@ def compare(racket, hoot, output):
             row = rows[case['name']]
             offset = (index + i) % 3
             for engine in ENGINES[offset:] + ENGINES[:offset]:
+                if engine not in row:
+                    continue
                 if engine == 'native':
                     times = native_run(racket, case)
                 else:
@@ -160,9 +172,11 @@ def compare(racket, hoot, output):
     allocations(cases, rows, runtime, hoot, racket)
     report = dict(racket=config['racket'], vm=config['vm'], platform=platform.platform(),
                   node=subprocess.check_output(['node', '-v'], text=True).strip(),
-                  hoot_runtime=hoot.name, guile=Path('guile-version.txt').read_text(),
                   date=date.today().isoformat(), web_runtime_bytes=runtime.stat().st_size,
-                  hoot_runtime_bytes=sum(p.stat().st_size for p in helpers), cases=rows)
+                  hoot_excluded=sorted(excluded), cases=rows)
+    if helpers:
+        report.update(hoot_runtime=hoot.name, guile=Path('guile-version.txt').read_text(),
+                      hoot_runtime_bytes=sum(p.stat().st_size for p in helpers))
     (output / 'samples.json').write_text(json.dumps(report, indent=2) + '\n')
     summarize(report, output)
 
@@ -172,6 +186,8 @@ def compare(racket, hoot, output):
 def summary_row(name, case):
     row = dict(name=name, iterations=case['iterations'])
     for key in ENGINES:
+        if key == 'hoot' and key not in case:
+            continue
         item = case[key]
         batches = item['batches_ms']
         row[key + '_ms'] = median(v for batch in batches for v in batch[2:5])
@@ -316,11 +332,45 @@ def write_hoot_comparison(report, measurements, groups, output):
     (output / 'web-vs-hoot.html').write_text(template.replace('/*DATA*/null', payload))
 
 
+# write_partial : list, Path -> str
+#   Publish valid two-engine measurements outside the shared denominators.
+def write_partial(extra, output):
+    names = ', '.join(r['name'] for r in extra)
+    note = f'Hoot lacks native flvectors, so shared totals exclude {names}.'
+    with (output / 'without-hoot.csv').open('w', newline='') as port:
+        writer = csv.DictWriter(port, fieldnames=extra[0], lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(extra)
+    return note
+
+
 # summarize : dict, Path -> None
 #   Aggregate raw metrics before deriving percentages or adding shared runtime sizes.
 def summarize(report, output):
-    rows = [summary_row(k, v) for k, v in report['cases'].items()]
-    groups = groups_for(rows, report['cases'])
+    excluded = set(report.get('hoot_excluded', []))
+    common = {k: v for k, v in report['cases'].items() if k not in excluded}
+    extra = [summary_row(k, v) for k, v in report['cases'].items() if k in excluded]
+    if extra:
+        note = write_partial(extra, output)
+        if not common:
+            (output / 'comparison.csv').write_bytes((output / 'without-hoot.csv').read_bytes())
+            text = [note, '', '| Program | WebRacket sustained (ms) | Racket sustained (ms) |',
+                    '|---|---:|---:|']
+            text.extend(f"| {r['name']} | {r['web_sustained_ms']:.4f} | {r['native_sustained_ms']:.4f} |"
+                        for r in extra)
+            (output / 'results.md').write_text('\n'.join(text) + '\n')
+            page = ('<!doctype html><meta charset="utf-8"><title>Flvector results</title>'
+                    '<style>body{font:1rem system-ui;margin:3vw}td,th{padding:.6em;text-align:right}</style>')
+            table = '<table><tr><th>Program</th><th>WebRacket (ms)</th><th>Racket (ms)</th></tr>'
+            for r in extra:
+                table += (f"<tr><td>{escape(r['name'])}</td><td>{r['web_sustained_ms']:.4f}</td>"
+                          f"<td>{r['native_sustained_ms']:.4f}</td></tr>")
+            (output / 'index.html').write_text(page + '<h1>Sustained execution</h1>' + escape(note)
+                                               + table + '</table><a href="comparison.csv">All metrics</a>')
+            (output / 'web-vs-hoot.html').write_text(page + escape(note))
+            return
+    rows = [summary_row(k, v) for k, v in common.items()]
+    groups = groups_for(rows, common)
     totals = []
     metrics = [k for k in rows[0] if k not in ('name', 'iterations')]
     for label, members in groups.items():
@@ -380,12 +430,19 @@ def summarize(report, output):
               'and symbol initialization. Racket uses the median of batches 3–5 for the '
               "deltas from (current-memory-use 'cumulative). The byte estimates include measurement "
               'overhead. They cannot be compared directly to object counts.']
+    if extra:
+        lines[2:2] = [note + ' See [WebRacket and Racket results](without-hoot.csv).', '']
     (output / 'results.md').write_text('\n'.join(lines) + '\n')
     template = (HERE / 'comparison.html').read_text()
     names = {label: [r['name'] for r in members] for label, members in groups.items()}
     payload = json.dumps(dict(rows=rows, groups=names, meta=metadata(report))).replace('<', r'\u003c')
     (output / 'index.html').write_text(template.replace('/*DATA*/null', payload))
     write_hoot_comparison(report, rows, groups, output)
+    if extra:
+        link = '<p>' + escape(note) + ' <a href="without-hoot.csv">WebRacket and Racket results</a></p>'
+        for file in ('index.html', 'web-vs-hoot.html'):
+            path = output / file
+            path.write_text(path.read_text().replace('<main>', '<main>' + link, 1))
 
 
 if __name__ == '__main__':
