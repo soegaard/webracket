@@ -156,15 +156,9 @@
                                       (local.get $column)
                                       (local.get $position)
                                       (local.get $span)))
-          (struct.new $Struct
-                      (i32.const 0)
-                      (global.get $false)
-                      (struct.new $ProcedureInfo
-                        (ref.i31 (i32.const 0))
-                        (global.get $false)
-                        (ref.func $invoke-struct))
-                      (local.get $std)
-                      (local.get $fields)))
+          (call $make-struct/array
+                (global.get $false) (ref.func $invoke-struct)
+                (local.get $std) (local.get $fields)))
 
     (func $srcloc-check-positive
           (param $who (ref eq))

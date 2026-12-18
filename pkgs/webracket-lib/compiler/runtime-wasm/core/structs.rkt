@@ -841,6 +841,7 @@
     $raise-make-struct-field-accessor:contract-str
     $raise-make-struct-field-accessor:realm
     $make-struct-field-accessor
+    $make-struct/array
     $struct-fields/array
     $struct-ref/raw
     $struct-set/raw
@@ -4162,15 +4163,9 @@
            ;; Unlike a generated constructor, make-prefab-struct receives every
            ;; field, in storage order. Automatic defaults identify the type only.
            (local.set $arr (call $list->array (local.get $vals)))
-           (struct.new $Struct
-                       (i32.const 0)
-                       (struct.get $StructType $name (local.get $std))
-                       (struct.new $ProcedureInfo
-                         (ref.i31 (i32.const 0))
-                         (ref.i31 (i32.const 31))
-                         (ref.func $invoke-struct))
-                       (local.get $std)
-                       (local.get $arr)))
+           (call $make-struct/array
+                 (struct.get $StructType $name (local.get $std)) (ref.func $invoke-struct)
+                 (local.get $std) (local.get $arr)))
      )))
 
 ;; struct-type-constructor-runtime-only-helpers : (listof core-runtime-helper?)
@@ -5094,18 +5089,9 @@
            (call $fill-fields-from-values (local.get $arr) (local.get $auto-indices) (local.get $auto-values))
            (call $debug-allocation-tick (i32.const 2))
 
-           (struct.new $Struct
-                       ; $Heap
-                       (i32.const 0)             ;; hash
-                       ; $Procedure
-                       (local.get $name)         ;; $false or a $Symbol
-                       (struct.new $ProcedureInfo
-                         (ref.i31 (i32.const 0))                  ;; fixnum (i31 with lsb=0) or (arity-at-least n)
-                         (ref.i31 (i32.const 31))                 ;; $false or $Symbol
-                         (ref.func $invoke-struct))
-                       ; $Struct
-                       (local.get $std)
-                       (local.get $arr)))
+           (call $make-struct/array
+                 (local.get $name) (ref.func $invoke-struct)
+                 (local.get $std) (local.get $arr)))
 
      (func $make-struct-constructor/checked
            (param $std (ref $StructType))
@@ -6041,20 +6027,66 @@
                        (ref.func $struct-field-accessor/specialized)
                        (local.get $free)))
 
+     ;; $make-struct/array : eq ProcedureInvoker StructType Array -> Struct
+     ;;   Wrap existing field storage for generic constructors and runtime values.
+     (func $make-struct/array (param $name (ref eq)) (param $invoke (ref $ProcedureInvoker))
+           (param $std (ref $StructType)) (param $fields (ref $Array)) (result (ref $Struct))
+           (struct.new $Struct
+                       (i32.const 0) (local.get $name)
+                       (struct.new $ProcedureInfo
+                                   (ref.i31 (i32.const 0)) (global.get $false) (local.get $invoke))
+                       (local.get $std) (local.get $fields)
+                       (global.get $false) (global.get $false) (global.get $false)))
+
      ;; $struct-fields/array : Struct -> Array
-     ;;   Provide the authoritative array to consumers that require contiguous fields.
+     ;;   Materialize contiguous storage at most once. Clear the old references so
+     ;;   later mutation through any alias can release the original field values.
      (func $struct-fields/array (param $s (ref $Struct)) (result (ref $Array))
-           (struct.get $Struct $fields (local.get $s)))
+           (local $n i32)
+           (local $a (ref null $Array))
+           (local.set $a (struct.get $Struct $fields (local.get $s)))
+           (if (i32.eqz (ref.is_null (local.get $a)))
+               (then (return (ref.as_non_null (local.get $a)))))
+           (local.set $n (struct.get $StructType $field-count (struct.get $Struct $type (local.get $s))))
+           (local.set $a (array.new $Array (struct.get $Struct $slot0 (local.get $s)) (local.get $n)))
+           (if (i32.ge_u (local.get $n) (i32.const 2))
+               (then (array.set $Array (local.get $a) (i32.const 1)
+                                (struct.get $Struct $slot1 (local.get $s)))))
+           (if (i32.eq (local.get $n) (i32.const 3))
+               (then (array.set $Array (local.get $a) (i32.const 2)
+                                (struct.get $Struct $slot2 (local.get $s)))))
+           (struct.set $Struct $fields (local.get $s) (local.get $a))
+           (struct.set $Struct $slot0 (local.get $s) (global.get $false))
+           (struct.set $Struct $slot1 (local.get $s) (global.get $false))
+           (struct.set $Struct $slot2 (local.get $s) (global.get $false))
+           (ref.as_non_null (local.get $a)))
 
      ;; $struct-ref/raw : Struct i32 -> eq
      ;;   Read an absolute field index after the caller has checked the receiver and offset.
      (func $struct-ref/raw (param $s (ref $Struct)) (param $i i32) (result (ref eq))
-           (array.get $Array (call $struct-fields/array (local.get $s)) (local.get $i)))
+           (if (i32.eqz (ref.is_null (struct.get $Struct $fields (local.get $s))))
+               (then (return (array.get $Array (struct.get $Struct $fields (local.get $s)) (local.get $i)))))
+           (if (i32.eqz (local.get $i))
+               (then (return (struct.get $Struct $slot0 (local.get $s)))))
+           (if (i32.eq (local.get $i) (i32.const 1))
+               (then (return (struct.get $Struct $slot1 (local.get $s)))))
+           (if (i32.eq (local.get $i) (i32.const 2))
+               (then (return (struct.get $Struct $slot2 (local.get $s)))))
+           (unreachable))
 
      ;; $struct-set/raw : Struct i32 eq -> void
      ;;   Write an absolute field index with mutability enforced by the checked callers.
      (func $struct-set/raw (param $s (ref $Struct)) (param $i i32) (param $v (ref eq))
-           (array.set $Array (call $struct-fields/array (local.get $s)) (local.get $i) (local.get $v)))
+           (if (i32.eqz (ref.is_null (struct.get $Struct $fields (local.get $s))))
+               (then (array.set $Array (struct.get $Struct $fields (local.get $s)) (local.get $i) (local.get $v))
+                     (return)))
+           (if (i32.eqz (local.get $i))
+               (then (struct.set $Struct $slot0 (local.get $s) (local.get $v)) (return)))
+           (if (i32.eq (local.get $i) (i32.const 1))
+               (then (struct.set $Struct $slot1 (local.get $s) (local.get $v)) (return)))
+           (if (i32.eq (local.get $i) (i32.const 2))
+               (then (struct.set $Struct $slot2 (local.get $s) (local.get $v)) (return)))
+           (unreachable))
 
      (func $struct-field-accessor/specialized (type $UnaryClosureCode)
            (param $clos   (ref $Closure))

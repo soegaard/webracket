@@ -296,15 +296,9 @@
                                            (local.get $span)
                                            (local.get $e)
                                            (local.get $props)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          (func $raise-argument-error:correlated-expected
                (param $who (ref eq))
@@ -899,15 +893,9 @@
                                       (local.get $shifted)
                                       (local.get $srcloc)
                                       (local.get $props)))
-          (struct.new $Struct
-                      (i32.const 0)
-                      (global.get $false)
-                      (struct.new $ProcedureInfo
-                        (ref.i31 (i32.const 0))
-                        (global.get $false)
-                        (ref.func $invoke-struct))
-                      (local.get $std)
-                      (local.get $fields)))
+          (call $make-struct/array
+                (global.get $false) (ref.func $invoke-struct)
+                (local.get $std) (local.get $fields)))
 
     (func $raise-argument-error:syntax-expected
           (param $who (ref eq))

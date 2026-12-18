@@ -523,7 +523,12 @@
                        (field $info   (ref $ProcedureInfo))
                        ; fields for structs
                        (field $type   (ref $StructType))      ;; Pointer to struct type descriptor
-                       (field $fields (ref $Array)))))        ;; Array of (ref eq), holds field values
+                       ;; Only a certified 1–3 field constructor may use null here.
+                       ;; Once installed, the array owns all fields, including inherited ones.
+                       (field $fields (mut (ref null $Array)))
+                       (field $slot0  (mut (ref eq)))
+                       (field $slot1  (mut (ref eq)))
+                       (field $slot2  (mut (ref eq))))))
 
           (type $StructType
                 (sub $Heap
@@ -1165,7 +1170,7 @@
     (check-equal? (map second fields) (append header payload)))
 
   (check-layout '$Procedure '$Heap '())
-  (check-layout '$Struct '$Procedure '($type $fields))
+  (check-layout '$Struct '$Procedure '($type $fields $slot0 $slot1 $slot2))
   (check-layout '$PrimitiveProcedure '$Procedure '($code $result-arity))
   (check-layout '$PrimitiveClosure '$PrimitiveProcedure '($code $result-arity))
   (check-layout '$Closure '$Procedure '($debug-id $code))

@@ -2813,15 +2813,9 @@
                       (array.new_fixed $Array 1
                                        (local.get $value)))
            (ref.cast (ref eq)
-                     (struct.new $Struct
-                                 (i32.const 0)
-                                 (global.get $false)
-                                 (struct.new $ProcedureInfo
-                                   (ref.i31 (i32.const 0))
-                                   (global.get $false)
-                                   (ref.func $invoke-struct))
-                                 (local.get $std)
-                                 (local.get $fields))))
+                     (call $make-struct/array
+                           (global.get $false) (ref.func $invoke-struct)
+                           (local.get $std) (local.get $fields))))
 
      (func $make-arity-at-least (type $Prim1)
            (param $value (ref eq)) ; exact-nonnegative-integer?

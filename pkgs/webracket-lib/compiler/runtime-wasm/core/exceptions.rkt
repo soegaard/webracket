@@ -1032,15 +1032,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)     ; <-- a name symbol !?
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:break instance
          (func $exn:break/make
@@ -1058,15 +1052,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $continuation)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:break:hang-up instance
          (func $exn:break:hang-up/make
@@ -1084,15 +1072,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $continuation)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:break:terminate instance
          (func $exn:break:terminate/make
@@ -1110,15 +1092,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $continuation)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail instance
          (func $exn:fail/make
@@ -1134,15 +1110,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn : string? continuation-mark-set? -> exn
          (func $exn (type $Prim2)
@@ -1715,15 +1685,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-kernel-exn-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-kernel-exn-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:contract:arity instance
          (func $exn:fail:contract:arity/make
@@ -1739,15 +1703,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-kernel-exn-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-kernel-exn-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:contract:continuation instance
          (func $exn:fail:contract:continuation/make
@@ -1763,15 +1721,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:contract:divide-by-zero instance
          (func $exn:fail:contract:divide-by-zero/make
@@ -1787,15 +1739,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:contract:non-fixnum-result instance
          (func $exn:fail:contract:non-fixnum-result/make
@@ -1811,15 +1757,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:contract:variable instance
          (func $exn:fail:contract:variable/make
@@ -1837,15 +1777,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $id)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:contract : string? continuation-mark-set? -> exn:fail:contract
          (func $exn:fail:contract (type $Prim2)
@@ -2382,15 +2316,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $srclocs)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:read:eof instance
          (func $exn:fail:read:eof/make
@@ -2408,15 +2336,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $srclocs)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:read:non-char instance
          (func $exn:fail:read:non-char/make
@@ -2434,15 +2356,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $srclocs)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:read : string? continuation-mark-set? (listof srcloc?) -> exn:fail:read
          (func $exn:fail:read (type $Prim3)
@@ -2769,15 +2685,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:filesystem : string? continuation-mark-set? -> exn:fail:filesystem
          (func $exn:fail:filesystem (type $Prim2)
@@ -2877,15 +2787,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:filesystem:exists : string? continuation-mark-set? -> exn:fail:filesystem:exists
          (func $exn:fail:filesystem:exists (type $Prim2)
@@ -2985,15 +2889,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:filesystem:version : string? continuation-mark-set? -> exn:fail:filesystem:version
          (func $exn:fail:filesystem:version (type $Prim2)
@@ -3171,15 +3069,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $errno)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:filesystem:errno : string? continuation-mark-set? (cons/c exact-integer? (or/c 'posix 'windows 'gai)) -> exn:fail:filesystem:errno
          (func $exn:fail:filesystem:errno (type $Prim3)
@@ -3346,15 +3238,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $path)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:filesystem:missing-module : string? continuation-mark-set? any/c -> exn:fail:filesystem:missing-module
          (func $exn:fail:filesystem:missing-module (type $Prim3)
@@ -3473,15 +3359,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:network : string? continuation-mark-set? -> exn:fail:network
          (func $exn:fail:network (type $Prim2)
@@ -3621,15 +3501,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $errno)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:network:errno : string? continuation-mark-set? (cons/c exact-integer? (or/c 'posix 'windows 'gai)) -> exn:fail:network:errno
          (func $exn:fail:network:errno (type $Prim3)
@@ -3756,15 +3630,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:out-of-memory : string? continuation-mark-set? -> exn:fail:out-of-memory
          (func $exn:fail:out-of-memory (type $Prim2)
@@ -3864,15 +3732,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:unsupported : string? continuation-mark-set? -> exn:fail:unsupported
          (func $exn:fail:unsupported (type $Prim2)
@@ -3972,15 +3834,9 @@
                           (array.new_fixed $Array 2
                                            (local.get $message)
                                            (local.get $marks)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:user : string? continuation-mark-set? -> exn:fail:user
          (func $exn:fail:user (type $Prim2)
@@ -4254,15 +4110,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $exprs)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:syntax:missing-module instance
          (func $exn:fail:syntax:missing-module/make
@@ -4282,15 +4132,9 @@
                                            (local.get $marks)
                                            (local.get $exprs)
                                            (local.get $path)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; Construct a kernel exception:fail:syntax:unbound instance
          (func $exn:fail:syntax:unbound/make
@@ -4308,15 +4152,9 @@
                                            (local.get $message)
                                            (local.get $marks)
                                            (local.get $exprs)))
-               (struct.new $Struct
-                           (i32.const 0)
-                           (global.get $false)
-                           (struct.new $ProcedureInfo
-                             (ref.i31 (i32.const 0))
-                             (global.get $false)
-                             (ref.func $invoke-struct))
-                           (local.get $std)
-                           (local.get $fields)))
+               (call $make-struct/array
+                     (global.get $false) (ref.func $invoke-struct)
+                     (local.get $std) (local.get $fields)))
 
          ;; exn:fail:syntax : string? continuation-mark-set? (listof syntax?) -> exn:fail:syntax
          (func $exn:fail:syntax (type $Prim3)

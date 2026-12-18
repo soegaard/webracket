@@ -158,3 +158,26 @@
              (struct->vector same)))
      '((7 200 3 42) #(struct:child 7 200 3) ok 100 5 #t #t #t
        #(struct:child 100 200 ok)))))
+
+(module+ test
+  (test-case "certified small constructors use slots and larger constructors use arrays"
+    (define wat
+      (check-program
+       '((struct one (x) #:transparent)
+         (struct two (x y) #:transparent #:mutable)
+         (struct three (x y z) #:transparent)
+         (struct four (x y z w) #:transparent)
+         (struct callable (f) #:property prop:procedure 0)
+         (define a (one #f))
+         (define b (two 1 #f))
+         (define c (three 1 2 3))
+         (define d (four 1 2 3 4))
+         (set-two-y! b 5)
+         (define snapshot (struct->vector b))
+         (set-two-x! b 9)
+         (list (struct->vector a) snapshot (two-x b) (two-y b)
+               (struct->vector c) (four-w d) ((callable add1) 4)
+               (equal? (apply two '(9 5)) b)))
+       '(#(struct:one #f) #(struct:two 1 5) 9 5 #(struct:three 1 2 3) 4 5 #t)))
+    (check-regexp-match #px"local.get [$]desc[)]\\s+[(]ref.null [$]Array" wat)
+    (check-regexp-match #px"local.get [$]desc[)]\\s+[(]array.new_fixed [$]Array 4 " wat)))

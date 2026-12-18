@@ -20343,11 +20343,15 @@
                                     (struct.get $Procedure $info (local.get $proc)))))
 
     ;; plain-constructor-call : (listof datum?) -> datum?
-    ;;   Build the final field array once for the exact certified arity.
+    ;;   Use inline slots for small, exact-width constructors.
     ;;   The constructor records -1 for guards, automatic fields or a
     ;;   nonsequential field layout, including those inherited from parents.
     (define (plain-constructor-call args)
       (define n (length args))
+      (define storage
+        (cond
+          [(<= 1 n 3) (append (cons '(ref.null $Array) args) (make-list (- 3 n) (Imm #f)))]
+          [else       (cons `(array.new_fixed $Array ,n ,@args) (make-list 3 (Imm #f)))]))
       `(if (ref.test (ref $StructConstructorProcedure) (local.get $proc))
            (then
             (local.set $ctor (ref.cast (ref $StructConstructorProcedure) (local.get $proc)))
@@ -20363,7 +20367,7 @@
                                      (struct.get $StructType $name (local.get $desc))
                                      (struct.new $ProcedureInfo ,(Imm 0) ,(Imm #f) (ref.func $invoke-struct))
                                      (local.get $desc)
-                                     (array.new_fixed $Array ,n ,@args))))))))
+                                     ,@storage)))))))
 
     ;; Share a helper per used width above the scalar calling conventions.
     ;; Keep these local to the program so the shared closure ABI is unchanged.
