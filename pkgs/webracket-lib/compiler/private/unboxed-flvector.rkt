@@ -229,7 +229,8 @@
       [`(block (result (ref eq)) ,body ... ,last)
        `(block (result f64) ,@(map rewrite body) ,(result last))]
       [`(call $flsqrt ,x) #:when (operand x)
-       `(call $js-raw-math-sqrt ,(operand x))]
+       ;; Unlike generic sqrt, flsqrt returns a NaN for a negative input.
+       `(f64.sqrt ,(operand x))]
       [`(call ,op ,x ,y)
        (cond
          [(and (operand x) (operand y)) `(,(hash-ref binary-ops op) ,(operand x) ,(operand y))]
@@ -282,7 +283,7 @@
       `(func $f ,_ ,_ (local $x f64) (local $y f64) (nop)
              (local.set $y (block $anf-rhs-region (result f64)
                                   (local.set $x (array.get $F64Array ,_ (i32.const 0)))
-                                  (call $js-raw-math-sqrt (local.get $x))))
+                                  (f64.sqrt (local.get $x))))
              (return (block (result (ref eq))
                             (array.set $F64Array ,_ (i32.const 1) (local.get $y))
                             (global.get $void))))))

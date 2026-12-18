@@ -36,7 +36,22 @@
     (unsafe-flvector-set! v 0 diff))
   (work))
 
+;; flvector-root : flonum? -> flonum?
+;;   Pass the square root through a private numeric local and a vector store.
+(define (flvector-root x)
+  (define v (flvector x))
+  (define y (flsqrt (unsafe-flvector-ref v 0)))
+  (unsafe-flvector-set! v 0 y)
+  (flvector-ref v 0))
+
 (list
+ (list "unboxed flsqrt"
+       (eqv? (flvector-root -0.0) -0.0)
+       (eqv? (flvector-root 0.0) 0.0)
+       (eqv? (flvector-root +nan.0) +nan.0)
+       (eqv? (flvector-root -1.0) +nan.0)
+       (eqv? (flvector-root +inf.0) +inf.0)
+       (eqv? (flvector-root 2.25) 1.5))
  (list "checked arithmetic with a boxed input"
        (let ([v (flvector 2.0)])
          (and (flvector-contract? (lambda () (flvector-scale! v 'bad)) "fl/" "flonum?")

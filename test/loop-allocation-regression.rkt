@@ -63,6 +63,8 @@
         (define expected (eval program (make-base-namespace)))
         (define wat (check-program work "roots" program expected))
         (check-true (string-contains? wat "call $chain-sqrt "))
+        (check-true (string-contains? wat "(f64.sqrt (local.get $d))"))
+        (check-false (string-contains? wat "call $js-raw-math-sqrt "))
         (define debug (check-program work "roots-debug" program expected '("--debug-procedures")))
         (check-false (string-contains? debug "$chain-sqrt")))
       (test-case "literal comparisons preserve ordering, mixed numbers and contract errors"

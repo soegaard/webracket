@@ -12,16 +12,15 @@
          (then (struct.new $Flonum (i32.const 0) (local.get $d)))
          (else (ref.as_non_null (local.get $v))))))
 
-;; Use the same host operation and negative test as $sqrt. In particular,
-;; -0.0 and NaN follow the real-valued path. Keep exact and complex cases
-;; and promotion of negative inputs in the ordinary runtime.
+;; The raw path takes a Wasm square root, including for -0.0 and NaN.
+;; Keep boxed inputs and promotion of negative reals in the runtime.
 (define chain-sqrt
   '(func $chain-sqrt (param $v (ref null eq)) (param $d f64) (result (ref eq))
      (if (ref.is_null (local.get $v))
          (then
           (if (i32.eqz (f64.lt (local.get $d) (f64.const 0.0)))
               (then (return (struct.new $Flonum (i32.const 0)
-                                        (call $js-raw-math-sqrt (local.get $d))))))))
+                                        (f64.sqrt (local.get $d))))))))
      (return_call $sqrt (call $chain-box (local.get $v) (local.get $d)))))
 
 ;; sqrt-local : datum? -> (or/c #f list?)
