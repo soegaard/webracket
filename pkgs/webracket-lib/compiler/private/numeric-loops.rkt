@@ -250,11 +250,11 @@
                       '$mul-literal-left '$mul-literal-right '$sqrt '$/2) _) #t]
     [_ #f]))
 
-;; arithmetic-hints : datum? -> hash?
+;; arithmetic-hints : datum? [(or/c #f symbol?)] -> hash?
 ;;   Collect local producer and consumer hints in one pass. A competing float
 ;;   hint wins regardless of traversal order. Reassignment is safe because
 ;;   helpers still check both actual arguments and the result range.
-(define (arithmetic-hints f)
+(define (arithmetic-hints f [self #f])
   (define hints (make-hasheq))
   (define products '())
   (define consumers (make-hasheq))
@@ -287,6 +287,11 @@
              [(and (pair? rhs) (eq? (car rhs) 'call) (eq? (cadr rhs) '$*/2))
               (set! products (cons (cadr w) products))]
              [(integer-source? rhs) (note! (cadr w) 'integer)]
+             ;; A recursive result can justify a checked sum or difference.
+             ;; Keep stronger evidence and never use this as a type proof.
+             [(and self (pair? rhs) (eq? (car rhs) 'call) (eq? (cadr rhs) self))
+              (unless (hash-has-key? hints (cadr w))
+                (note! (cadr w) 'recursive))]
              [(floating-source? rhs) (note! (cadr w) 'float)]))]
         [(f64.const f64.add f64.sub f64.mul f64.div) (set! floating? #t)]
         [(call return_call)
@@ -367,7 +372,11 @@
   ;;   Visit surviving calls only after unboxing has seen the original operators.
   ;;   The enclosing compiler has already emitted the earlier loop helpers.
   (define (rewrite-fixnums body mode)
-    (define hints (if (eq? mode 'steps) (hasheq) (arithmetic-hints body)))
+    (define hints
+      (case mode
+        [(recursive-lt) (arithmetic-hints body (cadr body))]
+        [(binary)       (arithmetic-hints body)]
+        [else           (hasheq)]))
     ;; walk : datum? [(or/c #f symbol?)] -> datum?
     ;;   Retain the destination only for the immediate right-hand side.
     (define (walk w [dest #f])

@@ -1638,6 +1638,22 @@
           (check-false (inline? `(call $</2 ,x (ref.i31 (i32.const ,bits))))))
         (for ([debug (list current-debug-allocations? current-debug-procedures?)])
           (parameterize ([debug #t]) (check-false (inline? test)))))
+      (test-case "checked arithmetic on recursive results preserves overflow and non-fixnums"
+        (define wat
+          (check-program work "recursive-results"
+            '(let ()
+               (define (sum n x)
+                 (if (< n 1) x (+ (sum (- n 1) x) (sum (- n 1) x))))
+               (define (difference n x y)
+                 (if (< n 1) x (- (difference (- n 1) x y) (difference (- n 1) y x))))
+               (list (sum 4 3) (sum 2 536870911) (sum 1 -536870912)
+                     (sum 3 1/3) (sum 2 0.125)
+                     (difference 3 7 2) (difference 1 -536870912 1)
+                     (difference 1 536870911 -1) (difference 1 1/2 0.25)))))
+        (check-regexp-match #rx"[(]return_call [$]loop-fx-add " wat)
+        (check-regexp-match #rx"[(]return_call [$]loop-fx-sub " wat)
+        (check-regexp-match #rx"[(]return_call [$][+]/2 " wat)
+        (check-regexp-match #rx"[(]return_call [$]-/2 " wat))
       (test-case "a single recursive comparison with a literal needs no helper"
         (define wat
           (check-program work "recursive-arithmetic"
