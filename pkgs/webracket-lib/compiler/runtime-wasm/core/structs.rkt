@@ -4165,7 +4165,9 @@
            ;; field, in storage order. Automatic defaults identify the type only.
            (local.set $arr (call $list->array (local.get $vals)))
            (call $make-struct/array
-                 (struct.get $StructType $name (local.get $std)) (ref.func $invoke-struct)
+                 (struct.get $StructType $name (local.get $std))
+                 (struct.new $ProcedureInfo (ref.i31 (i32.const 0)) (ref.i31 (i32.const 31))
+                             (ref.func $invoke-struct))
                  (local.get $std) (local.get $arr)))
      )))
 
@@ -5091,7 +5093,9 @@
            (call $debug-allocation-tick (i32.const 2))
 
            (call $make-struct/array
-                 (local.get $name) (ref.func $invoke-struct)
+                 (local.get $name)
+                 (struct.new $ProcedureInfo (ref.i31 (i32.const 0)) (ref.i31 (i32.const 31))
+                             (ref.func $invoke-struct))
                  (local.get $std) (local.get $arr)))
 
      (func $make-struct-constructor/checked
@@ -6028,14 +6032,14 @@
                        (ref.func $struct-field-accessor/specialized)
                        (local.get $free)))
 
-     ;; $make-struct/array : eq ProcedureInvoker StructType Array -> Struct
+     ;; $make-struct/array : eq ProcedureInfo StructType Array -> Struct
      ;;   Wrap existing field storage for generic constructors and runtime values.
-     (func $make-struct/array (param $name (ref eq)) (param $invoke (ref $ProcedureInvoker))
+     ;;   Callers supply metadata with a literal invoker so share-procedure-info
+     ;;   can reuse a descriptor instead of allocating one per structure.
+     (func $make-struct/array (param $name (ref eq)) (param $info (ref $ProcedureInfo))
            (param $std (ref $StructType)) (param $fields (ref $Array)) (result (ref $Struct))
            (struct.new $Struct
-                       (i32.const 0) (local.get $name)
-                       (struct.new $ProcedureInfo
-                                   (ref.i31 (i32.const 0)) (global.get $false) (local.get $invoke))
+                       (i32.const 0) (local.get $name) (local.get $info)
                        (local.get $std) (local.get $fields)
                        (global.get $false) (global.get $false) (global.get $false)))
 

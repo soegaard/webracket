@@ -5,9 +5,9 @@
 
 (define-runtime-path root "..")
 
-;; check-program : list? any/c -> string?
+;; check-program : list? any/c [boolean?] -> string?
 ;;   Compare a split WebRacket program with Racket and return its application WAT.
-(define (check-program forms expected)
+(define (check-program forms expected [check-runtime? #f])
   (define program `(let () ,@forms))
   (parameterize ([current-namespace (make-base-namespace)])
     (namespace-require 'racket/unsafe/ops)
@@ -26,6 +26,15 @@
           (with-output-to-string
             (lambda () (check-true (system* (find-executable-path "node") "calls.js"))))))
       (check-equal? (read (open-input-string output)) expected)
+      (when check-runtime?
+        (define runtime
+          (for/first ([path (in-list (directory-list work #:build? #t))]
+                      #:when (regexp-match? #rx"webracket-runtime-.*[.]compact[.]wat$" path))
+            (file->string path)))
+        ;; Generic constructors must use the module's lazy metadata getter.
+        (check-regexp-match
+         #rx"call [$]make-struct/array [(]local.get [$]name[)] [(]call [$]procedure-info[.][0-9]+[)]"
+         runtime))
       (file->string (build-path work "calls.wat")))
     (lambda () (delete-directory/files work))))
 
@@ -180,7 +189,8 @@
          (list (struct->vector a) snapshot (two-x b) (two-y b)
                (struct->vector c) (four-w d) ((callable add1) 4)
                (equal? (apply two '(9 5)) b)))
-       '(#(struct:one #f) #(struct:two 1 5) 9 5 #(struct:three 1 2 3) 4 5 #t)))
+       '(#(struct:one #f) #(struct:two 1 5) 9 5 #(struct:three 1 2 3) 4 5 #t)
+       #t))
     (check-regexp-match #px"local.get [$]desc[)]\\s+[(]ref.null [$]Array" wat)
     (check-regexp-match #px"local.get [$]desc[)]\\s+[(]array.new_fixed [$]Array 4 " wat)))
 

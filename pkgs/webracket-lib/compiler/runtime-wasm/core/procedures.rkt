@@ -2814,7 +2814,9 @@
                                        (local.get $value)))
            (ref.cast (ref eq)
                      (call $make-struct/array
-                           (global.get $false) (ref.func $invoke-struct)
+                           (global.get $false)
+                           (struct.new $ProcedureInfo (ref.i31 (i32.const 0)) (global.get $false)
+                                       (ref.func $invoke-struct))
                            (local.get $std) (local.get $fields))))
 
      (func $make-arity-at-least (type $Prim1)

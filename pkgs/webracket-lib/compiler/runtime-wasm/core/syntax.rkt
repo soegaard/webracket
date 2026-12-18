@@ -297,7 +297,9 @@
                                            (local.get $e)
                                            (local.get $props)))
                (call $make-struct/array
-                     (global.get $false) (ref.func $invoke-struct)
+                     (global.get $false)
+                     (struct.new $ProcedureInfo (ref.i31 (i32.const 0)) (global.get $false)
+                                 (ref.func $invoke-struct))
                      (local.get $std) (local.get $fields)))
 
          (func $raise-argument-error:correlated-expected
@@ -894,7 +896,9 @@
                                       (local.get $srcloc)
                                       (local.get $props)))
           (call $make-struct/array
-                (global.get $false) (ref.func $invoke-struct)
+                (global.get $false)
+                (struct.new $ProcedureInfo (ref.i31 (i32.const 0)) (global.get $false)
+                            (ref.func $invoke-struct))
                 (local.get $std) (local.get $fields)))
 
     (func $raise-argument-error:syntax-expected
