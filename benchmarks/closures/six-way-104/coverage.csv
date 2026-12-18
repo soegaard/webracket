@@ -1,0 +1,105 @@
+Benchmark,web,hoot,bigloo,gambit,native,chez
+tak,Checked,Checked,Checked,Checked,Checked,Checked
+cpstak,Checked,Checked,Checked,Checked,Checked,Checked
+scheme-c2,Checked,Checked,Checked,Checked,Checked,Checked
+scheme-i2,Checked,Checked,Checked,Checked,Checked,Checked
+lattice2,Checked,Checked,Checked,Checked,Checked,Checked
+mazefun,Checked,Checked,Checked,Checked,Checked,Checked
+nfa,Checked,Checked,Checked,Checked,Checked,Checked
+deriv,Checked,Checked,Checked,Checked,Checked,Checked
+dderiv,Checked,Checked,Checked,Checked,Checked,Checked
+nqueens,Checked,Checked,Checked,Checked,Checked,Checked
+earley,Checked,Checked,Checked,Checked,Checked,Checked
+fft,Checked,Checked,Checked,Checked,Checked,Checked
+graphs,Checked,Checked,Checked,Checked,Checked,Checked
+paraffins,Checked,Checked,Checked,Checked,Checked,Checked
+quicksort,Checked,Checked,Checked,Checked,Checked,Checked
+mbrot,Checked,Checked,Checked,Checked,Checked,Checked
+string-grow,Checked,Checked,Checked,Only allocated bytes unavailable. Invalid Gambit allocation count,Checked,Checked
+counters,Checked,Checked,Checked,Checked,Checked,Checked
+takl,Checked,Checked,Checked,Checked,Checked,Checked
+triangle,Checked,Checked,Checked,Checked,Checked,Checked
+lazy-sieve,Checked,Checked,Checked,Checked,Checked,Checked
+kd-tree,Checked,Checked,Checked,Checked,Checked,Checked
+pnpoly,Checked,Checked,Wasm validation failed on ref.eq operands.,Checked,Checked,Checked
+matmul,Checked,Checked,Checked,Checked,Checked,Checked
+cps-fib,Checked,Checked,Checked,Checked,Checked,Checked
+mperm,Checked,Checked,Checked,Checked,Checked,Checked
+mergesort,Checked,Checked,Checked,Checked,Checked,Checked
+simpson,Checked,Checked,Checked,Checked,Checked,Checked
+range-query,Checked,Checked,Checked,Checked,Checked,Checked
+stencil,Checked,Checked,Checked,Checked,Checked,Checked
+puzzle,Checked,Checked,Bigloo treats the local loop name try as syntax.,Checked,Checked,Checked
+fannkuch,Checked,Checked,Checked,Checked,Checked,Checked
+sparse-mv,Checked,Checked,Checked,Checked,Checked,Checked
+combinators,Checked,Checked,Checked,Checked,Checked,Checked
+scheduler,Checked,Checked,Checked,Checked,Checked,Checked
+egcd,Checked,Checked,Checked,Checked,Checked,Checked
+takr2,Checked,Checked,The compiler exceeded the 45 second build limit.,Checked,Checked,Checked
+scheme-c,Checked,Checked,Checked,Checked,Checked,Checked
+scheme-i,Checked,Checked,Checked,Checked,Checked,Checked
+peval,Checked,Checked,Checked,Checked,Checked,Checked
+gcbench,Checked,Checked,Checked,Checked,Checked,Checked
+ray,Checked,Checked,Checked,Checked,Checked,Checked
+kanren,Checked,Checked,Checked,Checked,Checked,Checked
+nboyer,Checked,Checked,Checked,Checked,Checked,Checked
+dynamic,Checked,Checked,Checked,Checked,Checked,Checked
+simplex,Checked,Checked,Checked,Checked,Checked,Checked
+transducers,Checked,Checked,Checked,Checked,Checked,Checked
+fib,Checked,Checked,Checked,Checked,Checked,Checked
+fibfp,Checked,Checked,Checked,Checked,Checked,Checked
+sum,Checked,Checked,Checked,Checked,Checked,Checked
+sumfp,Checked,Checked,Checked,Checked,Checked,Checked
+array1,Checked,Checked,Checked,Only allocated bytes unavailable. Invalid Gambit allocation count,Checked,Checked
+primes,Checked,Checked,Checked,Checked,Checked,Checked
+ack,Checked,Checked,Checked,Checked,Checked,Checked
+diviter,Checked,Checked,Checked,Checked,Checked,Checked
+divrec,Checked,Checked,Checked,Checked,Checked,Checked
+ntakl,Checked,Checked,Checked,Checked,Checked,Checked
+equal,Checked,Checked,Checked,Checked,Checked,Checked
+mbrot-z,Checked,Checked,The complex literal and complex arithmetic primitives were unavailable.,Checked,Checked,Checked
+browse,Checked,Checked,Checked,Checked,Checked,Checked
+destruc,Checked,Checked,Checked,Checked,Checked,Checked
+matrix,Checked,Checked,Checked,Build failed. Native gsc exceeded 45 seconds. A separate 300-second attempt also timed out before producing C.,Checked,Checked
+traverse,Checked,Checked,Checked,Checked,Checked,Checked
+collatz,Checked,Checked,Checked,Checked,Checked,Checked
+nestedloop,Checked,Checked,Checked,Checked,Checked,Checked
+binarytrees,Checked,Checked,Checked,Checked,Checked,Checked
+lists,Checked,Checked,Checked,Checked,Checked,Checked
+heapsort,Checked,Checked,Checked,Checked,Checked,Checked
+moments,Checked,Checked,Checked,Checked,Checked,Checked
+spectralnorm,Checked,Checked,Checked,Checked,Checked,Checked
+nbody,Checked,Checked,Checked,Checked,Checked,Checked
+sboyer,Checked,Checked,Checked,Checked,Checked,Checked
+conform,Checked,Checked,Checked,Checked,Checked,Checked
+nsieve,Checked,Checked,Checked,Checked,Checked,Checked
+nsievebits,Checked,Checked,Checked,Checked,Checked,Checked
+partialsums,Checked,Checked,Checked,Checked,Checked,Checked
+pidigits,Checked,Checked,Checked,Checked,Checked,Checked
+pi,Checked,Checked,Missing let-values and integer-sqrt/remainder bindings.,Checked,Checked,Checked
+chudnovsky,Checked,Checked,Missing define-values and integer-sqrt/remainder bindings.,Checked,Checked,Checked
+bv2string,Checked,Checked,Checked,Checked,Checked,Checked
+wc,Checked,Checked,Checked,Checked,Checked,Checked
+cat,Checked,Checked,Checked,Checked,Checked,Checked
+tail,Checked,Checked,Checked,Checked,Checked,Checked
+nucleic,Checked,Checked,Checked,Checked,Checked,Checked
+sum1,Checked,Checked,Checked,Checked,Checked,Checked
+read1,Checked,Checked,Checked,Checked,Checked,Checked
+ary,Checked,Checked,Checked,Checked,Checked,Checked
+except,Checked,Checked,Checked,Only allocated bytes unavailable. Gambit reported a negative cumulative byte count.,Checked,Checked
+hash,Checked,Checked,Checked,Checked,Checked,Checked
+hash2,Checked,Checked,Checked,Checked,Checked,Checked
+meteor,Checked,Checked,The reader rejected the #:when keyword in the iteration clauses.,Checked,Checked,Checked
+takr,Checked,Checked,Checked,Checked,Checked,Checked
+fibo,Checked,Checked,Checked,Checked,Checked,Checked
+collatz-div,Checked,Checked,Checked,Checked,Checked,Checked
+collatz-q,Checked,Checked,Checked,Checked,Checked,Checked
+random,Checked,Checked,Checked,Checked,Checked,Checked
+sieve,Checked,Checked,Checked,Checked,Checked,Checked
+strcat,Checked,Checked,Checked,Checked,Checked,Checked
+nbody-struct,Checked,Checked,Checked,Checked,Checked,Checked
+nbody-flvector,Checked,Hoot 0.10 lacks native flvectors.,Checked,Checked,Checked,Checked
+binarytrees-struct,Checked,Checked,The preamble lacks inherited Racket structure declarations.,Checked,Checked,Checked
+mandelbrot-generic,Checked,Checked,The local macro for repeated let bindings failed to expand.,Checked,Checked,Checked
+hash-remove,Checked,Checked,Checked,Checked,Checked,Checked
+hash-iterate,Checked,Checked,Checked,Checked,Checked,Checked

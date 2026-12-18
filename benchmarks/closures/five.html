@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Five Scheme compilers · WebRacket benchmarks</title>
+<title>Scheme compilers · WebRacket benchmarks</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#172e37;--muted:#516873;--line:#d2dedf;--bg:#f4f7f6;--accent:#116b61;--paper:#fff}
@@ -35,6 +35,7 @@ button.on{color:white;background:var(--ink);border-color:var(--ink)}
 .panel,details{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:14px 18px;margin-top:12px}
 #overview{padding:0;overflow:hidden}
 #bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}
+@media(min-width:851px) and (max-width:1260px){#bars:has(.total:nth-child(6)){grid-template-columns:repeat(3,minmax(0,1fr))}}
 .total{padding:15px 18px;box-shadow:0 0 0 1px var(--line)}
 .total .key{color:var(--hue);font-weight:680}
 .total strong{font-size:clamp(1.1rem,1.7vw,1.55rem);letter-spacing:-.03em}
@@ -110,7 +111,7 @@ button:disabled{opacity:.55;cursor:default}
  #work .graph{width:24%}
  #work th .dot{width:7px;height:7px}
 }
-@media(max-width:720px){
+@media(max-width:850px){
  #work:not([hidden]),#work tbody,#work tfoot{display:block}
  #work thead{display:none}
  #work tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:10px 8px;background:white;border-bottom:1px solid var(--line)}
@@ -142,7 +143,7 @@ button:disabled{opacity:.55;cursor:default}
 <main>
 <header><div class="eyebrow">WebRacket &nbsp; / &nbsp; Benchmarks</div><div class="actions"><span class="note" id="stamp"></span><button class="link" id="csv">Export CSV</button><button class="link" id="raw">Raw samples</button></div></header>
 <div class="spread">
-<h1>Racket workloads on five compilers</h1>
+<h1 id="heading">Racket workloads</h1>
 <label id="runPicker" hidden>Benchmark run<select id="run"></select></label>
 </div>
 <p class="note" id="intro"></p>
@@ -168,10 +169,11 @@ button:disabled{opacity:.55;cursor:default}
 <table id="work"><thead></thead><tbody></tbody><tfoot></tfoot></table>
 <details open><summary>Measurement notes</summary>
 <p id="versions"></p>
-<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. <span id="overlap" hidden>Some build and profiling work ran concurrently with the other group.</span> Treat small differences as estimates. Results are specific to this machine.</p>
+<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. <span id="overlap" hidden>Parts of the builds, timings and allocation probes overlapped across groups.</span> Treat small differences as estimates. Results are specific to this machine.</p>
 <p>Short and sustained times pool samples from batches 3–5 and 25–36 respectively. Cumulative times use the median process total. Suite totals add the per-program medians. A long program can dominate a sum. The geometric mean gives equal weight to each program’s ratio. A dash indicates missing data or a ratio with a zero denominator. Speed change compares baseline time divided by measured time, minus one. Select a benchmark name to compare its warmup profile.</p>
-<p>Compilation measures three builds per program. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time separately includes WebAssembly.compile for all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
-<p>Program size covers .wasm, Racket .zo or Chez .so files. Deployed Wasm includes shared binaries once and excludes JavaScript. Wasm allocations count dynamic GC struct and array constructors in separately instrumented modules. Native allocations measure bytes in separate runs. Wasm object counts and native allocated bytes use different units.</p>
+<p>Compilation measures three builds per program. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time covers compilation of all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
+<p>Program size covers .wasm, Racket .zo or Chez .so files. Deployed Wasm includes shared binaries once and excludes JavaScript. Wasm GC counts dynamic struct and array constructors in separate instrumented runs. The allocated bytes view uses separate heap counters, whose definitions vary by runtime.</p>
+<p id="gambitNotes">Gambit uses a separate run group. Compilation includes gsc, the C compiler and static linking. Emscripten compiles C with -O2 and links with -O1. Each Wasm file contains its own Gambit runtime. V8 time uses synchronous module compilation. Gambit uses native records and f64vectors. Persistent hash updates copy a table. Gambit’s separate heap probe uses -:m131072 to reduce collection effects. Its counter includes stack use and counts both copying spaces for movable data. Treat its bytes as a runtime estimate. Missing probe values affect allocation totals only.</p>
 <p>Bigloo uses its generated Node launcher with its default stack and Wasm options. The driver records high-resolution timestamps at the runtime clock import. Chez uses native records and flvectors. Bigloo uses f64vectors. Hoot has no matching flvector representation in this installation.</p>
 </details>
 </main>
@@ -182,12 +184,15 @@ button:disabled{opacity:.55;cursor:default}
 const $=id=>document.getElementById(id);
 const runs=[JSON.parse($('data').textContent),JSON.parse($('archive').textContent)].filter(Boolean);
 let data,cases,names;
-const title={web:'WebRacket',hoot:'Hoot',bigloo:'Bigloo Wasm',native:'Racket CS',chez:'Chez Scheme'};
-const colors={web:'#00796e',hoot:'#b45112',bigloo:'#2865ba',native:'#7940a8',chez:'#926815'};
-const hosts=Object.keys(title), chosen=new Set(hosts);
-const measures={sustained:'Sustained time',short:'Short-run time',first5:'First five batches',cumulative:'All 36 batches',build:'Compilation time',v8:'V8 compilation',wasm:'Application Wasm',deployed:'Deployed Wasm',size:'Program file size',objects:'Wasm GC objects',allocated:'Native allocated bytes'};
-const support={native:['allocated'],wasm:['wasm','deployed','v8','objects']};
-const group=m=>support.native.includes(m)?hosts.slice(3):support.wasm.includes(m)?hosts.slice(0,3):hosts;
+const title={web:'WebRacket',hoot:'Hoot',bigloo:'Bigloo Wasm',gambit:'Gambit Wasm',native:'Racket CS',chez:'Chez Scheme'};
+const colors={web:'#00796e',hoot:'#b45112',bigloo:'#2865ba',gambit:'#b12563',native:'#7940a8',chez:'#926815'};
+const chosen=new Set(Object.keys(title));
+let hosts;
+const gc=['web','hoot','bigloo'];
+const wasm=[...gc,'gambit'];
+const measures={sustained:'Sustained time',short:'Short-run time',first5:'First five batches',cumulative:'All 36 batches',build:'Compilation time',v8:'V8 compilation',wasm:'Application Wasm',deployed:'Deployed Wasm',size:'Program file size',objects:'Wasm GC objects',allocated:'Allocated bytes'};
+const support={allocated:['gambit','native','chez'],objects:gc,wasm,deployed:wasm,v8:wasm};
+const group=m=>hosts.filter(h=>!support[m]||support[m].includes(h));
 const unit=m=>['wasm','size','deployed','allocated'].includes(m)?'B':m==='objects'?'objects':'ms';
 const fmt=(x,m)=>x==null?'—':x.toLocaleString('en-US',{maximumFractionDigits:unit(m)==='ms'?4:1,minimumFractionDigits:unit(m)==='ms'?3:0});
 let speed=false;
@@ -212,9 +217,10 @@ function tone(delta){
 }
 const percent=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
 const options=obj=>Object.entries(obj).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join('');
+const escapeText=t=>{const el=document.createElement('span');el.textContent=t;return el.innerHTML};
 const dot=h=>'<span class="dot" style="--hue:'+colors[h]+'"></span>';
 const selected=m=>hosts.filter(h=>chosen.has(h)&&group(m).includes(h));
-const common=(ns,hs)=>ns.filter(n=>hs.length&&hs.every(h=>cases[n][h]));
+const common=(ns,hs,m)=>ns.filter(n=>hs.length&&hs.every(h=>value(n,h,m)!=null));
 function value(n,h,m) {
  const row=cases[n][h];
  if(!row)return null;
@@ -233,7 +239,7 @@ function sum(ns,h,m) {
 }
 let baseline='web',shared=false,sortBy='name',descending=false;
 $('metric').innerHTML=options(measures);
-$('pick').innerHTML=hosts.map(h=>'<button data-h="'+h+'" style="--hue:'+colors[h]+'">'+dot(h)+title[h]+'</button>').join('');
+
 $('runPicker').hidden=runs.length<2;
 runs.forEach((r,i)=>{
  const text=(i?'Earlier':'Latest')+' · '+Object.keys(r.cases).length+' programs · '+r.revision;
@@ -241,18 +247,25 @@ runs.forEach((r,i)=>{
 });
 function selectRun(){
  data=runs[$('run').selectedIndex];
+ const six=!!data.versions.gambit;
+ hosts=Object.keys(title).filter(h=>six||h!=='gambit');
+ for(const h of chosen)if(!hosts.includes(h))chosen.delete(h);
+ if(!chosen.size)chosen.add('web');
+ $('heading').textContent='Racket workloads on '+(six?'six':'five')+' compilers';
+ $('gambitNotes').hidden=!six;
+ $('pick').innerHTML=hosts.map(h=>'<button data-h="'+h+'" style="--hue:'+colors[h]+'">'+dot(h)+title[h]+'</button>').join('');
  cases=data.cases;
  names=Object.keys(cases);
  $('filter').value='';
  $('overlap').hidden=!data.concurrent;
  $('stamp').textContent=data.date+'   /   '+data.node;
- $('intro').textContent=names.length+' programs · Three Wasm targets and two native systems. Select compilers to compare on a common workload.';
- $('versions').textContent='WebRacket '+data.revision+(data.hoot_runtime?' · Hoot '+data.hoot_runtime+' on Guile '+data.guile:'')+' · '+data.versions.bigloo+' · Racket CS '+data.racket+' · Chez '+data.versions.chez+' · Node '+data.node+' · '+data.platform;
+ $('intro').textContent=names.length+' programs · '+(six?'Four':'Three')+' Wasm targets and two native systems. Select compilers to compare on a common workload.';
+ $('versions').textContent='WebRacket '+data.revision+(data.hoot_runtime?' · Hoot '+data.hoot_runtime+' on Guile '+data.guile:'')+' · '+data.versions.bigloo+(six?' · Gambit '+data.versions.gambit+' via Emscripten '+data.versions.emcc.split(' ').pop():'')+' · Racket CS '+data.racket+' · Chez '+data.versions.chez+' · Node '+data.node+' · '+data.platform;
  $('focus').innerHTML=options(Object.fromEntries([...names].sort().map(n=>[n,n])));
  $('focus').value=names.includes('nbody-flvector')?'nbody-flvector':names[0];
  const absent=Object.entries(data.missing).flatMap(([n,missing])=>Object.entries(missing).map(([h,t])=>[n,h,t]));
- $('missing').textContent='Compatibility · '+absent.length+' unavailable results';
- $('coverage').innerHTML='<thead><tr><th>Benchmark</th><th>System</th><th>Reason</th></tr></thead><tbody>'+absent.map(([n,h,t])=>'<tr><td>'+n+'</td><td>'+title[h]+'</td><td>'+t+'</td></tr>').join('')+'</tbody>';
+ $('missing').textContent='Compatibility · '+absent.length+' coverage notes';
+ $('coverage').innerHTML='<thead><tr><th>Benchmark</th><th>System</th><th>Reason</th></tr></thead><tbody>'+absent.map(([n,h,t])=>'<tr><td>'+n+'</td><td>'+title[h]+'</td><td>'+escapeText(t)+'</td></tr>').join('')+'</tbody>';
  draw();
 }
 $('run').onchange=selectRun;
@@ -312,7 +325,7 @@ function comparisonRow(label,hs,values,base,m){
 function draw(){
  const m=$('metric').value, hs=selected(m);
  const filtered=names.filter(n=>n.includes($('filter').value.toLowerCase().trim()));
- const matched=common(filtered,hs);
+ const matched=common(filtered,hs,m);
  const ns=shared?[...matched]:[...filtered];
  const base=hs.includes(baseline)?baseline:hs[0];
  const sums=Object.fromEntries(hs.map(h=>[h,sum(matched,h,m)]));
@@ -344,11 +357,11 @@ function draw(){
     ${geo==null?'':`<small>Geometric mean <b>${factor(geo)}</b></small>`}
     <small>${wins} of ${matched.length} ${unit(m)==='ms'?'fastest':'lowest'} (incl. ties)</small></div>`;
  }).join(''):'<p class="note">No common results. Adjust the metric, selected compilers or search.</p>';
- $('explain').textContent=(group(m).length<hosts.length?(m==='allocated'?'Native systems only. ':'Wasm targets only. '):'')+
+ $('explain').textContent=(group(m).length<hosts.length?(m==='allocated'?'Systems reporting allocated bytes only. ':m==='objects'?'Wasm GC targets only. ':'Wasm targets only. '):'')+
   (base?measures[m]+' totals · '+(asSpeed()?'Speed':'Values')+' relative to '+title[base]:'');
  $('totals').innerHTML='<thead><tr><th>Measure</th>'+visible.map(h=>'<th>'+title[h]+'</th>').join('')+'</tr></thead><tbody>'+
  Object.entries(measures).map(([k,t])=>{
-   const available=selected(k), same=common(filtered,available);
+   const available=selected(k), same=common(filtered,available,k);
    if(!same.length)return '';
    return '<tr><td><button class="label" data-m="'+k+'">'+t+'</button><small>'+same.length+' programs · '+unit(k)+'</small></td>'+visible.map(h=>'<td>'+(available.includes(h)?fmt(sum(same,h,k),k):'—')+'</td>').join('')+'</tr>';
  }).join('')+'</tbody>';
@@ -411,7 +424,7 @@ $('all').onclick=$('wasmOnly').onclick=$('pick').onclick=e=>{
  if(!b)return;
  const h=b.dataset.h;
  if(h){if(!chosen.has(h))chosen.add(h);else if(chosen.size>1)chosen.delete(h)}
- else{chosen.clear();for(const id of b.id==='all'?hosts:hosts.slice(0,3))chosen.add(id)}
+ else{chosen.clear();for(const id of b.id==='all'?hosts:group('wasm'))chosen.add(id)}
  draw();
 };
 $('metric').onchange=draw;

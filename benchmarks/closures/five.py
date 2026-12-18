@@ -1,4 +1,4 @@
-"""Measure Bigloo-Wasm and Chez alongside a matching compare.rkt run."""
+"""Compare Bigloo, Chez and optionally Gambit with a matching compare.rkt run."""
 import argparse
 import csv
 import json
@@ -166,7 +166,7 @@ def collect(cases, probe):
                 print(path,i+1,j+1,n,flush=True)
 
 
-def summarize(row):
+def summarize(row, *, allocation_missing=False):
     batches = row['batches_ms']
     if (len(batches) != 3 or len(row['build_ms']) != 3 or
             any(len(b) != 36 for b in batches) or
@@ -180,8 +180,16 @@ def summarize(row):
     if 'v8_ms' in row:
         if len(row['v8_ms']) != 3:
             raise ValueError('Missing V8 measurements')
-        out.update(v8=median(row['v8_ms']), objects=row['objects'], wasm=row['bytes'])
+        if not all(math.isfinite(x) and x > 0 for x in row['v8_ms']):
+            raise ValueError('Invalid V8 compilation time')
+        out.update(v8=median(row['v8_ms']), wasm=row['bytes'])
+    if allocation_missing:
+        return out
+    if 'objects' in row:
+        out['objects'] = row['objects']
     else:
+        if len(row['allocated_bytes']) != 36 or any(v < 0 or not math.isfinite(v) for v in row['allocated_bytes']):
+            raise ValueError('Invalid allocated byte samples')
         out.update(allocated=median(row['allocated_bytes'][2:5]))
     return out
 
@@ -242,6 +250,34 @@ def merge(cases, main, times, probes):
     return main
 
 
+def include_gambit(data, cases, generated, receipt):
+    """Match the exact answers and inputs before admitting Gambit measurements."""
+    if cases != generated or receipt['versions']['node'] != data['node']:
+        raise ValueError('Gambit inputs or Node version differ')
+    names = {case['name'] for case in cases}
+    errors, rows = receipt['errors'], receipt['rows']
+    if set(rows) != names or not set(errors) <= names:
+        raise ValueError('Incomplete Gambit coverage')
+    for case in cases:
+        n = case['name']
+        row = rows[n]
+        if n in errors:
+            failure = errors[n]
+            reason = failure['detail'].splitlines()[0][:150]
+            if failure['stage'] != 'probe':
+                data['missing'].setdefault(n,{})['gambit'] = (
+                    failure['stage'].capitalize() + ' failed. ' + reason)
+                continue
+            # A failed counter cannot invalidate the checked timed processes.
+            row.pop('allocated_bytes',None)
+            data['missing'].setdefault(n,{})['gambit'] = 'Only allocated bytes unavailable. ' + reason
+        row['metrics'] = summarize(row, allocation_missing=n in errors)
+        data['cases'][n]['gambit'] = row
+    data['versions'].update(receipt['versions'])
+    data['gambit_runtime_bytes'] = 0  # Statically linked into each standalone binary.
+    data['gambit_errors'] = errors
+
+
 def totals(data, names, hosts):
     # Use the same programs for every selected engine. Shared runtime and
     # provider modules count once when measuring deployed Wasm size.
@@ -251,7 +287,8 @@ def totals(data, names, hosts):
         rows = [data['cases'][n][h] for n in shared]
         if not rows:
             continue
-        sums = {m:sum(r['metrics'][m] for r in rows) for m in rows[0]['metrics']}
+        keys = set.intersection(*(set(r['metrics']) for r in rows))
+        sums = {m:sum(r['metrics'][m] for r in rows) for m in rows[0]['metrics'] if m in keys}
         if 'wasm' in sums:
             providers = {r['provider']:r['provider_bytes'] for r in rows if 'provider' in r}
             sums['deployed'] = sums['wasm'] + data[h+'_runtime_bytes'] + sum(providers.values())
@@ -269,8 +306,12 @@ def publish(data, output, archive=None):
     (output/'index.html').write_text(report.replace('ARCHIVED_DATA',embed(archive))
                                            .replace('BENCHMARK_DATA',embed(data)))
     names = list(data['cases'])
-    groups = {'All five':HOSTS,'Wasm':HOSTS[:3],
-              **{'WebRacket vs '+h:('web',h) for h in HOSTS[1:]}}
+    six = 'gambit' in data['versions']
+    wasm = HOSTS[:3] + (('gambit',) if six else ())
+    hosts = wasm + HOSTS[3:]
+    groups = {'All six' if six else 'All five':hosts,'Wasm':wasm,
+              **({'Wasm GC':HOSTS[:3], 'Allocated bytes':hosts[3:]} if six else {}),
+              **{'WebRacket vs '+h:('web',h) for h in hosts[1:]}}
     with (output/'comparison.csv').open('w',newline='') as f:
         writer = csv.writer(f, lineterminator='\n')
         writer.writerow(['Benchmark','Compiler','Metric','Value','Change vs WebRacket (%)','Coverage'])
@@ -281,16 +322,20 @@ def publish(data, output, archive=None):
                     delta = 100*(value/base-1) if base else ''
                     writer.writerow([label,h,m,value,delta,count])
         for n in names:
-            write(n,{h:data['cases'][n][h]['metrics'] for h in HOSTS if h in data['cases'][n]},1)
+            write(n,{h:data['cases'][n][h]['metrics'] for h in hosts if h in data['cases'][n]},1)
         for label,group in groups.items():
-            shared,results = totals(data,names,group)
+            eligible = names
+            if label == 'Allocated bytes':
+                eligible = [n for n in names if all(
+                    'allocated' in data['cases'][n].get(h,{}).get('metrics',{}) for h in group)]
+            shared,results = totals(data,eligible,group)
             print(label,len(shared),{h:round(r['sustained'],3) for h,r in results.items()})
             write(label,results,len(shared))
     with (output/'coverage.csv').open('w',newline='') as f:
         w=csv.writer(f, lineterminator='\n')
-        w.writerow(['Benchmark',*HOSTS])
+        w.writerow(['Benchmark',*hosts])
         for name in names:
-            w.writerow([name,*[data['missing'].get(name,{}).get(h,'Checked') for h in HOSTS]])
+            w.writerow([name,*[data['missing'].get(name,{}).get(h,'Checked') for h in hosts]])
 
 
 def main():
@@ -298,11 +343,14 @@ def main():
     parser.add_argument('stage', choices=['build','time','probe','report'])
     parser.add_argument('work', type=Path)
     parser.add_argument('--three',type=Path,help='samples.json from compare.rkt')
+    parser.add_argument('--concurrent',action='store_true',help='note overlap between run groups')
+    parser.add_argument('--gambit',type=Path,help='work directory with cases.json and gambit.json')
     parser.add_argument('--archive',type=Path,help='earlier five-way samples.json for a separate report view')
     args=parser.parse_args()
     work=args.work.resolve()
     source=args.three.resolve() if args.three else None
     archive=args.archive.resolve() if args.archive else None
+    gambit=args.gambit.resolve() if args.gambit else None
     os.chdir(work)
     cases=json.loads(Path('cases.json').read_text())
     if args.stage=='build':
@@ -312,6 +360,11 @@ def main():
             parser.error('report requires --three')
         data=merge(cases,json.loads(source.read_text()),json.loads(Path('times.json').read_text()),
                    json.loads(Path('probes.json').read_text()))
+        if gambit:
+            include_gambit(data,cases,json.loads((gambit/'cases.json').read_text()),
+                           json.loads((gambit/'gambit.json').read_text()))
+        if args.concurrent:
+            data['concurrent'] = True
         publish(data,work.parent/'results',json.loads(archive.read_text()) if archive else None)
     else:
         collect(cases,args.stage=='probe')

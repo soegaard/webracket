@@ -130,6 +130,73 @@ Run `python3 -B benchmarks/closures/test_paired.py` to test the methodology.
   timing estimates are descriptive, without a separate confirmation test.
   Wasm sizes and allocation counts are exact for the measured artifacts.
 
+## Six compilers including Gambit via Emscripten
+
+The [six-compiler report](six-way-104/index.html) covers the 104 programs
+at WebRacket `91c4838b4`. See the [measurements](six-way-104/comparison.csv)
+and [coverage](six-way-104/coverage.csv). The report contains the raw samples.
+Select **Wasm only** to compare WebRacket, Hoot, Bigloo and Gambit. Select a
+baseline and click the percentage heading to sort. The number of programs
+included in each total follows the selection and available measurements.
+
+Use the five-compiler procedure below through its probe step. Then add
+Gambit from a natively built sibling checkout. Follow Gambit's
+`doc/emscripten-node.md` and put its matching native `gsc`, Emscripten
+and Node on PATH. This run used Gambit `v4.9.8-78-ga4868f66`,
+Emscripten 4.0.1 and Node 26.3.1. The guide's example uses an unoptimized
+build. For this comparison compile the runtime and generated C with
+`-O2` and disable computed labels for the Wasm backend. Use the same
+settings for every program. The static runtime is built once.
+
+```sh
+SRC="$(cd ../gambit && pwd)"
+RT="$DIR/runtime"
+mkdir "$RT"
+git -C "$SRC" archive HEAD | tar -xf - -C "$RT"
+(
+  set -e
+  cd "$RT"
+  ac_cv_func_mmap=no ac_cv_func_getrusage=no emconfigure ./configure \
+    --host=wasm32-unknown-emscripten --disable-shared --disable-pic \
+    --disable-multiple-vms --disable-multiple-threaded-vms \
+    --disable-thread-system --enable-c-opt=-O2 --enable-c-opt-rts=-O2 \
+    AR=emar RANLIB=emranlib
+  cp "$SRC"/lib/_*.c lib/
+  cp "$SRC/include/stamp.h" include/
+  touch lib/_gambit.c
+  emmake make -C lib -j4 'FLAGS_OPT=-O2 -D___NOT_SUPPORT_LABEL_VALUES' \
+    'FLAGS_OPT_RTS=-O2 -D___NOT_SUPPORT_LABEL_VALUES' libgambit.a
+)
+export GAMBIT_WORK="$DIR/gambit"
+python3 tools/verify-separate.py tests --racket "$R" "$B/gambit.rkt"
+python3 -B "$B/gambit.py" build "$GAMBIT_WORK" "$RT"
+python3 -B "$B/gambit.py" time "$GAMBIT_WORK" "$RT"
+python3 -B "$B/gambit.py" probe "$GAMBIT_WORK" "$RT"
+python3 -B "$B/five.py" report "$FIVE_WORK" --three "$THREE/samples.json" --gambit "$GAMBIT_WORK"
+```
+
+The published run overlapped some work across groups. Use `--concurrent`
+on the report step to record this when running groups concurrently.
+The Gambit adapter uses checked operations, native records, tables and
+`f64vector`. It copies tables for persistent hash updates. The adapter
+retains the workload generator's original scope and iterations. Each run
+checks the entire answer sequence. A failed build or timing check makes a program unavailable.
+A failed allocation probe affects only allocation coverage. Use a fresh directory after changing the toolchain
+or driver. To retry individual failures, append the program names to the
+build, time and probe commands.
+
+Gambit build time includes launching `gsc -c`, `gsc -link`, compiling both
+C files and linking with `emcc -O1`. Every binary includes its own runtime.
+The Node launcher measures synchronous Wasm compilation separately. Each
+batch is timed inside the initialized instance. A separate process samples
+Gambit's heap counter with `##get-bytes-allocated!` and a larger minimum
+heap (`-:m131072`) to reduce collection effects. Timings use default heap
+settings. Reject negative counters and negative batch differences. The
+counter reflects changes in occupied storage and includes both copying
+spaces for movable data, stack usage and still objects. It can decrease
+across a collection. The byte figures are runtime estimates. They should
+be interpreted separately from Wasm GC constructor counts.
+
 ## Comparing WebRacket, Hoot, Bigloo Wasm, Racket CS and Chez Scheme
 
 The [interactive five-compiler report](five-way-104/index.html) opens on
@@ -714,6 +781,22 @@ to other numeric loops. Measure potential savings across all 104 benchmarks
 with fresh paired runs. Report totals and percentage changes for short,
 cumulative and sustained execution, WebRacket and V8 compilation times,
 Wasm size including shared modules counted once, and runtime allocations.
+
+#### Deferred investigation of space overhead for larger structures
+
+Investigate how to avoid reserving three unused slots in array-backed
+structures while preserving the speedup in `binarytrees-struct`. At
+`91c4838b4`, inline fields saved 266,164 allocations across 104 programs.
+The tree benchmark used 16.19% fewer allocated bytes and 4.00% less
+sustained time in focused measurements. Allocated bytes rose 2.20% in
+`read1` and 1.02% in `sum1`. Measure bytes separately from object counts.
+
+Compare candidate layouts against the uniform layout across all 104
+programs. Report potential savings with totals and percentages. Check
+short, cumulative and sustained time, compilation time, application and
+shared Wasm size, and test-basics. Control for function ordering and V8
+tiering. Preserve inherited offsets, mutation through aliases, reflection
+and procedure metadata sharing.
 
 ## Measurement protocol
 
