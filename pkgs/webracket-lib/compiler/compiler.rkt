@@ -23346,6 +23346,13 @@
         (defer-private-undefined-diagnostics (list dls tms entry-body)
                                              diagnostic-symbols symbol-constants))))
   (match-define (list diagnostic-dls diagnostic-tms diagnostic-entry) diagnostic-forms)
+  ;; Check recursive word state while comparisons are still direct calls.
+  ;; Speculative flonum guards introduce extra reads that obscure those uses.
+  (define word-dls
+    (if (hash-has-key? used-loop-helpers 'recursive-bitwise)
+        (time-gen "recursive-bitwise"
+          (λ () (specialize-recursive-bitwise diagnostic-dls used-loop-helpers)))
+        diagnostic-dls))
   ;; A floating literal is a cheap profitability hint, never a type proof.
   ;; approve-record? : symbol? natural? hash? -> boolean?
   ;;   Pay for whole-program flow only for an actual candidate store.
@@ -23355,8 +23362,8 @@
   (define chain-dls
     (if (and has-flonum-literal? (not (current-debug-allocations?))
              (not (current-debug-procedures?)))
-        (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains diagnostic-dls approve-record?)))
-        diagnostic-dls))
+        (time-gen "guarded-arithmetic" (λ () (specialize-arithmetic-chains word-dls approve-record?)))
+        word-dls))
   (define flvector-dls
     (if (and has-unsafe-flvector-read? (not preserve-allocation-probes?))
         (time-gen "flvector-locals" (λ () (specialize-flvector-locals chain-dls)))
@@ -23367,10 +23374,6 @@
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
       (λ () (specialize-vector-indices numeric-dls diagnostic-tms diagnostic-entry))))
-  (define word-dls
-    (if (hash-has-key? used-loop-helpers 'recursive-bitwise)
-        (time-gen "recursive-bitwise" (λ () (specialize-recursive-bitwise dls* used-loop-helpers)))
-        dls*))
   (when (pair? diagnostic-helpers) (record-used-primitive! 'string->symbol))
 
   (define primitives-also-declared-as-variables-at-top-level
@@ -23400,7 +23403,7 @@
                         (and (current-pass-timings?) '())])
           (define mod
             (generate-runtime
-             (append word-dls diagnostic-helpers) ; lifted procedures and initializer helpers
+             (append dls* diagnostic-helpers) ; lifted procedures and initializer helpers
              tms*                             ; top modules
              entry-body*                      ; expressions and general top-level forms
              result                           ; variable that holds the result (in $entry)

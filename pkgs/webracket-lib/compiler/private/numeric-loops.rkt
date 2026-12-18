@@ -1245,8 +1245,8 @@
               (set! recursive? #t)])]
           [(ref.func) (set! refs (cons (cadr x) refs))])
         (for-each scan (cdr x))))
-    ;; Record only uninstrumented direct scalar recurrences. Recheck the
-    ;; final operands after other arithmetic and loop rewrites.
+    ;; Record only uninstrumented direct scalar recurrences. Recheck their
+    ;; uses after loop lowering and before inserting flonum guards.
     (when (and bitwise-update? (or self-call? self-tail?) (hash-has-key? scalar-prefixes name))
       (hash-set! (hash-ref! used 'recursive-bitwise make-hasheq) name
                  (hash-ref scalar-prefixes name)))

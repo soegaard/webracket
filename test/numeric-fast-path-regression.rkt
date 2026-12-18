@@ -1935,6 +1935,35 @@
           (for ([op '("bitwise-ior/2" "bitwise-disjoint?" "bitwise-bit-set?" "=/2")])
             (check-true (string-contains? wat (string-append "call $u64.$" op)) op))
           (check-equal? (length (regexp-match* #rx"[(]func [$]u64[.]unpack " wat)) 1)))
+      (test-case "word equality takes priority over flonum guards only for the recursive state"
+        (define program
+          '(let ()
+             (define (walk xs word limit)
+               (if (null? xs)
+                   (list (= word 1.0) (= 1.0 word) (< limit 3.125))
+                   (walk (cdr xs) (bitwise-ior word (car xs)) limit)))
+             (list (walk '(1) 0 2.5)
+                   (walk '(1) #x8000000000000000 4)
+                   (walk '(1) -2 1/2)
+                   (walk '() 1.0 +nan.0))))
+        (for ([split? '(#t #f)])
+          (define wat (check-program work (if split? "word-guards" "word-guards-full") program split?))
+          (check-true (string-contains? wat "call $u64.$bitwise-ior/2 "))
+          (check-true (string-contains? wat "call $u64.$=/2 "))
+          (check-true (string-contains? wat "call $u64.$=/2.right "))
+          (check-true (string-contains? wat "(f64.const 3.125)"))
+          (check-true (string-contains? wat "f64.lt"))))
+      (test-case "escaping word state still allows guarded flonum equality"
+        (define wat
+          (check-program work "escaping-word-comparison"
+            '(let ()
+               (define (walk xs word)
+                 (if (null? xs)
+                     (list word (= word 1.0))
+                     (walk (cdr xs) (bitwise-ior word (car xs)))))
+               (list (walk '(1) 0) (walk '(2) #x8000000000000000) (walk '() 1.0)))))
+        (check-false (string-contains? wat "$u64.unpack"))
+        (check-true (string-contains? wat "f64.eq")))
       (test-case "word updates work in either operand order and outside the last argument"
         (define program
           '(let ()
