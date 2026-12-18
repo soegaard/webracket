@@ -5121,6 +5121,9 @@
            (local $free             (ref $Free))
            (local $code             (ref $ClosureCode))
            (local $arity            i32)
+           (local $plain            i32)
+           (local $indices          (ref eq))
+           (local $cell             (ref $Pair))
 
            ;; Extract descriptor data
            (local.set $field-count      (struct.get $StructType $field-count      (local.get $std)))
@@ -5130,7 +5133,28 @@
            (local.set $init-indices     (struct.get $StructType $init-indices     (local.get $std)))
            (local.set $auto-indices     (struct.get $StructType $auto-indices     (local.get $std)))
            (local.set $auto-values      (struct.get $StructType $auto-values      (local.get $std)))
-           (local.set $arity            (call $length/i32 (local.get $init-indices)))
+
+           ;; Check the parent-first field order while counting init arguments.
+           ;; $guard includes inherited guards and $auto-indices includes all
+           ;; inherited automatic fields. No hierarchy walk is needed here.
+           (local.set $plain (i32.and (ref.eq (local.get $guard) (global.get $false))
+                                      (ref.eq (local.get $auto-indices) (global.get $null))))
+           (local.set $indices (local.get $init-indices))
+           (block $done
+             (loop $count
+               (br_if $done (ref.eq (local.get $indices) (global.get $null)))
+               (if (i32.eqz (ref.test (ref $Pair) (local.get $indices)))
+                   (then (call $raise-pair-expected (local.get $indices))))
+               (local.set $cell (ref.cast (ref $Pair) (local.get $indices)))
+               (local.set $plain
+                          (i32.and (local.get $plain)
+                                   (ref.eq (struct.get $Pair $a (local.get $cell))
+                                           (ref.i31 (i32.shl (local.get $arity) (i32.const 1))))))
+               (local.set $arity (i32.add (local.get $arity) (i32.const 1)))
+               (local.set $indices (struct.get $Pair $d (local.get $cell)))
+               (br $count)))
+           (local.set $plain (i32.and (local.get $plain)
+                                      (i32.eq (local.get $arity) (local.get $field-count))))
            (local.set $closure-name     (if (result (ref eq))
                                             (ref.eq (local.get $constructor-name) (global.get $false))
                                             (then (local.get $struct-name))
@@ -5150,7 +5174,7 @@
                                        (local.get $init-indices)
                                        (local.get $auto-indices)
                                        (local.get $auto-values)
-                                       local.get $struct-name))
+                                       (local.get $struct-name)))
 
            ;; Construct closure
            (call $debug-allocation-tick (i32.const 4))
@@ -5163,7 +5187,8 @@
                          (ref.func $invoke-closure))  ; invoke (used by apply, map, etc.)
                        (global.get $false)         ; debug-id
                        (local.get $code)
-                       (local.get $free)))
+                       (local.get $free)
+                       (select (local.get $arity) (i32.const -1) (local.get $plain))))
      )))
 
 ;; struct-mutator-runtime-only-helpers : (listof core-runtime-helper?)

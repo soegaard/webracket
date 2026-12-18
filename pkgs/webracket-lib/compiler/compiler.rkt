@@ -20300,27 +20300,21 @@
                                     (struct.get $Procedure $info (local.get $proc)))))
 
     ;; plain-constructor-call : (listof datum?) -> datum?
-    ;;   Build the final field array once. For a root descriptor the exact
-    ;;   constructor arity equals the field count only when no fields are
-    ;;   automatic. Match the metadata of $struct-constructor/no-guard.
+    ;;   Build the final field array once for the exact certified arity.
+    ;;   The constructor records -1 for guards, automatic fields or a
+    ;;   nonsequential field layout, including those inherited from parents.
     (define (plain-constructor-call args)
       (define n (length args))
       `(if (ref.test (ref $StructConstructorProcedure) (local.get $proc))
            (then
-            (local.set $desc
-              (ref.cast (ref $StructType)
-                (array.get $Free
-                  (struct.get $StructConstructorProcedure $free
-                    (ref.cast (ref $StructConstructorProcedure) (local.get $proc)))
-                  (i32.const 0))))
-            (if (i32.and
-                 (i32.and (ref.eq (struct.get $StructType $guard (local.get $desc)) (global.get $false))
-                          (ref.eq (struct.get $StructType $super (local.get $desc)) (global.get $false)))
-                 (i32.and (i32.eq (struct.get $StructType $field-count (local.get $desc)) (i32.const ,n))
-                          (ref.eq (struct.get $ProcedureInfo $arity
-                                             (struct.get $Procedure $info (local.get $proc)))
-                                  ,(Imm n))))
+            (local.set $ctor (ref.cast (ref $StructConstructorProcedure) (local.get $proc)))
+            (if (i32.eq (struct.get $StructConstructorProcedure $direct-arity (local.get $ctor))
+                        (i32.const ,n))
                 (then
+                 (local.set $desc
+                   (ref.cast (ref $StructType)
+                     (array.get $Free (struct.get $StructConstructorProcedure $free (local.get $ctor))
+                                (i32.const 0))))
                  (return (struct.new $Struct
                                      (i32.const 0)
                                      (struct.get $StructType $name (local.get $desc))
@@ -20346,6 +20340,7 @@
              (param $proc (ref $Procedure))
              ,@(for/list ([p (in-list params)]) `(param ,p (ref eq)))
              (result (ref eq))
+             (local $ctor (ref $StructConstructorProcedure))
              (local $desc (ref $StructType))
              ,(plain-constructor-call args)
              ,(dispatch-fallback args)))
@@ -20379,7 +20374,9 @@
              (local $clos (ref $Closure))
              (local $code (ref func))
              ,@(if case? case-arm-locals '())
-             ,@(if constructor? '((local $desc (ref $StructType))) '())
+             ,@(if constructor?
+                   '((local $ctor (ref $StructConstructorProcedure)) (local $desc (ref $StructType)))
+                   '())
              (if (ref.test (ref $Closure) (local.get $proc))
                  (then
                   (local.set $clos (ref.cast (ref $Closure) (local.get $proc)))

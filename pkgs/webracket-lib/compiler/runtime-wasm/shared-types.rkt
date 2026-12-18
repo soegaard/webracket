@@ -549,7 +549,9 @@
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
                        (field $code   (ref $ClosureCode))
-                       (field $free   (ref $Free)))))
+                       (field $free   (ref $Free))
+                       ;; Arity for plain construction, or -1 for the generic path.
+                       (field $direct-arity i32))))
 
 
           (type $StructPredicateProcedure
@@ -1172,6 +1174,7 @@
   (check-layout '$Closure2 '$Closure '($debug-id $code $free0 $free1))
   (check-layout '$Closure3 '$Closure '($debug-id $code $free0 $free1 $free2))
   (check-layout '$CaseClosure '$Closure '($debug-id $code $arities $arms))
-  (for ([name '($StructConstructorProcedure $StructPredicateProcedure
+  (check-layout '$StructConstructorProcedure '$ArrayClosure '($debug-id $code $free $direct-arity))
+  (for ([name '($StructPredicateProcedure
                 $StructAccessorProcedure $StructMutatorProcedure)])
     (check-layout name '$ArrayClosure '($debug-id $code $free))))

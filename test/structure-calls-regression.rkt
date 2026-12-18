@@ -99,3 +99,38 @@
              (attempt (lambda () (put (p 1) 0 8)))
              (attempt (lambda () (put v 0)))))
      '(#t 3 6 7 2 3 contract contract contract arity))))
+
+(module+ test
+  (test-case "plain inherited constructors accept only their exact width"
+    (define wat
+      (check-program
+       '((struct p (x))
+         (struct m p (y))
+         (struct c m (z))
+         (struct wide c (w))
+         (define seen '())
+         (define (mark x) (set! seen (cons x seen)) x)
+         (define (build f) (f (mark 1) (mark 2) (mark 3)))
+         (define v (build c))
+         (define w (wide 4 5 6 7))
+         (list (p-x v) (m-y v) (c-z v) (reverse seen)
+               (p-x w) (wide-w w) (procedure-arity c)
+               (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+                 (build m))))
+       '(1 2 3 (1 2 3) 4 7 3 arity)))
+    (check-regexp-match #rx"struct.get [$]StructConstructorProcedure [$]direct-arity" wat))
+
+  (test-case "inherited automatic fields and guarded parents bypass direct construction"
+    (check-program
+     '((struct parent (x [a #:auto]) #:auto-value 42)
+       (struct child parent (y))
+       (struct guarded (x) #:guard (lambda (x name) (add1 x)))
+       (struct derived guarded (y))
+       (define (build f) (f 7 11))
+       (define v (build child))
+       (define g (build derived))
+       (list (parent-x v) (parent-a v) (child-y v)
+             (guarded-x g) (derived-y g)
+             (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
+               (child 1 2 3))))
+     '(7 42 11 8 11 arity))))
