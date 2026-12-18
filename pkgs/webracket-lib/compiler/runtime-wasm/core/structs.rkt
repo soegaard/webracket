@@ -4990,18 +4990,17 @@
            (unreachable))
 
      (func $struct-accessor
-           (type $ClosureCode)
+           (type $BinaryClosureCode)
            (param $clos (ref $Closure))
-           (param $args (ref $Args))
+           (param $target (ref eq))
+           (param $index-fx (ref eq))
            (result      (ref eq))
 
            (local $free           (ref $Free))
            (local $std            (ref $StructType))  ; free[0]
            (local $super-count-fx (ref eq))           ; free[1]
            (local $super-count    i32)
-           (local $target         (ref eq))           ; args[0]
            (local $struct         (ref $Struct))
-           (local $index-fx       (ref eq))           ; args[1]
            (local $index          i32)
            (local $skip           i32)
            (local $fields         (ref $Array))
@@ -5020,7 +5019,6 @@
            (local.set $skip            (local.get $super-count))
 
            ;; Get struct
-           (local.set $target (array.get $Args (local.get $args) (i32.const 0)))
            (if (i32.eqz (ref.test (ref $Struct) (local.get $target)))
                (then (call $raise-struct-accessor:target
                            (local.get $who)
@@ -5028,8 +5026,7 @@
                            (local.get $target))))
            (local.set $struct (ref.cast (ref $Struct) (local.get $target)))
 
-           ;; Get index and decode
-           (local.set $index-fx (array.get $Args (local.get $args) (i32.const 1)))
+           ;; Validate and decode the index
            (local.set $index
                       (call $exact-nonnegative-integer->i32/saturating
                             (local.get $index-fx)))
@@ -5297,9 +5294,11 @@
            (unreachable))
 
      (func $struct-mutator  ; closure body
-           (type $ClosureCode)
+           (type $TernaryClosureCode)
            (param $clos (ref $Closure))
-           (param $args (ref $Args))
+           (param $target (ref eq))
+           (param $index-fx (ref eq))
+           (param $val (ref eq))
            (result      (ref eq)) ;; returns #<void>
 
            (local $free           (ref $Free))
@@ -5307,12 +5306,8 @@
            (local $super-count-fx (ref eq))          ; free[1]
            (local $super-count    i32)
 
-
-           (local $target    (ref eq))      ; args[0]
            (local $struct    (ref $Struct)) ;  = (cast $Struct $target)
-           (local $index-fx  (ref eq))      ; args[1]
            (local $index     i32)           ;  = decoded $index-fx
-           (local $val       (ref eq))      ; args[2]
 
            (local $fields    (ref $Array))  ; fields of the received struct
            (local $skip      i32)
@@ -5329,9 +5324,7 @@
                                                  (i32.const 1)))
            (local.set $skip           (local.get $super-count))
 
-           ;; --- Get arguments ---
-           ;; struct
-           (local.set $target (array.get $Args (local.get $args) (i32.const 0)))
+           ;; --- Validate the target ---
            (if (i32.eqz (ref.test (ref $Struct) (local.get $target)))
                (then (call $raise-struct-mutator:target
                            (local.get $who)
@@ -5339,7 +5332,6 @@
                            (local.get $target))))
            (local.set $struct (ref.cast (ref $Struct) (local.get $target)))
            ;; index
-           (local.set $index-fx (array.get $Args (local.get $args) (i32.const 1)))
            (local.set $index
                       (call $exact-nonnegative-integer->i32/saturating
                             (local.get $index-fx)))
@@ -5347,9 +5339,6 @@
                (then (call $raise-struct-mutator:index
                            (local.get $who)
                            (local.get $index-fx))))
-           ;; value to store
-           (local.set $val (array.get $Args (local.get $args) (i32.const 2)))
-
            ;; --- Type match ---
            ;  Check that the structure received has the same type as the mutator.
            ;; Type match - is $struct a subtype of $std

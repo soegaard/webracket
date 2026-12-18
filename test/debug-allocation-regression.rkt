@@ -882,10 +882,11 @@
                   [unary (webracket-debug-allocation-counters)]
                   [changed (set-point-x! c 8)]
                   [updated (webracket-debug-allocation-counters)]
+                  [stored (indexed-set! item 0 42)]
                   [indexed (indexed-ref item 0)]
                   [both (webracket-debug-allocation-counters)])
              (webracket-debug-invoke-budget! 0)
-             (list unary updated both (void? changed) yes no other x color field indexed
+             (list unary updated both (void? changed) (void? stored) yes no other x color field indexed
                    (map point-x (list p c)) (apply colored-color (list c))
                    (apply point? (list c)) (procedure-arity indexed-ref)
                    (procedure-arity get-second)
@@ -906,8 +907,9 @@
       (check-equal? (second (assq 'invocations unary)) 6)
       (check-equal? (second (assq 'arg-arrays updated)) 0)
       (check-equal? (second (assq 'invocations updated)) 7)
-      (check-equal? (second (assq 'arg-arrays both)) 1)
-      (check-equal? results '(#t #t #f #f 7 blue 20 10 (5 8) blue #t 2 1 wrong-type missing extra indexed)))
+      (check-equal? (second (assq 'arg-arrays both)) 0)
+      (check-equal? (second (assq 'invocations both)) 9)
+      (check-equal? results '(#t #t #t #f #f 7 blue 20 42 (5 8) blue #t 2 1 wrong-type missing extra indexed)))
 
     (test-case (format "direct scalar arguments and checked fallbacks ~a" lane)
       (define source (build-path work "direct-arguments.rkt"))

@@ -20351,16 +20351,17 @@
              ,(dispatch-fallback args)))
 
     ;; scalar-dispatch-probes : symbol? -> (listof datum?)
-    ;;   Keep unary probes and count runtime mutators that bypass $invoke-closure.
-    ;;   Generated binary code already records its own invocation.
+    ;;   Keep unary probes and count runtime structure calls that bypass $invoke-closure.
+    ;;   Generated binary and ternary code already records its own invocation.
     (define (scalar-dispatch-probes type)
       (define tick '((global.set $debug-current-procedure (local.get $proc))
                      (call $debug-invoke-tick)))
       (cond
         [(not (current-debug-procedures?)) '()]
         [(eq? type '$UnaryClosureCode) tick]
-        [(eq? type '$BinaryClosureCode)
-         `((if (ref.test (ref $StructMutatorProcedure) (local.get $clos))
+        [(memq type '($BinaryClosureCode $TernaryClosureCode))
+         `((if (i32.or (ref.test (ref $StructMutatorProcedure) (local.get $clos))
+                       (ref.test (ref $StructAccessorProcedure) (local.get $clos)))
                (then ,@tick)))]
         [else '()]))
 

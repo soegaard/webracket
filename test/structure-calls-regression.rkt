@@ -79,3 +79,23 @@
              (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)])
                (set-p-x! v))))
      '(#t 3 4 #t 2 receiver arity))))
+
+(module+ test
+  (test-case "indexed procedures handle inherited offsets, apply, bounds and arity"
+    (check-program
+     '((struct p (x))
+       (define-values (t make pred get put) (make-struct-type 'item struct:p 2 0))
+       (define v (make 3 4 5))
+       (define (attempt thunk)
+         (with-handlers ([exn:fail:contract:arity? (lambda (_) 'arity)]
+                         [exn:fail:contract? (lambda (_) 'contract)])
+           (thunk)))
+       (define changed (put v 0 6))
+       (apply put (list v 1 7))
+       (list (void? changed) (p-x v) (apply get (list v 0)) (get v 1)
+             (procedure-arity get) (procedure-arity put)
+             (attempt (lambda () (get v 2)))
+             (attempt (lambda () (put v 'bad 8)))
+             (attempt (lambda () (put (p 1) 0 8)))
+             (attempt (lambda () (put v 0)))))
+     '(#t 3 6 7 2 3 contract contract contract arity))))

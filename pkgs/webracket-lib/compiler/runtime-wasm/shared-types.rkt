@@ -569,7 +569,7 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
-                       ;; Indexed accessors use $ClosureCode, field-specific
+                       ;; Indexed accessors use $BinaryClosureCode, field-specific
                        ;; accessors use $UnaryClosureCode.
                        (field $code   (ref func))
                        (field $free   (ref $Free)))))
@@ -581,7 +581,7 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo))
                        (field $debug-id (ref eq))
-                       ;; Indexed mutators use $ClosureCode, field-specific
+                       ;; Indexed mutators use $TernaryClosureCode, field-specific
                        ;; mutators use $BinaryClosureCode.
                        (field $code   (ref func))
                        (field $free   (ref $Free)))))
