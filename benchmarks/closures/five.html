@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Five Scheme compilers · WebRacket benchmarks</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e37;--muted:#516873;--line:#d2dedf;--bg:#f4f7f6;--accent:#116b61;--paper:#fff}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1360px,96%);margin:0 auto;padding:0 1.2% 60px}
+header,.spread,.key,.tools,.pick,.headline{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.spread,.headline{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding:13px 0}
+.eyebrow,label,summary,.badge{font-size:.77rem;letter-spacing:.065em;font-weight:650;text-transform:uppercase}
+.eyebrow,.badge{color:var(--accent)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,4vw,3rem);line-height:1.13;letter-spacing:-.05em;margin:22px 0 6px}
+h2{font-size:1.4rem;letter-spacing:-.03em}h3{font-size:1.05rem}
+.note,small{color:var(--muted);font-size:.86rem}
+input,button,select{font:inherit;color:inherit;background:var(--paper);border:1px solid #aebfc2;border-radius:6px;padding:8px 11px;cursor:pointer}
+select,input{font-size:.92rem;font-weight:450;text-transform:none;letter-spacing:0;width:100%;margin-top:5px;height:40px}
+input{cursor:text}button:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:3px solid #32a4da;outline-offset:3px}
+button.on{color:white;background:var(--ink);border-color:var(--ink)}
+.pick{gap:7px;margin:0}.pick button{display:inline-flex;align-items:center;gap:7px;font-size:.92rem;font-weight:550}
+.dot{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--hue);flex:none}
+.pick [aria-pressed=false]{opacity:.64;background:transparent;text-decoration:line-through}
+.pick [aria-pressed=true]{border-color:var(--hue);box-shadow:inset 0 -2px var(--hue)}
+.link,th button{border:none;background:none;padding:0;color:var(--accent);font-weight:550;text-decoration:underline;text-underline-offset:3px}
+.tools{display:grid;grid-template-columns:minmax(0,3fr) 1fr 1.1fr;margin:18px 0 12px;align-items:end}
+#pick [data-h]{flex:1;justify-content:center;white-space:nowrap;height:40px;padding:6px}
+#pick [aria-pressed=true]{background:color-mix(in srgb,var(--hue) 6%,white);box-shadow:none}
+#pick [aria-pressed=false] .dot{background:none;box-shadow:inset 0 0 0 1px currentColor}
+#pick{margin-top:5px}
+.actions{display:flex;gap:14px;font-size:.84rem}
+.panel,details{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:14px 18px;margin-top:12px}
+#overview{padding:0;overflow:hidden}
+#bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}
+.total{padding:15px 18px;box-shadow:0 0 0 1px var(--line)}
+.total .key{color:var(--hue);font-weight:680}
+.total strong{font-size:clamp(1.1rem,1.7vw,1.55rem);letter-spacing:-.03em}
+.total small{display:block;margin-top:4px}
+.total .amount{margin:5px 0 2px}
+.total .amount span,.subhead{color:var(--muted);font-size:.77rem}
+.total .factor{margin-right:8px}
+#context{margin:8px 0 14px}
+#context .badge{letter-spacing:.025em}
+#panels{display:flex;flex-wrap:wrap;gap:8px}
+#panels details{flex:1 1 auto;padding:10px 14px;margin:0}
+#panels details[open]{flex-basis:100%}
+#profile .spread{margin-top:8px}
+.key{gap:7px;font-weight:550}
+.headline{margin:20px 0 8px}
+.headline button,.headline input,.headline select{font-size:.86rem;padding:6px 9px;margin:0;height:35px}
+.headline select,.headline input{width:auto;max-width:100%}
+.headline .key{gap:6px}
+#summary{margin-bottom:13px}
+table{width:100%;border-spacing:0;table-layout:fixed;font-size:.91rem;line-height:1.3}
+td,th{padding:10px 9px;border-bottom:1px solid var(--line);text-align:right;overflow-wrap:anywhere}
+th{background:#e8efee;vertical-align:bottom;font-weight:600}
+#work thead th{position:sticky;top:0;z-index:2}
+th:first-child,td:first-child{text-align:left;width:17%}
+th button{color:var(--ink);text-decoration:none}th .dot{margin-right:5px}
+td{position:relative;background:var(--paper)}
+.best{font-weight:730}
+#work td{padding:7px 10px}
+#work th{vertical-align:top}
+#work .subhead{display:block;margin-top:3px;font-weight:500}
+#work th .subhead button{font-weight:600}
+#work .graph{text-align:left;width:25%;padding-left:16px}
+#work.few .graph{width:37%}
+#work .reference{background:#edf5f5}
+#work .reading{display:flex;justify-content:flex-end;align-items:baseline;gap:8px;flex-wrap:wrap}
+#work:not(.few) .reading{flex-direction:column;align-items:flex-end;gap:2px}
+#work .reading small{margin:0;min-width:5.5em}
+#work .label{font-family:ui-monospace,Menlo,monospace;font-size:.87rem}
+#work .name{font-weight:650}
+#work .mini{display:grid;gap:2px 10px;grid-template-columns:minmax(0,1fr) max-content}
+.lane{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;font-size:.76rem;line-height:1.15}
+.rail{display:block;background:#e6eeef;border-radius:0 2px 2px 0}
+.rail i{display:block;height:7px;background:var(--hue);width:var(--w);border-radius:0 2px 2px 0}
+.rail i.nonzero{min-width:1px}
+.factor{text-align:right;font-weight:680;white-space:nowrap}
+#work.few .lane{font-size:.85rem;line-height:1.25}
+#work.few .rail i{height:9px}
+#work.few .mini{row-gap:4px}
+#work .mobile-name{display:none}
+#work .best{color:var(--hue)}
+td small{display:block;font-size:.78rem;margin-top:3px}.down{color:#006950}.up{color:#aa3f1c}
+tbody tr:hover td{background:#f1f8f6}.excluded td{background:#fafbf9}.absent{color:var(--muted)}
+tfoot td{font-weight:680;background:#e8efee}.label{border:none;padding:0;text-align:left;background:transparent;font:inherit;color:inherit;font-weight:550;overflow-wrap:anywhere;max-width:100%}.label:hover{text-decoration:underline}
+summary{cursor:pointer;letter-spacing:.03em}details p,details table{margin-top:12px}details p{max-width:90ch}
+#coverage td:last-child{text-align:left;width:58%}
+#profile{scroll-margin:20px}#profile select{max-width:240px}
+svg{display:block;width:100%;height:auto;margin:10px 0}
+#legend{gap:20px;font-size:.88rem;margin:10px 0}
+button:disabled{opacity:.55;cursor:default}
+@media(max-width:1150px){
+ .tools{grid-template-columns:1fr 1fr}.tools>div{grid-column:1/-1}
+ #work td,#work th{padding:7px 5px}
+ .total{padding:12px}
+ #bars{grid-template-columns:repeat(auto-fit,minmax(min(100%,152px),1fr))}
+ .total small{font-size:.77rem}
+}
+@media(max-width:850px){
+ main{width:99%;padding:0 2% 40px}
+ #pick [data-h]{font-size:.8rem}
+ #bars{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}
+ table{font-size:.81rem}td,th{padding:9px 3px}
+ #work .label{font-size:.8rem}
+ #work .graph{width:24%}
+ #work th .dot{width:7px;height:7px}
+}
+@media(max-width:720px){
+ #work:not([hidden]),#work tbody,#work tfoot{display:block}
+ #work thead{display:none}
+ #work tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:10px 8px;background:white;border-bottom:1px solid var(--line)}
+ #work td,#work .reference{grid-column:1;display:flex;align-items:center;justify-content:space-between;padding:0 4px;gap:3px;border:none;background:none;min-width:0}
+ #work .name{grid-column:1/-1;width:100%;margin-bottom:5px}
+ #work .mobile-name{display:flex;gap:4px;align-items:center;font-size:.74rem;min-width:0}
+ #work .mobile-name .dot{width:7px;height:7px}
+ #work td.readout{height:40px}
+ #work td.graph{display:block;grid-column:2;grid-row:2/span var(--cols);width:auto;padding:0 4px}
+ #work .mini,#work.few .mini{row-gap:0;column-gap:5px}
+ #work .lane,#work.few .lane{height:40px;gap:5px;font-size:.75rem}
+ #work .reading{flex-direction:column;align-items:flex-end;gap:1px}
+ #work .reading small{font-size:.69rem}
+ #work tfoot tr{background:#e8efee}
+ #bars{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #bars .total:only-child,#bars .total:last-child:nth-child(odd){grid-column:1/-1}
+ .total{padding:10px}
+ .headline select,.headline input{flex:1 1 125px;width:0}
+ .headline button{font-size:.78rem}
+ .tools{gap:8px}select,input{font-size:.82rem;padding:6px}
+ label{font-size:.7rem}#panels details{padding:9px}
+}
+@media(max-width:440px){
+ #work tr{grid-template-columns:55% 45%}
+ #work .mobile-name{font-size:.69rem}
+ #work .reading{font-size:.75rem}
+}
+</style>
+<main>
+<header><div class="eyebrow">WebRacket &nbsp; / &nbsp; Benchmarks</div><div class="actions"><span class="note" id="stamp"></span><button class="link" id="csv">Export CSV</button><button class="link" id="raw">Raw samples</button></div></header>
+<h1>Racket workloads on five compilers</h1>
+<p class="note" id="intro"></p>
+<div class="tools">
+<div><div class="spread"><span class="eyebrow">Compilers</span><div class="actions"><button class="link" id="wasmOnly">Wasm only</button><button class="link" id="all">Select all</button></div></div>
+<div class="pick" id="pick" aria-label="Select compilers"></div></div>
+<label>Baseline<select id="base"></select></label>
+<label>Measure<select id="metric"></select></label>
+</div>
+<section id="overview" class="panel" aria-label="Shared totals"><div id="bars"></div></section>
+<div class="spread" id="context"><span class="badge" id="common"></span><span class="note" id="explain"></span></div>
+<div id="panels">
+<details id="more"><summary>Totals across measures</summary><p class="note">Each row uses programs shared by the selected compilers that report that measure. Module sizes count the runtime and each provider once in the deployed total. Native files use different formats.</p><table id="totals"></table></details>
+<details><summary id="missing"></summary><p>Unavailable combinations stay visible in the table. They contribute no value to common totals. These results describe the tested toolchains and preambles.</p><table id="coverage"></table></details>
+<details id="profile"><summary>Warmup over 36 batches</summary>
+<div class="spread"><h3>Time per batch (ms)</h3><select id="focus" aria-label="Profile a benchmark"></select></div>
+<div id="legend" class="key"></div><div id="chart"></div>
+<p class="note">Median time for each batch across three processes. The vertical scale is logarithmic. The shaded regions mark batches 3–5 and 25–36.</p>
+</details>
+</div>
+<div class="headline"><h2 id="workTitle">Benchmark results</h2><div class="key"><button id="speed">Speed change</button><button id="shared">Shared only</button><input type="search" id="filter" aria-label="Filter by benchmark" placeholder="Find benchmark"><select id="order" aria-label="Sort results"></select></div></div>
+<p class="note" id="summary"></p>
+<table id="work"><thead></thead><tbody></tbody><tfoot></tfoot></table>
+<details open><summary>Measurement notes</summary>
+<p id="versions"></p>
+<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. Some build and profiling work ran concurrently with the other group. Treat small differences as estimates. Results are specific to this machine.</p>
+<p>Short and sustained times pool samples from batches 3–5 and 25–36 respectively. Cumulative times use the median process total. Suite totals add the per-program medians. A long program can dominate a sum. The geometric mean gives equal weight to each program’s ratio. A dash indicates missing data or a ratio with a zero denominator. Speed change compares baseline time divided by measured time, minus one. Select a benchmark name to compare its warmup profile.</p>
+<p>Compilation measures three builds per program. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time separately includes WebAssembly.compile for all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
+<p>Program size covers .wasm, Racket .zo or Chez .so files. Deployed Wasm includes shared binaries once and excludes JavaScript. Wasm allocations count dynamic GC struct and array constructors in separately instrumented modules. Native allocations measure bytes in separate runs. Wasm object counts and native allocated bytes use different units.</p>
+<p>Bigloo uses its generated Node launcher with its default stack and Wasm options. The driver records high-resolution timestamps at the runtime clock import. Chez uses native records and flvectors. Bigloo uses f64vectors. Hoot has no matching flvector representation in this installation.</p>
+</details>
+</main>
+<script id="data" type="application/json">BENCHMARK_DATA</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('data').textContent), cases=data.cases, names=Object.keys(cases);
+const title={web:'WebRacket',hoot:'Hoot',bigloo:'Bigloo Wasm',native:'Racket CS',chez:'Chez Scheme'};
+const colors={web:'#00796e',hoot:'#b45112',bigloo:'#2865ba',native:'#7940a8',chez:'#926815'};
+const hosts=Object.keys(title), chosen=new Set(hosts);
+const measures={sustained:'Sustained time',short:'Short-run time',first5:'First five batches',cumulative:'All 36 batches',build:'Compilation time',v8:'V8 compilation',wasm:'Application Wasm',deployed:'Deployed Wasm',size:'Program file size',objects:'Wasm GC objects',allocated:'Native allocated bytes'};
+const support={native:['allocated'],wasm:['wasm','deployed','v8','objects']};
+const group=m=>support.native.includes(m)?hosts.slice(3):support.wasm.includes(m)?hosts.slice(0,3):hosts;
+const unit=m=>['wasm','size','deployed','allocated'].includes(m)?'B':m==='objects'?'objects':'ms';
+const fmt=(x,m)=>x==null?'—':x.toLocaleString('en-US',{maximumFractionDigits:unit(m)==='ms'?4:1,minimumFractionDigits:unit(m)==='ms'?3:0});
+let speed=false;
+const asSpeed=()=>speed&&unit($('metric').value)==='ms';
+function ratio(x,y){
+ if(x==null||y==null)return null;
+ if(asSpeed())return x?y/x:null;
+ return y?x/y:null;
+}
+function pct(x,y){
+ const r=ratio(x,y);
+ return r==null?null:100*(r-1);
+}
+function factor(r){
+ if(r==null)return '—';
+ if(r>0&&r<0.01)return r.toPrecision(2)+'×';
+ return r.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:r<0.1?3:2})+'×';
+}
+function tone(delta){
+ const change=asSpeed()?-delta:delta;
+ return change<0?'down':change>0?'up':'';
+}
+const percent=x=>x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
+const options=obj=>Object.entries(obj).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join('');
+const dot=h=>'<span class="dot" style="--hue:'+colors[h]+'"></span>';
+const selected=m=>hosts.filter(h=>chosen.has(h)&&group(m).includes(h));
+const common=(ns,hs)=>ns.filter(n=>hs.length&&hs.every(h=>cases[n][h]));
+function value(n,h,m) {
+ const row=cases[n][h];
+ if(!row)return null;
+ return m==='deployed'?row.bytes+data[h+'_runtime_bytes']+(row.provider_bytes||0):row.metrics[m];
+}
+function sum(ns,h,m) {
+ if(!ns.length)return null;
+ const mod=new Map();
+ let v=0;
+ for(const n of ns){
+   const r=cases[n][h];
+   if(r.provider)mod.set(r.provider,r.provider_bytes);
+   v+=m==='deployed'?r.bytes:value(n,h,m);
+ }
+ return m==='deployed'?v+data[h+'_runtime_bytes']+[...mod.values()].reduce((a,b)=>a+b,0):v;
+}
+let baseline='web',shared=false,sortBy='name',descending=false;
+$('stamp').textContent=data.date+'   /   '+data.node;
+$('intro').textContent=names.length+' programs · Three Wasm targets and two native systems. Select compilers to compare on a common workload.';
+$('versions').textContent='WebRacket '+data.revision+(data.hoot_runtime?' · Hoot '+data.hoot_runtime+' on Guile '+data.guile:'')+' · '+data.versions.bigloo+' · Racket CS '+data.racket+' · Chez '+data.versions.chez+' · Node '+data.node+' · '+data.platform;
+$('metric').innerHTML=options(measures);
+$('focus').innerHTML=options(Object.fromEntries([...names].sort().map(n=>[n,n])));
+$('focus').value=names.includes('nbody-flvector')?'nbody-flvector':names[0];
+$('pick').innerHTML=hosts.map(h=>'<button data-h="'+h+'" style="--hue:'+colors[h]+'">'+dot(h)+title[h]+'</button>').join('');
+const absent=Object.entries(data.missing).flatMap(([n,missing])=>Object.entries(missing).map(([h,t])=>[n,h,t]));
+$('missing').textContent='Compatibility · '+absent.length+' unavailable results';
+$('coverage').innerHTML='<thead><tr><th>Benchmark</th><th>System</th><th>Reason</th></tr></thead><tbody>'+absent.map(([n,h,t])=>'<tr><td>'+n+'</td><td>'+title[h]+'</td><td>'+t+'</td></tr>').join('')+'</tbody>';
+function profile(){
+ const n=$('focus').value, series=hosts.filter(h=>chosen.has(h)&&cases[n][h]).map(h=>{
+  const rounds=cases[n][h].batches_ms;
+  return {h,y:rounds[0].map((_,i)=>rounds.map(r=>r[i]).sort((a,b)=>a-b)[1])};
+ });
+ $('legend').innerHTML=series.map(({h})=>'<span>'+dot(h)+' '+title[h]+' · '+fmt(value(n,h,'sustained'),'sustained')+' ms sustained</span>').join('');
+ if(!series.length){$('chart').textContent='No selected compiler has data for this program.';return}
+ const vals=series.flatMap(s=>s.y), lo=Math.log(Math.min(...vals))-.09, hi=Math.log(Math.max(...vals))+.09;
+ const mobile=innerWidth<660, width=mobile?470:1070, left=mobile?62:76, top=16, height=mobile?174:185, step=(width-left-20)/35;
+ const x=i=>left+step*i, y=v=>top+height*(hi-Math.log(v))/(hi-lo);
+ let svg='<svg role="img" aria-label="Time in milliseconds by batch for '+n+'" viewBox="0 0 '+width+' '+(height+52)+'" font-size="'+(mobile?12:13)+'" fill="#46616c">';
+ for(const [a,b] of [[1.5,4.5],[23.5,35]])svg+='<rect x="'+x(a)+'" width="'+(x(b)-x(a))+'" y="'+top+'" height="'+height+'" fill="#eaf3f1"/>';
+ for(let i=0;i<5;i++){
+   const v=Math.exp(hi-i*(hi-lo)/4);
+   svg+='<path d="M'+left+' '+y(v)+'H'+x(35)+'" stroke="#d7e3e1"/><text x="'+(left-9)+'" y="'+(y(v)+4)+'" text-anchor="end">'+Number(v.toPrecision(3))+'</text>';
+ }
+ for(const i of [0,4,9,14,19,24,29,35])svg+='<text x="'+x(i)+'" y="'+(height+40)+'" text-anchor="middle">'+(i+1)+'</text>';
+ for(const {h,y:points} of series){
+  svg+='<polyline stroke="'+colors[h]+'" fill="none" stroke-width="2.2" stroke-linejoin="round" points="'+points.map((v,i)=>x(i)+','+y(v)).join(' ')+'"/>';
+  svg+=points.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="2.6" fill="'+colors[h]+'"><title>'+title[h]+' · Batch '+(i+1)+' · '+fmt(v,'short')+' ms</title></circle>').join('');
+ }
+ $('chart').innerHTML=svg+'</svg>';
+}
+function setOrder(key){
+ if(sortBy===key)descending=!descending;
+ else{sortBy=key;descending=false}
+ draw();
+}
+// Normalize once per row. Missing compilers retain their lane so the
+// order of the colored bars always matches the order of the columns.
+function comparisonRow(label,hs,values,base,m){
+ const ref=values[base];
+ const present=Object.values(values).filter(v=>v!=null);
+ const low=Math.min(...present),high=Math.max(...present);
+ const cells=hs.map(h=>{
+  const v=values[h],delta=pct(v,ref);
+  const hint=h===base?'Baseline':percent(delta);
+  return `<td class="readout ${h===base?'reference':''}" style="--hue:${colors[h]}">
+    <span class="mobile-name">${dot(h)}${title[h]}</span>
+    <div class="reading"><span class="${v===low?'best':''}">${fmt(v,m)}</span>
+    ${v==null?'':`<small class="${tone(delta)}">${hint}</small>`}</div></td>`;
+ }).join('');
+ const lanes=hs.map(h=>{
+  const v=values[h], f=factor(ratio(v,ref));
+  const width=v==null||!high?0:100*(asSpeed()?low/v:v/high);
+  const description=title[h]+' · '+(v==null?'Unavailable':fmt(v,m)+' '+unit(m)+' · '+f);
+  return `<div class="lane" style="--hue:${colors[h]}" title="${description}" role="img" aria-label="${description}">
+    <span class="rail"><i class="${width?'nonzero':''}" style="--w:${width}%"></i></span>
+    <span class="factor">${f}</span></div>`;
+ }).join('');
+ return `<tr class="${present.length===hs.length?'':'excluded'}"><td class="name">${label}</td>${cells}
+   <td class="graph"><div class="mini">${lanes}</div></td></tr>`;
+}
+function draw(){
+ const m=$('metric').value, hs=selected(m);
+ const filtered=names.filter(n=>n.includes($('filter').value.toLowerCase().trim()));
+ const matched=common(filtered,hs);
+ const ns=shared?[...matched]:[...filtered];
+ const base=hs.includes(baseline)?baseline:hs[0];
+ const sums=Object.fromEntries(hs.map(h=>[h,sum(matched,h,m)]));
+
+ for(const btn of document.querySelectorAll('[data-h]')){
+  btn.setAttribute('aria-pressed',chosen.has(btn.dataset.h));
+  btn.disabled=chosen.size===1&&chosen.has(btn.dataset.h);
+ }
+ $('base').innerHTML=options(Object.fromEntries(hs.map(h=>[h,title[h]])));
+ $('base').disabled=!hs.length;
+ if(base)$('base').value=base;
+ $('speed').hidden=unit(m)!=='ms';
+ $('speed').classList.toggle('on',asSpeed());
+ $('speed').setAttribute('aria-pressed',asSpeed());
+ $('shared').classList.toggle('on',shared);
+ $('shared').setAttribute('aria-pressed',shared);
+
+ $('common').textContent=matched.length+' of '+filtered.length+' programs in totals';
+ const visible=hosts.filter(h=>chosen.has(h));
+ $('bars').innerHTML=matched.length?hs.map(h=>{
+  const v=sums[h],change=pct(v,sums[base]);
+  const logs=unit(m)==='ms'?matched.map(n=>Math.log(ratio(value(n,h,m),value(n,base,m)))):[];
+  const geo=logs.length?Math.exp(logs.reduce((a,b)=>a+b,0)/logs.length):null;
+  const wins=matched.filter(n=>hs.every(k=>value(n,h,m)<=value(n,k,m))).length;
+  return `<div class="total" style="--hue:${colors[h]}">
+    <span class="key">${dot(h)}${title[h]}</span>
+    <div class="amount"><strong>${fmt(v,m)}</strong> <span>${unit(m)}</span></div>
+    <div><span class="factor">${factor(ratio(v,sums[base]))}</span><span class="${tone(change)}">${h===base?'Baseline':percent(change)}</span></div>
+    ${geo==null?'':`<small>Geometric mean <b>${factor(geo)}</b></small>`}
+    <small>${wins} of ${matched.length} ${unit(m)==='ms'?'fastest':'lowest'} (incl. ties)</small></div>`;
+ }).join(''):'<p class="note">No common results. Adjust the metric, selected compilers or search.</p>';
+ $('explain').textContent=(group(m).length<hosts.length?(m==='allocated'?'Native systems only. ':'Wasm targets only. '):'')+
+  (base?measures[m]+' totals · '+(asSpeed()?'Speed':'Values')+' relative to '+title[base]:'');
+ $('totals').innerHTML='<thead><tr><th>Measure</th>'+visible.map(h=>'<th>'+title[h]+'</th>').join('')+'</tr></thead><tbody>'+
+ Object.entries(measures).map(([k,t])=>{
+   const available=selected(k), same=common(filtered,available);
+   if(!same.length)return '';
+   return '<tr><td><button class="label" data-m="'+k+'">'+t+'</button><small>'+same.length+' programs · '+unit(k)+'</small></td>'+visible.map(h=>'<td>'+(available.includes(h)?fmt(sum(same,h,k),k):'—')+'</td>').join('')+'</tr>';
+ }).join('')+'</tbody>';
+ const orders={name:'Name'};
+ for(const h of hs){
+   orders[h]=title[h]+' · value';
+   if(h!==base)orders['%'+h]=title[h]+' · change';
+ }
+ if(!(sortBy in orders)){sortBy='name';descending=false}
+ $('order').innerHTML=options(Object.fromEntries(Object.entries(orders).flatMap(([k,t])=>[[k+'+',t+' ↑'],[k+'-',t+' ↓']])));
+ $('order').value=sortBy+(descending?'-':'+');
+ function key(n){
+   if(sortBy==='name')return n;
+   if(sortBy.startsWith('%'))return pct(value(n,sortBy.slice(1),m),value(n,base,m));
+   return value(n,sortBy,m);
+ }
+ ns.sort((a,b)=>{
+   const x=key(a),y=key(b);
+   if(x==null||y==null)return (x==null)-(y==null)||a.localeCompare(b);
+   return (descending?-1:1)*(typeof x==='string'?x.localeCompare(y):x-y)||a.localeCompare(b);
+ });
+ const arrow=k=>sortBy===k?(descending?' ↓':' ↑'):'';
+ const relative=asSpeed()?'speed':unit(m)==='ms'?'time':unit(m)==='B'?'size':'count';
+ $('summary').textContent=hs.length?ns.length+' programs · '+unit(m)+'. Bars share a scale within each row. '+(asSpeed()?'Longer is faster. ':'Shorter is better. ')+
+  'Factors show '+relative+' relative to '+title[base]+'.':'Choose an applicable compiler.';
+ const work=$('work');
+ work.classList.toggle('few',hs.length<3);
+ work.style.setProperty('--cols',hs.length);
+ work.hidden=!hs.length;
+ const columns=hs.map(h=>{
+  const change=h===base?'Baseline · '+unit(m):
+    `<button data-sort="%${h}" aria-label="Sort percentage for ${title[h]}">${asSpeed()?'Speed':'Change'} %${arrow('%'+h)}</button>`;
+  return `<th scope="col">${dot(h)}<button data-sort="${h}">${title[h]}${arrow(h)}</button><span class="subhead">${change}</span></th>`;
+ }).join('');
+ work.querySelector('thead').innerHTML=`<tr><th scope="col"><button data-sort="name">Benchmark${arrow('name')}</button></th>${columns}
+   <th class="graph" scope="col">Relative ${relative}<span class="subhead">In column order · ${title[base]} = 1.00×</span></th></tr>`;
+ work.querySelector('tbody').innerHTML=hs.length?ns.map(n=>{
+   const label=`<button class="label" data-name="${n}" title="Show warmup for ${n}">${n}</button>`;
+   return comparisonRow(label,hs,Object.fromEntries(hs.map(h=>[h,value(n,h,m)])),base,m);
+ }).join(''):'';
+ work.querySelector('tfoot').innerHTML=matched.length?comparisonRow('Total · '+matched.length,hs,sums,base,m):'';
+ $('csv').disabled=!matched.length;
+ $('csv').onclick=()=>{
+  const header=['Benchmark','Metric','Unit',...hs.flatMap(h=>[title[h],title[h]+' '+relative+' vs '+title[base]+' (x)',title[h]+' change (%)'])];
+  const fields=(v,ref)=>[v,ratio(v,ref),pct(v,ref)];
+  const lines=ns.map(n=>[n,m,unit(m),...hs.flatMap(h=>fields(value(n,h,m),value(n,base,m)))]);
+  lines.push(['Total ('+matched.length+')',m,unit(m),...hs.flatMap(h=>fields(sums[h],sums[base]))]);
+  download([header,...lines].map(row=>row.join(',')).join('\n'),'text/csv',m+'.csv');
+ };
+ profile();
+}
+function download(text,type,name){
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([text],{type}));link.download=name;link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+$('raw').onclick=()=>download(JSON.stringify(data),'application/json','samples.json');
+$('all').onclick=$('wasmOnly').onclick=$('pick').onclick=e=>{
+ const b=e.target.closest('button');
+ if(!b)return;
+ const h=b.dataset.h;
+ if(h){if(!chosen.has(h))chosen.add(h);else if(chosen.size>1)chosen.delete(h)}
+ else{chosen.clear();for(const id of b.id==='all'?hosts:hosts.slice(0,3))chosen.add(id)}
+ draw();
+};
+$('metric').onchange=draw;
+$('base').onchange=()=>{baseline=$('base').value;draw()};
+$('order').onchange=()=>{sortBy=$('order').value.slice(0,-1);descending=$('order').value.endsWith('-');draw()};
+$('filter').oninput=draw;
+$('focus').onchange=profile;
+$('speed').onclick=()=>{speed=!speed;draw()};
+$('shared').onclick=()=>{shared=!shared;draw()};
+$('totals').onclick=e=>{if(e.target.dataset.m){$('metric').value=e.target.dataset.m;draw();$('overview').scrollIntoView()}};
+$('work').onclick=e=>{
+ const {name,sort}=e.target.dataset;
+ if(sort)setOrder(sort);
+ if(name){$('profile').open=true;$('focus').value=name;profile();$('profile').scrollIntoView({block:'center'})}
+};
+window.addEventListener('resize',profile);
+draw();
+</script>
+</html>

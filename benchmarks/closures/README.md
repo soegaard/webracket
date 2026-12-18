@@ -130,6 +130,64 @@ Run `python3 -B benchmarks/closures/test_paired.py` to test the methodology.
   timing estimates are descriptive, without a separate confirmation test.
   Wasm sizes and allocation counts are exact for the measured artifacts.
 
+## Comparing WebRacket, Hoot, Bigloo Wasm, Racket CS and Chez Scheme
+
+Open the [interactive five-compiler report](five-way-104/index.html) for the
+104-program suite at `712f9485d`. See the [measurements](five-way-104/comparison.csv)
+and [compatibility table](five-way-104/coverage.csv) for the same run.
+
+Use the same selection and checkout for both runs. The first runner measures
+WebRacket, Hoot and compiled Racket. The second emits Chez and Bigloo inputs
+from the same `prepare!` bindings, iteration counts and Racket answers. It
+keeps the existing scope distinction between `takr` and `takr2`.
+
+In addition to the three-way dependencies below, put Chez Scheme (`scheme`)
+and a Wasm-enabled Bigloo (`bigloo -wasm`) on PATH. The tested versions
+were Chez 10.2.0-pre-release.2 and Bigloo 5.0.0. Bigloo needs its Wasm
+assembler, generated Node launcher and installed runtime. Use a fresh
+work directory under `local/`. Allow extra time for Hoot on `lattice2`.
+
+```sh
+export CLOSURE_CASES=all
+R='/Applications/Racket v9.3.0.2/bin/racket'
+B=benchmarks/closures
+mkdir -p local/closure-benchmarks
+DIR="$(mktemp -d local/closure-benchmarks/five-XXXXXXXX)"
+export FIVE_WORK="$DIR/work"
+python3 tools/verify-separate.py tests --timeout 3600 --racket "$R" "$B/compare.rkt"
+# Set THREE to the directory printed as "Comparison output" in the stdout receipt.
+python3 tools/verify-separate.py tests --racket "$R" "$B/five.rkt"
+python3 -B "$B/five.py" build "$FIVE_WORK"
+python3 -B "$B/five.py" time "$FIVE_WORK"
+python3 -B "$B/five.py" probe "$FIVE_WORK"
+python3 -B "$B/five.py" report "$FIVE_WORK" --three "$THREE/samples.json"
+```
+
+Open `$DIR/results/index.html`. The standalone page embeds all timings.
+Select the compilers, a baseline and a measurement. The totals use the
+intersection of supported programs for the active selection and filter.
+Each row groups the bars in compiler order and labels them with the
+measured value divided by the baseline. For example, 1.52× means 52% more
+elapsed time, space or allocations. For timing metrics, **Speed change**
+switches both the bars and factors to baseline time divided by measured
+time. Percentages always show 100 × (factor − 1).
+The time overview also gives each shared program equal weight via the
+geometric mean of the ratios.
+Select any program name to inspect its 36-batch warmup profile.
+`comparison.csv` includes pairwise totals against WebRacket and a
+five-way total. `coverage.csv` lists unavailable combinations.
+
+The Bigloo runner invokes `bigloo -wasm -O3` three times per program.
+Its CLI timing includes startup and external tools. The other systems
+measure loaded compilers. Bigloo build failures and 45-second build
+timeouts are recorded in `builds.json`. Check the diagnostics when changing
+versions. A wrong answer or missing clock samples stop the measurement.
+All timed runs use ordinary binaries. Separate runs count Wasm GC
+constructors in both Bigloo modules and cumulative allocated bytes in
+Chez. The native byte estimates and Wasm object counts have separate
+views. Program sizes exclude the host executable. Deployed Wasm sizes
+include the shared modules once.
+
 ## Four-way comparison with sustained execution
 
 Open the [interactive report](four-way-86/index.html) locally to compare
@@ -630,6 +688,21 @@ Hoot's functional hash updates copy the input before each mutation to
 preserve earlier versions. Those copies are timed and counted. The
 hash traversal retains the constant `'ok` callback. Its final size
 check validates construction, while the callback has no observable effect.
+
+#### Deferred investigation of V8 warmup in `nbody-flvector`
+
+Investigate how to reduce the time spent in the first few batches while
+preserving sustained performance. At `712f9485d` on Node v26.3.1, the
+12-process comparison measured 1.573 ms for the first five batches combined,
+0.190 ms per batch for batches 3–5 and 0.0641 ms per batch for batches 25–36.
+The application Wasm was 25,328 bytes and each steady batch allocated 173 objects.
+
+Use per-batch timings and V8 traces to distinguish tiering costs from
+initialization and garbage collection. Look for an optimization that applies
+to other numeric loops. Measure potential savings across all 104 benchmarks
+with fresh paired runs. Report totals and percentage changes for short,
+cumulative and sustained execution, WebRacket and V8 compilation times,
+Wasm size including shared modules counted once, and runtime allocations.
 
 ## Measurement protocol
 
