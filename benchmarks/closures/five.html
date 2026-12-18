@@ -141,7 +141,10 @@ button:disabled{opacity:.55;cursor:default}
 </style>
 <main>
 <header><div class="eyebrow">WebRacket &nbsp; / &nbsp; Benchmarks</div><div class="actions"><span class="note" id="stamp"></span><button class="link" id="csv">Export CSV</button><button class="link" id="raw">Raw samples</button></div></header>
+<div class="spread">
 <h1>Racket workloads on five compilers</h1>
+<label id="runPicker" hidden>Benchmark run<select id="run"></select></label>
+</div>
 <p class="note" id="intro"></p>
 <div class="tools">
 <div><div class="spread"><span class="eyebrow">Compilers</span><div class="actions"><button class="link" id="wasmOnly">Wasm only</button><button class="link" id="all">Select all</button></div></div>
@@ -165,7 +168,7 @@ button:disabled{opacity:.55;cursor:default}
 <table id="work"><thead></thead><tbody></tbody><tfoot></tfoot></table>
 <details open><summary>Measurement notes</summary>
 <p id="versions"></p>
-<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. Some build and profiling work ran concurrently with the other group. Treat small differences as estimates. Results are specific to this machine.</p>
+<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. <span id="overlap" hidden>Some build and profiling work ran concurrently with the other group.</span> Treat small differences as estimates. Results are specific to this machine.</p>
 <p>Short and sustained times pool samples from batches 3–5 and 25–36 respectively. Cumulative times use the median process total. Suite totals add the per-program medians. A long program can dominate a sum. The geometric mean gives equal weight to each program’s ratio. A dash indicates missing data or a ratio with a zero denominator. Speed change compares baseline time divided by measured time, minus one. Select a benchmark name to compare its warmup profile.</p>
 <p>Compilation measures three builds per program. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time separately includes WebAssembly.compile for all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
 <p>Program size covers .wasm, Racket .zo or Chez .so files. Deployed Wasm includes shared binaries once and excludes JavaScript. Wasm allocations count dynamic GC struct and array constructors in separately instrumented modules. Native allocations measure bytes in separate runs. Wasm object counts and native allocated bytes use different units.</p>
@@ -173,10 +176,12 @@ button:disabled{opacity:.55;cursor:default}
 </details>
 </main>
 <script id="data" type="application/json">BENCHMARK_DATA</script>
+<script id="archive" type="application/json">ARCHIVED_DATA</script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const data=JSON.parse($('data').textContent), cases=data.cases, names=Object.keys(cases);
+const runs=[JSON.parse($('data').textContent),JSON.parse($('archive').textContent)].filter(Boolean);
+let data,cases,names;
 const title={web:'WebRacket',hoot:'Hoot',bigloo:'Bigloo Wasm',native:'Racket CS',chez:'Chez Scheme'};
 const colors={web:'#00796e',hoot:'#b45112',bigloo:'#2865ba',native:'#7940a8',chez:'#926815'};
 const hosts=Object.keys(title), chosen=new Set(hosts);
@@ -227,16 +232,30 @@ function sum(ns,h,m) {
  return m==='deployed'?v+data[h+'_runtime_bytes']+[...mod.values()].reduce((a,b)=>a+b,0):v;
 }
 let baseline='web',shared=false,sortBy='name',descending=false;
-$('stamp').textContent=data.date+'   /   '+data.node;
-$('intro').textContent=names.length+' programs · Three Wasm targets and two native systems. Select compilers to compare on a common workload.';
-$('versions').textContent='WebRacket '+data.revision+(data.hoot_runtime?' · Hoot '+data.hoot_runtime+' on Guile '+data.guile:'')+' · '+data.versions.bigloo+' · Racket CS '+data.racket+' · Chez '+data.versions.chez+' · Node '+data.node+' · '+data.platform;
 $('metric').innerHTML=options(measures);
-$('focus').innerHTML=options(Object.fromEntries([...names].sort().map(n=>[n,n])));
-$('focus').value=names.includes('nbody-flvector')?'nbody-flvector':names[0];
 $('pick').innerHTML=hosts.map(h=>'<button data-h="'+h+'" style="--hue:'+colors[h]+'">'+dot(h)+title[h]+'</button>').join('');
-const absent=Object.entries(data.missing).flatMap(([n,missing])=>Object.entries(missing).map(([h,t])=>[n,h,t]));
-$('missing').textContent='Compatibility · '+absent.length+' unavailable results';
-$('coverage').innerHTML='<thead><tr><th>Benchmark</th><th>System</th><th>Reason</th></tr></thead><tbody>'+absent.map(([n,h,t])=>'<tr><td>'+n+'</td><td>'+title[h]+'</td><td>'+t+'</td></tr>').join('')+'</tbody>';
+$('runPicker').hidden=runs.length<2;
+runs.forEach((r,i)=>{
+ const text=(i?'Earlier':'Latest')+' · '+Object.keys(r.cases).length+' programs · '+r.revision;
+ $('run').add(new Option(text,i));
+});
+function selectRun(){
+ data=runs[$('run').selectedIndex];
+ cases=data.cases;
+ names=Object.keys(cases);
+ $('filter').value='';
+ $('overlap').hidden=!data.concurrent;
+ $('stamp').textContent=data.date+'   /   '+data.node;
+ $('intro').textContent=names.length+' programs · Three Wasm targets and two native systems. Select compilers to compare on a common workload.';
+ $('versions').textContent='WebRacket '+data.revision+(data.hoot_runtime?' · Hoot '+data.hoot_runtime+' on Guile '+data.guile:'')+' · '+data.versions.bigloo+' · Racket CS '+data.racket+' · Chez '+data.versions.chez+' · Node '+data.node+' · '+data.platform;
+ $('focus').innerHTML=options(Object.fromEntries([...names].sort().map(n=>[n,n])));
+ $('focus').value=names.includes('nbody-flvector')?'nbody-flvector':names[0];
+ const absent=Object.entries(data.missing).flatMap(([n,missing])=>Object.entries(missing).map(([h,t])=>[n,h,t]));
+ $('missing').textContent='Compatibility · '+absent.length+' unavailable results';
+ $('coverage').innerHTML='<thead><tr><th>Benchmark</th><th>System</th><th>Reason</th></tr></thead><tbody>'+absent.map(([n,h,t])=>'<tr><td>'+n+'</td><td>'+title[h]+'</td><td>'+t+'</td></tr>').join('')+'</tbody>';
+ draw();
+}
+$('run').onchange=selectRun;
 function profile(){
  const n=$('focus').value, series=hosts.filter(h=>chosen.has(h)&&cases[n][h]).map(h=>{
   const rounds=cases[n][h].batches_ms;
@@ -409,6 +428,6 @@ $('work').onclick=e=>{
  if(name){$('profile').open=true;$('focus').value=name;profile();$('profile').scrollIntoView({block:'center'})}
 };
 window.addEventListener('resize',profile);
-draw();
+selectRun();
 </script>
 </html>

@@ -1,0 +1,368 @@
+Benchmark,Compiler,Metric,Value,Change vs WebRacket (%),Coverage
+nbody-struct,web,short,1.973249999999993,0.0,1
+nbody-struct,web,first5,14.23041600000002,0.0,1
+nbody-struct,web,sustained,1.8055419999999955,0.0,1
+nbody-struct,web,cumulative,71.85020600000001,0.0,1
+nbody-struct,web,build,96.82800000000134,0.0,1
+nbody-struct,web,size,34127,0.0,1
+nbody-struct,web,v8,3.5285419999999945,0.0,1
+nbody-struct,web,objects,175423,0.0,1
+nbody-struct,web,wasm,34127,0.0,1
+nbody-struct,hoot,short,33.058042,1575.3093627264725,1
+nbody-struct,hoot,first5,179.419082,1160.8140338272597,1
+nbody-struct,hoot,sustained,34.286832999999945,1798.9773153989233,1
+nbody-struct,hoot,cumulative,1268.0757099999998,1664.8880644823755,1
+nbody-struct,hoot,build,1745.19,1702.3608873466103,1
+nbody-struct,hoot,size,330517,868.4912239575702,1
+nbody-struct,hoot,v8,1.162040999999995,-67.06738930697163,1
+nbody-struct,hoot,objects,310451,76.97280288217623,1
+nbody-struct,hoot,wasm,330517,868.4912239575702,1
+nbody-struct,bigloo,short,2.031499999999994,2.9519827695426937,1
+nbody-struct,bigloo,first5,15.368374999999958,7.9966671388941535,1
+nbody-struct,bigloo,sustained,1.8876874999999984,4.549631080307348,1
+nbody-struct,bigloo,cumulative,74.73287499999998,4.012053911160618,1
+nbody-struct,bigloo,build,267.35224993899465,176.1104741799799,1
+nbody-struct,bigloo,size,16450,-51.79769683828054,1
+nbody-struct,bigloo,v8,7.6698339999999945,117.36552944530646,1
+nbody-struct,bigloo,objects,300374,71.22840220495601,1
+nbody-struct,bigloo,wasm,16450,-51.79769683828054,1
+nbody-struct,native,short,0.7650000000000006,-61.23147092360303,1
+nbody-struct,native,first5,5.351000000000006,-62.39744502198672,1
+nbody-struct,native,sustained,0.7200000000000024,-60.12277753716035,1
+nbody-struct,native,cumulative,30.48900000000002,-57.565883666359966,1
+nbody-struct,native,build,21.695999999999913,-77.59325814846984,1
+nbody-struct,native,size,18835,-44.809095437630035,1
+nbody-struct,native,allocated,4647248,,1
+nbody-struct,chez,short,0.813,-58.79893576586834,1
+nbody-struct,chez,first5,4.61,-67.60460129907662,1
+nbody-struct,chez,sustained,0.7865,-56.43967296246768,1
+nbody-struct,chez,cumulative,29.926000000000002,-58.34945831609725,1
+nbody-struct,chez,build,6.189,-93.60825381088124,1
+nbody-struct,chez,size,13802,-59.556949043279516,1
+nbody-struct,chez,allocated,4646160,,1
+nbody-flvector,web,short,0.157625000000003,0.0,1
+nbody-flvector,web,first5,1.6577509999999975,0.0,1
+nbody-flvector,web,sustained,0.06387499999999946,0.0,1
+nbody-flvector,web,cumulative,4.122795000000018,0.0,1
+nbody-flvector,web,build,91.32200000000012,0.0,1
+nbody-flvector,web,size,25328,0.0,1
+nbody-flvector,web,v8,2.7332919999999916,0.0,1
+nbody-flvector,web,objects,173,0.0,1
+nbody-flvector,web,wasm,25328,0.0,1
+nbody-flvector,bigloo,short,0.23983400000000188,52.15479777953833,1
+nbody-flvector,bigloo,first5,1.3622079999999528,-17.827948829471087,1
+nbody-flvector,bigloo,sustained,0.22995849999998086,260.0133072406776,1
+nbody-flvector,bigloo,cumulative,8.701873999999918,111.0673463026874,1
+nbody-flvector,bigloo,build,269.32679186575115,194.91994466366353,1
+nbody-flvector,bigloo,size,13181,-47.95878079595705,1
+nbody-flvector,bigloo,v8,7.283500000000004,166.4735417950232,1
+nbody-flvector,bigloo,objects,61,-64.73988439306359,1
+nbody-flvector,bigloo,wasm,13181,-47.95878079595705,1
+nbody-flvector,native,short,0.06099999999999994,-61.30055511498889,1
+nbody-flvector,native,first5,0.3290000000000006,-80.1538349245453,1
+nbody-flvector,native,sustained,0.0625,-2.1526418786684487,1
+nbody-flvector,native,cumulative,4.3910000000000196,6.50541683493846,1
+nbody-flvector,native,build,25.02400000000125,-72.59805961323535,1
+nbody-flvector,native,size,14718,-41.8903979785218,1
+nbody-flvector,native,allocated,720960,,1
+nbody-flvector,chez,short,0.084,-46.708961141951846,1
+nbody-flvector,chez,first5,0.426,-74.30253397524716,1
+nbody-flvector,chez,sustained,0.083,29.941291585128305,1
+nbody-flvector,chez,cumulative,3.037,-26.336381023068412,1
+nbody-flvector,chez,build,5.921,-93.51634874400474,1
+nbody-flvector,chez,size,9611,-62.053853442830075,1
+nbody-flvector,chez,allocated,912,,1
+binarytrees-struct,web,short,7.341709000000009,0.0,1
+binarytrees-struct,web,first5,41.18899900000001,0.0,1
+binarytrees-struct,web,sustained,7.0272290000000055,0.0,1
+binarytrees-struct,web,cumulative,266.05446000000006,0.0,1
+binarytrees-struct,web,build,74.79699999999866,0.0,1
+binarytrees-struct,web,size,22953,0.0,1
+binarytrees-struct,web,v8,2.834291999999998,0.0,1
+binarytrees-struct,web,objects,536590,0.0,1
+binarytrees-struct,web,wasm,22953,0.0,1
+binarytrees-struct,hoot,short,50.83850000000001,592.4613873963127,1
+binarytrees-struct,hoot,first5,259.196292,529.2852419161727,1
+binarytrees-struct,hoot,sustained,50.32745800000009,616.1778561649272,1
+binarytrees-struct,hoot,cumulative,1810.1126659999998,580.3541898902952,1
+binarytrees-struct,hoot,build,1607.937,2049.734615024705,1
+binarytrees-struct,hoot,size,285351,1143.1969677166385,1
+binarytrees-struct,hoot,v8,1.3406670000000105,-52.69834583028101,1
+binarytrees-struct,hoot,objects,268302,-49.998695465811885,1
+binarytrees-struct,hoot,wasm,285351,1143.1969677166385,1
+binarytrees-struct,native,short,1.3969999999999985,-80.97173287581955,1
+binarytrees-struct,native,first5,8.631,-79.04537568392959,1
+binarytrees-struct,native,sustained,1.3459999999999965,-80.84593514741023,1
+binarytrees-struct,native,cumulative,52.15200000000001,-80.39799821435055,1
+binarytrees-struct,native,build,14.697000000000116,-80.35081620920575,1
+binarytrees-struct,native,size,15411,-32.85844987583323,1
+binarytrees-struct,native,allocated,6357536,,1
+binarytrees-struct,chez,short,1.099,-85.0307333074629,1
+binarytrees-struct,chez,first5,5.891,-85.69763737157099,1
+binarytrees-struct,chez,sustained,1.089,-84.50313772327614,1
+binarytrees-struct,chez,cumulative,40.138,-84.91361505460198,1
+binarytrees-struct,chez,build,3.049,-95.92363330080076,1
+binarytrees-struct,chez,size,7209,-68.59234087047446,1
+binarytrees-struct,chez,allocated,6352688,,1
+mandelbrot-generic,web,short,3.4575420000000037,0.0,1
+mandelbrot-generic,web,first5,22.473167000000004,0.0,1
+mandelbrot-generic,web,sustained,3.3393119999999925,0.0,1
+mandelbrot-generic,web,cumulative,125.70420899999998,0.0,1
+mandelbrot-generic,web,build,71.90999999999985,0.0,1
+mandelbrot-generic,web,size,23865,0.0,1
+mandelbrot-generic,web,v8,2.763999999999996,0.0,1
+mandelbrot-generic,web,objects,1382280,0.0,1
+mandelbrot-generic,web,wasm,23865,0.0,1
+mandelbrot-generic,hoot,short,9.10429099999999,163.3168592022882,1
+mandelbrot-generic,hoot,first5,51.304249000000006,128.29113938413755,1
+mandelbrot-generic,hoot,sustained,8.70927100000003,160.8103405731495,1
+mandelbrot-generic,hoot,cumulative,326.85199700000015,160.01674852430773,1
+mandelbrot-generic,hoot,build,1753.116,2337.930746766797,1
+mandelbrot-generic,hoot,size,307720,1189.4196522103498,1
+mandelbrot-generic,hoot,v8,1.129708000000008,-59.12778581765522,1
+mandelbrot-generic,hoot,objects,1901391,37.554692247590935,1
+mandelbrot-generic,hoot,wasm,307720,1189.4196522103498,1
+mandelbrot-generic,native,short,5.9439999999999955,71.91403604063203,1
+mandelbrot-generic,native,first5,32.63699999999999,45.226527262490364,1
+mandelbrot-generic,native,sustained,5.8770000000000095,75.99433655795033,1
+mandelbrot-generic,native,cumulative,218.279,73.64494135594141,1
+mandelbrot-generic,native,build,14.709999999999127,-79.54387428730475,1
+mandelbrot-generic,native,size,12987,-45.581395348837205,1
+mandelbrot-generic,native,allocated,32101648,,1
+mandelbrot-generic,chez,short,6.336,83.2515700460036,1
+mandelbrot-generic,chez,first5,32.122,42.93490543633656,1
+mandelbrot-generic,chez,sustained,6.1850000000000005,85.21779336581949,1
+mandelbrot-generic,chez,cumulative,226.809,80.43071254678516,1
+mandelbrot-generic,chez,build,5.641,-92.15547211792516,1
+mandelbrot-generic,chez,size,11958,-49.8931489629164,1
+mandelbrot-generic,chez,allocated,32095376,,1
+hash-remove,web,short,0.484375,0.0,1
+hash-remove,web,first5,4.013957000000012,0.0,1
+hash-remove,web,sustained,0.14577150000000216,0.0,1
+hash-remove,web,cumulative,10.103289999999966,0.0,1
+hash-remove,web,build,52.29400000000169,0.0,1
+hash-remove,web,size,15712,0.0,1
+hash-remove,web,v8,2.6485839999999996,0.0,1
+hash-remove,web,objects,36865,0.0,1
+hash-remove,web,wasm,15712,0.0,1
+hash-remove,hoot,short,24.35537500000001,4928.206451612906,1
+hash-remove,hoot,first5,126.818959,3059.4498645600743,1
+hash-remove,hoot,sustained,23.862937000000045,16270.097721433674,1
+hash-remove,hoot,cumulative,865.551457,8467.025760915532,1
+hash-remove,hoot,build,1903.2089999999998,3539.440471182045,1
+hash-remove,hoot,size,305323,1843.247199592668,1
+hash-remove,hoot,v8,1.1112080000000013,-58.04520453193096,1
+hash-remove,hoot,objects,65539,77.78109317781092,1
+hash-remove,hoot,wasm,305323,1843.247199592668,1
+hash-remove,bigloo,short,1.8810410000000104,288.3439483870989,1
+hash-remove,bigloo,first5,13.938875999999937,247.26022226944372,1
+hash-remove,bigloo,sustained,1.7204789999999974,1080.2574577334883,1
+hash-remove,bigloo,cumulative,67.559586,568.6889716122196,1
+hash-remove,bigloo,build,164.58733403123915,214.73464265734853,1
+hash-remove,bigloo,size,7341,-53.277749490835035,1
+hash-remove,bigloo,v8,7.2912919999999986,175.29019279735886,1
+hash-remove,bigloo,objects,57347,55.55947375559474,1
+hash-remove,bigloo,wasm,7341,-53.277749490835035,1
+hash-remove,native,short,0.04200000000000159,-91.32903225806419,1
+hash-remove,native,first5,0.240000000000002,-94.02086270480721,1
+hash-remove,native,sustained,0.04299999999999926,-70.50177846835723,1
+hash-remove,native,cumulative,1.6659999999999897,-83.51032188524734,1
+hash-remove,native,build,7.365000000001601,-85.91616629058522,1
+hash-remove,native,size,8813,-43.90911405295316,1
+hash-remove,native,allocated,131120,,1
+hash-remove,chez,short,0.246,-49.21290322580645,1
+hash-remove,chez,first5,1.255,-68.73409456055468,1
+hash-remove,chez,sustained,0.166,13.876855215180983,1
+hash-remove,chez,cumulative,6.569,-34.98157530863687,1
+hash-remove,chez,build,1.544,-97.04746242398755,1
+hash-remove,chez,size,4497,-71.37856415478615,1
+hash-remove,chez,allocated,1573008,,1
+hash-iterate,web,short,1.5863750000000039,0.0,1
+hash-iterate,web,first5,12.945415999999994,0.0,1
+hash-iterate,web,sustained,1.399290999999998,0.0,1
+hash-iterate,web,cumulative,57.513538999999966,0.0,1
+hash-iterate,web,build,63.57599999999729,0.0,1
+hash-iterate,web,size,17717,0.0,1
+hash-iterate,web,v8,2.7262489999999957,0.0,1
+hash-iterate,web,objects,260972,0.0,1
+hash-iterate,web,wasm,17717,0.0,1
+hash-iterate,hoot,short,11.743792,640.2910408951207,1
+hash-iterate,hoot,first5,62.566791,383.3123246097308,1
+hash-iterate,hoot,sustained,13.320749499999977,851.9642090172805,1
+hash-iterate,hoot,cumulative,474.0959989999999,724.3206856041326,1
+hash-iterate,hoot,build,1875.576,2850.132125330439,1
+hash-iterate,hoot,size,302103,1605.1588869447426,1
+hash-iterate,hoot,v8,1.791249999999998,-34.29617030579375,1
+hash-iterate,hoot,objects,4005,-98.46535260487715,1
+hash-iterate,hoot,wasm,302103,1605.1588869447426,1
+hash-iterate,bigloo,short,0.24474999999998204,-84.5717437554184,1
+hash-iterate,bigloo,first5,2.3300419999999633,-82.00102646373075,1
+hash-iterate,bigloo,sustained,0.18781199999997966,-86.57805988890232,1
+hash-iterate,bigloo,cumulative,8.551125999999982,-85.13197735927885,1
+hash-iterate,bigloo,build,183.16008406691253,188.09626913759962,1
+hash-iterate,bigloo,size,7588,-57.17107862504939,1
+hash-iterate,bigloo,v8,7.530541999999983,176.22355844972319,1
+hash-iterate,bigloo,objects,1003,-99.61566758119645,1
+hash-iterate,bigloo,wasm,7588,-57.17107862504939,1
+hash-iterate,native,short,0.2959999999999994,-81.3411078717202,1
+hash-iterate,native,first5,1.490000000000002,-88.49013426837729,1
+hash-iterate,native,sustained,0.28999999999999915,-79.2752186643093,1
+hash-iterate,native,cumulative,12.261000000000003,-78.6815414019297,1
+hash-iterate,native,build,9.855999999999767,-84.49729457656949,1
+hash-iterate,native,size,9319,-47.40080149009426,1
+hash-iterate,native,allocated,198768,,1
+hash-iterate,chez,short,0.195,-87.70782444251834,1
+hash-iterate,chez,first5,1.009,-92.20573521932397,1
+hash-iterate,chez,sustained,0.16,-88.56563788375684,1
+hash-iterate,chez,cumulative,6.89,-88.0202120756297,1
+hash-iterate,chez,build,1.49,-97.65634830753733,1
+hash-iterate,chez,size,4956,-72.02686685104702,1
+hash-iterate,chez,allocated,433904,,1
+All five,web,short,4.043999999999997,0.0,3
+All five,web,first5,31.189789000000026,0.0,3
+All five,web,sustained,3.3506044999999958,0.0,3
+All five,web,cumulative,139.46703499999995,0.0,3
+All five,web,build,212.69800000000032,0.0,3
+All five,web,size,67556,0.0,3
+All five,web,v8,8.90337499999999,0.0,3
+All five,web,objects,473260,0.0,3
+All five,web,wasm,67556,0.0,3
+All five,web,deployed,1133457,0.0,3
+All five,hoot,short,69.15720900000001,1610.1189169139482,3
+All five,hoot,first5,368.80483200000003,1082.453757542251,3
+All five,hoot,sustained,71.47051949999997,2033.0634367619355,3
+All five,hoot,cumulative,2607.7231659999998,1769.7774466919732,3
+All five,hoot,build,5523.975,2497.0977630255065,3
+All five,hoot,size,937943,1288.393332938599,3
+All five,hoot,v8,4.064498999999994,-54.34878346694373,3
+All five,hoot,objects,379995,-19.706926425220807,3
+All five,hoot,wasm,937943,1288.393332938599,3
+All five,hoot,deployed,944469,-16.673592381537194,3
+All five,bigloo,short,4.1572909999999865,2.801458951532876,3
+All five,bigloo,first5,31.637292999999858,1.4347772599546227,3
+All five,bigloo,sustained,3.7959784999999755,13.292347694273676,3
+All five,bigloo,cumulative,150.84358699999996,8.15716201323131,3
+All five,bigloo,build,615.0996680371463,189.18921101145537,3
+All five,bigloo,size,31379,-53.55112795310557,3
+All five,bigloo,v8,22.491667999999976,152.61957403793508,3
+All five,bigloo,objects,358724,-24.20149600642353,3
+All five,bigloo,wasm,31379,-53.55112795310557,3
+All five,bigloo,deployed,3031740,167.47728409635303,3
+All five,native,short,1.1030000000000015,-72.72502472799202,3
+All five,native,first5,7.08100000000001,-77.29705705928308,3
+All five,native,sustained,1.0530000000000008,-68.57283514064396,3
+All five,native,cumulative,44.41600000000001,-68.15304777935516,3
+All five,native,build,38.91700000000128,-81.70316599121702,3
+All five,native,size,36967,-45.27947184557996,3
+All five,native,allocated,4977136,,3
+All five,chez,short,1.254,-68.99109792284864,3
+All five,chez,first5,6.8740000000000006,-77.96073580363114,3
+All five,chez,sustained,1.1125,-66.7970361766063,3
+All five,chez,cumulative,43.385000000000005,-68.89229056887886,3
+All five,chez,build,9.223,-95.66380501932318,3
+All five,chez,size,23255,-65.57670673219256,3
+All five,chez,allocated,6653072,,3
+Wasm,web,short,4.043999999999997,0.0,3
+Wasm,web,first5,31.189789000000026,0.0,3
+Wasm,web,sustained,3.3506044999999958,0.0,3
+Wasm,web,cumulative,139.46703499999995,0.0,3
+Wasm,web,build,212.69800000000032,0.0,3
+Wasm,web,size,67556,0.0,3
+Wasm,web,v8,8.90337499999999,0.0,3
+Wasm,web,objects,473260,0.0,3
+Wasm,web,wasm,67556,0.0,3
+Wasm,web,deployed,1133457,0.0,3
+Wasm,hoot,short,69.15720900000001,1610.1189169139482,3
+Wasm,hoot,first5,368.80483200000003,1082.453757542251,3
+Wasm,hoot,sustained,71.47051949999997,2033.0634367619355,3
+Wasm,hoot,cumulative,2607.7231659999998,1769.7774466919732,3
+Wasm,hoot,build,5523.975,2497.0977630255065,3
+Wasm,hoot,size,937943,1288.393332938599,3
+Wasm,hoot,v8,4.064498999999994,-54.34878346694373,3
+Wasm,hoot,objects,379995,-19.706926425220807,3
+Wasm,hoot,wasm,937943,1288.393332938599,3
+Wasm,hoot,deployed,944469,-16.673592381537194,3
+Wasm,bigloo,short,4.1572909999999865,2.801458951532876,3
+Wasm,bigloo,first5,31.637292999999858,1.4347772599546227,3
+Wasm,bigloo,sustained,3.7959784999999755,13.292347694273676,3
+Wasm,bigloo,cumulative,150.84358699999996,8.15716201323131,3
+Wasm,bigloo,build,615.0996680371463,189.18921101145537,3
+Wasm,bigloo,size,31379,-53.55112795310557,3
+Wasm,bigloo,v8,22.491667999999976,152.61957403793508,3
+Wasm,bigloo,objects,358724,-24.20149600642353,3
+Wasm,bigloo,wasm,31379,-53.55112795310557,3
+Wasm,bigloo,deployed,3031740,167.47728409635303,3
+WebRacket vs hoot,web,short,14.84325100000001,0.0,5
+WebRacket vs hoot,web,first5,94.85195500000003,0.0,5
+WebRacket vs hoot,web,sustained,13.717145499999994,0.0,5
+WebRacket vs hoot,web,cumulative,531.225704,0.0,5
+WebRacket vs hoot,web,build,359.40499999999884,0.0,5
+WebRacket vs hoot,web,size,114374,0.0,5
+WebRacket vs hoot,web,v8,14.501666999999983,0.0,5
+WebRacket vs hoot,web,objects,2392130,0.0,5
+WebRacket vs hoot,web,wasm,114374,0.0,5
+WebRacket vs hoot,web,deployed,1180275,0.0,5
+WebRacket vs hoot,hoot,short,129.10000000000002,769.7555542246098,5
+WebRacket vs hoot,hoot,first5,679.305373,616.1743508607701,5
+WebRacket vs hoot,hoot,sustained,130.5072485000001,851.4169584335176,5
+WebRacket vs hoot,hoot,cumulative,4744.6878289999995,793.1585563864207,5
+WebRacket vs hoot,hoot,build,8885.028,2372.14924667159,5
+WebRacket vs hoot,hoot,size,1531014,1238.6031790441884,5
+WebRacket vs hoot,hoot,v8,6.534874000000013,-54.937084129707145,5
+WebRacket vs hoot,hoot,objects,2549688,6.586514946930144,5
+WebRacket vs hoot,hoot,wasm,1531014,1238.6031790441884,5
+WebRacket vs hoot,hoot,deployed,1537540,30.269640549871845,5
+WebRacket vs bigloo,web,short,4.201625,0.0,4
+WebRacket vs bigloo,web,first5,32.84754000000002,0.0,4
+WebRacket vs bigloo,web,sustained,3.4144794999999952,0.0,4
+WebRacket vs bigloo,web,cumulative,143.58982999999995,0.0,4
+WebRacket vs bigloo,web,build,304.02000000000044,0.0,4
+WebRacket vs bigloo,web,size,92884,0.0,4
+WebRacket vs bigloo,web,v8,11.636666999999981,0.0,4
+WebRacket vs bigloo,web,objects,473433,0.0,4
+WebRacket vs bigloo,web,wasm,92884,0.0,4
+WebRacket vs bigloo,web,deployed,1158785,0.0,4
+WebRacket vs bigloo,bigloo,short,4.397124999999988,4.652961651741605,4
+WebRacket vs bigloo,bigloo,first5,32.99950099999981,0.46262520724469347,4
+WebRacket vs bigloo,bigloo,sustained,4.025936999999956,17.90778067345147,4
+WebRacket vs bigloo,bigloo,cumulative,159.54546099999988,11.111950616558254,4
+WebRacket vs bigloo,bigloo,build,884.4264599028975,190.91061769057833,4
+WebRacket vs bigloo,bigloo,size,44560,-52.02618319624478,4
+WebRacket vs bigloo,bigloo,v8,29.77516799999998,155.87367929322053,4
+WebRacket vs bigloo,bigloo,objects,358785,-24.21630938274265,4
+WebRacket vs bigloo,bigloo,wasm,44560,-52.02618319624478,4
+WebRacket vs bigloo,bigloo,deployed,3044921,162.7684169194458,4
+WebRacket vs native,web,short,15.000876000000012,0.0,6
+WebRacket vs native,web,first5,96.50970600000004,0.0,6
+WebRacket vs native,web,sustained,13.781020499999993,0.0,6
+WebRacket vs native,web,cumulative,535.348499,0.0,6
+WebRacket vs native,web,build,450.72699999999895,0.0,6
+WebRacket vs native,web,size,139702,0.0,6
+WebRacket vs native,web,v8,17.234958999999975,0.0,6
+WebRacket vs native,web,objects,2392303,0.0,6
+WebRacket vs native,web,wasm,139702,0.0,6
+WebRacket vs native,web,deployed,1205603,0.0,6
+WebRacket vs native,native,short,8.504999999999995,-43.30331108663261,6
+WebRacket vs native,native,first5,48.678000000000004,-49.56154979893941,6
+WebRacket vs native,native,sustained,8.338500000000007,-39.49286992207862,6
+WebRacket vs native,native,cumulative,319.23800000000006,-40.36818995545553,6
+WebRacket vs native,native,build,93.34800000000178,-79.28945902952297,6
+WebRacket vs native,native,size,80083,-42.67583857067186,6
+WebRacket vs native,native,allocated,44157280,,6
+WebRacket vs chez,web,short,15.000876000000012,0.0,6
+WebRacket vs chez,web,first5,96.50970600000004,0.0,6
+WebRacket vs chez,web,sustained,13.781020499999993,0.0,6
+WebRacket vs chez,web,cumulative,535.348499,0.0,6
+WebRacket vs chez,web,build,450.72699999999895,0.0,6
+WebRacket vs chez,web,size,139702,0.0,6
+WebRacket vs chez,web,v8,17.234958999999975,0.0,6
+WebRacket vs chez,web,objects,2392303,0.0,6
+WebRacket vs chez,web,wasm,139702,0.0,6
+WebRacket vs chez,web,deployed,1205603,0.0,6
+WebRacket vs chez,chez,short,8.773,-41.51674875520608,6
+WebRacket vs chez,chez,first5,45.313,-53.04824573810225,6
+WebRacket vs chez,chez,sustained,8.4695,-38.54228719854235,6
+WebRacket vs chez,chez,cumulative,313.36899999999997,-41.46448517454422,6
+WebRacket vs chez,chez,build,23.834,-94.71209845427498,6
+WebRacket vs chez,chez,size,52033,-62.75429127714707,6
+WebRacket vs chez,chez,allocated,45102048,,6

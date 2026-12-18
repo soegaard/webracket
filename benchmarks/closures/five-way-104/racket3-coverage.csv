@@ -1,0 +1,7 @@
+Benchmark,web,hoot,bigloo,native,chez
+nbody-struct,Checked,Checked,Checked,Checked,Checked
+nbody-flvector,Checked,Hoot 0.10 lacks native flvectors.,Checked,Checked,Checked
+binarytrees-struct,Checked,Checked,The preamble lacks inherited Racket structure declarations.,Checked,Checked
+mandelbrot-generic,Checked,Checked,The local macro for repeated let bindings failed to expand.,Checked,Checked
+hash-remove,Checked,Checked,Checked,Checked,Checked
+hash-iterate,Checked,Checked,Checked,Checked,Checked

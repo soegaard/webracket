@@ -132,9 +132,17 @@ Run `python3 -B benchmarks/closures/test_paired.py` to test the methodology.
 
 ## Comparing WebRacket, Hoot, Bigloo Wasm, Racket CS and Chez Scheme
 
-Open the [interactive five-compiler report](five-way-104/index.html) for the
-104-program suite at `712f9485d`. See the [measurements](five-way-104/comparison.csv)
-and [compatibility table](five-way-104/coverage.csv) for the same run.
+The [interactive five-compiler report](five-way-104/index.html) opens on
+the six `racket3` programs measured at `2b16c2fb7`.
+See the [six-program measurements](five-way-104/racket3.csv) and
+[coverage](five-way-104/racket3-coverage.csv). All five compilers ran
+`nbody-struct`, `hash-remove` and `hash-iterate`. Select fewer compilers
+to include more programs in the totals.
+
+Use **Benchmark run** to switch to the earlier 104-program suite at
+`712f9485d`, with its own [measurements](five-way-104/comparison.csv)
+and [coverage](five-way-104/coverage.csv). Each view uses the selected
+run's measurements and shared module sizes throughout.
 
 Use the same selection and checkout for both runs. The first runner measures
 WebRacket, Hoot and compiled Racket. The second emits Chez and Bigloo inputs
@@ -163,6 +171,9 @@ python3 -B "$B/five.py" probe "$FIVE_WORK"
 python3 -B "$B/five.py" report "$FIVE_WORK" --three "$THREE/samples.json"
 ```
 
+Set `CLOSURE_CASES=racket3` to measure just the latest six programs.
+To include a second view, pass `--archive /path/to/samples.json` to the
+report step using the five-way **Raw samples** export from an earlier run.
 Open `$DIR/results/index.html`. The standalone page embeds all timings.
 Select the compilers, a baseline and a measurement. The totals use the
 intersection of supported programs for the active selection and filter.

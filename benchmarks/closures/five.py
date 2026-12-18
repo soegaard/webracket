@@ -259,12 +259,15 @@ def totals(data, names, hosts):
     return shared,results
 
 
-def publish(data, output):
+def publish(data, output, archive=None):
     output.mkdir(exist_ok=True,parents=True)
     save(output/'samples.json',data)
     report = (HERE/'five.html').read_text()
-    payload = json.dumps(data,allow_nan=False,separators=(',',':')).replace('<',r'\u003c')
-    (output/'index.html').write_text(report.replace('BENCHMARK_DATA',payload))
+    # Keep each run's cases, compatibility gaps and shared runtime costs together.
+    def embed(run):
+        return json.dumps(run,allow_nan=False,separators=(',',':')).replace('<',r'\u003c')
+    (output/'index.html').write_text(report.replace('ARCHIVED_DATA',embed(archive))
+                                           .replace('BENCHMARK_DATA',embed(data)))
     names = list(data['cases'])
     groups = {'All five':HOSTS,'Wasm':HOSTS[:3],
               **{'WebRacket vs '+h:('web',h) for h in HOSTS[1:]}}
@@ -295,9 +298,11 @@ def main():
     parser.add_argument('stage', choices=['build','time','probe','report'])
     parser.add_argument('work', type=Path)
     parser.add_argument('--three',type=Path,help='samples.json from compare.rkt')
+    parser.add_argument('--archive',type=Path,help='earlier five-way samples.json for a separate report view')
     args=parser.parse_args()
     work=args.work.resolve()
     source=args.three.resolve() if args.three else None
+    archive=args.archive.resolve() if args.archive else None
     os.chdir(work)
     cases=json.loads(Path('cases.json').read_text())
     if args.stage=='build':
@@ -307,7 +312,7 @@ def main():
             parser.error('report requires --three')
         data=merge(cases,json.loads(source.read_text()),json.loads(Path('times.json').read_text()),
                    json.loads(Path('probes.json').read_text()))
-        publish(data,work.parent/'results')
+        publish(data,work.parent/'results',json.loads(archive.read_text()) if archive else None)
     else:
         collect(cases,args.stage=='probe')
 
