@@ -5081,6 +5081,42 @@
     (delete-file dst)
     (materialize-runtime-copy! src dst)
     (check-true (bytes=? bytes (file->bytes dst))))
+  (test-case "provider hits leave identical outputs alone and restore stale or missing files"
+    (define key '(test-provider cached-output))
+    (define digest (split-runtime-core-cache-key-fingerprint key))
+    (define root compilation-output-cache-test-root)
+    (define cache (build-path root "split-runtime-provider-v1"))
+    (define wat (build-path root "provider.wat"))
+    (define wasm (build-path root "provider.wasm"))
+    (define text (string-append (make-string 131072 #\a) "wat"))
+    (write-output-cache-test-file (build-path cache (string-append digest ".compact.wat")) text)
+    (write-output-cache-test-file (build-path cache (string-append digest ".wasm")) "wasm")
+    ;; restore! : -> void?
+    ;;   Exercise both cache-hit paths without allowing the provider to be rebuilt.
+    (define (restore!)
+      (parameterize ([current-runtime-cache-dir root]
+                     [current-provider-cache-force? #f])
+        (check-true
+         (assemble-split-runtime-sidecar/cached!
+          (lambda () (error 'restore! "unexpected provider compilation")) wat wasm #f
+          (lambda _ (error 'restore! "unexpected provider assembly"))
+          #:kind 'provider #:cache-key key)))
+      (check-true (bytes=? (file->bytes wat) (string->bytes/utf-8 text)))
+      (check-equal? (file->bytes wasm) #"wasm"))
+    (restore!)
+    (for ([dest (in-list (list wat wasm))])
+      (file-or-directory-modify-seconds dest 1000000000))
+    (restore!)
+    (for ([dest (in-list (list wat wasm))])
+      (check-equal? (file-or-directory-modify-seconds dest) 1000000000))
+    ;; Corrupt the final partial block without changing length or timestamp.
+    (write-output-cache-test-file wat (string-append (make-string 131072 #\a) "bad"))
+    (file-or-directory-modify-seconds wat 1000000000)
+    (delete-file wasm)
+    (restore!)
+    (write-output-cache-test-file wasm "oops")
+    (delete-file wat)
+    (restore!))
   (define compilation-output-cache-test-direct-files
     (list (cons 'program-wat
                 (build-path compilation-output-cache-test-output-dir "program.wat"))
@@ -5394,13 +5430,17 @@
      "write-wat"
      (lambda ()
        (write-wat-to-file sidecar-wat (sidecar-module!) #:pretty? pretty-wat?))))
+  ;; Large provider outputs can already be in place from another client.
+  ;; Compare both files independently. Keep the small FFI copies unchanged.
+  (define materialize-hit!
+    (if (eq? kind 'provider) materialize-runtime-copy! copy-file/replace!))
   (define (materialize-sidecar-wat!)
     (cond
       [(cache-hit? cache-wat-path)
        (time-sidecar-cache-step
         "materialize-wat-hit"
         (lambda ()
-          (copy-file/replace! cache-wat-path sidecar-wat)))]
+          (materialize-hit! cache-wat-path sidecar-wat)))]
       [else
        (provider-cache-log "split runtime ~a wat miss; writing: ~a"
                            kind cache-wat-path)
@@ -5410,7 +5450,7 @@
     (time-sidecar-cache-step
      "materialize-wasm-hit"
      (lambda ()
-       (copy-file/replace! cache-wasm-path sidecar-wasm)))
+       (materialize-hit! cache-wasm-path sidecar-wasm)))
     (materialize-sidecar-wat!)
     #t)
   (cond
