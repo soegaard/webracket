@@ -26,7 +26,23 @@
         (begin (unsafe-flvector-set! v 0 x) (unsafe-flvector-set! v 1 y))
         (loop (sub1 i) y x))))
 
+;; flvector-scale! : flvector? any/c -> void?
+;;   Exercise both argument positions and a failing captured operand.
+(define (flvector-scale! v k)
+  (define (work)
+    (define x (unsafe-flvector-ref v 0))
+    (define ratio (fl/ k x))
+    (define diff (fl- ratio k))
+    (unsafe-flvector-set! v 0 diff))
+  (work))
+
 (list
+ (list "checked arithmetic with a boxed input"
+       (let ([v (flvector 2.0)])
+         (and (flvector-contract? (lambda () (flvector-scale! v 'bad)) "fl/" "flonum?")
+              (eqv? (flvector-ref v 0) 2.0)
+              (void? (flvector-scale! v 8.0))
+              (eqv? (flvector-ref v 0) -4.0))))
  (list "parallel flonum loop updates"
        (let ([v (flvector -0.0 2.5)])
          (flvector-swap-loop! v 0)

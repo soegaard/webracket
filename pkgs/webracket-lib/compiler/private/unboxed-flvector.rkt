@@ -169,6 +169,15 @@
 ;; rewrite-function : list? (symbol? -> boolean?) -> list?
 ;;   Preserve statement order and all ordinary Racket value boundaries.
 (define (rewrite-function f raw?)
+  ;; Cap the duplicated cold paths. One scratch suffices because the other
+  ;; operand must be a plain local or literal and guards cannot nest.
+  (define scratch-free?
+    (not (for/or ([part (in-list (cddr f))])
+           (match part
+             [`(,(or 'param 'local) $flvector.operand . ,_) #t]
+             [_ #f]))))
+  (define guards 0)
+
   ;; operand : datum? -> (or/c #f list?)
   ;;   Only forward already evaluated locals and fresh literals.
   (define (operand e)
@@ -180,6 +189,33 @@
   ;;   Use the same cast and storage as the unsafe runtime primitives.
   (define (array v)
     `(struct.get $FlVector $arr (ref.cast (ref $FlVector) ,(rewrite v))))
+
+  ;; unbox : list? -> list?
+  ;;   Extract the value of a proven flonum or a successful checked call.
+  (define (unbox e)
+    `(struct.get $Flonum $v (ref.cast (ref $Flonum) ,e)))
+
+  ;; guarded : symbol? list? list? -> (or/c #f list?)
+  ;;   Evaluate a boxed input once. On a type error preserve the primitive,
+  ;;   argument positions and the original boxed input for the diagnostic.
+  (define (guarded op x y)
+    (define left (operand x))
+    (define other (if left y x))
+    (and scratch-free? (< guards 8)
+         (or left (operand y))
+         (match other
+           [`(local.get ,_) #t]
+           [`(struct.get ,_ ,_ (ref.cast (ref ,_) (local.get ,_))) #t]
+           [_ #f])
+         (let ([tmp '(local.get $flvector.operand)])
+           (set! guards (add1 guards))
+           `(block (result f64)
+                   (local.set $flvector.operand ,other)
+                   (if (result f64) (ref.test (ref $Flonum) ,tmp)
+                       (then (,(hash-ref binary-ops op)
+                              ,(or left (unbox tmp)) ,(or (operand y) (unbox tmp))))
+                       (else ,(unbox `(call ,op ,(if left (rewrite x) tmp)
+                                                ,(if left tmp (rewrite y))))))))))
 
   ;; result : datum? -> list?
   ;;   Change the result type along the proven path, retaining checked calls
@@ -194,9 +230,11 @@
        `(block (result f64) ,@(map rewrite body) ,(result last))]
       [`(call $flsqrt ,x) #:when (operand x)
        `(call $js-raw-math-sqrt ,(operand x))]
-      [`(call ,op ,x ,y) #:when (and (operand x) (operand y))
-       `(,(hash-ref binary-ops op) ,(operand x) ,(operand y))]
-      [_ (or (operand e) `(struct.get $Flonum $v (ref.cast (ref $Flonum) ,(rewrite e))))]))
+      [`(call ,op ,x ,y)
+       (cond
+         [(and (operand x) (operand y)) `(,(hash-ref binary-ops op) ,(operand x) ,(operand y))]
+         [else (or (guarded op x y) (unbox (rewrite e)))])]
+      [_ (or (operand e) (unbox (rewrite e)))]))
 
   ;; rewrite : datum? -> datum?
   ;;   Rebox only at remaining boxed consumers, including checked arithmetic.
@@ -215,7 +253,14 @@
        (if (eq? (car e) 'return_call) `(return ,store) store)]
       [(? pair?) (cons (car e) (map rewrite (cdr e)))]
       [_ e]))
-  (rewrite f))
+  (define revised (rewrite f))
+  (cond
+    [(zero? guards) revised]
+    [else
+     (define-values (decls body)
+       (splitf-at (cddr revised)
+                  (lambda (e) (and (pair? e) (memq (car e) '(type export import param result local))))))
+     `(func ,(cadr revised) ,@decls (local $flvector.operand (ref eq)) ,@body)]))
 
 (module+ test
   (require rackunit)
@@ -260,6 +305,29 @@
                             (if (i32.const 0) (then (local.set $y (local.get $v))))))])
       (define input `(,@header ,@locals ,read-x ,copy ,cycle ,extra ,store1))
       (check-eq? (specialize-function input) input)))
+
+  (test-case "guarded division reads a captured operand once and preserves its position"
+    (define capture '(struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $v))))
+    (define input
+      `(,@header ,@locals ,read-x (local.set $y (call $fl//2 ,capture (local.get $x))) ,store1))
+    (check-match (specialize-function input)
+      `(func $f ,_ ,_ ,_ ,_ (local $flvector.operand (ref eq)) ,_
+             (local.set $y
+               (block (result f64) (local.set $flvector.operand ,capture)
+                      (if (result f64) (ref.test (ref $Flonum) (local.get $flvector.operand))
+                          (then (f64.div ,_ (local.get $x)))
+                          (else (struct.get $Flonum $v
+                                 (ref.cast (ref $Flonum)
+                                   (call $fl//2 (local.get $flvector.operand)
+                                         (struct.new $Flonum (i32.const 0) (local.get $x)))))))))
+             ,_)))
+
+  (test-case "effectful operands keep their checked call"
+    (define op '(local.set $y (call $fl-/2 (local.get $x) (call $effect))))
+    (check-match (specialize-function `(,@header ,@locals ,read-x ,op ,store1))
+      `(func $f ,_ ,_ ,_ ,_ ,_
+             (local.set $y (struct.get $Flonum $v (ref.cast (ref $Flonum)
+                                                   (call $fl-/2 ,_ (call $effect))))) ,_)))
 
   (test-case "a branch can supply a boxed result to its target"
     (define input
