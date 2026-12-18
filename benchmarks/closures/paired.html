@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebRacket · Paired benchmark comparison</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#193337;--muted:#516567;--edge:#d7e1dc;--green:#00694f;--red:#a3351b;--blue:#245577}
+body{margin:0;background:#f8f8f3;color:var(--ink);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1220px;margin:auto;padding:2.6rem 4%}
+header{border-top:4px solid #163f41;padding-top:1rem}
+.eyebrow,small{font-size:.77rem;letter-spacing:.08em;text-transform:uppercase;font-weight:650;color:#376466}
+h1{font-size:clamp(2rem,4vw,3rem);margin:.58rem 0 0;letter-spacing:-.046em}
+h2{font-size:1.4rem;margin:2.3rem 0 .45rem}
+p{margin:.5rem 0 1.15rem;max-width:84ch}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin:1.65rem 0}
+article{background:white;border:1px solid var(--edge);border-radius:8px;padding:1rem}
+article b{display:block;font-size:1.85rem;letter-spacing:-.04em}
+article span,details{font-size:.92em}
+details{border-block:1px solid #ceded5;padding:1rem 0;margin-top:1.5rem}
+summary{font-weight:620;cursor:pointer}
+select,input{font:inherit;background:white;color:inherit;border:1px solid #aac0b8;border-radius:5px;padding:.47rem;width:100%;margin-top:.25rem}
+.filters{display:grid;grid-template-columns:repeat(4,1fr);gap:.8rem;margin:1.2rem 0}
+label{font-size:.88rem;font-weight:580}
+table{width:100%;border-collapse:collapse;line-height:1.36;font-size:.92rem}
+th,td{text-align:right;border-bottom:1px solid var(--edge);padding:.6rem .45rem}
+th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere}
+th{font-size:.82rem;background:#193e40;color:white}
+thead{position:sticky;top:0;z-index:1}
+tbody tr:hover{background:#eef0df}
+td span{display:block;font-size:.82em;color:var(--muted);margin-top:.14rem}
+td:last-child{white-space:nowrap}
+.confirmed{color:var(--red);font-weight:650}
+.faster,.reduced{color:var(--green)}
+.inconclusive,.unchanged{color:var(--muted)}
+.reversed,.increased,.below{color:var(--blue)}
+.rail{width:14%}
+.rail i{display:block;height:8px;position:relative;background:linear-gradient(to right,transparent 49.5%,#9fb5b0 49.5% 50.5%,transparent 50.5%)}
+.rail b{position:absolute;height:100%;background:currentColor}
+.rail .inconclusive{color:#96a5a4}
+#suite button{text-decoration-color:#8fa4a0}
+#suite td:first-child button{text-align:left}
+#suite td:first-child span{font-size:.77rem}
+.note{font-size:.88rem;color:var(--muted)}
+button{font:inherit;cursor:pointer;background:transparent;color:inherit;border:0;padding:0;text-align:inherit;text-decoration:underline;text-underline-offset:.2rem}
+#caption{max-width:none}
+@media(max-width:970px){
+ .rail{display:none}
+ .filters{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:760px){
+ main{padding:1.2rem 3%}
+ .cards{grid-template-columns:1fr;gap:.45rem}
+ article{padding:.6rem 1rem}
+ article b{font-size:1.4rem}
+ .filters{gap:.65rem}
+ table{font-size:.84rem;table-layout:fixed}
+ td,th{padding:.5rem .2rem;overflow-wrap:anywhere}
+ td:last-child{white-space:normal}
+ #suite{font-size:clamp(10px,2.4vw,14px)}
+ #suite tr>*:first-child{width:25%}
+ #suite th{font-size:inherit}
+ #work,#work tbody{display:block}
+ #work thead{display:none}
+ #work tr{display:grid;grid-template-columns:repeat(2,1fr);border-bottom:1px solid #aebfb9;padding:.6rem 0}
+ #work td{text-align:left;border:0;min-width:0;padding:.3rem 0}
+ #work td:first-child{grid-column:1/-1;font-weight:650;font-size:1rem}
+ #work td[data-label]::before{display:block;content:attr(data-label);font-size:.76rem;color:var(--muted);font-weight:500}
+}
+</style>
+<main>
+<header>
+<div class="eyebrow">WebRacket &nbsp; / &nbsp; Closure benchmarks</div>
+<h1>Paired performance comparison</h1>
+<p id="versions"></p>
+</header>
+<div id="cards" class="cards"></div>
+<h2>Suite totals</h2>
+<p class="note">Totals use the initial measurements for every workload. Select a metric name to inspect its results below. Rechecks are separate from these totals.</p>
+<table id="suite"><thead><tr><th>Metric</th><th>Baseline</th><th>Final</th><th>Change</th><th>95% interval</th></tr></thead><tbody></tbody></table>
+<p class="note">Lower is better. Combined size counts each shared module once. Bytes and object counts are exact for the measured programs.</p>
+<h2 id="workloads">Workloads</h2>
+<div class="filters">
+<label>Metric<select id="metric"></select></label>
+<label>Sort by<select id="sort">
+<option value="pct">Largest initial increase</option>
+<option value="repeat">Largest repeat increase</option>
+<option value="gain">Largest reduction</option>
+<option value="saved">Most saved</option>
+<option value="name">Name</option>
+<option value="final">Highest final value</option>
+</select></label>
+<label>Evidence<select id="view">
+<option value="all">All results</option><option value="repeat">Rechecked</option>
+<option value="Confirmed">Confirmed regressions</option><option value="Inconclusive">Inconclusive</option>
+</select></label>
+<label>Filter by name<input id="filter" type="search" placeholder="All workloads"></label>
+</div>
+<p class="note" id="caption" aria-live="polite"></p>
+<table id="work"><thead><tr>
+<th><button data-sort="name">Workload</button></th><th>Baseline</th><th><button data-sort="final">Final</button></th>
+<th><button data-sort="saved">Difference</button></th><th class="rail">Initial change</th>
+<th><button data-sort="pct">Initial</button><br>95% interval</th>
+<th><button data-sort="repeat">Recheck</button><br>95% interval</th><th>Assessment</th>
+</tr></thead><tbody></tbody></table>
+<p id="empty" hidden>No workloads match these filters.</p>
+<details open>
+<summary>Reading the evidence</summary>
+<p id="rules"></p>
+<p><strong class="confirmed">Confirmed</strong> means the fresh interval is entirely above zero and the one-sided paired sign test passes at 5% after Holm correction across all flagged timings. <strong>Inconclusive</strong> means the evidence is insufficient. A positive estimate alone does not establish a regression.</p>
+<p><strong class="below">Below threshold</strong> indicates a small initial increase with a positive interval. <strong class="reversed">Reversed</strong> indicates an initial increase followed by an interval entirely below zero. <strong class="faster">Faster</strong> describes a negative initial interval. Initial intervals based on four pairs are exploratory.</p>
+</details>
+<details><summary>Measurement details</summary>
+<p>Each execution pair uses two fresh Node processes in alternating order. Within each process 36 batch results are checked. Short and sustained times are pooled medians of batches 3–5 and 25–36. First-five time is the median of cumulative times for batches 1–5. V8 compilation includes all loaded modules. Compiler times use independent warmed caches.</p>
+<p>Intervals show percentage change relative to baseline. The paired bootstrap keeps all batches from a process together. Initial intervals enumerate 256 draws from four pairs. Rechecks use 4,096 resamples of counterbalanced two-pair blocks. Suite intervals resample complete rounds, then sum workload medians. Intervals are pointwise. Only the confirmation tests are adjusted for multiple comparisons.</p>
+<p>Allocation counts come from separately instrumented Wasm. They exclude one allocation for the timing clock. Additional execution metrics from a recheck are retained in the raw samples. Only metrics selected in advance receive a confirmation test.</p>
+</details>
+</main>
+<script id="data" type="application/json">REPORT_JSON</script>
+<script>
+const $ = selector => document.querySelector(selector)
+const {rows,totals,meta} = JSON.parse($('#data').textContent)
+const names = Object.keys(rows)
+const labels = {
+  sustained:'Sustained time (ms)',short:'Short run (ms)',first5:'First five batches (ms)',
+  compile:'WebRacket compilation (ms)',v8:'V8 compilation (ms)',bytes:'Application Wasm (B)',
+  objects:'Allocated objects',args:'$Args arrays',runtime:'Shared runtime (B)',
+  providers:'Shared providers (B)',combined:'Combined Wasm (B)'
+}
+const all = Object.values(rows).flatMap(Object.values)
+const retested = all.filter(x => x.repeat)
+const confirmed = retested.filter(x => x.status==='Confirmed')
+const number = (x,d=0) => x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})
+const signed = (x,d) => (x>0?'+':'')+number(x,d)
+const pct = x => x===null?'n/a':signed(x,x && Math.abs(x)<.01?4:2)+'%'
+const interval = x => x.pairs?pct(x.low)+' to '+pct(x.high):'—'
+const decimals = x => x.pairs?3:0
+const css = x => x.status.split(' ')[0].toLowerCase()
+const escapeName = n => n.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+$('#versions').textContent = names.length+' workloads · '+meta.baseline+' → '+meta.candidate+
+  ' · Racket '+meta.racket+' · Node '+meta.node
+$('#rules').textContent = 'Each timing starts with '+meta.initial_count+' paired runs. Increases over '+
+  meta.threshold+'% trigger '+meta.repeat_count+' fresh pairs. Percentages and 95% intervals are shown separately for each pass.'
+$('#cards').innerHTML = [
+  ['Sustained time',pct(totals.sustained.pct),interval(totals.sustained)],
+  ['Compilation time',pct(totals.compile.pct),interval(totals.compile)],
+  ['Confirmed regressions',confirmed.length,'Across '+retested.length+' rechecked timings']
+].map(([title,value,info])=>'<article><small>'+title+'</small><b>'+value+'</b><span>'+info+'</span></article>').join('')
+for (const [k,title] of Object.entries(labels)){
+  const r=totals[k],d=decimals(r)
+  const item=$('#suite tbody').insertRow()
+  item.innerHTML='<td>'+title+'</td><td>'+number(r.base,d)+'</td><td>'+
+    number(r.final,d)+'</td><td>'+pct(r.pct)+'</td><td>'+interval(r)+'</td>'
+  if (k in rows[names[0]]){
+    $('#metric').add(new Option(title,k))
+    const button=document.createElement('button')
+    button.textContent=title
+    button.onclick=()=>{
+      $('#view').value='all'
+      $('#filter').value=''
+      $('#metric').value=k
+      location.hash=k
+      draw()
+      $('#workloads').scrollIntoView()
+    }
+    item.cells[0].replaceChildren(button)
+    if(r.pairs){
+      const checks=Object.values(rows).map(row=>row[k]).filter(x=>x.repeat)
+      const note=document.createElement('span')
+      note.textContent=checks.length+' rechecked · '+checks.filter(x=>x.status==='Confirmed').length+' confirmed'
+      item.cells[0].append(note)
+    }
+  }
+}
+function fromHash(){
+  const requested=location.hash.slice(1)
+  if(Object.hasOwn(rows[names[0]],requested)) $('#metric').value=requested
+  draw()
+}
+window.addEventListener('hashchange',fromHash)
+$('#metric').addEventListener('change',()=>{location.hash=$('#metric').value})
+function draw(){
+  const k=$('#metric').value, q=$('#filter').value.toLowerCase(), sort=$('#sort').value
+  const timed=Boolean(totals[k].pairs)
+  $('#view').disabled=!timed
+  const view=timed?$('#view').value:'all'
+  const list=names.map(n=>({n,...rows[n][k]})).filter(x=>x.n.toLowerCase().includes(q) &&
+    (view==='all'||(view==='repeat'&&x.repeat)||view===x.status))
+  const score=x=>({pct:x.pct??-Infinity,gain:x.pct===null?-Infinity:-x.pct,
+    repeat:x.repeat?.pct??-Infinity,saved:x.base-x.final,final:x.final,name:0})[sort]
+  list.sort((a,b)=>score(b)-score(a)||a.n.localeCompare(b.n))
+  const scale=Math.max(.001,...list.map(t=>Math.abs(t.pct)))
+  $('#caption').textContent=list.length+' of '+names.length+' workloads · '+labels[k]+
+    (timed?' · '+meta.initial_count+' initial pairs · '+list.filter(t=>t.repeat).length+
+    ' rechecked · '+list.filter(t=>t.status==='Confirmed').length+' confirmed':' · Exact counts')
+  $('#empty').hidden=Boolean(list.length)
+  $('#work tbody').innerHTML=list.map(x=>{
+    const d=decimals(x),w=50*Math.abs(x.pct)/scale,r=x.repeat
+    const bar='<td class="rail"><i><b class="'+css(x)+'" style="left:'+(x.pct<0?50-w:50)+'%;width:'+w+'%"></b></i></td>'
+    const cell=(label,v)=>'<td data-label="'+label+'">'+v+'</td>'
+    return '<tr><td>'+escapeName(x.n)+'</td>'+cell('Baseline',number(x.base,d))+cell('Final',number(x.final,d))+
+      cell('Difference',signed(x.final-x.base,d))+bar+cell('Initial change',pct(x.pct)+(timed?'<span>'+interval(x)+'</span>':''))+
+      cell('Recheck',r?pct(r.pct)+'<span>'+interval(r)+'</span><span>'+number(r.base,d)+' → '+number(r.final,d)+'</span>':'—')+
+      '<td data-label="Assessment" class="'+css(x)+'">'+x.status+(r?'<span>Adjusted p '+x.adjusted.toPrecision(3)+'</span>':'')+'</td></tr>'
+  }).join('')
+}
+for(const el of document.querySelectorAll('select,input')) el.addEventListener('input',draw)
+for(const el of document.querySelectorAll('button[data-sort]')) el.onclick=()=>{
+  $('#sort').value=el.dataset.sort==='pct'&&$('#sort').value==='pct'?'gain':el.dataset.sort
+  draw()
+}
+fromHash()
+</script>
+</html>

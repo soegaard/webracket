@@ -78,6 +78,55 @@ additions and all twelve separately.
 The [calling convention experiments](EXPERIMENTS.md) compare binary
 dispatch with a separate extension to direct calls.
 
+## Comparing two WebRacket revisions
+
+Use the paired runner for compiler changes. The baseline directory needs the
+same benchmark runner API and a complete compiler and language installation.
+The current runner prepares the inputs once, so both versions compile the
+same sources. For example, from the repository root, with the selected Racket
+version and Node on PATH, run
+
+```sh
+rev=b822b932e
+mkdir -p local/closure-benchmarks
+old=$(mktemp -d "$PWD/local/closure-benchmarks/baseline.XXXXXXXX")
+git archive "$rev" benchmarks/closures pkgs/webracket-lib pkgs/webracket racket-src webracket.rkt | tar -x -C "$old"
+WEBRACKET_BASELINE="$old" CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications/Racket v9.3.0.2/bin/racket' benchmarks/closures/paired.rkt
+```
+
+Read the `Paired builds in` line in the test's stdout log and use that
+directory for `work` below. The builds and caches stay there until you
+remove them. Keep the two timed phases free of competing benchmark runs.
+
+```sh
+work=local/closure-benchmarks/paired-REPLACE_WITH_RUN_ID
+python3 -B benchmarks/closures/paired.py "$work" --baseline "$rev" --candidate "$(git rev-parse --short HEAD)"
+```
+
+Open `$work/index.html`. The same directory contains `comparison.csv`,
+`summary.json` and `samples.json`. Use `paired.py "$work" --render` to
+regenerate the report from the saved samples without compiling or timing.
+Run `python3 -B benchmarks/closures/test_paired.py` to test the methodology.
+
+- Start with four pairs, reversing compiler or process order every other
+  round. Each fresh Node process runs 36 batches with checked answers.
+- Recheck any timing whose initial increase exceeds 3% before rounding.
+  Use 16 fresh build pairs for slow compilations. A flag for short,
+  first-five, sustained or V8 time triggers 16 fresh process pairs. Only
+  the flagged metrics are tested for confirmation. Suite totals always
+  use the initial screen, including workloads later rechecked.
+- Display pointwise 95% paired bootstrap intervals for percent changes.
+  The initial interval enumerates all 256 draws of four pairs and is
+  exploratory. For confirmation, resample eight consecutive two-pair blocks
+  with replacement 4,096 times. This preserves arm order balance. Resample
+  whole processes, never individual batches. For totals resample whole rounds.
+- Mark a regression in red only if the independent repeat interval is
+  positive and a one-sided paired sign test (process medians, ties omitted)
+  passes at 5% after Holm correction across all flagged timings. Gray means
+  inconclusive, including positive estimates lacking that evidence. Green
+  timing estimates are descriptive, without a separate confirmation test.
+  Wasm sizes and allocation counts are exact for the measured artifacts.
+
 ## Four-way comparison with sustained execution
 
 Open the [interactive report](four-way-86/index.html) locally to compare
