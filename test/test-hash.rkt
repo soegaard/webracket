@@ -70,6 +70,42 @@
        (immutable-walk-agrees? (hasheqv 1 11 2 22))
        (immutable-walk-agrees? (hashalw "key" 3 "foo" 4))))
 
+;; immutable-fold-agrees? : immutable-hash? -> boolean?
+;;   Check projection order, callback order, and single- and two-value consumers.
+(define (immutable-fold-agrees? h)
+  (define entries '())
+  (define calls '())
+  (hash-for-each h (lambda (k v) (set! entries (cons (cons k v) entries))))
+  (define mapped
+    (hash-map h (lambda (k v)
+                  (set! calls (cons (cons k v) calls))
+                  #f)))
+  (define copy (hash-map/copy h (lambda (k v) (values k v))))
+  (and (equal? calls entries)
+       (equal? (hash->list h) entries)
+       (equal? (hash-keys h) (map car entries))
+       (equal? (hash-values h) (map cdr entries))
+       (= (length mapped) (hash-count h))
+       (all? not mapped)
+       (equal? h copy)
+       (equal? h (hash-filter h (lambda (k v) 'keep)))
+       (equal? h (hash-filter-keys h (lambda (k) #t)))
+       (equal? h (hash-filter-values h (lambda (v) #t)))))
+
+;; immutable-folds? : -> boolean?
+;;   Distinguish missing keys from false values and keep filter argument modes separate.
+(define (immutable-folds?)
+  (define h (hash 'a 1 'b 2 'c #f))
+  (and (immutable-fold-agrees? h)
+       (immutable-fold-agrees? (hashalw))
+       (immutable-fold-agrees? (insert-range 33 (hasheq) (lambda (i) (* 64 i)) add1))
+       (immutable-fold-agrees? (hasheqv 0 #f 1 'x))
+       (equal? (hash-filter-keys h (lambda (k) (eq? k 'c))) (hash 'c #f))
+       (equal? (hash-filter-values h not) (hash 'c #f))
+       (equal? (hash-map/copy h (lambda (k v) (values v k))) (hash 1 'a 2 'b #f 'c))
+       (not (equal? h (hash 'a 1 'b 2 'd #f)))
+       (not (equal? h (hash 'a 1 'b 2 'c 3)))))
+
 (define (collision/subtree-lookup-and-remove)
   (struct a (hash n)
     #:property prop:equal+hash
@@ -92,6 +128,7 @@
   (and (immutable-walk-agrees? ht0)
        (immutable-walk-agrees? ht1)
        (immutable-walk-agrees? ht2)
+       (immutable-fold-agrees? ht2)
        (equal? (hash-count ht0) 1)
        (equal? (hash-count ht1) 2)
        (equal? (hash-count ht2) 3)
@@ -261,6 +298,7 @@
        (list
         (list "immutable nested traversal and key identity"
               (immutable-walk-reentrant?))
+        (list "immutable folds and equality" (immutable-folds?))
         (list "collision/subtree lookup and remove"
               (collision/subtree-lookup-and-remove))
         (list "shifted integer immutable stress"

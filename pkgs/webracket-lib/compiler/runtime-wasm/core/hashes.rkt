@@ -156,7 +156,8 @@
     $hashequal-for-each/checked
     $hashalw-for-each/checked
     $immutable-hash-root
-    $hash-for-each/generic))
+    $immutable-hash-fold-step
+    $immutable-hash-fold))
 
 ;; hash-map-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for hash map helpers.
@@ -173,14 +174,12 @@
     $hasheq-map/plain/checked
     $hasheqv-map/plain/checked
     $hashequal-map/plain/checked
-    $hashalw-map/plain/checked
-    $hash-map/generic))
+    $hashalw-map/plain/checked))
 
 ;; hash-map-copy-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for hash map/copy helpers.
 (define hash-map-copy-runtime-only-helper-names
   '($hash-map/copy
-    $hash-map/copy/generic
     $hasheq-map/copy
     $hasheqv-map/copy
     $hashequal-map/copy
@@ -200,7 +199,6 @@
   '($hash-filter
     $hash-filter-keys
     $hash-filter-values
-    $hash-filter/generic
     $hasheq-filter
     $hasheqv-filter
     $hashequal-filter
@@ -219,8 +217,6 @@
 (define hash-key-value-runtime-only-helper-names
   '($hash-keys
     $hash-values
-    $hash-keys/generic
-    $hash-values/generic
     $hasheq-keys
     $hasheq-keys/plain
     $hasheq-keys/plain/checked
@@ -607,9 +603,11 @@
                               (local.get $ht))
                         (unreachable)))
 
-              ;; Use the general hash-iteration entry points. Despite their
-              ;; historical mutable-* names, they now handle immutable hashes
-              ;; too, and keep hash->list aligned with printer traversal.
+              (if (call $immutable-hash-leaf?/i32 (local.get $ht))
+                  (then (return_call $immutable-hash-fold
+                                     (call $immutable-hash-root (local.get $ht))
+                                     (global.get $symbol:hash->list)
+                                     (global.get $false) (global.get $false) (global.get $null))))
               (return_call $hash->list/generic (local.get $ht)))
 
         (func $hash->list/generic
@@ -812,10 +810,11 @@
                    (then (return (call $hashalw-for-each (local.get $ht) (local.get $proc)))))
                ;; Immutable tables share the same trie shape. Allocate argument
                ;; slots once per traversal, including reentrant traversals.
-               (return_call $hash-for-each/generic
+               (return_call $immutable-hash-fold
                             (call $immutable-hash-root (local.get $ht))
-                            (local.get $f)
-                            (array.new_fixed $Args 2 (global.get $null) (global.get $null))))))
+                            (global.get $symbol:hash-for-each) (local.get $f)
+                            (array.new_fixed $Args 2 (global.get $null) (global.get $null))
+                            (global.get $void)))))
 
    (for/list ([hash-for-each '($hasheq-for-each
                                $hasheqv-for-each
@@ -958,12 +957,79 @@
                                             (ref.cast (ref $HashEqualAlwaysImmutable) (local.get $ht))))))
               (unreachable))
 
-        ;; hash-for-each/generic : node procedure? args -> void?
-        ;;   Visit packed groups in the reverse of the old list-building order.
-        (func $hash-for-each/generic
-              (param $node (ref eq))
-              (param $f    (ref $Procedure))
-              (param $args (ref $Args))
+        ;; immutable-hash-fold-step : operation context scratch acc key value -> acc
+        ;;   Consume one binding. Only equality can return #f to stop the walk.
+        (func $immutable-hash-fold-step
+              (param $who     (ref eq)) ;; operation symbol, or #f for equality
+              (param $context (ref eq)) ;; procedure, comparison table, or #f
+              (param $scratch (ref eq)) ;; argument array, fresh miss token, or #f
+              (param $acc     (ref eq))
+              (param $key     (ref eq))
+              (param $val     (ref eq))
+              (result (ref eq))
+              (local $f    (ref $Procedure))
+              (local $args (ref $Args))
+              (local $r    (ref eq))
+              (local $vals (ref $Values))
+
+              ;; Projection and equality need no callback argument array.
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-keys))
+                  (then (return_call $cons (local.get $key) (local.get $acc))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-values))
+                  (then (return_call $cons (local.get $val) (local.get $acc))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash->list))
+                  (then (return_call $cons (call $cons (local.get $key) (local.get $val))
+                                     (local.get $acc))))
+              (if (ref.eq (local.get $who) (global.get $false))
+                  (then
+                   (local.set $r (call $hash-ref (local.get $context) (local.get $key) (local.get $scratch)))
+                   (if (ref.eq (local.get $r) (local.get $scratch))
+                       (then (return (global.get $false))))
+                   (return_call $equal? (local.get $val) (local.get $r))))
+
+              ;; Public entry points validate the procedure before starting the walk.
+              (local.set $f (ref.cast (ref $Procedure) (local.get $context)))
+              (local.set $args (ref.cast (ref $Args) (local.get $scratch)))
+              (if (i32.eq (array.len (local.get $args)) (i32.const 2))
+                  (then
+                   (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
+                   (array.set $Args (local.get $args) (i32.const 1) (local.get $val)))
+                  (else
+                   (array.set $Args (local.get $args) (i32.const 0)
+                              (select (result (ref eq)) (local.get $val) (local.get $key)
+                                      (ref.eq (local.get $who) (global.get $symbol:hash-filter-values))))))
+              (local.set $r (call_ref $ProcedureInvoker (local.get $f) (local.get $args)
+                                      (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f)))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-for-each))
+                  (then (return (local.get $acc))))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-map/copy))
+                  (then
+                   (if (i32.eqz (ref.test (ref $Values) (local.get $r)))
+                       (then (call $raise-wrong-number-of-values-received (i32.const 2) (i32.const 1))
+                             (unreachable)))
+                   (local.set $vals (ref.cast (ref $Values) (local.get $r)))
+                   (if (i32.ne (array.len (local.get $vals)) (i32.const 2))
+                       (then (call $raise-wrong-number-of-values-received (i32.const 2) (array.len (local.get $vals)))
+                             (unreachable)))
+                   (return_call $hash-set (local.get $acc)
+                                (array.get $Values (local.get $vals) (i32.const 0))
+                                (array.get $Values (local.get $vals) (i32.const 1)))))
+              (local.set $r (call $expect-one-value (local.get $r)))
+              (if (ref.eq (local.get $who) (global.get $symbol:hash-map))
+                  (then (return_call $cons (local.get $r) (local.get $acc))))
+              ;; The three filter variants keep the original binding on success.
+              (if (ref.eq (local.get $r) (global.get $false))
+                  (then (return (local.get $acc))))
+              (return_call $hash-set (local.get $acc) (local.get $key) (local.get $val)))
+
+        ;; immutable-hash-fold : node operation context scratch acc -> acc
+        ;;   Walk in public traversal order. Each invocation owns its scratch state.
+        (func $immutable-hash-fold
+              (param $node    (ref eq))
+              (param $who     (ref eq))
+              (param $context (ref eq))
+              (param $scratch (ref eq))
+              (param $acc     (ref eq))
               (result (ref eq))
               (local $sv    (ref $StencilVector))
               (local $meta  i32)
@@ -971,11 +1037,9 @@
               (local $bit   i32)
               (local $entry (ref $ImmutableHashEntry))
               (local $pair  (ref $Pair))
-              (local $finv  (ref $ProcedureInvoker))
 
               (if (ref.eq (local.get $node) (global.get $missing))
-                  (then (return (global.get $void))))
-              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
+                  (then (return (local.get $acc))))
               (block $fallback
                 (br_if $fallback (i32.eqz (ref.test (ref $StencilVector) (local.get $node))))
                 (local.set $sv (ref.cast (ref $StencilVector) (local.get $node)))
@@ -989,21 +1053,26 @@
                   (local.set $bit (call $immutable-hamt-packed-key-bit (local.get $group) (i32.const 0)))
                   (if (i32.and (local.get $meta) (local.get $bit))
                       (then
-                       (array.set $Args (local.get $args) (i32.const 0)
-                                  (call $immutable-hamt-inline-key-unwrap
-                                        (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit))))
-                       (array.set $Args (local.get $args) (i32.const 1)
-                                  (call $immutable-hamt-packed-value-slot
-                                        (local.get $sv) (local.get $group) (i32.const 0)))
-                       (drop (call_ref $ProcedureInvoker (local.get $f) (local.get $args) (local.get $finv)))))
+                       (local.set $acc
+                                  (call $immutable-hash-fold-step
+                                        (local.get $who) (local.get $context) (local.get $scratch) (local.get $acc)
+                                        (call $immutable-hamt-inline-key-unwrap
+                                              (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit)))
+                                        (call $immutable-hamt-packed-value-slot
+                                              (local.get $sv) (local.get $group) (i32.const 0))))
+                       (if (ref.eq (local.get $acc) (global.get $false))
+                           (then (return (local.get $acc))))))
                   (local.set $bit (call $immutable-hamt-packed-child-bit (local.get $group) (i32.const 0)))
                   (if (i32.and (local.get $meta) (local.get $bit))
                       (then
-                       (drop (call $hash-for-each/generic
-                                   (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit))
-                                   (local.get $f) (local.get $args)))))
+                       (local.set $acc
+                                  (call $immutable-hash-fold
+                                        (call $immutable-hamt-packed-slot (local.get $sv) (local.get $bit))
+                                        (local.get $who) (local.get $context) (local.get $scratch) (local.get $acc)))
+                       (if (ref.eq (local.get $acc) (global.get $false))
+                           (then (return (local.get $acc))))))
                   (br_if $walk (local.get $group)))
-                (return (global.get $void)))
+                (return (local.get $acc)))
 
               ;; Preserve the existing order within collision buckets and legacy nodes.
               (local.set $node (call $immutable-hamt-node->entries (local.get $node) (global.get $null)))
@@ -1012,12 +1081,15 @@
                   (br_if $done (ref.eq (local.get $node) (global.get $null)))
                   (local.set $pair (ref.cast (ref $Pair) (local.get $node)))
                   (local.set $entry (ref.cast (ref $ImmutableHashEntry) (struct.get $Pair $a (local.get $pair))))
-                  (array.set $Args (local.get $args) (i32.const 0) (struct.get $ImmutableHashEntry $key (local.get $entry)))
-                  (array.set $Args (local.get $args) (i32.const 1) (struct.get $ImmutableHashEntry $value (local.get $entry)))
-                  (drop (call_ref $ProcedureInvoker (local.get $f) (local.get $args) (local.get $finv)))
+                  (local.set $acc
+                             (call $immutable-hash-fold-step
+                                   (local.get $who) (local.get $context) (local.get $scratch) (local.get $acc)
+                                   (struct.get $ImmutableHashEntry $key (local.get $entry))
+                                   (struct.get $ImmutableHashEntry $value (local.get $entry))))
+                  (br_if $done (ref.eq (local.get $acc) (global.get $false)))
                   (local.set $node (struct.get $Pair $d (local.get $pair)))
                   (br $list)))
-              (global.get $void))))))
+              (local.get $acc))))))
 
 ;; hash-map-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate generic and mutable hash-map helpers.
@@ -1079,23 +1151,11 @@
                   (then (return (call $hashalw-map (local.get $ht)
                                       (local.get $proc)
                                       (local.get $try)))))
-              (if (ref.test (ref $HashEqImmutable) (local.get $ht))
-                  (then (return (call $hash-map/generic
-                                      (local.get $ht)
-                                      (local.get $proc)))))
-              (if (ref.test (ref $HashEqvImmutable) (local.get $ht))
-                  (then (return (call $hash-map/generic
-                                      (local.get $ht)
-                                      (local.get $proc)))))
-              (if (ref.test (ref $HashEqualImmutable) (local.get $ht))
-                  (then (return (call $hash-map/generic
-                                      (local.get $ht)
-                                      (local.get $proc)))))
-              (if (ref.test (ref $HashEqualAlwaysImmutable) (local.get $ht))
-                  (then (return (call $hash-map/generic
-                                      (local.get $ht)
-                                      (local.get $proc)))))
-              (unreachable))))
+              (return_call $immutable-hash-fold
+                            (call $immutable-hash-root (local.get $ht))
+                            (global.get $symbol:hash-map) (local.get $f)
+                            (array.new_fixed $Args 2 (global.get $null) (global.get $null))
+                            (global.get $null)))))
 
    (for/list ([hash-map       '($hasheq-map
                                 $hasheqv-map
@@ -1242,64 +1302,7 @@
                             (local.set $i (i32.add (local.get $i) (i32.const 1)))
                             (br $loop)))
 
-               (local.get $acc)))))
-
-   (function-forms->runtime-helpers
-    'hash-map-runtime-only-helpers
-    '(
-        ;; hash-map/generic : hash? procedure? -> list?
-        ;;   Iterator-backed fallback for immutable hash wrappers.
-        (func $hash-map/generic
-              (param $ht   (ref eq)) ;; hash table
-              (param $proc (ref eq)) ;; procedure
-              (result      (ref eq))
-              (local $f    (ref $Procedure))
-              (local $finv (ref $ProcedureInvoker))
-              (local $args (ref $Args))
-              (local $pos  (ref eq))
-              (local $key  (ref eq))
-              (local $val  (ref eq))
-              (local $r    (ref eq))
-              (local $acc  (ref eq))
-              (if (ref.eq (call $procedure? (local.get $proc))
-                              (global.get $false))
-                  (then (call $raise-argument-error:procedure-expected (local.get $proc))
-                        (unreachable)))
-              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
-              (local.set $args (array.new_fixed $Args 2
-                                                (global.get $null)
-                                                (global.get $null)))
-              (local.set $pos (call $mutable-hash-iterate-first (local.get $ht)))
-              (local.set $acc (global.get $null))
-              (block $done
-                     (loop $walk
-                           (br_if $done (ref.eq (local.get $pos) (global.get $false)))
-                           (local.set $key
-                                      (call $mutable-hash-iterate-key
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (local.set $val
-                                      (call $mutable-hash-iterate-value
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
-                           (array.set $Args (local.get $args) (i32.const 1) (local.get $val))
-                           (local.set $r
-                                      (call $expect-one-value
-                                            (call_ref $ProcedureInvoker
-                                                      (local.get $f)
-                                                      (local.get $args)
-                                                      (local.get $finv))))
-                           (local.set $acc (call $cons (local.get $r) (local.get $acc)))
-                           (local.set $pos
-                                      (call $mutable-hash-iterate-next
-                                            (local.get $ht)
-                                            (local.get $pos)))
-                           (br $walk)))
-              (local.get $acc))))))
+               (local.get $acc)))))))
 
 ;; hash-map/copy-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate generic and mutable hash-map/copy helpers.
@@ -1312,7 +1315,7 @@
         ;; hash-map/copy
         ;; Applies `proc` to each key/value in `ht`, producing a new hash.
         ;; The optional `kind` argument defaults to #f and is currently ignored
-        ;; (only mutable hashes are supported).
+        ;; for both mutable and immutable tables.
         ;; Note: The original Racket `hash-map/copy` uses keyword arguments.
         ;; -------------------------------------------------------------------
 
@@ -1369,110 +1372,11 @@
                                       (local.get $ht)
                                       (local.get $proc)
                                       (local.get $kind)))))
-              (if (ref.test (ref $HashEqImmutable) (local.get $ht))
-                  (then (return (call $hash-map/copy/generic
-                                      (local.get $ht)
-                                      (local.get $proc)
-                                      (local.get $kind)))))
-              (if (ref.test (ref $HashEqvImmutable) (local.get $ht))
-                  (then (return (call $hash-map/copy/generic
-                                      (local.get $ht)
-                                      (local.get $proc)
-                                      (local.get $kind)))))
-              (if (ref.test (ref $HashEqualImmutable) (local.get $ht))
-                  (then (return (call $hash-map/copy/generic
-                                      (local.get $ht)
-                                      (local.get $proc)
-                                      (local.get $kind)))))
-              (if (ref.test (ref $HashEqualAlwaysImmutable) (local.get $ht))
-                  (then (return (call $hash-map/copy/generic
-                                      (local.get $ht)
-                                      (local.get $proc)
-                                      (local.get $kind)))))
-              (unreachable))))
-
-   (function-forms->runtime-helpers
-    'hash-map/copy-runtime-only-helpers
-    '(
-        ;; hash-map/copy/generic : immutable-hash? procedure? any/c -> immutable-hash?
-        ;;   Iterator-backed fallback for immutable hash wrappers. The
-        ;;   simplified positional kind argument is currently ignored.
-        (func $hash-map/copy/generic
-              (param $ht   (ref eq)) ;; immutable hash table
-              (param $proc (ref eq)) ;; key/value mapper
-              (param $kind (ref eq)) ;; optional kind, ignored
-              (result      (ref eq))
-              (local $f     (ref $Procedure))
-              (local $finv  (ref $ProcedureInvoker))
-              (local $args  (ref $Args))
-              (local $pos   (ref eq))
-              (local $key   (ref eq))
-              (local $val   (ref eq))
-              (local $res   (ref eq))
-              (local $vals  (ref $Values))
-              (local $nkey  (ref eq))
-              (local $nval  (ref eq))
-              (local $dst   (ref eq))
-              (if (ref.eq (call $procedure? (local.get $proc))
-                              (global.get $false))
-                  (then (call $raise-argument-error:procedure-expected/who
-                              (global.get $symbol:hash-map/copy)
-                              (local.get $proc))
-                        (unreachable)))
-              (local.set $f     (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv  (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
-              (local.set $args  (array.new_fixed $Args 2
-                                                 (global.get $null)
-                                                 (global.get $null)))
-              (local.set $pos   (call $mutable-hash-iterate-first (local.get $ht)))
-              (local.set $dst   (call $hash-clear (local.get $ht)))
-              (local.set $nkey  (global.get $zero))
-              (local.set $nval  (global.get $zero))
-              (block $done
-                     (loop $walk
-                           (br_if $done (ref.eq (local.get $pos) (global.get $false)))
-                           (local.set $key
-                                      (call $mutable-hash-iterate-key
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (local.set $val
-                                      (call $mutable-hash-iterate-value
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
-                           (array.set $Args (local.get $args) (i32.const 1) (local.get $val))
-                           (local.set $res
-                                      (call_ref $ProcedureInvoker
-                                                (local.get $f)
-                                                (local.get $args)
-                                                (local.get $finv)))
-                           (if (ref.test (ref $Values) (local.get $res))
-                               (then
-                                (local.set $vals (ref.cast (ref $Values) (local.get $res)))
-                                (if (i32.ne (array.len (local.get $vals)) (i32.const 2))
-                                    (then (call $raise-wrong-number-of-values-received
-                                                (i32.const 2)
-                                                (array.len (local.get $vals)))
-                                          (unreachable)))
-                                (local.set $nkey (array.get $Values (local.get $vals) (i32.const 0)))
-                                (local.set $nval (array.get $Values (local.get $vals) (i32.const 1))))
-                               (else (call $raise-wrong-number-of-values-received
-                                           (i32.const 2)
-                                           (i32.const 1))
-                                     (unreachable)))
-                           (local.set $dst
-                                      (call $hash-set
-                                            (local.get $dst)
-                                            (local.get $nkey)
-                                            (local.get $nval)))
-                           (local.set $pos
-                                      (call $mutable-hash-iterate-next
-                                            (local.get $ht)
-                                            (local.get $pos)))
-                           (br $walk)))
-              (local.get $dst))))
+              (return_call $immutable-hash-fold
+                            (call $immutable-hash-root (local.get $ht))
+                            (global.get $symbol:hash-map/copy) (local.get $f)
+                            (array.new_fixed $Args 2 (global.get $null) (global.get $null))
+                            (call $hash-clear (local.get $ht))))))
 
    (for/list ([hash-map/copy  '($hasheq-map/copy
                                 $hasheqv-map/copy
@@ -1717,104 +1621,11 @@
                                        (local.get $ht)
                                        (local.get $proc)
                                        (i32.const ,mode)))))
-               (if (ref.test (ref $HashEqImmutable) (local.get $ht))
-                   (then (return (call $hash-filter/generic
-                                       (global.get ,who-symbol)
-                                       (local.get $ht)
-                                       (local.get $proc)
-                                       (i32.const ,mode)))))
-               (if (ref.test (ref $HashEqvImmutable) (local.get $ht))
-                   (then (return (call $hash-filter/generic
-                                       (global.get ,who-symbol)
-                                       (local.get $ht)
-                                       (local.get $proc)
-                                       (i32.const ,mode)))))
-               (if (ref.test (ref $HashEqualImmutable) (local.get $ht))
-                   (then (return (call $hash-filter/generic
-                                       (global.get ,who-symbol)
-                                       (local.get $ht)
-                                       (local.get $proc)
-                                       (i32.const ,mode)))))
-               (if (ref.test (ref $HashEqualAlwaysImmutable) (local.get $ht))
-                   (then (return (call $hash-filter/generic
-                                       (global.get ,who-symbol)
-                                       (local.get $ht)
-                                       (local.get $proc)
-                                       (i32.const ,mode)))))
-               (unreachable)))))
-
-   (function-forms->runtime-helpers
-    'hash-filter-runtime-only-helpers
-    '(
-        ;; hash-filter/generic : symbol? immutable-hash? procedure? i32 -> immutable-hash?
-        ;;   Iterator-backed fallback for immutable hash wrappers.
-        (func $hash-filter/generic
-              (param $who  (ref eq)) ;; public primitive name
-              (param $ht   (ref eq)) ;; immutable hash table
-              (param $proc (ref eq)) ;; predicate
-              (param $mode i32)      ;; 0 = key/value, 1 = key, 2 = value
-              (result      (ref eq))
-              (local $f     (ref $Procedure))
-              (local $finv  (ref $ProcedureInvoker))
-              (local $args  (ref $Args))
-              (local $pos   (ref eq))
-              (local $key   (ref eq))
-              (local $val   (ref eq))
-              (local $res   (ref eq))
-              (local $dst   (ref eq))
-              (if (ref.eq (call $procedure? (local.get $proc))
-                              (global.get $false))
-                  (then (call $raise-argument-error:procedure-expected/who
-                              (local.get $who)
-                              (local.get $proc))
-                        (unreachable)))
-              (local.set $f    (ref.cast (ref $Procedure) (local.get $proc)))
-              (local.set $finv (struct.get $ProcedureInfo $invoke (struct.get $Procedure $info (local.get $f))))
-              (local.set $args
-                         (if (result (ref $Args))
-                             (i32.eq (local.get $mode) (i32.const 0))
-                             (then (array.new $Args (global.get $null) (i32.const 2)))
-                             (else (array.new $Args (global.get $null) (i32.const 1)))))
-              (local.set $pos  (call $mutable-hash-iterate-first (local.get $ht)))
-              (local.set $dst  (call $hash-clear (local.get $ht)))
-              (block $done
-                     (loop $walk
-                           (br_if $done (ref.eq (local.get $pos) (global.get $false)))
-                           (local.set $key
-                                      (call $mutable-hash-iterate-key
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (local.set $val
-                                      (call $mutable-hash-iterate-value
-                                            (local.get $ht)
-                                            (local.get $pos)
-                                            (global.get $missing)))
-                           (if (i32.eq (local.get $mode) (i32.const 0))
-                               (then (array.set $Args (local.get $args) (i32.const 0) (local.get $key))
-                                     (array.set $Args (local.get $args) (i32.const 1) (local.get $val)))
-                               (else (if (i32.eq (local.get $mode) (i32.const 1))
-                                         (then (array.set $Args (local.get $args) (i32.const 0) (local.get $key)))
-                                         (else (array.set $Args (local.get $args) (i32.const 0) (local.get $val))))))
-                           (local.set $res
-                                      (call $expect-one-value
-                                            (call_ref $ProcedureInvoker
-                                                      (local.get $f)
-                                                      (local.get $args)
-                                                      (local.get $finv))))
-                           (if (ref.eq (local.get $res) (global.get $false))
-                               (then (nop))
-                               (else (local.set $dst
-                                                (call $hash-set
-                                                      (local.get $dst)
-                                                      (local.get $key)
-                                                      (local.get $val)))))
-                           (local.set $pos
-                                      (call $mutable-hash-iterate-next
-                                            (local.get $ht)
-                                            (local.get $pos)))
-                           (br $walk)))
-              (local.get $dst))))
+               (return_call $immutable-hash-fold
+                            (call $immutable-hash-root (local.get $ht))
+                            (global.get ,who-symbol) (local.get $proc)
+                            (array.new $Args (global.get $null) (i32.const ,(if (zero? mode) 2 1)))
+                            (call $hash-clear (local.get $ht)))))))
 
    (for/list ([filter '($hasheq-filter
                         $hasheqv-filter
@@ -2031,78 +1842,11 @@
                    (then (return (call ,hashequal-prim (local.get $ht) (local.get $try)))))
                (if (ref.test (ref $HashEqualAlwaysMutable) (local.get $ht))
                    (then (return (call ,hashalw-prim (local.get $ht) (local.get $try)))))
-               (if (ref.test (ref $HashEqImmutable) (local.get $ht))
-                   (then (return (call ,(if (eq? prim '$hash-keys)
-                                           '$hash-keys/generic
-                                           '$hash-values/generic)
-                                       (local.get $ht)))))
-               (if (ref.test (ref $HashEqvImmutable) (local.get $ht))
-                   (then (return (call ,(if (eq? prim '$hash-keys)
-                                           '$hash-keys/generic
-                                           '$hash-values/generic)
-                                       (local.get $ht)))))
-               (if (ref.test (ref $HashEqualImmutable) (local.get $ht))
-                   (then (return (call ,(if (eq? prim '$hash-keys)
-                                           '$hash-keys/generic
-                                           '$hash-values/generic)
-                                       (local.get $ht)))))
-               (if (ref.test (ref $HashEqualAlwaysImmutable) (local.get $ht))
-                   (then (return (call ,(if (eq? prim '$hash-keys)
-                                           '$hash-keys/generic
-                                           '$hash-values/generic)
-                                       (local.get $ht)))))
-               (unreachable)))))
-
-   (function-forms->runtime-helpers
-    'hash-keys-values-runtime-only-helpers
-    '(
-        (func $hash-keys/generic
-              (param $ht (ref eq)) ;; immutable hash table
-              (result    (ref eq))
-              (local $pos (ref eq))
-              (local $acc (ref eq))
-              (local.set $pos (call $mutable-hash-iterate-first (local.get $ht)))
-              (local.set $acc (global.get $null))
-              (block $done
-                     (loop $walk
-                           (br_if $done (ref.eq (local.get $pos) (global.get $false)))
-                           (local.set $acc
-                                      (call $cons
-                                            (call $mutable-hash-iterate-key
-                                                  (local.get $ht)
-                                                  (local.get $pos)
-                                                  (global.get $missing))
-                                            (local.get $acc)))
-                           (local.set $pos
-                                      (call $mutable-hash-iterate-next
-                                            (local.get $ht)
-                                            (local.get $pos)))
-                           (br $walk)))
-              (local.get $acc))
-
-        (func $hash-values/generic
-              (param $ht (ref eq)) ;; immutable hash table
-              (result    (ref eq))
-              (local $pos (ref eq))
-              (local $acc (ref eq))
-              (local.set $pos (call $mutable-hash-iterate-first (local.get $ht)))
-              (local.set $acc (global.get $null))
-              (block $done
-                     (loop $walk
-                           (br_if $done (ref.eq (local.get $pos) (global.get $false)))
-                           (local.set $acc
-                                      (call $cons
-                                            (call $mutable-hash-iterate-value
-                                                  (local.get $ht)
-                                                  (local.get $pos)
-                                                  (global.get $missing))
-                                            (local.get $acc)))
-                           (local.set $pos
-                                      (call $mutable-hash-iterate-next
-                                            (local.get $ht)
-                                            (local.get $pos)))
-                           (br $walk)))
-              (local.get $acc))))
+               (return_call $immutable-hash-fold
+                            (call $immutable-hash-root (local.get $ht))
+                            (global.get ,who-symbol) (global.get $false)
+                            (global.get $false)
+                            (global.get $null))))))
 
    (append*
     (for/list ([spec '("keys" "values")] [offset '(0 1)])

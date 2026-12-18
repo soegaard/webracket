@@ -343,6 +343,12 @@
                            (call $fixnum->i32 (call $hash-count (local.get $ht2))))
                    (then (return (global.get $false))))
                (local.set $miss (call $cons (global.get $false) (global.get $false)))
+               ;; Immutable comparison stops at the first missing or unequal binding.
+               (if (call $immutable-hash-leaf?/i32 (local.get $ht1))
+                   (then (return_call $immutable-hash-fold
+                                      (call $immutable-hash-root (local.get $ht1))
+                                      (global.get $false) (local.get $ht2) (local.get $miss)
+                                      (global.get $true))))
                (local.set $pos (call $mutable-hash-iterate-first (local.get $ht1)))
                (block $done
                       (loop $loop
