@@ -34,3 +34,26 @@ No change to an upstream reader file is needed for this step. Keep the
 [metadata regression](../test/primitive-single-result-migration-test.rkt)
 when updating the compiler. Revisit the proof if either runtime primitive
 gains a path that can return multiple values.
+
+### 2. Short decimal conversions
+
+Keep [webracket-fast.rkt](expander/read/webracket-fast.rkt), a WebRacket
+module. In [number.rkt](expander/read/number.rkt) import `short-decimal`
+and try it at the start of `unchecked-string->number`, after argument
+validation. Restrict it to radix 10, `decimal-as-inexact` and `double`.
+If the guard fails or the helper returns `#f`, run the original parser on
+the complete string. Both the reader and `string->number` use this entry.
+
+The full parser handles prefixes, exponent notation, fractions, complex
+numbers, exactness and errors. Its state and exponentiation are avoidable
+for common short decimal strings such as `513.871`. Following Gambit's
+short decimal approach, accumulate a nonnegative significand and a power
+of ten in fixnums. Accept at least one ASCII digit on each side of a
+single point and at most eight characters after an optional sign.
+Seven digits on success, or eight before rejecting an integer, fit a
+WebRacket fixnum. Both operands convert to binary64 exactly. One division
+does the rounding. Negative zero must be returned explicitly.
+
+Keep tests for rounding, signed zero, the length boundary and fallback
+syntax in [reader-fast-paths.rkt](../test/reader-fast-paths.rkt) and the
+compiled [split reader test](../test/reader-script-split-regression.rkt).

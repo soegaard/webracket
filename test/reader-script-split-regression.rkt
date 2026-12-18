@@ -63,6 +63,16 @@
         (build! "number" '(let () (string->number "123")) "123"))
       (check-not-false other)
       (check-not-equal? other provider)
+      (check-equal?
+       (build! "short-decimals"
+               '(let ([p (open-input-string "513.871 -0.0 +999999.9 #e1.25 1e-2")])
+                  (list (eqv? (read p) 513.871)
+                        (eqv? (read p) -0.0)
+                        (eqv? (read p) 999999.9)
+                        (equal? (read p) 5/4)
+                        (eqv? (read p) 0.01)))
+               "(#t #t #t #t #t)")
+       provider)
       (define log (open-output-string))
       (define warm-log (open-output-string))
       (parameterize ([current-error-port log] [current-output-port warm-log])
