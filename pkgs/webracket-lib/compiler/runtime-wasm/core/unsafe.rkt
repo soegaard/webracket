@@ -6,6 +6,7 @@
          unsafe-runtime-helper-forms)
 
 (require "../core-helper.rkt"
+         "../struct-fields.rkt"
          (only-in "../../private/immediates.rkt" immediate-rep))
 
 (define unsafe-fixnum-comparisons
@@ -171,6 +172,15 @@
     $unsafe-stencil-vector-ref
     $unsafe-stencil-vector-set!
     $unsafe-stencil-vector-update))
+
+;; unsafe-struct-operands : (listof datum?)
+;;   Decode the receiver and fixnum index once before dispatching on field storage.
+(define unsafe-struct-operands
+  '((local $s (ref $Struct))
+    (local $i i32)
+    (local.set $s (ref.cast (ref $Struct) (local.get $struct)))
+    (local.set $i (i32.shr_s (i31.get_s (ref.cast (ref i31) (local.get $idx)))
+                             (i32.const 1)))))
 
 ;; unsafe-runtime-only-forms : (listof datum?)
 ;;   Enumerate unsafe operation helpers implemented in this module.
@@ -408,25 +418,21 @@
                (call $unsafe-struct? (local.get $v) (local.get $std)))
 
          (func $unsafe-struct-ref (type $Prim2)
-               (param $v (ref eq))
-               (param $k (ref eq))
+               (param $struct (ref eq))
+               (param $idx (ref eq))
                (result (ref eq))
-               (call $struct-ref/raw (ref.cast (ref $Struct) (local.get $v))
-                          (i32.shr_s (i31.get_s (ref.cast (ref i31)
-                                                          (local.get $k)))
-                                     (i32.const 1))))
+               ,@unsafe-struct-operands
+               ,@struct-ref-body)
 
          ;; unsafe-struct*-ref : (not/c impersonator?) fixnum? -> any/c
          ;;   Raw field access. WebRacket does not yet implement impersonators,
          ;;   so this is currently the same operation as unsafe-struct-ref.
          (func $unsafe-struct*-ref (type $Prim2)
-               (param $v (ref eq))
-               (param $k (ref eq))
+               (param $struct (ref eq))
+               (param $idx (ref eq))
                (result (ref eq))
-               (call $struct-ref/raw (ref.cast (ref $Struct) (local.get $v))
-                          (i32.shr_s (i31.get_s (ref.cast (ref i31)
-                                                          (local.get $k)))
-                                     (i32.const 1))))
+               ,@unsafe-struct-operands
+               ,@struct-ref-body)
 
         (func $unsafe-vector-ref (type $Prim2)
               (param $v (ref eq))
@@ -551,32 +557,22 @@
 
         (func $unsafe-struct-set! (type $Prim3)
               (param $struct (ref eq))
-              (param $idx    (ref eq))
-              (param $val    (ref eq))
-              (result        (ref eq))
-
-              (call $struct-set/raw (ref.cast (ref $Struct) (local.get $struct))
-                         (i32.shr_s (i31.get_s (ref.cast (ref i31)
-                                                         (local.get $idx)))
-                                    (i32.const 1))
-                         (local.get $val))
-              (global.get $void))
+              (param $idx (ref eq))
+              (param $v (ref eq))
+              (result (ref eq))
+              ,@unsafe-struct-operands
+              ,@(struct-set-body '(return (global.get $void))))
 
         ;; unsafe-struct*-set! : (not/c impersonator?) fixnum? any/c -> void?
         ;;   Raw field update. WebRacket does not yet implement impersonators,
         ;;   so this is currently the same operation as unsafe-struct-set!.
         (func $unsafe-struct*-set! (type $Prim3)
               (param $struct (ref eq))
-              (param $idx    (ref eq))
-              (param $val    (ref eq))
-              (result        (ref eq))
-
-              (call $struct-set/raw (ref.cast (ref $Struct) (local.get $struct))
-                         (i32.shr_s (i31.get_s (ref.cast (ref i31)
-                                                         (local.get $idx)))
-                                    (i32.const 1))
-                         (local.get $val))
-              (global.get $void))
+              (param $idx (ref eq))
+              (param $v (ref eq))
+              (result (ref eq))
+              ,@unsafe-struct-operands
+              ,@(struct-set-body '(return (global.get $void))))
 
         ;; unsafe-struct*-cas! : (not/c impersonator?) fixnum? any/c any/c -> boolean?
         ;;   Single-threaded raw-field compare-and-set. This is not a full

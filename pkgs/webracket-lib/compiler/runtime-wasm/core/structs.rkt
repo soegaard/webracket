@@ -23,6 +23,7 @@
          struct-runtime-only-helpers)
 
 (require "../core-helper.rkt"
+         "../struct-fields.rkt"
          "../../private/immediates.rkt")
 
 ;; struct-runtime-string-constants : (listof (list/c symbol? string?))
@@ -5838,7 +5839,7 @@
 (define struct-field-accessor-runtime-only-helpers
   (function-forms->runtime-helpers
    'struct-field-accessor-runtime-only-helpers
-   '(
+   `(
      (func $raise-make-struct-field-accessor:accessor-proc
            (param $bad (ref eq))
            (call $raise-argument-error1
@@ -6064,29 +6065,12 @@
      ;; $struct-ref/raw : Struct i32 -> eq
      ;;   Read an absolute field index after the caller has checked the receiver and offset.
      (func $struct-ref/raw (param $s (ref $Struct)) (param $i i32) (result (ref eq))
-           (if (i32.eqz (ref.is_null (struct.get $Struct $fields (local.get $s))))
-               (then (return (array.get $Array (struct.get $Struct $fields (local.get $s)) (local.get $i)))))
-           (if (i32.eqz (local.get $i))
-               (then (return (struct.get $Struct $slot0 (local.get $s)))))
-           (if (i32.eq (local.get $i) (i32.const 1))
-               (then (return (struct.get $Struct $slot1 (local.get $s)))))
-           (if (i32.eq (local.get $i) (i32.const 2))
-               (then (return (struct.get $Struct $slot2 (local.get $s)))))
-           (unreachable))
+           ,@struct-ref-body)
 
      ;; $struct-set/raw : Struct i32 eq -> void
      ;;   Write an absolute field index with mutability enforced by the checked callers.
      (func $struct-set/raw (param $s (ref $Struct)) (param $i i32) (param $v (ref eq))
-           (if (i32.eqz (ref.is_null (struct.get $Struct $fields (local.get $s))))
-               (then (array.set $Array (struct.get $Struct $fields (local.get $s)) (local.get $i) (local.get $v))
-                     (return)))
-           (if (i32.eqz (local.get $i))
-               (then (struct.set $Struct $slot0 (local.get $s) (local.get $v)) (return)))
-           (if (i32.eq (local.get $i) (i32.const 1))
-               (then (struct.set $Struct $slot1 (local.get $s) (local.get $v)) (return)))
-           (if (i32.eq (local.get $i) (i32.const 2))
-               (then (struct.set $Struct $slot2 (local.get $s) (local.get $v)) (return)))
-           (unreachable))
+           ,@(struct-set-body '(return)))
 
      (func $struct-field-accessor/specialized (type $UnaryClosureCode)
            (param $clos   (ref $Closure))

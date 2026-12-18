@@ -9,7 +9,9 @@
 ;;   Compare a split WebRacket program with Racket and return its application WAT.
 (define (check-program forms expected)
   (define program `(let () ,@forms))
-  (check-equal? (eval program (make-base-namespace)) expected)
+  (parameterize ([current-namespace (make-base-namespace)])
+    (namespace-require 'racket/unsafe/ops)
+    (check-equal? (eval program) expected))
   (define local (build-path root "local"))
   (make-directory* local)
   (define work (make-temporary-file "structure-calls-~a" 'directory local))
@@ -181,3 +183,24 @@
        '(#(struct:one #f) #(struct:two 1 5) 9 5 #(struct:three 1 2 3) 4 5 #t)))
     (check-regexp-match #px"local.get [$]desc[)]\\s+[(]ref.null [$]Array" wat)
     (check-regexp-match #px"local.get [$]desc[)]\\s+[(]array.new_fixed [$]Array 4 " wat)))
+
+(module+ test
+  (test-case "unsafe field operations agree with checked access before and after materialization"
+    (void
+     (check-program
+      '((struct cell (x y z) #:transparent #:mutable)
+        (struct wide cell (w) #:mutable)
+        (define a (cell #f 'old 3))
+        (define b (wide 4 5 6 7))
+        (define x (void? (unsafe-struct-set! a 0 11)))
+        (define z (void? (unsafe-struct*-set! a 2 33)))
+        (define before (list (unsafe-struct*-ref a 0) (unsafe-struct-ref a 1) (cell-z a)))
+        (define miss (unsafe-struct*-cas! a 1 'wrong 'new))
+        (define hit (unsafe-struct*-cas! a 1 'old 'new))
+        (define snapshot (struct->vector a))
+        (unsafe-struct-set! a 2 66)
+        (set-cell-x! a 44)
+        (unsafe-struct*-set! b 3 77)
+        (list x z before miss hit snapshot (unsafe-struct-ref a 0)
+              (cell-y a) (cell-z a) (unsafe-struct*-ref b 3) (wide-w b)))
+      '(#t #t (11 old 33) #f #t #(struct:cell 11 new 33) 44 new 66 77 77)))))
