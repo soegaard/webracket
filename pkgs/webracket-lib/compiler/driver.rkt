@@ -2470,6 +2470,21 @@
     (thunk)
     (driver-timing-add! name (- (now-ms) start-ms))))
 
+;; Only record extraction during a timed reader split. Inline providers
+;; already contribute to the ordinary add-stdlib phase.
+(define current-reader-extraction-recorder (make-parameter #f))
+
+;; extract-reader-linklet : string? procedure? path? -> any/c
+;;   Attribute the linklet cache lookup or demodularization to its provider.
+(define (extract-reader-linklet label extract root)
+  (define record! (current-reader-extraction-recorder))
+  (define start (and record! (now-ms)))
+  (begin0
+    (extract #:cache-root root
+             #:force? (current-provider-cache-force?)
+             #:verbose? (current-provider-cache-verbose?))
+    (when record! (record! label (- (now-ms) start)))))
+
 ;; module-bridge-timing-add! : symbol? exact-integer? -> void?
 ;;   Record fine-grained module-bridge extraction rows for `--timings`.
 (define (module-bridge-timing-add! name elapsed-ms)
@@ -4078,9 +4093,7 @@
     [else
      (provider-cache-log "expander/read lowered forms miss; rebuilding: ~a" cache-path)
      (define lk
-       (webify-read-linklet #:cache-root runtime-cache-root
-                            #:force? (current-provider-cache-force?)
-                            #:verbose? (current-provider-cache-verbose?)))
+       (extract-reader-linklet "read-linklet" webify-read-linklet runtime-cache-root))
      (define-values (provider-stx exports _exports-info)
        (webify-linklet-first-slice-top-level
         lk
@@ -4165,9 +4178,7 @@
            (provider-cache-log "regexp lowered forms miss; rebuilding: ~a" cache-path)
            (define lk
              (regexp-linklet/with-write-import
-              (webify-regexp-linklet #:cache-root runtime-cache-root
-                                     #:force? (current-provider-cache-force?)
-                                     #:verbose? (current-provider-cache-verbose?))))
+              (extract-reader-linklet "regexp-linklet" webify-regexp-linklet runtime-cache-root)))
            (define write-cell (webify-io-print-private-cell-symbol 'write))
            (define-values (provider-stx _imports exports _exports-info)
              (webify-linklet-first-slice-top-level/imports
@@ -5396,10 +5407,10 @@
          "stable-cache-key"
          (lambda ()
            (split-runtime-core-cache-key-fingerprint cache-key)))
-        (time-sidecar-cache-step
-         "fingerprint"
-         (lambda ()
-           (split-runtime-core-fingerprint (sidecar-module!))))))
+        (let ([module (sidecar-module!)])
+          (time-sidecar-cache-step
+           "fingerprint"
+           (lambda () (split-runtime-core-fingerprint module))))))
   (define cache-wasm-path
     (if (eq? kind 'ffi)
         (split-runtime-ffi-cache-wasm-path fingerprint)
@@ -5420,10 +5431,12 @@
      (lambda ()
        (copy-file/replace! sidecar-wat cache-wat-path))))
   (define (write-sidecar-wat!)
+    ;; Forcing a lazy provider can compile the entire fragment.
+    (define module (sidecar-module!))
     (time-sidecar-cache-step
      "write-wat"
      (lambda ()
-       (write-wat-to-file sidecar-wat (sidecar-module!) #:pretty? pretty-wat?))))
+       (write-wat-to-file sidecar-wat module #:pretty? pretty-wat?))))
   ;; Large provider outputs can already be in place from another client.
   ;; Compare both files independently. Keep the small FFI copies unchanged.
   (define materialize-hit!
@@ -5839,6 +5852,16 @@
              (not split-runtime-core-only?))))
   ;; Scripts normally compile providers inline. Only the plain Node reader
   ;; configuration has an independent, known provider boundary here.
+  (define reader-preparation-ms #f)
+  (define reader-extractions '())
+  ;; plan-reader : -> (or/c #f reader-plan?)
+  ;;   Time preparation before stdlib composition, including a rejected split.
+  (define (plan-reader)
+    (reader-script-split (syntax->datum stx-for-compile) provider-owned-primitive-aliases))
+  ;; record-extraction! : string? real? -> void?
+  ;;   Keep extraction rows local to this driver invocation.
+  (define (record-extraction! label ms)
+    (set! reader-extractions (cons (list label ms) reader-extractions)))
   (define reader-split
     (and effective-expander-read-provider? split-runtime? node?
          (not (or module-input? (current-module-unit-interface)
@@ -5851,7 +5874,12 @@
                   internal-bind-treelist-debug-shape? internal-bind-immutable-hash-debug-shape?
                   dump-passes-dir tree-shake-report alpha-rename-profile? simplify-profile?))
          (null? ffi-files) (= (length resolved-ffi-files) 1)
-         (reader-script-split (syntax->datum stx-for-compile) provider-owned-primitive-aliases)))
+         (if timings?
+             (parameterize ([current-reader-extraction-recorder record-extraction!])
+               (define start (now-ms))
+               (begin0 (plan-reader)
+                 (set! reader-preparation-ms (- (now-ms) start))))
+             (plan-reader))))
   (define split-runtime-provider-module? (or requested-provider-module? (and reader-split #t)))
   (define output-cache-expected-sidecar-count
     (+ (if (and split-runtime? (not split-runtime-core-url)) 2 0)
@@ -6132,6 +6160,7 @@
   (current-alpha-rename-profile? alpha-rename-profile?)
   (current-simplify-profile? simplify-profile?)
   (define split-runtime-provider-fragment-timing-rows '())
+  (define deferred-reader-ms 0)
   (define split-provider-module-thunk #f)
   (define split-provider-cache-key #f)
   (define split-runtime-provider-fragment-splice-info #f)
@@ -6352,10 +6381,20 @@
        ;; Reader scripts only consume the assembled sidecar. On a miss, feed
        ;; the in-memory fragment directly to the assembler. Module clients
        ;; can also splice or merge the fragment, so keep their shared cache.
-       (define provider-fragment
-         (if reader-info compile-provider-fragment compiled-provider-wat!))
+       ;; build-reader-module : -> list?
+       ;;   Charge deferred compilation to compile, even on a WAT-only miss.
+       (define (build-reader-module)
+         (define start (now-ms))
+         (define fragment (compile-provider-fragment))
+         (record-provider-fragment-timing! "reader-fragment-compile" start)
+         (define prepare-start (now-ms))
+         (begin0 (prepare-provider-module fragment)
+           (record-provider-fragment-timing! "reader-module-prepare" prepare-start)
+           (set! deferred-reader-ms (- (now-ms) start))))
        (set! split-provider-module-thunk
-             (lambda () (prepare-provider-module (provider-fragment))))
+             (if reader-info
+                 build-reader-module
+                 (lambda () (prepare-provider-module (compiled-provider-wat!)))))
        (split-runtime-modules-with-program
         program-compiled
         (strip-split-runtime-program-entry-init
@@ -6768,9 +6807,9 @@
     (define read-source-ms   (- t-read-source-end t-read-source-start))
     (define add-stdlib-ms    (- t-add-stdlib-end  t-add-stdlib-start))
     (define preflight-ms     (- t-preflight-end   t-preflight-start))
-    (define compile-ms       (- t-compile-end     t-compile-start))
+    (define compile-ms       (+ (- t-compile-end t-compile-start) deferred-reader-ms))
     (define write-wat-ms     (- t-write-wat-end   t-write-wat-start))
-    (define assemble-ms      (- t-assemble-end    t-assemble-start))
+    (define assemble-ms      (- t-assemble-end t-assemble-start deferred-reader-ms))
     (define write-map-ms     (- t-write-map-end   t-write-map-start))
     (define write-host-ms    (- t-write-host-end  t-write-host-start))
     (define compile-total-ms (- t-write-host-end  t-compile-start))
@@ -6779,7 +6818,7 @@
     (set! compile-timings
           (compilation-timings ffi-setup-ms
                                read-source-ms
-                               add-stdlib-ms
+                               (+ add-stdlib-ms (or reader-preparation-ms 0))
                                preflight-ms
                                compile-ms
                                write-wat-ms
@@ -6798,8 +6837,11 @@
     (define driver-rows
       (append
        (list (list "ffi-setup"        ffi-setup-ms)
-             (list "read-source"      read-source-ms)
-             (list "add-stdlib"       add-stdlib-ms)
+             (list "read-source"      read-source-ms))
+       (if reader-preparation-ms
+           (list (list "reader-preparation" reader-preparation-ms))
+           '())
+       (list (list "add-stdlib"       add-stdlib-ms)
              (list "preflight"        preflight-ms)
              (list "compile-pipeline" compile-total-ms))
        (if (zero? t-run-ms)
@@ -6816,6 +6858,14 @@
              (list "total"      compile-total-ms))))
     (displayln "=== Driver Timings ===")
     (displayln (format-timing-table driver-rows))
+    (when reader-preparation-ms
+      (define extraction-ms (for/sum ([row (in-list reader-extractions)]) (second row)))
+      (displayln "=== Reader Preparation Details ===")
+      (displayln
+       (format-timing-table
+        (append (reverse reader-extractions)
+                (list (list "lowering-and-analysis" (- reader-preparation-ms extraction-ms))
+                      (list "total" reader-preparation-ms))))))
     (displayln "=== Stdlib Decision ===")
     (displayln (format-metric-table stdlib-decision-rows))
     (when (pair? read-detail-rows)

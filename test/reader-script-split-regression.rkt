@@ -34,7 +34,14 @@
     void
     (lambda ()
       (define first '(let () (read (open-input-string "42"))))
-      (define provider (build! "first" first "42"))
+      (define cold-log (open-output-string))
+      (define provider
+        (parameterize ([current-output-port cold-log])
+          (build! "first" first "42" "--timings")))
+      (for ([label '("reader-preparation" "regexp-linklet" "read-linklet"
+                     "lowering-and-analysis" "reader-fragment-compile" "reader-module-prepare"
+                     "split-runtime-provider:write-wat" "split-runtime-provider:assemble-wasm")])
+        (check-true (string-contains? (get-output-string cold-log) label) label))
       (check-not-false provider)
       (define intermediate (build-path work "providers" "module-bridge-provider-compiled-fragments"))
       (check-false (directory-exists? intermediate))
@@ -57,8 +64,16 @@
       (check-not-false other)
       (check-not-equal? other provider)
       (define log (open-output-string))
-      (parameterize ([current-error-port log])
-        (check-equal? (build! "again" first "42" "--verbose") provider))
+      (define warm-log (open-output-string))
+      (parameterize ([current-error-port log] [current-output-port warm-log])
+        (check-equal? (build! "again" first "42" "--verbose" "--timings") provider))
+      (define report (get-output-string warm-log))
+      (check-true (string-contains? report "reader-preparation"))
+      (check-true (string-contains? report "split-runtime-provider:materialize-wasm-hit"))
+      (for ([label '("regexp-linklet" "read-linklet" "reader-fragment-compile"
+                     "reader-module-prepare" "split-runtime-provider:write-wat"
+                     "split-runtime-provider:assemble-wasm")])
+        (check-false (string-contains? report label) label))
       (check-true (string-contains? (get-output-string log) "reader provider analysis hit"))
       ;; Removing a lowered file invalidates the in-memory analysis.
       (define lowered (build-path work "runtime" "expander-read-provider.rktd"))
