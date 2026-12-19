@@ -6,12 +6,10 @@ Before these optimizations, all 39 files in `read/`, the seven staged
 `common/` helpers and `host/string-to-number.rkt` matched that revision
 byte for byte. The pre-optimization WebRacket commit is `47b56f3f6`.
 
-The goal is to reduce the cost of reading numbers and symbols in Wasm.
-The compiler change applies generally. Only two upstream source files
-have local edits, [number.rkt](expander/read/number.rkt) and
-[delimiter.rkt](expander/read/delimiter.rkt). All new parsing and table
-code lives in [webracket-fast.rkt](expander/read/webracket-fast.rkt).
-The token scanner, input ports and source-location accounting are unchanged.
+WebRacket optimizes number conversion, token scanning and the cost of
+preparing each read. The local parsing and table helpers live in
+[webracket-fast.rkt](expander/read/webracket-fast.rkt). The sections below
+describe the changes to staged files and the assumptions to check on refresh.
 
 ## What to preserve
 
@@ -101,18 +99,44 @@ list. Non-ASCII characters still use `char-whitespace?` and the explicit
 U+FEFF rule. Keep the table independent of reader parameters and check for
 changes to the upstream punctuation, whitespace and dot rules on each sync.
 
+### 5. Prepare a datum in one configuration copy
+
+In [main.rkt](expander/read/main.rkt), replace only the nested call
+`(reading-at (discard-comment config) line col pos)` with
+`(reading-at/discard config line col pos)`. Define and export this helper in
+[config.rkt](expander/read/config.rkt). Use one `struct*-copy` to set the
+three location fields and clear `keep-comment?`. A sequence often asks
+for comments before the next datum. Previously this produced a temporary
+configuration and field array just to clear one flag. Keep the enclosing
+configuration intact. Verify that upstream still leaves every other field
+unchanged in both operations.
+
+Move the six fallback lambdas from `make-read-config` to private functions
+in the same module. Preserve their arities, diagnostics and the two
+identity coercions. Previously each read created six fresh procedures,
+even when the input needed no extension. These defaults capture no state.
+The datum and syntax provider roots expose neither the configuration nor
+these procedure identities. Recheck that boundary on refresh. Keep each
+`or` with its user-supplied callback first, and keep the parameter cache
+and graph and buffer state separate for each top-level read.
+
+The compiler also recognizes directly entered tail-recursive bindings
+with wide environments. This reduces scanner closures without a source
+rewrite in the whitespace scanner.
+
 ## Refresh checklist
 
 1. From the WebRacket repository root, save the local reader patch before
    replacing any files. The following commands show the exact edits to the
-   two upstream files and the changes in the corresponding Racket sources.
+   upstream files and the changes in the corresponding Racket sources.
    Set `next` to the new upstream revision.
 
    ```sh
    mkdir -p local
    old=39bb8e670cfc32eee930b9eaab7d7bf27aedfd80
    git diff 47b56f3f6 HEAD -- racket-src/expander/read/number.rkt \
-     racket-src/expander/read/delimiter.rkt > local/reader.patch
+     racket-src/expander/read/delimiter.rkt \
+     racket-src/expander/read/config.rkt racket-src/expander/read/main.rkt > local/reader.patch
    git -C ../racket diff "$old" "$next" -- racket/src/expander/read \
      racket/src/expander/common racket/src/expander/host/string-to-number.rkt
    ```
@@ -124,14 +148,15 @@ changes to the upstream punctuation, whitespace and dot rules on each sync.
    it or its assumptions no longer hold.
 3. Check `git apply --check local/reader.patch` against the fresh sources.
    If it applies and the assumptions still hold, use `git apply local/reader.patch`.
-   Otherwise port the two imports and the guarded calls by hand as described
+   Otherwise port the local changes by hand as described
    above. Leave the upstream parser and its error branches intact. The
    compiler proof in step 1 survives a reader refresh independently.
 4. Compare the patched tree with a clean copy of the new revision. For
    `unchecked-string->number` compare returned values, signed zero, rejection
    and errors across radices, conversion modes, precision and exactness.
    For delimiters compare all Unicode scalar values with both settings of
-   `read-cdot`. Exercise custom readtables and EOF separately.
+   `read-cdot`. Exercise custom readtables, recursive reads, source locations, callback
+   overrides, comment handling and EOF separately.
 5. Set `R` to the installed Racket executable. Check cold builds of both
    providers and the split reader's cache reuse and invalidation.
 

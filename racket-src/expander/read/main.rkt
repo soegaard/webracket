@@ -193,7 +193,7 @@
     ;; Track indentation, unless it's a spurious closer:
     (when (not (char-closer? ec config))
       (track-indentation! config line col))
-    (define r-config (reading-at (discard-comment config) line col pos))
+    (define r-config (reading-at/discard config line col pos))
     
     (define-syntax-rule (guard-legal e body ...)
       (cond

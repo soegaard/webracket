@@ -13,6 +13,7 @@
          disable-wrapping
          keep-comment
          discard-comment
+         reading-at/discard
          next-readtable)
 
 (struct* read-config (readtable
@@ -40,6 +41,36 @@
 
 (define-parameter-like current-read-config #f) ; for `read/recursive`
 
+;; WebRacket (see ../../READER.md). These private defaults close over no
+;; per-read state. The provider API exposes their results only.
+;; default-read-compiled : input-port? -> none/c
+;;   Reject compiled input when no compiled reader was supplied.
+(define (default-read-compiled in)
+  (error 'read "no `read-compiled` provided"))
+
+;; default-call-with-root-namespace : procedure? -> none/c
+;;   Reject reader extensions when no namespace hook was supplied.
+(define (default-call-with-root-namespace thunk)
+  (error 'read "no `call-with-root-namespace` provided"))
+
+;; default-dynamic-require : any/c symbol? procedure? -> none/c
+;;   Report the missing module loader.
+(define (default-dynamic-require mod-path sym failure-k)
+  (error 'read "no `dynamic-require` provided"))
+
+;; default-module-declared? : any/c -> none/c
+;;   Report the missing module query.
+(define (default-module-declared? mod-path)
+  (error 'read "no `module-declare?` provided"))
+
+;; default-coerce : boolean? any/c any/c -> any/c
+;;   Preserve an unwrapped datum.
+(define (default-coerce for-syntax? v srcloc) v)
+
+;; default-coerce-key : boolean? any/c -> any/c
+;;   Preserve an unwrapped hash key.
+(define (default-coerce-key for-syntax? v) v)
+
 (define (make-read-config
          #:source [source #f]
          #:for-syntax? [for-syntax? #f]
@@ -58,22 +89,12 @@
                for-syntax?
                source
                wrap
-               (or read-compiled
-                   (lambda (in)
-                     (error 'read "no `read-compiled` provided")))
-               (or call-with-root-namespace
-                   (lambda (thunk)
-                     (error 'read "no `call-with-root-namespace` provided")))
-               (or dynamic-require
-                   (lambda (mod-path sym failure-k)
-                     (error 'read "no `dynamic-require` provided")))
-               (or module-declared?
-                   (lambda (mod-path)
-                     (error 'read "no `module-declare?` provided")))
-               (or coerce
-                   (lambda (for-syntax? v srcloc) v))
-               (or coerce-key
-                   (lambda (for-syntax? v) v))
+               (or read-compiled default-read-compiled)
+               (or call-with-root-namespace default-call-with-root-namespace)
+               (or dynamic-require default-dynamic-require)
+               (or module-declared? default-module-declared?)
+               (or coerce default-coerce)
+               (or coerce-key default-coerce-key)
                #f ; line
                #f ; col
                #f ; pos
@@ -119,6 +140,15 @@
 
 (define (reading-at config line col pos)
   (struct*-copy read-config config
+                [line line]
+                [col col]
+                [pos pos]))
+
+;; reading-at/discard : read-config? any/c any/c any/c -> read-config?
+;;   Set the datum position and clear the comment flag in a single copy.
+(define (reading-at/discard config line col pos)
+  (struct*-copy read-config config
+                [keep-comment? #f]
                 [line line]
                 [col col]
                 [pos pos]))

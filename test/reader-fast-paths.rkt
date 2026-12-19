@@ -60,3 +60,34 @@
       (check-equal? (staged:readtable-char-delimiter? rt #\b cfg) cdot)
       (check-true (staged:readtable-char-delimiter? rt #\! cfg))
       (check-false (staged:readtable-char-delimiter? rt #\) cfg)))))
+
+(module+ test
+  (test-case "datum positions discard comments without changing the enclosing read"
+    (for* ([keep? '(#f #t)] [loc '((7 0 42) (#f #f #f))])
+      (define original (staged:make-read-config #:source 'file #:keep-comment? keep?))
+      (define actual (apply staged:reading-at/discard original loc))
+      (define expected (apply staged:reading-at (staged:discard-comment original) loc))
+      (for ([get (list staged:read-config-keep-comment? staged:read-config-source
+                       staged:read-config-line staged:read-config-col staged:read-config-pos
+                       staged:read-config-parameter-cache staged:read-config-st)])
+        (check-eq? (get actual) (get expected)))
+      (check-eq? (staged:read-config-keep-comment? original) keep?)
+      (check-false (staged:read-config-pos original))))
+
+  (test-case "share only default callbacks and preserve overrides"
+    (define a (staged:make-read-config))
+    (define b (staged:make-read-config))
+    (define hooks (list staged:read-config-read-compiled staged:read-config-call-with-root-namespace
+                        staged:read-config-dynamic-require staged:read-config-module-declared?
+                        staged:read-config-coerce staged:read-config-coerce-key))
+    (define custom
+      (staged:make-read-config #:read-compiled read #:call-with-root-namespace values
+                               #:dynamic-require dynamic-require #:module-declared? module-declared?
+                               #:coerce list #:coerce-key cons))
+    (for ([get hooks] [proc (list read values dynamic-require module-declared? list cons)])
+      (check-eq? (get a) (get b))
+      (check-eq? (get custom) proc))
+    (check-not-eq? (staged:read-config-parameter-cache a) (staged:read-config-parameter-cache b))
+    (check-not-eq? (staged:read-config-st a) (staged:read-config-st b))
+    (check-eq? ((staged:read-config-coerce a) #f 'datum #f) 'datum)
+    (check-eq? ((staged:read-config-coerce-key a) #f 'key) 'key)))
