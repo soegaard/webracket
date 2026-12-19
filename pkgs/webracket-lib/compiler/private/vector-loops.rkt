@@ -5,7 +5,7 @@
 (require racket/list racket/match "wasm-utils.rkt" "flonum-results.rkt"
          (only-in "scalar-calls.rkt" projection-index)
          (only-in "immediates.rkt" most-positive-fixnum fixnum-shift))
-(provide specialize-vector-loops)
+(provide specialize-vector-loops specialize-resumable-ranges)
 
 ;; statements : list? -> list?
 ;;   Flatten only anonymous sequencing blocks, stopping at control flow.
@@ -25,13 +25,13 @@
                    [`(local.set ,x ,(== (Undefined))) (not (memq x live))]
                    [_ #f]))))
 
-;; index-guard : symbol? symbol? -> list?
+;; index-guard : symbol? symbol? [symbol?] -> list?
 ;;   Reject negative fixnums as well as non-fixnum immediates.
-(define (index-guard src dst)
-  `((br_if $range.slow (i32.eqz (ref.test (ref i31) (local.get ,src))))
+(define (index-guard src dst [slow '$range.slow])
+  `((br_if ,slow (i32.eqz (ref.test (ref i31) (local.get ,src))))
     (local.set ,dst (i31.get_s (ref.cast (ref i31) (local.get ,src))))
     ;; Mask the sign bit and the immediate tag together.
-    (br_if $range.slow (i32.and (local.get ,dst) (i32.const #x80000001)))
+    (br_if ,slow (i32.and (local.get ,dst) (i32.const #x80000001)))
     (local.set ,dst (i32.shr_u (local.get ,dst) (i32.const ,fixnum-shift)))))
 
 ;; boxed-index : datum? -> datum?
@@ -907,6 +907,190 @@
               f))
         fs))
   (if (hash-empty? regions) optimized (specialize-flonum-results optimized regions fresh-name)))
+
+;; resumable-range : datum? -> (or/c #f datum?)
+;;   Specialize the work arm of a counted loop. Keep the original loop as
+;;   both the exit test and the continuation for unexpected index updates.
+(define (resumable-range loop)
+  (let/ec miss
+    ;; reject : -> none/c
+    ;;   Leave this candidate unchanged.
+    (define (reject) (miss #f))
+    (define label (cadr loop))
+    (unless (symbol? label) (reject))
+    (define stores (make-hasheq))
+    (define remaining 750)
+    ;; scan : datum? -> void?
+    ;;   Bound failed attempts even in nested loops. Adding blocks requires
+    ;;   symbolic branches. Only local references stable throughout the loop
+    ;;   may be read before the original header.
+    (define (scan item)
+      (when (pair? item)
+        (set! remaining (sub1 remaining))
+        (when (negative? remaining) (reject))
+        (case (car item)
+          [(loop try try_table br_table) (reject)]
+          [(br br_if br_on_cast br_on_cast_fail br_on_null br_on_non_null)
+           (unless (and (symbol? (cadr item)) (not (memq (cadr item) '($vr.exit $vr.done))))
+             (reject))]
+          [(local.set local.tee) (hash-set! stores (cadr item) #t)])
+        (for-each scan (cdr item))))
+    (define body (cddr loop))
+    (for-each scan body)
+    (define-values (result forms)
+      (match body
+        [`((result (ref eq)) . ,rest) (values '((result (ref eq))) (statements rest))]
+        [_ (values null (statements body))]))
+    (define-values (prefill core)
+      (splitf-at forms
+                 (lambda (s)
+                   (match s
+                     [`(local.set ,_ ,(== (Undefined))) #t]
+                     [`(local.set ,_ (global.get ,(or '$false '$dummy-closure))) #t]
+                     ['(nop) #t]
+                     [_ #f]))))
+    ;; Normalize a copied bound or the scoped ANF temporary used by
+    ;; (vector-length v). Keep its binding live in the fast arm too.
+    (define-values (binding header)
+      (match core
+        [`((local.set ,dest (block $anf-rhs-region (result (ref eq)) ,rhs ...)) ,rest)
+         (match (statements rhs)
+           [`((local.set ,t ,(== (Undefined))) (local.set ,t (call $vector-length (local.get ,v)))
+              (call ,test (local.get ,i) (local.get ,t)))
+            (values `(local.set ,t (call $vector-length (local.get ,v)))
+                    `((local.set ,dest (call ,test (local.get ,i) (local.get ,t))) ,rest))]
+           [_ (reject)])]
+        [(list a b c) (values a (list b c))]
+        [_ (values #f core)]))
+    (match header
+      [`((local.set ,done (call ,(or '$loop-fx-eq '$loop-fx-ge '$=/2) (local.get ,i) ,limit))
+         (if ,types ... (ref.eq (local.get ,done) (global.get $false)) (then ,work ...) (else ,_ ...)))
+       (when (or (not (equal? types result)) (eq? done i)
+                 (and binding (eq? (cadr binding) i))
+                 (for/or ([s (in-list prefill)]) (and (eq? (car s) 'local.set) (eq? (cadr s) i))))
+         (reject))
+       (define idx '(local.get $vr.i))
+       (define end '(local.get $vr.n))
+       (define length-source #f)
+       ;; stable : symbol? -> symbol?
+       ;;   A stored limit could change between iterations.
+       (define (stable x)
+         (when (hash-has-key? stores x) (reject))
+         x)
+       (define bound-guards
+         (match* (limit binding)
+           [(`(ref.i31 (i32.const ,(? exact-nonnegative-integer? k))) #f)
+            #:when (and (even? k) (<= (arithmetic-shift k (- fixnum-shift)) most-positive-fixnum))
+            `((local.set $vr.n (i32.const ,(arithmetic-shift k (- fixnum-shift)))))]
+           [(`(local.get ,x) #f) (index-guard (stable x) '$vr.n '$vr.exit)]
+           [(`(local.get ,x) `(local.set ,x (local.get ,y)))
+            (index-guard (stable y) '$vr.n '$vr.exit)]
+           [(`(local.get ,x) `(local.set ,x (call $vector-length (local.get ,v))))
+            (set! length-source (stable v))
+            (set! binding `(local.set ,x ,(boxed-index end)))
+            `((br_if $vr.exit (i32.eqz (ref.test (ref $Vector) (local.get ,v))))
+              (local.set $vr.n (array.len (struct.get $Vector $arr (ref.cast (ref $Vector) (local.get ,v)))))
+              (br_if $vr.exit (i32.gt_u ,end (i32.const ,most-positive-fixnum))))]
+           [(_ _) (reject)]))
+       (define slots (make-hasheq))
+       (define sources null)
+       (define writes (make-hasheq))
+       (define updated? #f)
+       (define repeats? #f)
+       ;; storage : symbol? -> datum?
+       ;;   Record the backing arrays in first-use order. A write to i in
+       ;;   either branch prevents using the cursor for any later access.
+       (define (storage v)
+         (when (or updated? (eq? i v)) (reject))
+         (unless (hash-has-key? slots v)
+           (when (>= (length sources) 2) (reject))
+           (hash-set! slots v (if (null? sources) '$vr.a '$vr.b))
+           (set! sources (cons v sources)))
+         `(local.get ,(hash-ref slots v)))
+       ;; rewrite : datum? -> datum?
+       ;;   Preserve evaluation order, including callbacks, dependent
+       ;;   subscripts and assignments in the induction update itself.
+       (define (rewrite node)
+         (match node
+           [`(,(and tag (or 'local.set 'local.tee)) ,(== i) ,rhs ...)
+            (define new (map rewrite rhs))
+            (set! updated? #t)
+            `(,tag ,i ,@new)]
+           [`(call $loop-vector-ref (local.get ,v) (local.get ,(== i)))
+            #:when (not (hash-has-key? stores v))
+            `(array.get $Array ,(storage v) ,idx)]
+           [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,(== i)) (local.get ,x)))
+            #:when (not (hash-has-key? stores v))
+            (hash-set! writes v #t)
+            `(array.set $Array ,(storage v) ,idx (local.get ,x))]
+           [`(call $loop-fx-inc (local.get ,(== i)))
+            #:when (not updated?)
+            ;; idx < end <= most-positive-fixnum.
+            (boxed-index `(i32.add ,idx (i32.const 1)))]
+           [`(br ,(== label)) (set! repeats? #t) node]
+           [(? pair?) (map rewrite node)]
+           [_ node]))
+       (define rewritten (map rewrite work))
+       (when (or (null? sources) (not repeats?)) (reject))
+       (define guards
+         (for/list ([v (in-list (reverse sources))])
+           (define arr (hash-ref slots v))
+           `(,@(array-guard `(local.get ,v) arr (hash-ref writes v #f) '$vr.exit)
+             ,@(if (eq? v length-source) null
+                   `((br_if $vr.exit (i32.gt_u ,end (array.len (local.get ,arr)))))))))
+       ;; The first increment undoes the wrapping subtraction even at zero.
+       ;; Check both the predicted and actual cursor before any user effects.
+       `(block $vr.done ,@result
+          (block $vr.exit
+            ,@bound-guards
+            ,@(index-guard i '$vr.i '$vr.exit)
+            ,@(append* guards)
+            (local.set $vr.i (i32.sub ,idx (i32.const 1)))
+            (loop ,label
+              (local.set $vr.i (i32.add ,idx (i32.const 1)))
+              (br_if $vr.exit (i32.ge_u ,idx ,end))
+              (br_if $vr.exit (i32.eqz (ref.eq (local.get ,i) ,(boxed-index idx))))
+              ,@prefill ,@(if binding (list binding) null)
+              (local.set ,done (global.get $false))
+              ,@rewritten
+              (br $vr.done)))
+          ,loop)]
+      [_ #f])))
+
+;; specialize-resumable-ranges : list? -> list?
+;;   Only inspect original loops. Leave the generic arms of earlier range
+;;   passes alone, and share scratch slots across disjoint loops.
+(define (specialize-resumable-ranges fs)
+  (define budget 3)
+  ;; walk : datum? -> datum?
+  ;;   Consume one slot for each successful specialization.
+  (define (walk w)
+    (cond
+      [(or (not (pair? w)) (zero? budget)) w]
+      [(and (eq? (car w) 'loop) (pair? (cdr w)) (resumable-range w))
+       => (lambda (fast) (set! budget (sub1 budget)) fast)]
+      [(and (eq? (car w) 'block)
+            (for/or ([child (in-list (cdr w))])
+              (and (pair? child) (eq? (car child) 'block) (pair? (cdr child))
+                   (memq (cadr child) '($range.slow $stride.slow))))) w]
+      [else (map walk w)]))
+  (define scratch '((local $vr.i i32) (local $vr.n i32)
+                    (local $vr.a (ref $Array)) (local $vr.b (ref $Array))))
+  ;; A strided reduction emits its original loop as a sibling of its
+  ;; guard, directly in the function body. Never clone that fallback.
+  (define reserved (cons '$range.k (map cadr scratch)))
+  (for/list ([f (in-list fs)])
+    (cond
+      [(or (zero? budget) (not (eq? (car f) 'func))) f]
+      [else
+       (define-values (head body)
+         (splitf-at (cddr f) (lambda (s) (and (pair? s) (memq (car s) '(param local type export result))))))
+       (define before budget)
+       (define out
+         (and (not (for/or ([h (in-list head)])
+                     (and (memq (car h) '(param local)) (memq (cadr h) reserved))))
+              (map walk body)))
+       (if (= before budget) f `(func ,(cadr f) ,@head ,@scratch ,@out))])))
 
 (module+ test
   (require rackunit)

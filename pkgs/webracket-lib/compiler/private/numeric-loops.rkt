@@ -2,7 +2,7 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
+(require "vector-loops.rkt" "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
          racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "pending-calls.rkt" "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
@@ -585,7 +585,7 @@
     [(or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
      forms]
     [else
-     (define rewritten (walk-list forms))
+     (define rewritten (walk-list (cons (specialize-resumable-ranges functions) (cdr forms))))
      ;; Wait until module initializers and entry code have also been visited.
      (for ([name (in-hash-keys live)]) (hash-remove! bypassed name))
      (cond
