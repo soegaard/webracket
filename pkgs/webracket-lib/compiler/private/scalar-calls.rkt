@@ -151,6 +151,18 @@
          (drop (block $miss (result (ref eq)) (return ,load)))
          (return_call ,op ,src)))
 
+;; local-read-counts : list? -> hash?
+;;   Count original local reads once, including uses in nested branches.
+(define (local-read-counts f)
+  (define reads (make-hasheq))
+  (let visit ([x f])
+    (when (pair? x)
+      (when (eq? (car x) 'local.get)
+        (define name (cadr x))
+        (hash-set! reads name (add1 (hash-ref reads name 0))))
+      (for-each visit (cdr x))))
+  reads)
+
 ;; specialize-scalar-calls : list? [(or/c #f hash?)] -> list?
 ;;   Index once and fold at most one layer per original call. Neither chase
 ;;   forwarding chains nor revisit new expressions. Share unchanged subtrees.
@@ -178,15 +190,42 @@
          (pair? (cddr form)) (null? (cdddr form))
          (let ([label (hash-ref! accessors op (lambda () (prefixed-symbol "$fast." op)))])
            (list (car form) label (caddr form)))))
+  ;; Each top-level function owns a lazy use index. Most functions never
+  ;; need it. Never propagate local facts between functions.
+  (define current-function #f)
+  (define reads #f)
+  ;; single-read? : symbol? -> boolean?
+  ;;   Require the adjacent consumer to be the only read in this function.
+  (define (single-read? name)
+    (and current-function
+         (begin
+           (unless reads (set! reads (local-read-counts current-function)))
+           (= 1 (hash-ref reads name 0)))))
+  ;; simplify-block : list? -> (or/c #f list?)
+  ;;   Branch directly on the i32 test. Preserve the comparison's polarity
+  ;;   and leave predicates that produce observable Racket values intact.
+  (define (simplify-block form)
+    (match form
+      [`(block (result (ref eq))
+               (block (local.set ,x (select (result (ref eq)) (global.get $true)
+                                            (global.get $false) ,test)))
+               (if (result (ref eq)) (ref.eq (local.get ,x) (global.get $false)) ,yes ,no))
+       (and (single-read? x) `(if (result (ref eq)) (i32.eqz ,test) ,yes ,no))]
+      [_ #f]))
   (define remaining 6)
   ;; walk : datum? -> datum?
   ;;   Visit actuals before rewriting their enclosing call.
   (define (walk d)
     (cond
       [(not (pair? d)) d]
+      [(eq? (car d) 'func)
+       (set! current-function d)
+       (set! reads #f)
+       (begin0 (walk-list d) (set! current-function #f))]
       [else
        (define form (walk-list d))
-       (or (and (eq? (car d) 'call) (memq (cadr d) '($number? $symbol?))
+       (or (and (eq? (car d) 'block) (simplify-block form))
+           (and (eq? (car d) 'call) (memq (cadr d) '($number? $symbol?))
                 (local-predicate (cadr d) form))
            (and (memq (car d) '(call return_call))
                 (local-access form))
@@ -317,3 +356,24 @@
                   (append '((call $fast.$unboxed (call $cell))
                             (return_call $fast.$unboxed (local.get $b)))
                           unchanged))))
+
+(module+ test
+  (test-case "only remove adjacent canonical booleans with one read per function"
+    (define branch
+      '(block (result (ref eq))
+              (block (local.set $b (select (result (ref eq)) (global.get $true)
+                                           (global.get $false) (call $once))))
+              (if (result (ref eq)) (ref.eq (local.get $b) (global.get $false))
+                  (then (call $no)) (else (call $yes)))))
+    (define shared `(func $shared ,branch (drop (local.get $b))))
+    (define single `(func $single ,branch))
+    (define expected
+      '(func $single (if (result (ref eq)) (i32.eqz (call $once))
+                         (then (call $no)) (else (call $yes)))))
+    (check-equal? (specialize-scalar-calls (list shared single shared single))
+                  (list shared expected shared expected))
+    (define different
+      `((func $other (block (result (ref eq)) ,(caddr branch)
+                            (if (result (ref eq)) (ref.eq (local.get $b) (global.get $true))
+                                (then (call $yes)) (else (call $no)))))))
+    (check-eq? (specialize-scalar-calls different) different)))

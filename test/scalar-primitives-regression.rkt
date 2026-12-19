@@ -8,8 +8,12 @@
 (define predicates
   '(let ()
      (define (classify x) (list (number? x) (symbol? x)))
+     (define (branch x) (if (number? x) 'number (if (symbol? x) 'symbol 'other)))
+     (define (shared x) (let ([v (symbol? x)]) (if v (list x v) v)))
      (define calls 0)
-     (list (map classify (list 0 -7 536870912 1/2 1.0 1+2i 'symbol "s" #t #f #\x '()))
+     (list (map branch (list -1 536870912 1/2 4.2 1+2i 'symbol #f '()))
+           (shared 'x) (shared #f)
+           (map classify (list 0 -7 536870912 1/2 1.0 1+2i 'symbol "s" #t #f #\x '()))
            (number? (begin (set! calls (add1 calls)) 3))
            (let ([symbol? (lambda (_) 'shadow)]) (symbol? 42))
            calls)))
