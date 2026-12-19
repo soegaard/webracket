@@ -1,7 +1,12 @@
 #lang racket/base
 
 (require racket/list racket/match)
-(provide specialize-result-calls)
+(provide specialize-result-calls port-location-result-count)
+
+;; Runtime entries with a matching .results worker. Only normal returns
+;; count. The public entry still validates and boxes for generic callers.
+(define port-location-result-count 3)
+(define runtime-widths (hasheq '$port-next-location port-location-result-count))
 
 ;; A result summary covers every exit from one scalar entry. The original
 ;; entry still implements the boxed ABI for exports and indirect callers.
@@ -72,10 +77,11 @@
     (unless (or (eq? old 'unknown) (eq? n old))
       (hash-set! widths name (if old 'unknown n))
       (set! pending (cons name pending))))
+  (for ([(name n) (in-hash runtime-widths)]) (add! name n))
   (for ([(name p) (in-hash producers)])
     (when (producer-width p) (add! name (producer-width p)))
     (for ([target (in-list (producer-tails p))])
-      (if (hash-has-key? producers target)
+      (if (or (hash-has-key? producers target) (hash-has-key? runtime-widths target))
           (hash-update! callers target (lambda (xs) (cons name xs)) '())
           (add! name 'unknown))))
   ;; drain! : -> void?
@@ -140,7 +146,8 @@
   (define (request! name)
     (unless (hash-has-key? workers name)
       (hash-set! workers name (string->symbol (format "~a.results" name)))
-      (for-each request! (producer-tails (hash-ref producers name)))))
+      (unless (hash-has-key? runtime-widths name)
+        (for-each request! (producer-tails (hash-ref producers name))))))
   ;; inspect! : datum? -> void?
   ;;   Retain site identity so unrelated array operations stay untouched.
   (define (inspect! x)
@@ -151,7 +158,8 @@
           (hash-set! sites x site)
           (request! (binding-callee site))))
       (for-each inspect! x)))
-  (unless (hash-empty? producers) (for-each inspect! functions))
+  ;; A primitive can feed a binding even when there are no local producers.
+  (for-each inspect! functions)
   ;; result : natural? -> list?
   ;;   Declare a Wasm result for each tagged value.
   (define (result n) `(result ,@(make-list n '(ref eq))))
@@ -220,6 +228,16 @@
     (define fixed (widths #f))
     (check-equal? (for/list ([x '(a b c d e)]) (hash-ref fixed x)) '(2 2 unknown unknown unknown))
     (check-equal? (hash-ref (widths 3) 'a) 'unknown))
+
+  (test-case "runtime workers propagate counts through direct tails only"
+    (define widths
+      (proven-widths
+       (hasheq 'location (producer '() '() #f '($port-next-location))
+               'forward (producer '() '() 3 '(location))
+               'mixed (producer '() '() 2 '(location))
+               'unknown (producer '() '() #f '(location indirect)))))
+    (check-equal? (map (lambda (k) (hash-ref widths k)) '(location forward mixed unknown))
+                  '(3 3 unknown unknown)))
 
   (test-case "reject partial unpacking, wrong counts, reordered reads and hidden exits"
     (define store '(local.set $x (call $pair)))

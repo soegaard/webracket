@@ -302,7 +302,8 @@
     $port-count-lines!
     $port-counts-lines?
     $file-position*
-    $port-next-location))
+    $port-next-location
+    $port-next-location.results))
 
 ;; port-string-constructor-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for string and byte string port constructors.
@@ -1293,9 +1294,18 @@
                      (unreachable)))
            (call $integer-from-i64 (i64.extend_i32_u (struct.get $Port $idx (local.get $port)))))
 
+     ;; $port-next-location : port? -> $Values
+     ;;   Preserve the ordinary primitive ABI for first-class and indirect calls.
      (func $port-next-location (type $Prim1)
-           (param $p (ref eq))
-           (result   (ref eq))
+           (param $p (ref eq)) ;; port
+           (result (ref eq))
+           (array.new_fixed $Values 3 (call $port-next-location.results (local.get $p))))
+
+     ;; $port-next-location.results : port? -> (values any/c any/c any/c)
+     ;;   Validate once and return the tagged line, column and position in order.
+     (func $port-next-location.results
+           (param $p (ref eq)) ;; port
+           (result (ref eq) (ref eq) (ref eq))
 
            (local $port (ref $Port))
            (local $loc  (ref null $Location))
@@ -1307,13 +1317,10 @@
                          (else (call $raise-input-port-closed
                                      (global.get $string:port-next-location:input-port-closed))))
                      (unreachable)))
-           ;; 2. Get location struct from the port
            (local.set $loc (struct.get $Port $loc (local.get $port)))
-           ;; 3. Extract and return as fixed array of 3 elements
-           (array.new_fixed $Values 3
-                            (struct.get $Location $line (local.get $loc))
-                            (struct.get $Location $col  (local.get $loc))
-                            (struct.get $Location $pos  (local.get $loc)))))))
+           (struct.get $Location $line (local.get $loc))
+           (struct.get $Location $col  (local.get $loc))
+           (struct.get $Location $pos  (local.get $loc))))))
 
 ;; port-byte-string-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate byte/string port constructors and byte extraction helpers.

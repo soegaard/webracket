@@ -10626,7 +10626,7 @@
           (nanopass-case (LFE3 Expr) expr
             [(primapp ,s ,pr ,e)
              (guard (eq? (primitive-symbol pr) 'port-next-location))
-             3]
+             port-location-result-count]
             [(primapp ,s ,pr ,e ...)
              (guard (eq? (primitive-symbol pr) 'values))
              (length e)]
@@ -21341,6 +21341,7 @@
                                (global.get ,(program-primitive-global-name sym)))
                      (i32.const ,(length aes)))))
 
+     (when (eq? sym 'port-next-location) (set! fixed-results? #t))
      (when (eq? sym 'unsafe-flvector-ref) (set! has-unsafe-flvector-read? #t))
      (define spec (primitive-inline-spec-ref sym))
      (define generic-work

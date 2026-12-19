@@ -67,7 +67,34 @@
              (read-char in)
              (list (get #f) (get #t))))
         (define wat (check-program work "location-binding" program))
+        (check-regexp-match #rx"[(]return_call [$]port-next-location[.]results " wat)
         (check-false (regexp-match? #rx"[(](return_)?call [$]call-with-values " wat)))
+      (test-case "location triples use native results and preserve the boxed entry"
+        (define program
+          '(let ([in (open-input-string "a\nb")] [out (open-output-string)])
+             (define (direct p)
+               (let-values ([(line col pos) (port-next-location p)])
+                 (list line col pos)))
+             (define (indirect f p)
+               (call-with-values (lambda () (f p)) list))
+             (port-count-lines! in)
+             (port-count-lines! out)
+             (read-char in)
+             (read-char in)
+             (write-char #\x out)
+             (list (direct in) (direct out) (indirect port-next-location in)
+                   (indirect port-next-location out))))
+        (define wat (check-program work "location" program))
+        (check-regexp-match #rx"[(]call [$]port-next-location[.]results " wat)
+        (check-false (regexp-match? #rx"[(]call [$]expect-n-values " wat))
+        (void (check-program work "location-combined" program #f)))
+      (test-case "a wrong location result count retains the arity check"
+        (define wat
+          (check-program work "location-count"
+            '(with-handlers ([exn:fail:contract:arity? (lambda (e) 'wrong-count)])
+               (let-values ([(line pos) (port-next-location (open-input-string ""))])
+                 (list line pos)))))
+        (check-regexp-match #rx"[(]call [$]expect-n-values " wat))
       (test-case "case receivers preserve first match, fallback and uncertain counts"
         (define program
           '(let ()
