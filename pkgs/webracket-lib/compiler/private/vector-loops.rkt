@@ -181,10 +181,9 @@
               [_ #f])))]
     [_ #f]))
 
-;; small-worker? : datum? -> boolean?
+;; small-worker? : datum? [natural?] -> boolean?
 ;;   Cap inspection per worker, even for nested or very wide blocks.
-(define (small-worker? f)
-  (define remaining 1024)
+(define (small-worker? f [remaining 1024])
   (let walk ([w f])
     (or (not (pair? w))
         (and (positive? remaining)
@@ -325,23 +324,33 @@
                  ,@rewritten))]
     [_ #f]))
 
-;; descending-pass : list? symbol? symbol? list? symbol? -> (or/c #f list?)
-;;   Check an entire straight-line iteration. Track the decrement through
-;;   parallel-update copies and require invariant vector locals. The start
-;;   index bounds every access, including when source and destination alias.
-(define (descending-pass reset done i steps update)
+;; range-pass : list? symbol? symbol? (or/c #f symbol? natural?) list? -> (or/c #f list?)
+;;   Prove one complete iteration. A false bound means count down to -1.
+;;   Otherwise the upper bound is exclusive and the index increases by one.
+(define (range-pass prelude done i bound steps)
   (let/ec reject
     ;; miss : -> none/c
-    ;;   Leave the original loop intact if any part of the proof fails.
+    ;;   Keep the original loop if any part of the proof fails.
     (define (miss) (reject #f))
     (define assigned (make-hasheq))
-    (define decremented (make-hasheq))
-    (define arrays (make-hasheq))
-    (define writes (make-hasheq))
-    (define sources '())
-    (define reads 0)
-    (for ([x (in-list (cons done reset))]) (hash-set! assigned x #t))
-    (when (hash-has-key? assigned i) (miss))
+    (define origins  (make-hasheq))
+    (define arrays   (make-hasheq))
+    (define writes   (make-hasheq))
+    (define sources null)
+    (define accesses 0)
+    (define fill? #f)
+    (define idx '(local.get $range.i))
+    (define end '(local.get $range.j))
+    (define next `(,(if bound 'i32.add 'i32.sub) ,idx (i32.const 1)))
+    ;; assign! : symbol? (or/c #f symbol?) -> void?
+    ;;   Track unit steps through parallel-update copies. Any other store
+    ;;   kills the proof, even when it targets a previously proved temporary.
+    (define (assign! x origin)
+      (when (or (eq? x i) (eq? x bound)) (miss))
+      (hash-set! assigned x #t)
+      (hash-set! origins x origin))
+    (for ([s (in-list prelude)]) (assign! (cadr s) #f))
+    (assign! done #f)
     ;; storage : symbol? -> datum?
     ;;   Allocate at most two guarded array slots, in order of first use.
     (define (storage v)
@@ -349,108 +358,192 @@
         (when (= (hash-count arrays) 2) (miss))
         (hash-set! arrays v (if (null? sources) '$range.a '$range.b))
         (set! sources (cons v sources)))
+      (set! accesses (add1 accesses))
       `(local.get ,(hash-ref arrays v)))
     ;; leaf? : datum? -> boolean?
     ;;   Forbid hidden control transfers and nested local assignments.
     (define (leaf? v)
       (match v
         [`(local.get ,_) #t]
+        [`(global.get ,_) #t]
         [`(ref.i31 (i32.const ,_)) #t]
         [_ #f]))
-    (define idx '(local.get $range.i))
-    (define next `(i32.sub ,idx (i32.const 1)))
+    (define-values (work tail) (split-at-right steps 1))
     (define body
-      (for/list ([s (in-list steps)])
+      (for/list ([s (in-list work)])
         (match s
           [`(local.set ,x ,rhs)
-           (when (eq? x i) (miss))
-           (hash-set! assigned x #t)
-           ;; Late arithmetic may still have the ordinary binary subtraction.
-           (define step?
+           ;; Late arithmetic may still have the ordinary binary operators.
+           (define step
              (match rhs
-               [`(call $loop-fx-dec (local.get ,(== i))) #t]
-               [`(call $-/2 (local.get ,(== i)) ,(== (Imm 1))) #t]
+               [(or `(call $loop-fx-inc (local.get ,y))
+                    `(call $+/2 (local.get ,y) ,(== (Imm 1))))
+                (and bound (eq? y i) i)]
+               [(or `(call $loop-fx-dec (local.get ,y))
+                    `(call $-/2 (local.get ,y) ,(== (Imm 1))))
+                (and (not bound) (eq? y i) i)]
                [_ #f]))
-           (define dec?
-             (match rhs
-               [`(local.get ,y) (hash-ref decremented y #f)]
-               [_ step?]))
-           (hash-set! decremented x dec?)
+           (assign! x (match rhs
+                        [`(local.get ,y) (hash-ref origins y #f)]
+                        [_ step]))
            (match rhs
              [`(call $loop-vector-ref (local.get ,v) (local.get ,(== i)))
-              (set! reads (add1 reads))
               `(local.set ,x (array.get $Array ,(storage v) ,idx))]
-             [_ #:when step? `(local.set ,x ,(boxed-index next))]
+             [_ #:when step `(local.set ,x ,(boxed-index next))]
              [`(call ,_ ,(? leaf?) ...) s]
              [(? leaf?) s]
              [_ (miss)])]
           [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,(== i)) ,(? leaf? val)))
            (hash-set! writes v #t)
+           (when (equal? val `(local.get ,i)) (set! fill? #t))
            `(array.set $Array ,(storage v) ,idx ,val)]
           [_ (miss)])))
-    (unless (and (positive? reads) (not (hash-empty? writes))
-                 (hash-ref decremented update #f))
-      (miss))
+    ;; Avoid duplicating large bodies for one access or specializing a
+    ;; constant fill already covered by strided lowering.
+    (unless (or (>= accesses 2) (and fill? (<= (length work) 4))) (miss))
+    (match (car tail)
+      [`(local.set ,(== i) (local.get ,x)) #:when (eq? (hash-ref origins x #f) i) (void)]
+      [_ (miss)])
     (define guards
       (for/list ([v (in-list (reverse sources))])
         (when (or (eq? v i) (hash-has-key? assigned v)) (miss))
         (define a (hash-ref arrays v))
         `(,@(array-guard `(local.get ,v) a (hash-ref writes v #f))
-          (br_if $range.slow (i32.ge_u ,idx (array.len (local.get ,a)))))))
-    ;; The generic loop handles the exit at -1 as well as all guard misses.
-    ;; Keep scratch assignments and the boxed induction value visible.
+          (br_if $range.slow (,(if bound 'i32.gt_u 'i32.ge_u)
+                              ,(if bound end idx) (array.len (local.get ,a)))))))
+    ;; A positive trip count is necessary for the do-while fast path.
+    ;; In particular, never turn a missed equality exit into a less-than
+    ;; loop. Neither unit step can overflow a fixnum within these bounds.
+    (define upper-guard
+      (if bound
+          `(,@(if (symbol? bound)
+                 (index-guard bound '$range.j)
+                 `((local.set $range.j (i32.const ,bound))))
+            (br_if $range.slow (i32.ge_u ,idx ,end)))
+          null))
+    (define label (if bound '$range.up '$range.down))
     `(block $range.slow
        ,@(index-guard i '$range.i)
+       ,@upper-guard
        ,@(append* guards)
-       (loop $range.down
-         ,@(for/list ([x (in-list reset)]) `(local.set ,x ,(Undefined)))
+       (loop ,label
+         ,@prelude
          (local.set ,done (global.get $false))
-         ,@body
-         (local.set ,i (local.get ,update))
+         ,@body ,@tail
          (local.set $range.i ,next)
-         (br_if $range.down (i32.ge_s ,idx (i32.const 0)))))))
+         (br_if ,label ,(if bound `(i32.lt_u ,idx ,end) `(i32.ge_s ,idx (i32.const 0))))))))
 
-;; descending-loop : list? -> (or/c #f list?)
-;;   Prove the loop continues exactly while its signed index is nonnegative.
-(define (descending-loop loop)
+;; range-loop : list? list? -> (or/c #f list?)
+;;   Normalize void and value-producing loops and one copy of a limit.
+;;   Preserve the original loop for the exit expression and all guard misses.
+(define (range-loop loop result)
   (match-define `(loop ,label ,body ...) loop)
-  (define forms (statements body))
+  (define forms (statements (drop body (length result))))
   (define core (skip-prefills forms null))
-  (match core
-    [`((local.set ,done (call $loop-fx-lt (local.get ,i) ,(== (Imm 0))))
-       (if (ref.eq (local.get ,done) (global.get $false))
+  (define alias
+    (match core
+      [`((local.set ,x (local.get ,y)) ,_ ,_) (car core)]
+      [_ #f]))
+  (define test (if alias (cdr core) core))
+  (match test
+    [`((local.set ,done (call ,op (local.get ,i) ,limit))
+       (if ,types ... (ref.eq (local.get ,done) (global.get $false))
            (then ,work ...) (else ,_ ...)))
-     (match (statements work)
-       [`(,steps ... (local.set ,(== i) (local.get ,next)) (br ,(== label)))
-        #:when (<= (length steps) 12)
-        (descending-pass (map cadr (take forms (- (length forms) (length core))))
-                         done i steps next)]
-       [_ #f])]
+     #:when (equal? types result)
+     (define bound
+       (match limit
+         [`(local.get ,x)
+          (cond [(not alias) x]
+                [(eq? x (cadr alias)) (cadr (caddr alias))]
+                [else #f])]
+         [`(ref.i31 (i32.const ,(? exact-nonnegative-integer? n)))
+          #:when (and (not alias) (even? n) (<= (arithmetic-shift n -1) most-positive-fixnum))
+          (arithmetic-shift n -1)]
+         [_ #f]))
+     (define down? (and (eq? op '$loop-fx-lt) (equal? bound 0)))
+     (and (or down? (and bound (memq op '($loop-fx-eq $loop-fx-ge))))
+          (match (statements work)
+            [`(,steps ... (br ,(== label)))
+             #:when (<= 1 (length steps) 14)
+             (range-pass (take forms (- (length forms) 2)) done i (and (not down?) bound) steps)]
+            [_ #f]))]
     [_ #f]))
 
-;; descending-worker : list? -> (or/c #f list?)
-;;   Version at most one bounded loop. A failed outer match visits inner
-;;   loops separately. The caller caps the whole worker at 1024 pairs.
-(define (descending-worker f)
-  (define found? #f)
+;; range-worker : list? natural? -> (or/c #f pair?)
+;;   Return the number of versioned loops and the rewritten worker.
+;;   Keep unsuccessful paths shared. The caller bounds even nested scans.
+(define (range-worker f budget)
+  (define count 0)
+  (define upper? #f)
+  (define temps null)
+  ;; private-products : list? -> list?
+  ;;   Preserve the single-definition proof used by guarded arithmetic.
+  ;;   Only rename product locals reset at each iteration, including at
+  ;;   the original loop's exit test. They cannot carry state out or in.
+  (define (private-products fast)
+    (match-define `(loop ,_ ,body ...) (last fast))
+    (define reset (make-hasheq))
+    (define names (make-hasheq))
+    (for ([s (in-list body)]
+          #:break (not (match s [`(local.set ,_ ,(== (Undefined))) #t] [_ #f])))
+      (hash-set! reset (cadr s) #t))
+    (for ([s (in-list body)])
+      (match s
+        [`(local.set ,x (call ,(or '$*/2 '$loop-fx-mul) ,_ ,_))
+         #:when (and (hash-ref reset x #f) (not (hash-has-key? names x)))
+         (define new (string->symbol (format "$range.product.~a" (length temps))))
+         (set! temps (cons new temps))
+         (hash-set! names x new)]
+        [_ (void)]))
+    ;; rename : datum? -> datum?
+    ;;   Substitute only Wasm local operands in the guarded copy.
+    (define (rename w)
+      (match w
+        [`(,(and op (or 'local.get 'local.set)) ,x ,rhs ...)
+         (list* op (hash-ref names x x) (map rename rhs))]
+        [(? pair?) (map rename w)]
+        [_ w]))
+    (if (hash-empty? names) fast (rename fast)))
   ;; walk : datum? -> datum?
-  ;;   Emit the fast path immediately before its unchanged fallback.
+  ;;   Never descend into a newly emitted path or its fallback.
   (define (walk w)
     (cond
-      [(or found? (not (pair? w))) w]
-      [(and (eq? (car w) 'loop) (pair? (cdr w)) (symbol? (cadr w)) (descending-loop w))
-       => (lambda (fast) (set! found? #t) `(block ,fast ,w))]
-      [else (map walk w)]))
+      [(or (= count budget) (not (pair? w))) w]
+      [(and (eq? (car w) 'loop) (pair? (cdr w)) (symbol? (cadr w)))
+       (define result (if (and (pair? (cddr w)) (equal? (caddr w) '(result (ref eq))))
+                          (list (caddr w)) null))
+       (define fast (range-loop w result))
+       (cond
+         [fast
+          (set! count (add1 count))
+          (unless (eq? (cadr (last fast)) '$range.down) (set! upper? #t))
+          `(block ,@result ,(private-products fast) ,w)]
+         [else (visit w)])]
+      [else (visit w)]))
+  ;; visit : list? -> list?
+  ;;   Reuse unchanged list tails and stop immediately at the module cap.
+  (define (visit xs)
+    (cond
+      [(or (= count budget) (null? xs)) xs]
+      [else
+       (define head (walk (car xs)))
+       (define tail (visit (cdr xs)))
+       (if (and (eq? head (car xs)) (eq? tail (cdr xs))) xs (cons head tail))]))
   (match-define `(func ,name ,forms ...) f)
   (define-values (header body)
     (splitf-at forms (lambda (x) (and (pair? x) (memq (car x) '(type param result local))))))
-  (define rewritten (map walk body))
-  (and found?
+  (define rewritten (visit body))
+  (define reserved (append temps '($range.i $range.j $range.a $range.b)))
+  (and (positive? count)
        (not (for/or ([decl (in-list header)])
-              (and (memq (car decl) '(param local)) (memq (cadr decl) '($range.i $range.a $range.b)))))
-       `(func ,name ,@header
-              (local $range.i i32) (local $range.a (ref $Array)) (local $range.b (ref $Array))
-              ,@rewritten)))
+              (and (memq (car decl) '(param local)) (memq (cadr decl) reserved))))
+       (cons count
+             `(func ,name ,@header
+                    ,@(for/list ([x (in-list temps)]) `(local ,x (ref eq)))
+                    (local $range.i i32) ,@(if upper? '((local $range.j i32)) null)
+                    (local $range.a (ref $Array)) (local $range.b (ref $Array))
+                    ,@rewritten))))
+
 
 ;; constructor-width : datum? -> (or/c #f natural?)
 ;;   Recognize a fresh vector made from all parameters in their original order.
@@ -759,18 +852,22 @@
                    ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
       [_ #f]))
   ;; The vector-projection flag also excludes instrumented builds.
-  (define descending-budget
+  (define range-budget
     (if (and loops? products? (hash-ref used '$vector-set! #f)) 2 0))
   (define optimized
     (if (or loops? (positive? budget))
         (for/list ([f (in-list fs)])
-          (or (and (small-worker? f)
+          (define small? (small-worker? f))
+          (or (and small?
                    (or (specialize f)
-                       (and (not (hash-empty? swaps)) (partition-worker f swaps))
-                       (and (positive? descending-budget) (eq? (car f) 'func)
-                            (let ([result (descending-worker f)])
-                              (when result (set! descending-budget (sub1 descending-budget)))
-                              result))))
+                       (and (not (hash-empty? swaps)) (partition-worker f swaps))))
+              ;; A small inner loop can live in a larger worker. Keep the
+              ;; expanded inspection limit local to the bounded range proof.
+              (and (positive? range-budget) (eq? (car f) 'func)
+                   (or small? (small-worker? f 2048))
+                   (let ([r (range-worker f range-budget)])
+                     (when r (set! range-budget (- range-budget (car r))))
+                     (and r (cdr r))))
               f))
         fs))
   (if (hash-empty? regions) optimized (specialize-flonum-results optimized regions fresh-name)))
@@ -869,15 +966,38 @@
     ;; candidate : list? -> (or/c #f list?)
     ;;   Insert assignments between the unit step and parallel update.
     (define (candidate extra)
-      (descending-pass
-       '($tmp) '$test '$i
+      (range-pass
+       `((local.set $tmp ,(Undefined))) '$test '$i #f
        `((local.set $x (call $loop-vector-ref (local.get $src) (local.get $i)))
          (drop (call $loop-vector-set! (local.get $dst) (local.get $i) (local.get $x)))
          (local.set $tmp (call $loop-fx-dec (local.get $i)))
          ,@extra
-         (local.set $next (local.get $tmp)))
-       '$next))
+         (local.set $next (local.get $tmp))
+         (local.set $i (local.get $next)))))
     (check-not-false (candidate null))
     (for ([x '($src $dst $i $tmp)])
       (check-false (candidate `((local.set ,x (local.get $x))))))
     (check-false (candidate '((local.set $tmp (call $step (local.tee $i (local.get $x)))))))))
+
+(module+ test
+  (test-case "range proof rejects stale upper bounds, vector aliases and steps"
+    ;; candidate : list? -> (or/c #f list?)
+    ;;   Copy the upper bound before the test and the step before the back edge.
+    (define (candidate extra)
+      (range-loop
+       `(loop $again (result (ref eq))
+          (local.set $limit (local.get $n))
+          (local.set $done (call $loop-fx-eq (local.get $i) (local.get $limit)))
+          (if (result (ref eq)) (ref.eq (local.get $done) (global.get $false))
+              (then (local.set $x (call $loop-vector-ref (local.get $a) (local.get $i)))
+                    (drop (call $loop-vector-set! (local.get $a) (local.get $i) (local.get $x)))
+                    (local.set $step (call $loop-fx-inc (local.get $i)))
+                    ,@extra
+                    (local.set $next (local.get $step))
+                    (local.set $i (local.get $next))
+                    (br $again))
+              (else (return (local.get $i)))))
+       '((result (ref eq)))))
+    (check-not-false (candidate null))
+    (for ([x '($i $n $a $step)])
+      (check-false (candidate `((local.set ,x (local.get $x))))))))
