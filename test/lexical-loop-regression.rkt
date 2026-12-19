@@ -22,6 +22,32 @@
                  (oversized (sub1 n))))
            (list ,@(for/list ([i (in-range 1100)]) 'x))))
      (list
+      ;; Direct letrec entries. Widen every negative case except narrow so
+      ;; the width guard alone cannot hide a missed escape or non-tail use.
+      (let ([x (record 2)] [y (record 3)] [z (record 4)] [a (record 5)])
+        (list
+         (letrec ([spin (lambda (n acc)
+                          (if (zero? n) acc (spin (sub1 n) (+ acc x y z a))))])
+           (spin (record 20) (record 1)))
+         (letrec ([narrow (lambda (n) (if (zero? n) (+ x y z) (narrow (sub1 n))))])
+           (narrow 4))
+         (letrec ([via-arg (lambda (n f)
+                             (if (zero? n) (list (+ x y z a) (procedure? (f)))
+                                 (via-arg (sub1 n) f)))])
+           (via-arg 3 (lambda () via-arg)))
+         (letrec ([pending-add (lambda (n)
+                                 (if (zero? n) (+ x y z a) (+ 1 (pending-add (sub1 n)))))])
+           (pending-add 5))
+         (letrec ([expose (lambda (n)
+                            (if (zero? n) (list (+ x y z a) (procedure? expose))
+                                (expose (sub1 n))))])
+           (expose 2))
+         (let ([count 0])
+           (letrec ([step (lambda (n)
+                            (if (zero? n) count
+                                (begin (set! count (+ count x y z a)) (step (sub1 n)))))])
+             (step 3)))))
+      log
       ((large #t) 3)
       ;; Parallel updates, left-to-right effects and a pending continuation.
       (+ 10 (let swap ([n 3] [a (record 1)] [b (record 2)])
@@ -100,9 +126,9 @@
                    "--dest" (path->string work) (path->string source))))
          0))
       (define wat (file->string (build-path work "loops.wat")))
-      (for ([name '(swap again change collect two single small bad-step bad-init outer middle inner shadow child)])
+      (for ([name '(spin step swap again change collect two single small bad-step bad-init outer middle inner shadow child)])
         (check-true (regexp-match? (regexp (format "[(]br [$][$]~a[.]" name)) wat) (symbol->string name)))
-      (for ([name '(escape pending bad-arity boundary marked parent rejected saved oversized)])
+      (for ([name '(via-arg narrow pending-add expose escape pending bad-arity boundary marked parent rejected saved oversized)])
         (check-false (regexp-match? (regexp (format "[(]loop [$][$]~a[.]" name)) wat) (symbol->string name)))
       (define output
         (parameterize ([current-directory work])

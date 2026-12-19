@@ -10924,28 +10924,77 @@
     (define size 0)
     (define accepted '())
 
+    ;; Leave small direct bindings available to the existing callback and
+    ;; tail-helper specializations (up to three captures). Estimate width
+    ;; using only direct references, independently of the jump safety proof.
+    ;; Full alpha renaming lets us keep binders for the entire traversal of
+    ;; a candidate. Nested functions get their own traversal and budget.
+    (define locals #f)
+    (define captures #f)
+
+    ;; bound! : variable? -> void?
+    ;;   Exclude a local binding from the width estimate.
+    (define (bound! x)
+      (hash-set! locals (syntax-e (variable-id x)) #t))
+
+    ;; use! : variable? -> void?
+    ;;   Stop collecting names once we have evidence of a wide environment.
+    (define (use! x)
+      (when (and captures (< (hash-count captures) 4))
+        (define id (syntax-e (variable-id x)))
+        (unless (hash-has-key? locals id)
+          (hash-set! captures id #t))))
+
+    ;; visit-bindings : list? list? LFE3-Expr (or/c #f loop-candidate?) -> void?
+    ;;   Only the body inherits the enclosing tail target.
+    (define (visit-bindings groups rhss body tail)
+      (when captures
+        (for* ([xs (in-list groups)] [x (in-list xs)]) (bound! x)))
+      (for-each visit rhss)
+      (visit body tail))
+
+    ;; visit-loop : LFE3-Expr (or/c #f loop-candidate?) variable? list? LFE3-Expr list? boolean? -> void?
+    ;;   Check both named-loop shapes in a single pass. In a direct letrec
+    ;;   entry the function is already in scope in the initial arguments.
+    (define (visit-loop site tail name params body args direct?)
+      (define region (if tail (loop-candidate-region tail) site))
+      (define target (loop-candidate (length params) region #t '()))
+      (define enclosing-locals locals)
+      (define enclosing-captures captures)
+      (unless direct? (for-each visit args))
+      (free-id-table-set! active (variable-id name) target)
+      (when direct?
+        (for-each visit args)
+        (set! locals (make-hasheq))
+        (set! captures (make-hasheq)))
+      (when captures
+        (bound! name)
+        (for-each bound! params))
+      (visit body target)
+      (define profitable? (or (not direct?) (= (hash-count captures) 4)))
+      (set! locals enclosing-locals)
+      (set! captures enclosing-captures)
+      (free-id-table-remove! active (variable-id name))
+      (cond
+        [(and profitable? (loop-candidate-valid? target) (pair? (loop-candidate-jumps target)))
+         (set! accepted (cons (cons site (loop-candidate-jumps target)) accepted))]
+        ;; A surviving lambda is a Wasm function boundary. Propagate this
+        ;; once on unwind so no outer branch can cross the boundary.
+        [tail (set-loop-candidate-valid?! tail #f)]))
+
     ;; visit : LFE3-Expr [loop-candidate? or #f] -> void?
     ;;   Only the final expression of a sequence or binding inherits a tail target.
     (define (visit E [tail #f])
       (set! size (add1 size))
       (nanopass-case (LFE3 Expr) E
+        [(letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) (app ,s ,x0 ,e1 ...))
+         (guard (and (variable=? x x0) (= (length x1) (length e1))))
+         (visit-loop E tail x x1 e e1 #t)]
         [(app ,s (letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) ,x0) ,e1 ...)
          (guard (and (variable=? x x0) (= (length x1) (length e1))))
-         ;; Only a tail-position nest shares a region. A pending operation or
-         ;; ordinary lambda starts a new one, even if an outer label is visible.
-         (define region (if tail (loop-candidate-region tail) E))
-         (define target (loop-candidate (length x1) region #t '()))
-         (for-each visit e1)
-         (free-id-table-set! active (variable-id x) target)
-         (visit e target)
-         (free-id-table-remove! active (variable-id x))
-         (cond
-           [(and (loop-candidate-valid? target) (pair? (loop-candidate-jumps target)))
-            (set! accepted (cons (cons E (loop-candidate-jumps target)) accepted))]
-           ;; A surviving lambda is a Wasm function boundary. Propagate this
-           ;; once on unwind so no outer branch can cross the boundary.
-           [tail (set-loop-candidate-valid?! tail #f)])]
+         (visit-loop E tail x x1 e e1 #f)]
         [(app ,s ,x ,e1 ...)
+         (use! x)
          (define target (lookup x))
          (when target
            (if (and tail
@@ -10960,8 +11009,8 @@
         [(λ ,s ,f ,e)                (inspect-body! e)]
         [(case-lambda ,s ,ab ...)    (for-each visit ab)]
         [(if ,s ,e0 ,e1 ,e2)         (visit e0) (visit e1 tail) (visit e2 tail)]
-        [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (for-each visit e) (visit e0 tail)]
-        [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (for-each visit e) (visit e0 tail)]
+        [(let-values ,s ([(,x ...) ,e] ...) ,e0)    (visit-bindings x e e0 tail)]
+        [(letrec-values ,s ([(,x ...) ,e] ...) ,e0) (visit-bindings x e e0 tail)]
         [(begin ,s ,e0 ,e1 ...)
          (let next ([e e0] [rest e1])
            (if (null? rest)
@@ -10975,7 +11024,7 @@
         [(quote ,s ,d)                (void)]
         [(quote-syntax ,s ,d)         (void)]
         [(top ,s ,x)                  (void)]
-        [,x                           (reject! x)]))
+        [,x                           (use! x) (reject! x)]))
 
     (visit body)
     (when (<= size 1024)
@@ -11256,6 +11305,9 @@
            (or (and (= clause-count 1)
                     (bind-forwarded-rhs s (car x) (car e) (car ce) body))
                `(let-values ,s ([(,x ...) ,ce] ...) ,body)))]
+        [(letrec-values ,s0 ([(,x) (λ ,s1 (formals (,x1 ...)) ,e)]) (app ,s ,x0 ,e1 ...))
+         (guard (hash-ref loop-sites E #f))
+         (Expr*/names e1 (λ (ae) (k `(local-loop ,s ,x ([,x1 ,ae] ...) ,(Expr e id)))))]
         [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
          (define ce (for/list ([rhs (in-list e)]) (RHS s rhs)))
          (with-output-language (LANF Expr)
