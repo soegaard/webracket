@@ -1,7 +1,12 @@
 #lang racket/base
 
 (require racket/list racket/match)
-(provide specialize-result-calls port-location-result-count)
+(provide specialize-result-calls port-location-result-count native-result-count?)
+
+;; native-result-count? : any/c -> boolean?
+;;   Keep the code-generation gates and the producer and binding proofs in sync.
+(define (native-result-count? n)
+  (case n [(2 3 4) #t] [else #f]))
 
 ;; Runtime entries with a matching .results worker. Only normal returns
 ;; count. The public entry still validates and boxes for generic callers.
@@ -11,6 +16,7 @@
 ;; A result summary covers every exit from one scalar entry. The original
 ;; entry still implements the boxed ABI for exports and indirect callers.
 (struct producer (header body width tails))
+;; An immediate values form has no callee and needs no worker or adapter.
 (struct binding (callee width rhs targets))
 
 ;; straight? : datum? [hash?] -> boolean?
@@ -40,7 +46,7 @@
     ;;   Follow exactly the result positions that emit-tail rewrites.
     (define (visit x)
       (match x
-        [`(return (array.new_fixed $Values ,(and n (or 2 3)) ,vs ...))
+        [`(return (array.new_fixed $Values ,(? native-result-count? n) ,vs ...))
          (unless (and (= n (length vs)) (or (not width) (= n width)) (straight? vs))
            (reject #f))
          (set! width n)]
@@ -70,7 +76,7 @@
   (define callers (make-hasheq))
   (define widths (make-hasheq))
   (define pending '())
-  ;; add! : symbol? (or/c 2 3 'unknown) -> void?
+  ;; add! : symbol? (or/c 2 3 4 'unknown) -> void?
   ;;   Invalidate a count when another path disagrees.
   (define (add! name n)
     (define old (hash-ref widths name #f))
@@ -106,7 +112,7 @@
 (define (unpack x widths cache)
   (match x
     [`(block (local.set ,first ,rhs)
-             (local.set ,mv (call $expect-n-values (local.get ,raw) (i32.const ,(and n (or 2 3)))))
+             (local.set ,mv (call $expect-n-values (local.get ,raw) (i32.const ,(? native-result-count? n))))
              ,copies ...)
      #:when (and (eq? first raw) (= n (length copies)))
      (define targets
@@ -118,6 +124,8 @@
           (not (check-duplicates (cons mv targets)))
           (let peel ([v rhs])
             (match v
+              [`(array.new_fixed $Values ,(== n) ,vs ...)
+               (and (= (length vs) n) (straight? vs cache) (binding #f n rhs targets))]
               [`(call ,name ,_ ...)
                (and (eq? n (hash-ref widths name #f)) (binding name n rhs targets))]
               [`(block $anf-rhs-region (result (ref eq)) ,before ... ,end)
@@ -156,9 +164,9 @@
         (define site (unpack x widths cache))
         (when site
           (hash-set! sites x site)
-          (request! (binding-callee site))))
+          (when (binding-callee site) (request! (binding-callee site)))))
       (for-each inspect! x)))
-  ;; A primitive can feed a binding even when there are no local producers.
+  ;; Primitive and immediate results need no local producer.
   (for-each inspect! functions)
   ;; result : natural? -> list?
   ;;   Declare a Wasm result for each tagged value.
@@ -167,6 +175,9 @@
   ;;   Carry all results through the same scoped blocks to the binding.
   (define (emit-rhs v n)
     (match v
+      ;; Leave every value on the stack before assigning any target. This
+      ;; preserves left-to-right evaluation and simultaneous binding.
+      [`(array.new_fixed $Values ,_ ,vs ...) `(block ,(result n) ,@(map rewrite vs))]
       [`(call ,name ,args ...) `(call ,(hash-ref workers name) ,@(map rewrite args))]
       [`(block $anf-rhs-region (result (ref eq)) ,prefix ... ,end)
        `(block $anf-rhs-region ,(result n) ,@(map rewrite prefix) ,(emit-rhs end n))]
@@ -245,6 +256,18 @@
     (define first '(local.set $x (array.get $Values (local.get $mv) (i32.const 0))))
     (define second '(local.set $y (array.get $Values (local.get $mv) (i32.const 1))))
     (define exact `(block ,store ,verify ,first ,second))
+    ;; immediate : datum? -> datum?
+    ;;   Exercise immediate results with the same generated check and copies.
+    (define (immediate rhs)
+      `(block (local.set $x ,rhs) ,verify ,first ,second))
+    (define pair (immediate '(array.new_fixed $Values 2 (local.get $y) (local.get $x))))
+    (check-equal?
+     (specialize-result-calls (list pair) (hasheq))
+     '((block (block (result (ref eq) (ref eq)) (local.get $y) (local.get $x))
+              (local.set $y) (local.set $x))))
+    (for ([rhs '((array.new_fixed $Values 3 (local.get $x) (local.get $y) (local.get $z))
+                 (array.new_fixed $Values 2 (br 0) (local.get $x)))])
+      (check-false (unpack (immediate rhs) (hasheq) (make-hasheq))))
     (check-true (binding? (unpack exact (hasheq '$pair 2) (make-hasheq))))
     (check-false (unpack exact (hasheq '$pair 3) (make-hasheq)))
     (for ([bad (list `(block ,store ,verify ,first)

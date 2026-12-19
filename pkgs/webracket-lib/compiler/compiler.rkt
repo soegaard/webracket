@@ -20464,7 +20464,7 @@
     ;;   Share only the empty result bundle. It has no writable slots and is
     ;;   unpacked by the receiver, so it never escapes as a Racket value.
     (define (generated-values-array n values)
-      (when (memv n '(2 3)) (set! fixed-results? #t))
+      (when (native-result-count? n) (set! fixed-results? #t))
       (cond
         [(and (zero? n) (not preserve-allocation-probes?))
          (set! needs-empty-values? #t)
@@ -22279,7 +22279,7 @@
              ; Reuse x0 for the raw result, then unpack the validated $Values.
              [(list x0 x1 ...)  (define mv (emit-fresh-local 'mv  '(ref null $Values)))
                                 (define n  (length (cons x0 x1)))
-                                (when (memv n '(2 3)) (set! fixed-receiver? #t))
+                                (when (native-result-count? n) (set! fixed-receiver? #t))
                                  `(block ,(CExpr ce x0 <stat>)
                                          ,(Store! mv `(call $expect-n-values ,(Reference x0) (i32.const ,n)))
                                          ,@(for/list ([x (cons x0 x1)]

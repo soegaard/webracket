@@ -149,6 +149,31 @@
         (define wat (check-program work "pair" program))
         (check-regexp-match #rx"[(]func [$]label[.][^ ]+[.]results " wat)
         (void (check-program work "pair-combined" program #f)))
+      (test-case "immediate results evaluate once in order before simultaneous binding"
+        (define program
+          '(let ([seen '()] [x 17])
+             (define (record v) (set! seen (cons v seen)) v)
+             (let-values ([(x y) (values (record 1) (record x))])
+               (list x y seen))))
+        (define wat (check-program work "immediate-pair" program))
+        (check-false (regexp-match? #rx"[(]array.new_fixed [$]Values 2 " wat))
+        (check-false (regexp-match? #rx"[(]call [$]expect-n-values " wat)))
+      (test-case "four values cross a scoped call and keep the generic adapter"
+        (define program
+          '(let ()
+             (define (four x) (values x (+ x 1) (+ x 2) (+ x 3)))
+             (define (run x)
+               (let-values ([(a b c d) (four (+ x 1))])
+                 (list d b c a)))
+             (list (run 6) (call-with-values (lambda () (four 10)) list))))
+        (define wat (check-program work "four" program))
+        (check-regexp-match #rx"[(]func [$]label[.][^ ]+[.]results " wat)
+        (check-equal? (length (regexp-match* #rx"[(]array.new_fixed [$]Values 4 " wat)) 1)
+        (check-false (regexp-match? #rx"[(]call [$]expect-n-values " wat)))
+      (test-case "immediate result counts must match exactly"
+        (void (check-program work "immediate-count"
+                '(with-handlers ([exn:fail:contract:arity? (lambda (e) 'wrong-count)])
+                   (let-values ([(a b) (values 1 2 3 4)]) (list a b))))))
       (test-case "mixed return widths keep generic checks"
         (define program
           '(let ()
