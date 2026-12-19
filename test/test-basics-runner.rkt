@@ -94,6 +94,7 @@
    (make-no-stdlib-result-tree-fixture "test/test-impersonator-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-ffi-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-values-errors.rkt")
+   (make-no-stdlib-result-tree-fixture "test/test-port-character-input.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-port-input-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-port-output-errors.rkt")
    (make-no-stdlib-result-tree-fixture "test/test-lock-errors.rkt")

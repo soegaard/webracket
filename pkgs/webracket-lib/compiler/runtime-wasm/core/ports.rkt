@@ -2860,6 +2860,18 @@
            (param $source-name  (ref eq)) ;; optional any/c, passed to special producers in full Racket
            (result              (ref eq))
 
+           ;; String ports cannot produce specials. A closure's immutable arity
+           ;; field can prove the unary contract without resolving a delegate.
+           ;; Other procedure representations still need the general check.
+           (if (i32.and (ref.test (ref $InputStringPort) (local.get $in))
+                        (ref.test (ref $Closure) (local.get $special-wrap)))
+               (then
+                (if (ref.eq (struct.get $ProcedureInfo $arity
+                                        (struct.get $Procedure $info
+                                                    (ref.cast (ref $Closure) (local.get $special-wrap))))
+                            (ref.i31 (i32.const 2))) ;; tagged arity 1
+                    (then (return_call $read-char (local.get $in))))))
+
            (if (i32.and (i32.eqz (ref.eq (local.get $in) (global.get $missing)))
                         (i32.eqz (call $input-port-like?/i32 (local.get $in))))
                (then (call $raise-argument-error1
@@ -4652,6 +4664,13 @@
            (param $special-wrap (ref eq)) ;; optional procedure-or-false-or-special?, validated but ignored until special values exist
            (param $source-name  (ref eq)) ;; optional any/c, passed to special producers in full Racket
            (result              (ref eq))
+
+           ;; The reader peeks at offset zero with the 'special sentinel.
+           ;; These tests establish all three contracts. peek-char checks closed ports.
+           (if (i32.and (ref.test (ref $InputStringPort) (local.get $in))
+                        (i32.and (ref.eq (local.get $skip) (ref.i31 (i32.const 0)))
+                                 (ref.eq (local.get $special-wrap) (global.get $symbol:special))))
+               (then (return_call $peek-char (local.get $in) (local.get $skip))))
 
            (if (i32.and (i32.eqz (ref.eq (local.get $in) (global.get $missing)))
                         (i32.eqz (call $input-port-like?/i32 (local.get $in))))
