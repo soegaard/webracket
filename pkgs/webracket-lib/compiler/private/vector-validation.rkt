@@ -3,7 +3,8 @@
 ;; Facts for direct, local vector accesses in folded Wasm. A token names a
 ;; value, never the contents of the array. Even a call that mutates a vector
 ;; cannot rebind the caller's locals or change an array's length.
-(require racket/list racket/match)
+(require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
+(provide share-vector-validation)
 
 ;; A separate record per occurrence matters when instruction trees share
 ;; subexpressions. Sources point to the first dominating check on this path.
@@ -153,6 +154,92 @@
   (define marked (sequence body))
   (values marked (reverse sites)))
 
+;; validation-locals-available? : list? -> boolean?
+;;   Refuse functions that already use the scratch namespace.
+(define (validation-locals-available? head)
+  (not (for/or ([h head])
+         (and (memq (car h) '(param local)) (symbol? (cadr h))
+              (regexp-match? #rx"^[$]sv[.]" (symbol->string (cadr h)))))))
+
+;; emit-access : access? procedure? -> datum?
+;;   Reuse validation, never element values. Each failure invokes the original
+;;   helper at its original execution point with the original operands.
+(define (emit-access site slot)
+  (match-define `(call ,_ ,v ,i ,args ...) (access-expr site))
+  (define array-source (access-array-source site))
+  (define index-source (access-index-source site))
+  (define array-name (slot 'a (or array-source site) '(ref null $Array)))
+  (define array `(ref.as_non_null (local.get ,array-name)))
+  (define index-name (and (box? (access-index site)) (slot 'i (or index-source site) 'i32)))
+  (define index (if index-name `(local.get ,index-name) i))
+  (define vec `(ref.cast (ref $Vector) ,v))
+  `(block $sv.done (result (ref eq))
+     (block $sv.fail
+       ;; The backing field, array length and immutability flag cannot change.
+       ;; Save the array before an index guard can take a returning slow path.
+       ,@(if array-source null
+             `((br_if $sv.fail (i32.eqz (ref.test (ref $Vector) ,v)))
+               (local.set ,array-name (struct.get $Vector $arr ,vec))))
+       ,@(if (or index-source (not index-name)) null
+             `((br_if $sv.fail (i32.eqz (ref.test (ref i31) ,i)))
+               (br_if $sv.fail (i32.and (local.tee ,index-name (i31.get_s (ref.cast (ref i31) ,i)))
+                                        (i32.const 1)))
+               (local.set ,index-name (i32.shr_s ,index (i32.const ,fixnum-shift)))))
+       ,@(if (and (access-write? site) (not (access-mutable? site)))
+             `((br_if $sv.fail (struct.get $Vector $immutable ,vec))) null)
+       ,@(cond
+           [(not (access-in-bounds? site))
+            `((br_if $sv.fail (i32.ge_u ,index (array.len ,array))))]
+           [index-name `((br_if $sv.fail (i32.lt_s ,index (i32.const 0))))]
+           [else null])
+       ,@(if (access-write? site)
+             `((array.set $Array ,array ,index ,@args)
+               (br $sv.done (global.get $void)))
+             `((br $sv.done (array.get $Array ,array ,index)))))
+     ;; A bignum index can succeed in the helper. Invalidate the cached
+     ;; conversion even when the subsequent bounds check would be redundant.
+     ,@(if (access-save-index? site) `((local.set ,index-name (i32.const -1))) null)
+     ,(access-expr site)))
+
+;; lower-validation : list? -> (values list? list?)
+;;   Allocate scratch locals only at selected sites and retain other calls.
+(define (lower-validation marked)
+  (define scratch null)
+  ;; slot : symbol? access? datum? -> symbol?
+  ;;   Share a slot between a proof and all its dominated uses.
+  (define (slot prefix source type)
+    (define name (string->symbol (format "$sv.~a~a" prefix (access-number source))))
+    (unless (assq name scratch) (set! scratch (cons (list name type) scratch)))
+    name)
+  ;; lower : datum? -> datum?
+  ;;   Replace markers without revisiting emitted code.
+  (define (lower e)
+    (cond
+      [(access? e) (if (selected? e) (emit-access e slot) (access-expr e))]
+      [(pair? e) (map lower e)]
+      [else e]))
+  (define out (map lower marked))
+  (values (for/list ([h scratch]) (cons 'local h)) out))
+
+;; share-vector-validation : list? -> list?
+;;   Process workers after literal-index lowering. Keep helpers for fallbacks.
+(define (share-vector-validation functions)
+  (define remaining 24)
+  (for/list ([f functions])
+    (cond
+      [(or (< remaining 2) (not (eq? (car f) 'func))) f]
+      [else
+       (define-values (head body)
+         (splitf-at (cddr f) (lambda (h) (and (pair? h) (memq (car h) '(param type local export result))))))
+       (define-values (marked sites) (analyze-vector-accesses body))
+       (define size (count selected? sites))
+       (cond
+         [(or (zero? size) (> size remaining) (not (validation-locals-available? head))) f]
+         [else
+          (define-values (scratch out) (lower-validation marked))
+          (set! remaining (- remaining size))
+          `(func ,(cadr f) ,@head ,@scratch ,@out)])])))
+
 (module+ test
   (require rackunit)
   (define read-v '(call $loop-vector-ref (local.get $v) (local.get $i)))
@@ -199,3 +286,33 @@
               '(call $loop-vector-set! (local.get $v) (local.get $i) (call $effect))
               '(return_call $loop-vector-ref (local.get $v) (local.get $i))) null)
     (check-equal? (length (apply analyze (make-list 64 read-v))) 32)))
+
+(module+ test
+  ;; occurrences : datum? symbol? -> exact-nonnegative-integer?
+  ;;   Count checks, element operations and fallbacks in the folded Wasm.
+  (define (occurrences body op)
+    (count (lambda (x) (eq? x op)) (flatten body)))
+  (test-case "bounds and write permission have independent lifetimes"
+    (define worker
+      `(func $worker (loop $again (drop ,read-v) (drop ,write-v)
+                           (call $callback) (drop ,read-v) (drop ,write-v))))
+    (define lowered (car (share-vector-validation (list worker))))
+    (check-equal? (occurrences lowered 'array.len) 1)
+    (check-equal? (occurrences lowered 'i31.get_s) 1)
+    (check-equal? (occurrences lowered 'i32.lt_s) 3)
+    (check-equal? (occurrences lowered '$immutable) 1)
+    (check-equal? (occurrences lowered 'array.get) 2)
+    (check-equal? (occurrences lowered 'array.set) 2)
+    (check-equal? (occurrences lowered '$callback) 1)
+    (check-equal? (occurrences lowered '$loop-vector-ref) 2)
+    (check-equal? (occurrences lowered '$loop-vector-set!) 2))
+  (test-case "a different vector or index still needs a bounds check"
+    (define worker
+      `(func $worker (loop $again (drop ,read-v)
+                           (drop (call $loop-vector-ref (local.get $w) (local.get $i)))
+                           (drop ,read-w)
+                           (drop (call $loop-vector-ref (local.get $v) (local.get $j))))))
+    (define lowered (car (share-vector-validation (list worker))))
+    (check-equal? (occurrences lowered 'array.len) 4)
+    (check-equal? (occurrences lowered '$arr) 2)
+    (check-equal? (occurrences lowered 'i31.get_s) 2)))

@@ -4,7 +4,7 @@
 ;; Nested loops are visited as part of their outermost loop only.
 (require racket/list "vector-loops.rkt" "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
          racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
-         "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
+         "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt" "vector-validation.rkt"
          "pending-calls.rkt" "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
          (only-in "parameters.rkt" current-debug-allocations? current-debug-procedures?)
          (only-in "immediates.rkt" most-negative-fixnum most-positive-fixnum
@@ -642,7 +642,8 @@
     [(or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
      forms]
     [else
-     (define rewritten (cons (map worker functions) (walk-list (cdr forms) #f #f)))
+     (define rewritten (cons (share-vector-validation (map worker functions))
+                             (walk-list (cdr forms) #f #f)))
      ;; Wait until module initializers and entry code have also been visited.
      (for ([name (in-hash-keys live)]) (hash-remove! bypassed name))
      (cond
