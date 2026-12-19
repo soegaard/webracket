@@ -10624,12 +10624,23 @@
       (hash-ref! counts expr
         (lambda ()
           (nanopass-case (LFE3 Expr) expr
+            [(primapp ,s ,pr ,e)
+             (guard (eq? (primitive-symbol pr) 'port-next-location))
+             3]
             [(primapp ,s ,pr ,e ...)
              (guard (eq? (primitive-symbol pr) 'values))
              (length e)]
             [(primapp ,s ,pr ,e (λ ,s1 ,f ,e1))
              (guard (eq? (primitive-symbol pr) 'call-with-values))
              (result-count e1)]
+            ;; Webify gives checked bindings a rest fallback for arity errors.
+            ;; Only the first arm can contribute when the thunk proves its
+            ;; exact arity. Stay within this expression to avoid cycles.
+            [(primapp ,s ,pr (λ ,s1 (formals ()) ,e1)
+                       (case-lambda ,s2 (λ ,s3 (formals (,x ...)) ,e2) ,ab ...))
+             (guard (and (eq? (primitive-symbol pr) 'call-with-values)
+                         (equal? (length x) (result-count e1))))
+             (result-count e2)]
             [(if ,s ,e0 ,e1 ,e2)
              (define n (result-count e1))
              (and n (equal? n (result-count e2)) n)]
@@ -10663,6 +10674,11 @@
     [(letrec-values ,s ([(,x ...) ,e] ...) ,e0)
      (register! x e)
      `(letrec-values ,s ([(,x ...) ,(map Expr e)] ...) ,(Expr e0))]
+    [(primapp ,s ,pr (λ ,s1 (formals ()) ,e1)
+              (case-lambda ,s2 (λ ,s3 (formals (,x ...)) ,e2) ,ab ...))
+     (guard (and (eq? (primitive-symbol pr) 'call-with-values)
+                 (pair? x) (equal? (length x) (producer-count e1))))
+     `(let-values ,s ([(,x ...) ,(Expr e1)]) ,(Expr e2))]
     [(primapp ,s ,pr (λ ,s1 (formals ()) ,e1) (λ ,s2 (formals (,x ...)) ,e2))
      (guard (and (eq? (primitive-symbol pr) 'call-with-values)
                  (pair? x) (equal? (length x) (producer-count e1))))
@@ -10672,11 +10688,12 @@
 (define-pass categorize-applications : LFE2+ (T) -> LFE3 ()
   (definitions
     (define candidates? #f)
-    ;; literal? : LFE3-Expr -> boolean?
-    ;;   Exclude non-literal procedures, including case lambdas.
-    (define (literal? arg)
+    ;; immediate-receiver? : LFE3-Expr -> boolean?
+    ;;   Limit the binding pass to literal receivers with a fixed first arm.
+    (define (immediate-receiver? arg)
       (nanopass-case (LFE3 Expr) arg
-        [(λ ,s ,f ,e) #t]
+        [(λ ,s (formals (,x ...)) ,e) #t]
+        [(case-lambda ,s (λ ,s1 (formals (,x ...)) ,e) ,ab ...) #t]
         [else #f]))
     ;; literal-integer : LFE3-Expr -> (or/c exact-integer? #f)
     ;;   Extract an exact integer without evaluating the operand.
@@ -10704,7 +10721,10 @@
       (define op (primitive-symbol x))
       (define folded (and (eq? op 'expt) (bounded-power args)))
       (when (and (eq? op 'call-with-values)
-                 (= (length args) 2) (andmap literal? args))
+                 (= (length args) 2)
+                 (nanopass-case (LFE3 Expr) (car args)
+                   [(λ ,s (formals ()) ,e) (immediate-receiver? (cadr args))]
+                   [else #f]))
         (set! candidates? #t))
       (with-output-language (LFE3 Expr)
         (if folded

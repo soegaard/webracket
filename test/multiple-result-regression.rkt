@@ -47,7 +47,44 @@
                    (collect (lambda () (values 'a 'b)) cons))))
         (void (check-program work "dynamic" program))
         (define wat (check-program work "combined" program #f))
-        (check-regexp-match #rx"[(]global.get [$]cwv-empty-args[)]" wat))
+        (check-regexp-match #rx"[(]global.get [$]runtime-empty-args[)]" wat))
+      (test-case "fixed first arms expose bindings through a local location helper"
+        (define program
+          '(let ([in (open-input-string "abc")])
+             (define (location in adjust?)
+               (if adjust?
+                   (call-with-values (lambda () (port-next-location in))
+                     (case-lambda
+                       [(line col pos) (values line col (+ pos 1))]
+                       [args (error 'wrong-arity)]))
+                   (port-next-location in)))
+             (define (get adjust?)
+               (call-with-values (lambda () (location in adjust?))
+                 (case-lambda
+                   [(line col pos) (list pos col line)]
+                   [args (error 'wrong-arity)])))
+             (port-count-lines! in)
+             (read-char in)
+             (list (get #f) (get #t))))
+        (define wat (check-program work "location-binding" program))
+        (check-false (regexp-match? #rx"[(](return_)?call [$]call-with-values " wat)))
+      (test-case "case receivers preserve first match, fallback and uncertain counts"
+        (define program
+          '(let ()
+             (define (vary x) (if x (values 1 2) (values 1 2 3)))
+             (define (run x)
+               (call-with-values (lambda () (vary x))
+                 (case-lambda [(a b) (+ a b)] [args args])))
+             (list (run #t) (run #f)
+                   (call-with-values (lambda () (values 1 2))
+                     (case-lambda [args 'first] [(a b) 'wrong]))
+                   (call-with-values (lambda () (values 3 4))
+                     (case-lambda [(a b c) 'wrong] [args args]))
+                   (let ([port-next-location (lambda (p) (values p p))])
+                     (call-with-values (lambda () (port-next-location 9))
+                       (case-lambda [(a b c) 'wrong] [args args]))))))
+        (define wat (check-program work "case-fallback" program))
+        (check-regexp-match #rx"[(](return_)?call [$]call-with-values " wat))
       (test-case "immediate receivers preserve scope, mutation and evaluation order"
         (define program
           '(let ([seen '()] [x 17])
