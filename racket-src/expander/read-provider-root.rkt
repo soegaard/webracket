@@ -9,12 +9,22 @@
 
 (require (prefix-in raw: "read/main.rkt"))
 
+;; webify-try-short-decimal : input-port? -> (or/c flonum? #f)
+;;   Native Racket always uses the ordinary reader. Webify supplies the
+;;   private, non-consuming-on-failure Wasm probe for this binding.
+(define (webify-try-short-decimal in) #f)
+
 ;; webify-expander-read : [input-port?] -> any/c
 ;;   Read a datum from the supplied port, defaulting to the current input port.
 (define (webify-expander-read [in (current-input-port)])
   (unless (input-port? in)
     (raise-argument-error 'read "input-port?" in))
-  (raw:read in))
+  (or (and (not (raw:current-readtable))
+           (not (raw:read-cdot))
+           (raw:read-decimal-as-inexact)
+           (not (raw:read-single-flonum))
+           (webify-try-short-decimal in))
+      (raw:read in)))
 
 (define webify-expander-read-language raw:read-language)
 (define webify-expander-current-readtable raw:current-readtable)

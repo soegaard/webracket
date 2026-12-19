@@ -190,7 +190,7 @@
 ;;   Record the direct entry points of helpers without a first-class descriptor.
 (define primitive-direct-only-arity-groups
   '([0 $Prim0 make-empty-hasheq]
-    [1 $Prim1 alt-reverse boxed fasl->s-exp raise-unbound-variable-reference unboxed]
+    [1 $Prim1 alt-reverse boxed fasl->s-exp raise-unbound-variable-reference unboxed webify-try-short-decimal]
     [2 $Prim2 initialize-boxed! namespace-variable-value-simple set-boxed!
      string-drop string-drop-right string-take string-take-right string-trim-left string-trim-right]
     [4 $Prim4 webify-make-parameter]

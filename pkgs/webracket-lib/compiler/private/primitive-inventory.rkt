@@ -184,6 +184,7 @@
 
 
     [webify-make-parameter #f direct-only]
+    [webify-try-short-decimal #f direct-only]
     [boxed #f direct-only] ; used by assignment elimination
     [unboxed #f direct-only] ; used by assignment elimination
     [set-boxed! #f direct-only] ; used by assignment elimination

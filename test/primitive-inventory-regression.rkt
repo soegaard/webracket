@@ -86,7 +86,7 @@
       (seteq 'alt-reverse 'arity-at-least 'boxed 'boxed? 'denominator 'error 'format 'fprintf
              'inclusive-range 'initialize-boxed! 'make-reader-graph 'non-empty-string? 'numerator
              'raise-unbound-variable-reference 'read-bytes-line 'regexp-match-positions
-             'set-boxed! 'unboxed 'webify-make-parameter))
+             'set-boxed! 'unboxed 'webify-make-parameter 'webify-try-short-decimal))
     (check-false (check-duplicates runtime-primitive-symbol-names eq?))
     (check-equal? runtime-primitive-symbol-names kernel-primitive-names)
     (check-equal? (set-subtract kernel registration) compatibility)

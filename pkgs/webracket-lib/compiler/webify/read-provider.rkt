@@ -243,7 +243,18 @@
            "expander/read demod failed with status ~a\n~a"
            status
            output))
-  (call-with-input-file out-rktl read))
+  ;; Leave the private scanner free for the compiler, just like other
+  ;; runtime primitives. Only remove the provider's top-level host stub.
+  (define lk (call-with-input-file out-rktl read))
+  (define body (cdddr lk))
+  ;; host-stub? : datum? -> boolean?
+  ;;   Identify the one private binding supplied by the portable reader.
+  (define (host-stub? form)
+    (and (pair? form) (eq? (car form) 'define-values)
+         (equal? (cadr form) '(webify-try-short-decimal))))
+  (unless (= (count host-stub? body) 1)
+    (error 'webify-read-linklet "missing or ambiguous short decimal host binding"))
+  (append (take lk 3) (filter-not host-stub? body)))
 
 ;; webify-read-private-cell-symbol : symbol? -> symbol?
 ;;   Private top-level cell used to publish provider exports safely.

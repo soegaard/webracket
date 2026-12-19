@@ -54,6 +54,7 @@
     set-boxed!          ; assignment boxes
     initialize-boxed!   ; letrec initialization boxes
     webify-make-parameter
+    webify-try-short-decimal
     boxed
     unboxed
 

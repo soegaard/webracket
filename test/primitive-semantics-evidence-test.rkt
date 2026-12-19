@@ -402,7 +402,7 @@
       (check-true (old:primitive-inline-spec-covers-arity? inline arity) label))))
 
 (test-case "direct-only arities agree with the helper parameters and optional padding"
-  (check-equal? (length primitive-direct-only-arity-names) 18)
+  (check-equal? (length primitive-direct-only-arity-names) 19)
   (check-equal? (runtime-described-primitives primitive-direct-only-arity-names) '())
   (for* ([group (in-list primitive-direct-only-arity-groups)] [name (in-list (cddr group))])
     (define label (symbol->string name))
@@ -441,7 +441,7 @@
       (check-true (old:primitive-inline-spec-covers-arity? inline arity) label))))
 
 (test-case "the metadata table covers every registered compiler primitive"
-  (check-equal? (length primitive-arity-only-names) 649)
+  (check-equal? (length primitive-arity-only-names) 650)
   (check-equal? (sort (map primitive-semantics-name primitive-semantics-entries) symbol<?)
                 (sort (remove-duplicates old:primitives) symbol<?)))
 

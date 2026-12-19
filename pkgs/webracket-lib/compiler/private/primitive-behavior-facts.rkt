@@ -88,6 +88,10 @@
      [signatures [([p mpair] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
+    [(webify-try-short-decimal)
+     [signatures [([in any]) -> (values (or flonum false))]]
+     [effects (read heap) (read ports) (write ports)] [allocation may] [raises may] [termination guaranteed]]
+
     [(webify-make-parameter)
      [signatures [([initial any] [guard any] [name symbol] [realm symbol]) -> (values procedure)]]
      [effects (read heap)] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]

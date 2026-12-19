@@ -97,6 +97,39 @@
                         (eqv? (read p) 0.01)))
                "(#t #t #t #t #t)")
        provider)
+      ;; The portable host stub also produces correct answers, so verify
+      ;; that the staged reader calls the actual scanner.
+      (check-true
+       (string-contains?
+        (file->string (path-replace-extension (build-path work provider) #".compact.wat"))
+        "call $webify-try-short-decimal "))
+      (check-equal?
+       (build! "decimal-position"
+               '(let ([p (open-input-string " \r\n\t-0.0 1.2e3 1.25x +12.3456")])
+                  (port-count-lines! p)
+                  (define z (read p))
+                  (define-values (line column position) (port-next-location p))
+                  (list (eqv? z -0.0) line column position
+                        (eqv? (peek-char p) #\space)
+                        (eqv? (read p) 1200.0)
+                        (eq? (read p) '1.25x)
+                        (eqv? (read p) 12.3456)
+                        (eof-object? (read p))))
+               "(#t 2 12 8 #t #t #t #t #t)")
+       provider)
+      (check-equal?
+       (build! "decimal-fallback"
+               '(let ([p (open-input-string
+                          "1.25λ 0.125;skip\n 1.2345678 1.2|x| 1.0(2) 32.0")])
+                  (list (eq? (read p) '1.25λ)
+                        (eqv? (read p) 0.125)
+                        (eqv? (read p) 1.2345678)
+                        (eq? (read p) '1.2x)
+                        (eqv? (read p) 1.0)
+                        (equal? (read p) '(2))
+                        (eqv? (read p) 32.0)))
+               "(#t #t #t #t #t #t #t)")
+       provider)
       (check-equal?
        (build! "symbols"
                '(let ([p (open-input-string "(alpha i A1 |123| #xface 1e2)")])

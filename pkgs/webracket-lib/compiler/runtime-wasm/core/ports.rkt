@@ -270,6 +270,7 @@
     $peek-byte/automatic
     $peek-byte/custom
     $read-byte
+    $webify-try-short-decimal
     $read-char
     $check-read-special-wrap/who
     $raise-port-bytes-index-expected
@@ -354,7 +355,8 @@
 ;;   Preserve the runtime emission order for byte and character input helpers.
 (define port-byte-char-runtime-only-helper-names
   '($read-byte
-    $read-char))
+    $read-char
+    $webify-try-short-decimal))
 
 ;; port-byte-char-special-runtime-only-helper-names : (listof symbol?)
 ;;   Preserve the runtime emission order for byte and character special input helpers.
@@ -2769,6 +2771,82 @@
            (struct.set $InputStringPort $utf8-accum (local.get $sp) (local.get $accum))
            ;; Return the read byte as a fixnum.
            (ref.i31 (i32.shl (local.get $byte) (i32.const 1))))
+
+    ;; webify-try-short-decimal : input-port? -> (or/c flonum? #f)
+    ;;   Probe a bounded ASCII token without moving the port on a miss.
+    ;;   The reader provider checks the readtable and numeric mode first.
+    ;;   Keep the grammar in sync with expander/read/webracket-fast.rkt.
+    '(func $webify-try-short-decimal (type $Prim1)
+           (param $in (ref eq)) ;; input port
+           (result (ref eq))
+           (local $port (ref $InputStringPort))
+           (local $bytes (ref $I8Array))
+           (local $start i32)
+           (local $pos i32)
+           (local $end i32)
+           (local $ch i32)
+           (local $negative i32)
+           (local $width i32)
+           (local $digit i32)
+           (local $number i32)
+           (local $scale i32)
+           (local $value f64)
+           (block $miss
+             (br_if $miss (i32.eqz (ref.test (ref $InputStringPort) (local.get $in))))
+             (local.set $port (ref.cast (ref $InputStringPort) (local.get $in)))
+             (br_if $miss (struct.get $InputStringPort $closed (local.get $port)))
+             (br_if $miss (struct.get $InputStringPort $utf8-len (local.get $port)))
+             (br_if $miss (i32.eqz (ref.eq (struct.get $InputStringPort $read-handler (local.get $port))
+                                          (global.get $false))))
+             (local.set $bytes (struct.get $Bytes $bs (struct.get $InputStringPort $bytes (local.get $port))))
+             (local.set $end (struct.get $InputStringPort $len (local.get $port)))
+             (local.set $start (struct.get $InputStringPort $idx (local.get $port)))
+             (local.set $pos (local.get $start))
+             ;; Bound speculative whitespace work, including at EOF.
+             (loop $spaces
+               (br_if $miss (i32.ge_u (local.get $pos) (local.get $end)))
+               (br_if $miss (i32.ge_u (i32.sub (local.get $pos) (local.get $start)) (i32.const 32)))
+               (local.set $ch (array.get_u $I8Array (local.get $bytes) (local.get $pos)))
+               (if (i32.or (i32.eq (local.get $ch) (i32.const 32))
+                           (i32.le_u (i32.sub (local.get $ch) (i32.const 9)) (i32.const 4)))
+                   (then (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+                         (br $spaces))))
+             (local.set $negative (i32.eq (local.get $ch) (i32.const 45)))
+             (if (i32.or (local.get $negative) (i32.eq (local.get $ch) (i32.const 43)))
+                 (then (local.set $pos (i32.add (local.get $pos) (i32.const 1)))))
+             ;; Scale is zero before the point and one until the first fraction digit.
+             (block $done
+               (loop $digits
+                 (br_if $done (i32.ge_u (local.get $pos) (local.get $end)))
+                 (local.set $ch (array.get_u $I8Array (local.get $bytes) (local.get $pos)))
+                 (br_if $done (i32.or (i32.eq (local.get $ch) (i32.const 32))
+                                      (i32.le_u (i32.sub (local.get $ch) (i32.const 9)) (i32.const 4))))
+                 (br_if $miss (i32.ge_u (local.get $width) (i32.const 8)))
+                 (local.set $digit (i32.sub (local.get $ch) (i32.const 48)))
+                 (if (i32.lt_u (local.get $digit) (i32.const 10))
+                     (then (local.set $number (i32.add (i32.mul (local.get $number) (i32.const 10))
+                                                       (local.get $digit)))
+                           (local.set $scale (i32.mul (local.get $scale) (i32.const 10))))
+                     (else (br_if $miss (i32.ne (local.get $ch) (i32.const 46)))
+                           (br_if $miss (i32.or (local.get $scale) (i32.eqz (local.get $width))))
+                           (local.set $scale (i32.const 1))))
+                 (local.set $width (i32.add (local.get $width) (i32.const 1)))
+                 (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+                 (br $digits)))
+             (br_if $miss (i32.le_u (local.get $scale) (i32.const 1)))
+             ;; At most seven digits. Both operands convert exactly. Negate after
+             ;; division to preserve -0.0 even for a zero significand.
+             (local.set $value (f64.div (f64.convert_i32_u (local.get $number))
+                                        (f64.convert_i32_u (local.get $scale))))
+             (if (local.get $negative) (then (local.set $value (f64.neg (local.get $value)))))
+             ;; Commit through the existing location, CRLF and progress machinery.
+             ;; Leave the delimiter untouched for the next operation.
+             (loop $commit
+               (drop (call $read-char (local.get $in)))
+               (local.set $start (i32.add (local.get $start) (i32.const 1)))
+               (br_if $commit (i32.lt_u (local.get $start) (local.get $pos))))
+             (return (struct.new $Flonum (i32.const 0) (local.get $value))))
+           (global.get $false))
 
     `(func $read-char (type $Prim01)
            (param $in (ref eq)) ;; optional input-port?, default = (current-input-port)

@@ -159,6 +159,36 @@ to the same parameter objects. Run the split reader regression for nested
 overrides, guard rejection, setters and exception restoration. Rebuild
 lowered provider caches when changing the parameter representation.
 
+### 8. Read short decimals before constructing the general configuration
+
+Keep the probe at the ordinary datum entry in
+[read-provider-root.rkt](expander/read-provider-root.rkt). For repeated
+top-level numbers this avoids a configuration, parameter cache, scratch
+string and substring per datum. Moving it into token scanning would still
+pay for setup and would probe nested elements in ordinary source files.
+Leave recursive reads and syntax reads on their existing paths.
+
+The host definition of `webify-try-short-decimal` always declines.
+[Webify](../pkgs/webracket-lib/compiler/webify/read-provider.rkt) removes
+only that top-level definition from the flattened reader linklet so that
+the compiler resolves its calls to the private
+[Wasm port helper](../pkgs/webracket-lib/compiler/runtime-wasm/core/ports.rkt).
+After refreshing, verify the host binding still exists and the split
+provider contains a call to the scanner. The split regression checks both
+the optimization and reader behavior.
+
+The entry checks the current readtable, `read-cdot`, decimal exactness
+and single precision on each call. The Wasm probe requires an open
+string-backed input port with no pending UTF-8 bytes or read handler.
+Skip at most 31 ASCII whitespace characters. Follow the grammar and
+rounding in step 2, requiring ASCII whitespace or EOF after the number.
+Only commit a complete match, using ordinary character reads to preserve
+locations, CRLF handling and port progress. Leave the delimiter unread.
+On failure return false without consuming anything so the original reader
+sees the complete input, including whitespace. Keep the limits in sync
+with `short-decimal` and recheck negative zero, longer tokens, comments,
+symbol suffixes, custom readtables and exactness overrides.
+
 ## Refresh checklist
 
 1. From the WebRacket repository root, save the local reader patch before
