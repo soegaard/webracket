@@ -391,6 +391,21 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "small vector accessors preserve checks, mutation and single evaluation"
+        (define program
+          '(let ()
+             (define (field v) (vector-ref v 2))
+             (define (read-field v)
+               (with-handlers ([exn:fail:contract? (lambda (_) 'caught)])
+                 (list (field v))))
+             (define v (vector 0 1 2))
+             (define count 0)
+             (define (source) (set! count (add1 count)) v)
+             (list (read-field v) (begin (vector-set! v 2 'changed) (read-field v))
+                   (read-field '#(0 1 ok)) (read-field '#(0 1)) (read-field 4)
+                   (field (source)) count)))
+        (define wat (check-program work "guarded-vector-accessor" program))
+        (check-regexp-match #rx"block [$]projection[.]read" wat))
       (test-case "descending vector passes guard both arrays and preserve effects on fallback"
         (define program
           '(let ()

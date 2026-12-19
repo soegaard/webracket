@@ -3,6 +3,7 @@
 ;; Analyze small scalar workers after direct calls have been resolved. All
 ;; emitted code has a checked entry and retains the original generic path.
 (require racket/list racket/match "wasm-utils.rkt" "flonum-results.rkt"
+         (only-in "scalar-calls.rkt" projection-index)
          (only-in "immediates.rkt" most-positive-fixnum fixnum-shift))
 (provide specialize-vector-loops)
 
@@ -450,15 +451,6 @@
        `(func ,name ,@header
               (local $range.i i32) (local $range.a (ref $Array)) (local $range.b (ref $Array))
               ,@rewritten)))
-
-;; projection-index : datum? -> (or/c #f natural?)
-;;   Recognize only a direct, effect-free projection at a small literal index.
-(define (projection-index f)
-  (match f
-    [`(func ,_ (param ,v (ref eq)) (result (ref eq))
-            (return_call $vector-ref (local.get ,v) ,index))
-     (for/first ([i (in-range 4)] #:when (equal? index (Imm i))) i)]
-    [_ #f]))
 
 ;; constructor-width : datum? -> (or/c #f natural?)
 ;;   Recognize a fresh vector made from all parameters in their original order.

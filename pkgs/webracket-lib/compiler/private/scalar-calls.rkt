@@ -1,7 +1,7 @@
 #lang racket/base
 
 (require racket/match "wasm-utils.rkt")
-(provide specialize-scalar-calls)
+(provide specialize-scalar-calls projection-index)
 
 ;; A typed wrapper projects one capture and forwards the remaining arguments
 ;; unchanged. Keep both its checked entry and its addressable scalar entry.
@@ -54,6 +54,30 @@
                 ,@args))]
     [_ #f]))
 
+;; projection-index : datum? -> (or/c #f natural?)
+;;   Recognize only a direct, effect-free projection at a small literal index.
+(define (projection-index f)
+  (match f
+    [`(func ,_ (param ,v (ref eq)) (result (ref eq))
+            (return_call $vector-ref (local.get ,v) ,index))
+     (for/first ([i (in-range 4)] #:when (equal? index (Imm i))) i)]
+    [_ #f]))
+
+;; guarded-projection : natural? list? -> (or/c #f list?)
+;;   Read a stable local at the original call site. A bad type or short
+;;   vector still calls the accessor for its original check and diagnostic.
+(define (guarded-projection idx call)
+  (match call
+    [`(call ,_ (local.get ,v))
+     (define arr `(struct.get $Vector $arr (ref.cast (ref $Vector) (local.get ,v))))
+     `(block $projection.read (result (ref eq))
+        (if (ref.test (ref $Vector) (local.get ,v))
+            (then
+             (if (i32.gt_u (array.len ,arr) (i32.const ,idx))
+                 (then (br $projection.read (array.get $Array ,arr (i32.const ,idx)))))))
+        ,call)]
+    [_ #f]))
+
 ;; specialize-scalar-calls : list? -> list?
 ;;   Index once and fold at most one layer per original call. Neither chase
 ;;   forwarding chains nor revisit new expressions. Share unchanged subtrees.
@@ -61,6 +85,12 @@
   (define transfers
     (for/hasheq ([f (in-list fs)] #:do [(define t (scalar-transfer f))] #:when t)
       (values (cadr f) t)))
+  ;; Reuse the vector analysis's exact accessor shape. A module budget
+  ;; bounds growth even when a getter has many callers.
+  (define projections
+    (for/hasheq ([f (in-list fs)] #:do [(define i (projection-index f))] #:when i)
+      (values (cadr f) i)))
+  (define remaining 6)
   ;; walk : datum? -> datum?
   ;;   Visit actuals before rewriting their enclosing call.
   (define (walk d)
@@ -72,6 +102,11 @@
                 (let ([t (hash-ref transfers (cadr d) #f)])
                   (and t (not (hash-has-key? transfers (transfer-target t)))
                        (forward-call t form))))
+           (and (positive? remaining) (eq? (car d) 'call)
+                (let* ([idx (hash-ref projections (cadr d) #f)]
+                       [fast (and idx (guarded-projection idx form))])
+                  (when fast (set! remaining (sub1 remaining)))
+                  fast))
            form)]))
   ;; walk-list : list? -> list?
   ;;   Rebuild only paths to changed operands.
@@ -82,7 +117,7 @@
        (define a (walk (car xs)))
        (define d (walk-list (cdr xs)))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
-  (if (hash-empty? transfers) fs (walk-list fs)))
+  (if (and (hash-empty? transfers) (hash-empty? projections)) fs (walk-list fs)))
 
 (module+ test
   (require rackunit)
@@ -112,3 +147,29 @@
              (call $probe)
              (return_call $worker (struct.get $Closure1 $free0 (ref.cast (ref $Closure1) (local.get $clos)))
                           (local.get $a)))))))
+
+(module+ test
+  (test-case "guarded projection uses one fallback and bounds code growth"
+    (define getter
+      `(func $get (param $v (ref eq)) (result (ref eq))
+             (return_call $vector-ref (local.get $v) ,(Imm 0))))
+    (define read '(call $get (local.get $v)))
+    (define calls (for/list ([_ (in-range 100)]) read))
+    (define result (specialize-scalar-calls (cons getter calls)))
+    (check-equal? (car result) getter)
+    (check-equal? (length (filter (lambda (x) (eq? (car x) 'block)) result)) 6)
+    (check-equal? (car (reverse (cadr result))) read)
+    (define unchanged
+      (list '(call $get (call $effect)) '(return_call $get (local.get $v))
+            '(call $get) '(ref.func $get) getter))
+    (check-eq? (specialize-scalar-calls unchanged) unchanged))
+  (test-case "accessor recognition rejects nonliteral, out-of-range and effectful reads"
+    (for ([i (list (Imm -1) (Imm 4) '(local.get $v))])
+      (check-false
+       (projection-index
+        `(func $get (param $v (ref eq)) (result (ref eq))
+               (return_call $vector-ref (local.get $v) ,i)))))
+    (check-false
+     (projection-index
+      `(func $get (param $v (ref eq)) (result (ref eq))
+             (call $probe) (return_call $vector-ref (local.get $v) ,(Imm 0)))))))
