@@ -25,6 +25,18 @@
            calls (caadr '(first (second))) (cdar '((a b) c))
            (let ([cadr (lambda (x) x)]) (cadr 42)))))
 
+(define cells
+  '(let ()
+     (define (make-cell x)
+       (values (lambda () x) (lambda (v) (set! x v))))
+     (define-values (get put!) (make-cell 10))
+     (define public (box 7))
+     (list (get) (begin (put! 'changed) (get)) (get)
+           (begin (put! public) (eq? (get) public))
+           (begin (set-box! public 42) (unbox (get)))
+           (with-handlers ([exn:fail:contract? (lambda (_) 'early)])
+             (letrec ([v ((lambda () v))]) v)))))
+
 (module+ test
   (define root (build-path repo "local"))
   (make-directory* root)
@@ -32,7 +44,7 @@
   ;; run : string? -> string?
   ;;   Check compiled results against Racket and return the generated Wasm text.
   (define (run mode)
-    (define program `(list ,predicates ,selectors))
+    (define program `(list ,predicates ,selectors ,cells))
     (define source (build-path work "program.rkt"))
     (write-to-file (list 'format "~s" program) source #:exists 'replace)
     (parameterize ([current-directory repo])
@@ -55,5 +67,8 @@
       (define wat (run "--split-runtime"))
       (check-false (regexp-match? #rx"[(]call [$](number|symbol)[?] " wat))
       (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.][$]cadddr " wat)) 1)
-      (void (run "--no-split-runtime")))
+      (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.][$]unboxed " wat)) 1)
+      (void (run "--no-split-runtime"))
+      (for ([mode '("--debug-allocations" "--debug-procedures")])
+        (check-false (regexp-match? #rx"[(]func [$]fast[.][$]" (run mode)))))
     (lambda () (delete-directory/files work))))

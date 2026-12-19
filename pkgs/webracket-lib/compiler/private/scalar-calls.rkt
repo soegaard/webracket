@@ -139,8 +139,14 @@
 (define (checked-accessor op label)
   (define src '(local.get $arg))
   (define load
-    (for/fold ([x src]) ([field (in-list (hash-ref selector-paths op))])
-      `(struct.get $Pair ,field (br_on_cast_fail $miss (ref eq) (ref $Pair) ,x))))
+    (cond
+      [(eq? op '$unboxed)
+       ;; Read the live compiler cell, including an unsafe-undefined sentinel.
+       ;; The separate initialization check stays at its original site.
+       `(struct.get $Boxed $v (br_on_cast_fail $miss (ref eq) (ref $Boxed) ,src))]
+      [else
+       (for/fold ([x src]) ([field (in-list (hash-ref selector-paths op))])
+         `(struct.get $Pair ,field (br_on_cast_fail $miss (ref eq) (ref $Pair) ,x)))]))
   `(func ,label (param $arg (ref eq)) (result (ref eq))
          (drop (block $miss (result (ref eq)) (return ,load)))
          (return_call ,op ,src)))
@@ -157,8 +163,9 @@
   (define projections
     (for/hasheq ([f (in-list fs)] #:do [(define i (projection-index f))] #:when i)
       (values (cadr f) i)))
-  (define predicates?
-    (or (not used) (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
+  (define simple-primitives?
+    (or (not used) (hash-has-key? used 'unboxed)
+        (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
   (define selectors?
     (and (or (not used) (for/or ([name (in-list selector-names)]) (hash-has-key? used name)))
          (profitable-selectors? fs)))
@@ -167,7 +174,7 @@
   ;;   Share one checked entry per operation, preserving tail calls.
   (define (local-access form)
     (define op (cadr form))
-    (and selectors? (hash-has-key? selector-paths op)
+    (and (or (eq? op '$unboxed) (and selectors? (hash-has-key? selector-paths op)))
          (pair? (cddr form)) (null? (cdddr form))
          (let ([label (hash-ref! accessors op (lambda () (prefixed-symbol "$fast." op)))])
            (list (car form) label (caddr form)))))
@@ -203,7 +210,7 @@
        (define d (walk-list (cdr xs)))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
   (cond
-    [(and (not predicates?) (not selectors?) (hash-empty? transfers) (hash-empty? projections)) fs]
+    [(and (not simple-primitives?) (not selectors?) (hash-empty? transfers) (hash-empty? projections)) fs]
     [else
      (define result (walk-list fs))
      ;; Deterministic order over a fixed set of primitive names.
@@ -298,3 +305,15 @@
     (check-equal? (hash-count selector-paths) 28)
     (check-equal? (specialize-scalar-calls '((return_call $cadr) (ref.func $cadr)))
                   '((return_call $cadr) (ref.func $cadr)))))
+
+(module+ test
+  (test-case "only internal box reads use the checked cell helper"
+    (define unchanged '((call $unbox (local.get $b)) (call $unboxed) (ref.func $unboxed)))
+    (define sites '((call $unboxed (call $cell)) (return_call $unboxed (local.get $b))))
+    (define result (specialize-scalar-calls (append sites unchanged) (hasheq 'unboxed #t)))
+    (check-equal? (last (car result)) '(return_call $unboxed (local.get $arg)))
+    (check-not-false (memq '$Boxed (flatten (car result))))
+    (check-equal? (cdr result)
+                  (append '((call $fast.$unboxed (call $cell))
+                            (return_call $fast.$unboxed (local.get $b)))
+                          unchanged))))
