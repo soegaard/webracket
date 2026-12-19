@@ -151,6 +151,31 @@
          (drop (block $miss (result (ref eq)) (return ,load)))
          (return_call ,op ,src)))
 
+;; One private helper per module with a fused lookup. Both the list spine
+;; and each entry must be pairs. On failure replay the original primitives
+;; on the saved arguments to preserve the distinction between an assq error
+;; and a cdr error on a miss. No user expressions are evaluated twice.
+(define assq-value-helper
+  '(func $fast.assq.value (param $key (ref eq)) (param $xs (ref eq)) (result (ref eq))
+         (local $original (ref eq))
+         (local $cell (ref $Pair))
+         (local $entry (ref $Pair))
+         (local.set $original (local.get $xs))
+         (drop
+          (block $miss (result (ref eq))
+            (loop $search
+              (local.set $cell
+                         (br_on_cast_fail $miss (ref eq) (ref $Pair) (local.get $xs)))
+              (local.set $entry
+                         (br_on_cast_fail $miss (ref eq) (ref $Pair)
+                                          (struct.get $Pair $a (local.get $cell))))
+              (if (ref.eq (local.get $key) (struct.get $Pair $a (local.get $entry)))
+                  (then (return (struct.get $Pair $d (local.get $entry)))))
+              (local.set $xs (struct.get $Pair $d (local.get $cell)))
+              (br $search))
+            (unreachable)))
+         (return_call $cdr (call $assq (local.get $key) (local.get $original)))))
+
 ;; local-read-counts : list? -> hash?
 ;;   Count original local reads once, including uses in nested branches.
 (define (local-read-counts f)
@@ -176,7 +201,7 @@
     (for/hasheq ([f (in-list fs)] #:do [(define i (projection-index f))] #:when i)
       (values (cadr f) i)))
   (define simple-primitives?
-    (or (not used) (hash-has-key? used 'unboxed)
+    (or (not used) (hash-has-key? used 'unboxed) (hash-has-key? used 'assq)
         (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
   (define selectors?
     (and (or (not used) (for/or ([name (in-list selector-names)]) (hash-has-key? used name)))
@@ -201,9 +226,10 @@
          (begin
            (unless reads (set! reads (local-read-counts current-function)))
            (= 1 (hash-ref reads name 0)))))
+  (define needs-assq-value? #f)
   ;; simplify-block : list? -> (or/c #f list?)
-  ;;   Branch directly on the i32 test. Preserve the comparison's polarity
-  ;;   and leave predicates that produce observable Racket values intact.
+  ;;   Fuse adjacent producers and consumers, preserving branch polarity
+  ;;   and the left-to-right evaluation of lookup operands.
   (define (simplify-block form)
     (match form
       [`(block (result (ref eq))
@@ -211,6 +237,11 @@
                                             (global.get $false) ,test)))
                (if (result (ref eq)) (ref.eq (local.get ,x) (global.get $false)) ,yes ,no))
        (and (single-read? x) `(if (result (ref eq)) (i32.eqz ,test) ,yes ,no))]
+      [`(block (result (ref eq))
+               (block (local.set ,x (call $assq ,key ,xs)))
+               (return_call $cdr (local.get ,x)))
+       (set! needs-assq-value? #t)
+       `(return_call $fast.assq.value ,key ,xs)]
       [_ #f]))
   (define remaining 6)
   ;; walk : datum? -> datum?
@@ -255,7 +286,7 @@
      ;; Deterministic order over a fixed set of primitive names.
      (append (for/list ([op (in-list (sort (hash-keys accessors) symbol<?))])
                (checked-accessor op (hash-ref accessors op)))
-             result)]))
+             (if needs-assq-value? (cons assq-value-helper result) result))]))
 
 (module+ test
   (require rackunit racket/list)
@@ -377,3 +408,17 @@
                             (if (result (ref eq)) (ref.eq (local.get $b) (global.get $true))
                                 (then (call $yes)) (else (call $no)))))))
     (check-eq? (specialize-scalar-calls different) different)))
+
+(module+ test
+  (test-case "fused lookup requires a tail cdr of the exact assq result"
+    (define producer '(block (local.set $p (call $assq (call $key) (call $list)))))
+    (define site `(block (result (ref eq)) ,producer (return_call $cdr (local.get $p))))
+    (define fused '(return_call $fast.assq.value (call $key) (call $list)))
+    (define unchanged
+      `((block (result (ref eq)) ,producer (return_call $cdr (local.get $other)))
+        (block (result (ref eq)) ,producer (call $cdr (local.get $p)))
+        (block (result (ref eq)) ,producer (call $effect) (return_call $cdr (local.get $p)))
+        (block (result (ref eq)) ,producer (return_call $car (local.get $p)))))
+    (check-eq? (specialize-scalar-calls unchanged) unchanged)
+    (check-equal? (specialize-scalar-calls (list site site) (hasheq 'assq #t))
+                  (list assq-value-helper fused fused))))

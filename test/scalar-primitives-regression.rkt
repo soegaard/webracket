@@ -29,6 +29,21 @@
            calls (caadr '(first (second))) (cdar '((a b) c))
            (let ([cadr (lambda (x) x)]) (cadr 42)))))
 
+(define lookups
+  '(let ()
+     (define log '())
+     (define (mark tag x) (set! log (cons tag log)) x)
+     (define (lookup k xs) (cdr (assq k xs)))
+     (define (probe xs)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+         (lookup (mark 'key 'a) (mark 'list xs))))
+     (define key (vector 1))
+     (list (map probe '(((a . x) (a . y)) ((b . 0) (a . #f)) ((a . z) . bad)
+                        () ((b . 5)) ((b . 1) . bad) ((b . 1) 3) (4)))
+           log
+           (lookup key (list (cons (vector 1) 'wrong) (cons key 'right)))
+           (let ([assq (lambda (_ xs) (car xs))]) (cdr (assq 'b '((a . 1) (b . 2))))))))
+
 (define cells
   '(let ()
      (define (make-cell x)
@@ -48,7 +63,7 @@
   ;; run : string? -> string?
   ;;   Check compiled results against Racket and return the generated Wasm text.
   (define (run mode)
-    (define program `(list ,predicates ,selectors ,cells))
+    (define program `(list ,predicates ,selectors ,lookups ,cells))
     (define source (build-path work "program.rkt"))
     (write-to-file (list 'format "~s" program) source #:exists 'replace)
     (parameterize ([current-directory repo])
@@ -72,7 +87,9 @@
       (check-false (regexp-match? #rx"[(]call [$](number|symbol)[?] " wat))
       (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.][$]cadddr " wat)) 1)
       (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.][$]unboxed " wat)) 1)
+      (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.]assq[.]value " wat)) 1)
+      (check-true (regexp-match? #rx"return_call [$]fast[.]assq[.]value " wat))
       (void (run "--no-split-runtime"))
       (for ([mode '("--debug-allocations" "--debug-procedures")])
-        (check-false (regexp-match? #rx"[(]func [$]fast[.][$]" (run mode)))))
+        (check-false (regexp-match? #rx"[(]func [$]fast[.]([$]|assq[.]value)" (run mode)))))
     (lambda () (delete-directory/files work))))
