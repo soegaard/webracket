@@ -376,12 +376,26 @@
         [`(global.get ,_) #t]
         [`(ref.i31 (i32.const ,_)) #t]
         [_ #f]))
+    ;; check-branch! : datum? -> void?
+    ;;   Keep conditional work in its original position, including all its
+    ;;   checked accesses. Either arm may execute, so invalidate the origin
+    ;;   of every local written in either arm. No jumps, loops or tees.
+    (define (check-branch! w)
+      (match w
+        [`(local.set ,x ,expr)
+         (assign! x #f)
+         (check-branch! expr)]
+        [`(,(or 'if 'then 'else 'drop 'block 'result 'ref 'ref.eq 'local.get 'global.get
+                'struct.get 'ref.cast 'call 'ref.i31 'i32.const) ,subs ...)
+         (for ([sub (in-list subs)] #:when (pair? sub)) (check-branch! sub))]
+        [_ (miss)]))
     (define updates (if inward? (list i bound) (list i)))
     (when (< (length steps) (length updates)) (miss))
     (define-values (work tail) (split-at-right steps (length updates)))
     (define body
       (for/list ([s (in-list work)])
         (match s
+          [(list* 'if _) (check-branch! s) s]
           [`(local.set ,x ,rhs)
            ;; Late arithmetic may still have the ordinary binary operators.
            (define step
@@ -1041,3 +1055,22 @@
     (check-false (candidate '$loop-fx-inc '$b))
     (check-false (candidate '$loop-fx-dec '$a))
     (check-false (candidate '$loop-fx-dec '$i))))
+
+(module+ test
+  (test-case "conditional work cannot invalidate the range proof or bypass the update"
+    ;; candidate : datum? -> (or/c #f list?)
+    ;;   Place the conditional after the unit step so its writes must kill facts.
+    (define (candidate effect)
+      (range-pass null '$done '$i '$n
+                  `((local.set $x (call $loop-vector-ref (local.get $v) (local.get $i)))
+                    (drop (call $loop-vector-set! (local.get $v) (local.get $i) (local.get $x)))
+                    (local.set $next (call $loop-fx-inc (local.get $i)))
+                    (if (ref.eq (local.get $x) (global.get $false))
+                        (then (drop (global.get $void)))
+                        (else (block ,effect)))
+                    (local.set $i (local.get $next)))))
+    (check-not-false (candidate '(local.set $scratch (local.get $x))))
+    (for ([x '($i $n $v $next)])
+      (check-false (candidate `(local.set ,x (local.get $x)))))
+    (check-false (candidate '(br $again)))
+    (check-false (candidate '(drop (local.tee $next (local.get $i)))))))

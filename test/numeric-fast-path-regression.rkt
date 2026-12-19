@@ -461,6 +461,27 @@
                    (try (vector 1 2) 0 1.0))))
         (define wat (check-program work "range-inward" program))
         (check-regexp-match #rx"loop [$]range[.]inward" wat))
+      (test-case "conditional range work preserves repeated reads, effects and checked accesses"
+        (define program
+          '(let ()
+             (define (toggle v start limit)
+               (define seen 0)
+               (do ([i start (+ i 1)]) ((= i limit) (list seen v))
+                 (vector-set! v i (not (vector-ref v i)))
+                 (when (vector-ref v i)
+                   (set! seen (+ seen (vector-ref v 0))))))
+             (define (try v start limit)
+               (with-handlers ([exn:fail:contract? (lambda (_) (list 'caught v))])
+                 (toggle v start limit)))
+             (list (try (vector 3 #f #t #f) 1 4)
+                   (try (vector 'bad #t) 1 2)
+                   (try (vector 'bad #t #f #t) 1 4)
+                   (try (vector 2 #f) 1 3)
+                   (try '#(2 #f) 1 2)
+                   (try #f 2 2))))
+        (define wat (check-program work "range-branches" program))
+        (check-regexp-match #rx"loop [$]range[.]up" wat)
+        (check-regexp-match #rx"call [$]loop-vector-ref/i32" wat))
       (test-case "descending vector passes guard both arrays and preserve effects on fallback"
         (define program
           '(let ()
