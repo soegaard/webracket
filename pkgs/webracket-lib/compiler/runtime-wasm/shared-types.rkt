@@ -318,6 +318,15 @@
                        (field $name   (ref eq))   ;; $false or a $Symbol
                        (field $info   (ref $ProcedureInfo)))))
 
+          (type $WebifyParameter
+                (sub $Procedure
+                     (struct
+                       (field $hash (mut i32))
+                       (field $name (ref eq))
+                       (field $info (ref $ProcedureInfo))
+                       (field $default (mut (ref eq)))
+                       (field $guard (ref eq)))))
+
           (type $ProcedureInvoker
                 (func (param $proc (ref $Procedure))
                       (param $args (ref $Args))      ; an array of (ref eq)

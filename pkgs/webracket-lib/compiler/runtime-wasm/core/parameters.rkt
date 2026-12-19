@@ -73,6 +73,7 @@
 ;;   Declare symbols used by reader, printer, and compile parameters.
 (define parameter-runtime-symbol-constants
   '(load-on-demand-enabled
+    make-parameter
     call-with-parameterization-primitive-entry
     arg1-name
     arg1-debug-id
@@ -601,6 +602,8 @@
   '($current-parameterization
     $parameterization?
     $parameter?
+    $webify-make-parameter
+    $invoke-webify-parameter
     $reparameterize))
 
 ;; namespace-parameter-helper-names : (listof symbol?)
@@ -1011,12 +1014,13 @@
                (else (global.get $false))))
 
      ;; parameter? : any/c -> boolean?
-     ;;   Recognize the built-in parameter procedures currently modeled by
-     ;;   WebRacket. User-created parameters need make-parameter support.
+     ;;   Recognize built-in and Webify-created parameter procedures.
      (func $parameter? (type $Prim1)
            (param $v (ref eq)) ;; any/c
            (result   (ref eq))
 
+           (if (ref.test (ref $WebifyParameter) (local.get $v))
+               (then (return (global.get $true))))
            ,@(for/list ([name '(current-input-port current-output-port current-error-port)])
                `(if (ref.eq (local.get $v) (global.get ,(parameter-primitive-global name)))
                     (then (return (global.get $true)))))
@@ -1025,6 +1029,57 @@
                (call $reader-printer-policy-parameter?/i32 (local.get $v))
                (then (global.get $true))
                (else (global.get $false))))
+
+     ;; webify-make-parameter : any/c any/c symbol? symbol? -> parameter?
+     ;;   Keep the default unguarded. Only assignments and dynamic bindings run the guard.
+     (func $webify-make-parameter (type $Prim4)
+           (param $initial (ref eq)) ;; default value
+           (param $guard (ref eq))   ;; procedure or #f
+           (param $name (ref eq))    ;; symbol
+           (param $realm (ref eq))   ;; symbol
+           (result (ref eq))
+           (if (i32.eqz (ref.eq (local.get $guard) (global.get $false)))
+               (then
+                (if (i32.eqz (if (result i32) (ref.eq (call $procedure? (local.get $guard)) (global.get $true))
+                                 (then (call $procedure-arity-includes?/checked/i32
+                                             (ref.cast (ref $Procedure) (local.get $guard)) (i32.const 1)))
+                                 (else (i32.const 0))))
+                    (then (call $raise-argument-error1 (global.get $symbol:make-parameter)
+                                (global.get $string:current-print:procedure-arity-1) (local.get $guard))
+                          (unreachable)))))
+           ,@(for/list ([field '($name $realm)])
+               `(if (i32.eqz (ref.test (ref $Symbol) (local.get ,field)))
+                    (then (call $raise-argument-error1 (global.get $symbol:make-parameter)
+                                (global.get $string:symbol?) (local.get ,field))
+                          (unreachable))))
+           (struct.new $WebifyParameter
+                       (i32.const 0) (local.get $name)
+                       (struct.new $ProcedureInfo
+                                   (array.new_fixed $I32Array 2 (i32.const 0) (i32.const 1))
+                                   (local.get $realm) (ref.func $invoke-webify-parameter))
+                       (local.get $initial) (local.get $guard)))
+
+     ;; invoke-webify-parameter : parameter? args -> any/c
+     ;;   Read or write the innermost active binding, falling back to the default.
+     (func $invoke-webify-parameter (type $ProcedureInvoker)
+           (param $proc (ref $Procedure)) ;; Webify parameter
+           (param $args (ref $Args))      ;; zero or one argument
+           (result (ref eq))
+           (local $p (ref $WebifyParameter))
+           (local $v (ref eq))
+           (local.set $p (ref.cast (ref $WebifyParameter) (local.get $proc)))
+           (if (i32.eqz (array.len (local.get $args)))
+               (then (return_call $parameter-value-or-global
+                                  (local.get $p) (struct.get $WebifyParameter $default (local.get $p)))))
+           (if (i32.ne (array.len (local.get $args)) (i32.const 1))
+               (then (call $raise-arity-mismatch/proc (local.get $p) (array.len (local.get $args)))
+                     (unreachable)))
+           (local.set $v (call $guard-parameter-binding (local.get $p)
+                               (array.get $Args (local.get $args) (i32.const 0))))
+           (if (i32.eqz (call $parameterization-set! (global.get $current-parameterization-value)
+                              (local.get $p) (local.get $v)))
+               (then (struct.set $WebifyParameter $default (local.get $p) (local.get $v))))
+           (global.get $void))
 
      ;; reparameterize : any/c -> any/c
      ;;   Bootstrap identity for the extracted expander. The scoped
@@ -1086,6 +1141,20 @@
            (param $param (ref eq)) ;; parameter procedure
            (param $v (ref eq)) ;; proposed value
            (result (ref eq))
+           (local $guard (ref eq))
+           (local $proc (ref $Procedure))
+           (if (ref.test (ref $WebifyParameter) (local.get $param))
+               (then
+                (local.set $guard (struct.get $WebifyParameter $guard
+                                             (ref.cast (ref $WebifyParameter) (local.get $param))))
+                (if (ref.eq (local.get $guard) (global.get $false))
+                    (then (return (local.get $v))))
+                (local.set $proc (ref.cast (ref $Procedure) (local.get $guard)))
+                (return (call $expect-one-value
+                              (call_ref $ProcedureInvoker (local.get $proc)
+                                        (array.new_fixed $Args 1 (local.get $v))
+                                        (struct.get $ProcedureInfo $invoke
+                                                    (struct.get $Procedure $info (local.get $proc))))))))
            (if (call $reader-printer-policy-parameter?/i32 (local.get $param))
                (then (return (call $coerce-boolean-parameter-value (local.get $v)))))
            ,@(typed-parameter-identity-tests

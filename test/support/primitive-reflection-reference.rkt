@@ -53,6 +53,7 @@
     
     set-boxed!          ; assignment boxes
     initialize-boxed!   ; letrec initialization boxes
+    webify-make-parameter
     boxed
     unboxed
 

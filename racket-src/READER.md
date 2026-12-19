@@ -143,6 +143,22 @@ the opener, using the element configuration for indentation and the
 closer name. Verify nested sequences, quoted tokens and malformed input
 after refreshing either file.
 
+### 7. Preserve dynamic reader parameters
+
+Keep the upstream parameter definitions and guards. Webify used to lower
+`make-parameter` to a closure with a private mutable cell. A direct setter
+changed the cell, but `parameterize` installed a different binding, so a
+request for exact decimals could silently read an inexact value. The
+[Webify lowering](../pkgs/webracket-lib/compiler/webify/lower.rkt) now
+creates a parameter procedure that shares the [runtime binding chain](../pkgs/webracket-lib/compiler/runtime-wasm/core/parameters.rkt).
+A write updates the nearest binding or the default. Dynamic bindings and
+writes run the guard, and unwinding restores the enclosing binding.
+
+After a refresh, verify that reader exports and the parser still refer
+to the same parameter objects. Run the split reader regression for nested
+overrides, guard rejection, setters and exception restoration. Rebuild
+lowered provider caches when changing the parameter representation.
+
 ## Refresh checklist
 
 1. From the WebRacket repository root, save the local reader patch before

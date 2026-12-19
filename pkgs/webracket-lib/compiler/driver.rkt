@@ -3750,7 +3750,7 @@
          "io-format-provider-public.rktd"
          "io-format-provider-private.rktd")))
   (define fingerprint
-    `(io-format-lowered-provider-cache 1 ,public-aliases? ,(io-format-source-fingerprint)))
+    `(io-format-lowered-provider-cache 2 ,public-aliases? ,(io-format-source-fingerprint)))
   (define cached (read-provider-cache cache-path fingerprint))
   (cond
     [cached
@@ -3796,7 +3796,7 @@
          "io-print-provider-public.rktd"
          "io-print-provider-private.rktd")))
   (define fingerprint
-    `(io-print-lowered-provider-cache 2 ,public-aliases? ,(io-print-source-fingerprint)))
+    `(io-print-lowered-provider-cache 3 ,public-aliases? ,(io-print-source-fingerprint)))
   (define cached (read-provider-cache cache-path fingerprint))
   (cond
     [cached
@@ -4026,7 +4026,7 @@
   (define cache-path
     (webify-read-syntax-lowered-provider-cache-path runtime-cache-root))
   (define fingerprint
-    `(expander-read-syntax-lowered-provider-cache 1
+    `(expander-read-syntax-lowered-provider-cache 2
                                                   ,(webify-read-syntax-source-fingerprint)))
   (define cached (read-provider-cache cache-path fingerprint))
   (cond
@@ -4081,7 +4081,7 @@
   (define cache-path
     (webify-read-lowered-provider-cache-path runtime-cache-root))
   (define fingerprint
-    `(expander-read-lowered-provider-cache 2
+    `(expander-read-lowered-provider-cache 3
                                            ,public-aliases?
                                            ,webify-read-public-alias-symbols
                                            ,(webify-read-source-fingerprint)))
@@ -4155,7 +4155,7 @@
                  (if public-aliases? "public" "private")
                  cache-context))))
   (define fingerprint
-    `(regexp-lowered-provider-cache 3
+    `(regexp-lowered-provider-cache 4
                                     ,public-aliases?
                                     ,cache-context
                                     ,(io-print-source-fingerprint)

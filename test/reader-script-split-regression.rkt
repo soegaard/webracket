@@ -63,6 +63,30 @@
         (build! "number" '(let () (string->number "123")) "123"))
       (check-not-false other)
       (check-not-equal? other provider)
+      ;; Provider parameters must share the runtime's dynamic binding chain.
+      (check-not-false
+       (build! "reader-parameters"
+               '(let ()
+                  (define mode read-decimal-as-inexact)
+                  (define (number) (read (open-input-string "1.2 ")))
+                  (list (parameter? mode)
+                        (procedure-arity mode)
+                        (parameterize ([mode #f])
+                          (list (number)
+                                (parameterize ([mode 'truthy])
+                                  (list (mode) (number) (begin (mode #f) (number))))
+                                (mode)))
+                        (mode)
+                        (parameterize ([read-single-flonum #t]) (read-single-flonum))
+                        (parameterize ([read-cdot #t]) (number))
+                        (parameterize ([current-readtable (make-readtable #f #\1 #\space #f)])
+                          (number))
+                        (with-handlers ([exn:fail? (lambda (_) (mode))])
+                          (parameterize ([mode #f]) (error 'unwind "failure")))
+                        (with-handlers ([exn:fail? (lambda (_) 'rejected)])
+                          (parameterize ([current-readtable 1]) 'bad))
+                        (number)))
+               "(#t (0 1) (6/5 (#t 1.2 6/5) #f) #t #t (#%dot 1 2) 0.2 #t rejected 1.2)"))
       (check-equal?
        (build! "short-decimals"
                '(let ([p (open-input-string "513.871 -0.0 +999999.9 #e1.25 1e-2")])

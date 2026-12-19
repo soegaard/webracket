@@ -187,33 +187,30 @@
   (simplify v))
 
 ;; lower-simple-parameters : any/c -> any/c
-;;   Lower make-parameter calls to a local mutable closure without parameterize.
+;;   Use runtime parameter identity for direct calls and dynamic bindings.
 (define (lower-simple-parameters v)
   (with-deterministic-gensym
-    (define (parameter-form init guard)
-      (define cell (deterministic-gensym 'parameter-cell))
-      (define guard-var (deterministic-gensym 'parameter-guard))
-      (define value (deterministic-gensym 'parameter-value))
-      `(let ([,cell ,init]
-             [,guard-var ,guard])
-         (case-lambda
-           [() ,cell]
-           [(,value)
-            (set! ,cell (if ,guard-var (,guard-var ,value) ,value))
-            (void)])))
+    (define constructor 'webify-make-parameter)
 
+    ;; parameter-form : datum? datum? datum? datum? -> datum?
+    ;;   Preserve evaluation order and provide defaults for omitted arguments.
+    (define (parameter-form init [guard #f] [name ''parameter-procedure] [realm ''racket])
+      `(,constructor ,(lower init) ,(lower guard) ,(lower name) ,(lower realm)))
+
+    ;; lower : datum? -> datum?
+    ;;   Rewrite direct constructor calls in the staged module.
     (define (lower v)
       (reannotate
        v
        (match v
        [`(make-parameter ,init)
-        (parameter-form (lower init) #f)]
+        (parameter-form init)]
        [`(make-parameter ,init ,guard)
-        (parameter-form (lower init) (lower guard))]
-       [`(make-parameter ,init ,guard ,_name)
-        (parameter-form (lower init) (lower guard))]
-       [`(make-parameter ,init ,guard ,_name ,_realm)
-        (parameter-form (lower init) (lower guard))]
+        (parameter-form init guard)]
+       [`(make-parameter ,init ,guard ,name)
+        (parameter-form init guard name)]
+       [`(make-parameter ,init ,guard ,name ,realm)
+        (parameter-form init guard name realm)]
        [`(lambda ,formals . ,body)
         `(lambda ,formals . ,(lower-list body))]
        [`(case-lambda [,formalss . ,bodyss] ...)

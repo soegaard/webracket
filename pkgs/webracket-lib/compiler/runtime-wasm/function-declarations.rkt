@@ -25,6 +25,7 @@
     (ref.func $equal+hash-recur/hash)             ; closure body
     (ref.func $equal+hash-recur/hash-always)      ; closure body
     (ref.func $invoke-struct)
+    (ref.func $invoke-webify-parameter)
     (ref.func $invoke-kernel-exn-struct)
     (ref.func $invoke-reduced-procedure)
     (ref.func $invoke-composed-procedure)

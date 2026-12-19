@@ -193,6 +193,7 @@
     [1 $Prim1 alt-reverse boxed fasl->s-exp raise-unbound-variable-reference unboxed]
     [2 $Prim2 initialize-boxed! namespace-variable-value-simple set-boxed!
      string-drop string-drop-right string-take string-take-right string-trim-left string-trim-right]
+    [4 $Prim4 webify-make-parameter]
     [(1 2) $Prim2 s-exp->fasl]
     [(2 3) $Prim23 inclusive-range]))
 

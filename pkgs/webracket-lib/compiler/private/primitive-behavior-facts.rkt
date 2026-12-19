@@ -88,6 +88,10 @@
      [signatures [([p mpair] [v any]) -> (values void)]]
      [effects (write heap)] [allocation none] [raises checks-only] [termination guaranteed]]
 
+    [(webify-make-parameter)
+     [signatures [([initial any] [guard any] [name symbol] [realm symbol]) -> (values procedure)]]
+     [effects (read heap)] [allocation (fresh mutable)] [raises checks-only] [termination guaranteed]]
+
     ;; Assignment conversion passes a single operand to each constructor
     ;; and write. Reading the cell returns that value, including any
     ;; letrec placeholder. Initialization guards still run separately.
