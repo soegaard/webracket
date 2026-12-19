@@ -95,6 +95,56 @@
      `(select (result (ref eq)) (global.get $true) (global.get $false) ,test)]
     [_ #f]))
 
+;; Derive the right-to-left field paths once for Racket's 28 selectors.
+(define selector-names
+  '(caar cadr cdar cddr caaar caadr cadar caddr cdaar cdadr cddar cdddr
+    caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
+    cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
+(define selector-paths
+  (for/hasheq ([name (in-list selector-names)])
+    (define s (symbol->string name))
+    (values ($ name)
+            (for/list ([i (in-range (- (string-length s) 2) 0 -1)])
+              (if (char=? (string-ref s i) #\a) '$a '$d)))))
+
+;; profitable-selectors? : list? -> boolean?
+;;   Skip modules where only loop-free leaves use selectors in non-tail
+;;   position. Stop at the first qualifying function. Never follow a call.
+(define (profitable-selectors? fs)
+  (define local-functions
+    (for/hasheq ([f (in-list fs)] #:when (and (pair? f) (eq? (car f) 'func)))
+      (values (cadr f) #t)))
+  (for/or ([f (in-list fs)])
+    (define selector? #f)
+    (define hot? #f)
+    ;; visit : datum? -> boolean?
+    ;;   Accumulate evidence within this function in either source order.
+    (define (visit d)
+      (and (pair? d)
+           (begin
+             (case (car d)
+               [(loop) (set! hot? #t)]
+               [(call return_call)
+                (define op (cadr d))
+                (when (hash-has-key? local-functions op) (set! hot? #t))
+                (when (hash-has-key? selector-paths op)
+                  (set! selector? #t)
+                  (when (eq? (car d) 'return_call) (set! hot? #t)))])
+             (or (and selector? hot?) (ormap visit (cdr d))))))
+    (visit f)))
+
+;; checked-accessor : symbol? symbol? -> list?
+;;   On a failed cast retry the original primitive on the original input.
+;;   Only the helper parameter is reread, never the caller's expression.
+(define (checked-accessor op label)
+  (define src '(local.get $arg))
+  (define load
+    (for/fold ([x src]) ([field (in-list (hash-ref selector-paths op))])
+      `(struct.get $Pair ,field (br_on_cast_fail $miss (ref eq) (ref $Pair) ,x))))
+  `(func ,label (param $arg (ref eq)) (result (ref eq))
+         (drop (block $miss (result (ref eq)) (return ,load)))
+         (return_call ,op ,src)))
+
 ;; specialize-scalar-calls : list? [(or/c #f hash?)] -> list?
 ;;   Index once and fold at most one layer per original call. Neither chase
 ;;   forwarding chains nor revisit new expressions. Share unchanged subtrees.
@@ -109,6 +159,18 @@
       (values (cadr f) i)))
   (define predicates?
     (or (not used) (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
+  (define selectors?
+    (and (or (not used) (for/or ([name (in-list selector-names)]) (hash-has-key? used name)))
+         (profitable-selectors? fs)))
+  (define accessors (make-hasheq))
+  ;; local-access : list? -> (or/c #f list?)
+  ;;   Share one checked entry per operation, preserving tail calls.
+  (define (local-access form)
+    (define op (cadr form))
+    (and selectors? (hash-has-key? selector-paths op)
+         (pair? (cddr form)) (null? (cdddr form))
+         (let ([label (hash-ref! accessors op (lambda () (prefixed-symbol "$fast." op)))])
+           (list (car form) label (caddr form)))))
   (define remaining 6)
   ;; walk : datum? -> datum?
   ;;   Visit actuals before rewriting their enclosing call.
@@ -119,6 +181,8 @@
        (define form (walk-list d))
        (or (and (eq? (car d) 'call) (memq (cadr d) '($number? $symbol?))
                 (local-predicate (cadr d) form))
+           (and (memq (car d) '(call return_call))
+                (local-access form))
            (and (memq (car d) '(call return_call))
                 (let ([t (hash-ref transfers (cadr d) #f)])
                   (and t (not (hash-has-key? transfers (transfer-target t)))
@@ -138,9 +202,14 @@
        (define a (walk (car xs)))
        (define d (walk-list (cdr xs)))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
-  (if (and (not predicates?) (hash-empty? transfers) (hash-empty? projections))
-      fs
-      (walk-list fs)))
+  (cond
+    [(and (not predicates?) (not selectors?) (hash-empty? transfers) (hash-empty? projections)) fs]
+    [else
+     (define result (walk-list fs))
+     ;; Deterministic order over a fixed set of primitive names.
+     (append (for/list ([op (in-list (sort (hash-keys accessors) symbol<?))])
+               (checked-accessor op (hash-ref accessors op)))
+             result)]))
 
 (module+ test
   (require rackunit racket/list)
@@ -209,3 +278,23 @@
       (check-equal? (take result 4)
                     '(select (result (ref eq)) (global.get $true) (global.get $false)))
       (check-not-false (memq type (flatten result))))))
+
+(module+ test
+  (test-case "selector profitability is local to each function and independent of order"
+    (define read '(call $cadr (local.get $x)))
+    (define leaves `((func $leaf ,read) (func $other (loop $again (call $leaf)))))
+    (check-eq? (specialize-scalar-calls leaves) leaves)
+    (for ([body (list `(,read (call $worker)) `((call $worker) ,read)
+                      `((loop $again ,read)) '((return_call $cadr (local.get $x))))])
+      (check-true (profitable-selectors? `((func $worker ,@body))))))
+  (test-case "share one helper, preserve the original argument and tail fallbacks"
+    (define site '(return_call $caadr (call $effect)))
+    (define calls (make-list 100 site))
+    (define result (specialize-scalar-calls calls))
+    (check-equal? (length result) 101)
+    (check-equal? (cdr result) (make-list 100 '(return_call $fast.$caadr (call $effect))))
+    (check-equal? (last (car result)) '(return_call $caadr (local.get $arg)))
+    (check-equal? (hash-ref selector-paths '$caadr) '($d $a $a))
+    (check-equal? (hash-count selector-paths) 28)
+    (check-equal? (specialize-scalar-calls '((return_call $cadr) (ref.func $cadr)))
+                  '((return_call $cadr) (ref.func $cadr)))))

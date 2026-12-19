@@ -14,6 +14,17 @@
            (let ([symbol? (lambda (_) 'shadow)]) (symbol? 42))
            calls)))
 
+(define selectors
+  '(let ()
+     (define calls 0)
+     (define (fourth x) (cadddr x))
+     (define (probe x)
+       (with-handlers ([exn:fail:contract? (lambda (_) 'contract)])
+         (fourth (begin (set! calls (add1 calls)) x))))
+     (list (map probe '(1 (1) (1 2) (1 2 3) (1 2 3 4) (1 . 2)))
+           calls (caadr '(first (second))) (cdar '((a b) c))
+           (let ([cadr (lambda (x) x)]) (cadr 42)))))
+
 (module+ test
   (define root (build-path repo "local"))
   (make-directory* root)
@@ -21,7 +32,7 @@
   ;; run : string? -> string?
   ;;   Check compiled results against Racket and return the generated Wasm text.
   (define (run mode)
-    (define program `(list ,predicates))
+    (define program `(list ,predicates ,selectors))
     (define source (build-path work "program.rkt"))
     (write-to-file (list 'format "~s" program) source #:exists 'replace)
     (parameterize ([current-directory repo])
@@ -43,5 +54,6 @@
     (lambda ()
       (define wat (run "--split-runtime"))
       (check-false (regexp-match? #rx"[(]call [$](number|symbol)[?] " wat))
+      (check-equal? (length (regexp-match* #rx"[(]func [$]fast[.][$]cadddr " wat)) 1)
       (void (run "--no-split-runtime")))
     (lambda () (delete-directory/files work))))
