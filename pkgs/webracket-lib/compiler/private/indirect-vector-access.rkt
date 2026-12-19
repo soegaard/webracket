@@ -2,8 +2,59 @@
 
 ;; Independent guards for loop accesses that cannot reuse a dominating
 ;; validation. Only atomic operands may be evaluated again on a slow path.
-(require racket/match (only-in "immediates.rkt" fixnum-shift))
-(provide guarded-vector-call? emit-guarded-vector-call)
+(require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
+(provide guarded-vector-call? emit-guarded-vector-call
+         make-index-plan note-index-assignment! note-index-call! index-plan-size)
+
+;; These are profitability hints, never type or dominance proofs. Missing a
+;; flow edge can change which workers get guards, never which checks run.
+(struct plan ([sources #:mutable] [related? #:mutable] [count #:mutable]))
+
+;; make-index-plan : -> plan?
+;;   Track one worker without scanning its loops separately.
+(define (make-index-plan) (plan null #f 0))
+
+;; note-index-assignment! : plan? datum? -> void?
+;;   Remember a read used directly or through one addition or subtraction.
+;;   Limit the table even in a function with many unrelated temporaries.
+(define (note-index-assignment! p e)
+  (unless (or (plan-related? p) (not (plan-count p)))
+    (define sources (plan-sources p))
+    ;; read? : datum? -> boolean?
+    ;;   Recognize a direct read without following definition chains.
+    (define (read? expr)
+      (match expr
+        [`(local.get ,x) (eq? (cond [(assq x sources) => cdr] [else #f]) 'read)]
+        [_ #f]))
+    (define x (cadr e))
+    (define origin
+      (match e
+        [`(local.set ,_ (array.get $Array ,_ ,_)) 'read]
+        [`(local.set ,_ (call $loop-vector-ref ,_ ,_)) 'read]
+        [`(local.set ,_ (call ,(or '$loop-fx-add '$loop-fx-sub) ,a ,b))
+         (and (or (read? a) (read? b)) 'offset)]
+        [_ #f]))
+    (define old (assq x sources))
+    (when (or old origin)
+      (define rest (if old (remq old sources) sources))
+      (set-plan-sources! p
+        (if origin (cons (cons x origin) (if (= (length rest) 32) (take rest 31) rest)) rest)))))
+
+;; note-index-call! : plan? datum? boolean? -> void?
+;;   A literal helper, including a tail call, excludes a dynamic worker.
+(define (note-index-call! p e eligible?)
+  (when (plan-count p)
+    (cond
+      [(memq (cadr e) '($loop-vector-ref/i32 $loop-vector-set!/i32)) (set-plan-count! p #f)]
+      [eligible?
+       (set-plan-count! p (add1 (plan-count p)))
+       (when (assq (cadr (cadddr e)) (plan-sources p))
+         (set-plan-related?! p #t))])))
+
+;; index-plan-size : plan? -> exact-nonnegative-integer?
+;;   Charge the module only for an accepted worker.
+(define (index-plan-size p)
+  (or (and (plan-related? p) (plan-count p)) 0))
 
 ;; guarded-vector-call? : datum? -> boolean?
 ;;   Require explicit operands and the index representation of the callee.
@@ -65,7 +116,7 @@
      (call ,op ,src ,i ,@args)))
 
 (module+ test
-  (require rackunit racket/list)
+  (require rackunit)
   (define capture '(array.get $Free (local.get $free) (i32.const 2)))
   ;; emit : datum? -> datum?
   ;;   Inspect one accepted site with its original slot names.

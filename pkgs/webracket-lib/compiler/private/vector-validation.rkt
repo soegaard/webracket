@@ -3,7 +3,7 @@
 ;; Facts for direct, local vector accesses in folded Wasm. A token names a
 ;; value, never the contents of the array. Even a call that mutates a vector
 ;; cannot rebind the caller's locals or change an array's length.
-(require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
+(require racket/list racket/match "indirect-vector-access.rkt" (only-in "immediates.rkt" fixnum-shift))
 (provide make-vector-validation-pass)
 
 ;; A separate record per occurrence matters when instruction trees share
@@ -12,18 +12,23 @@
                      in-bounds? mutable? write? [used? #:mutable] [save-index? #:mutable]
                      [save-array? #:mutable]))
 
+;; Capture loads are eligible for independent checks only. Keep them out of
+;; the alias table because callbacks can replace a capture.
+(struct captured-access (expr))
+
 ;; selected? : access? -> boolean?
 ;;   A loop qualifies when one operation reuses both an array and a dynamic index.
 (define (selected? a)
   (and (unbox (access-loop a)) (access-used? a)))
 
-;; analyze-vector-accesses : procedure? -> (values list? (listof access?))
+;; analyze-vector-accesses : procedure? [any/c] -> (values list? (listof access?) boolean?)
 ;;   Mark candidate calls in evaluation order. Limit both the alias set and
 ;;   the number of sites per function, including unsuccessful candidates.
-(define (analyze-vector-accesses rewrite)
+(define (analyze-vector-accesses rewrite [plan #f])
   (define aliases null)
   (define facts null)
   (define sites null)
+  (define captured? #f)
   (define region #f)
   (define exits 0)
 
@@ -82,25 +87,19 @@
     (set! facts (cons site facts))
     site)
 
-  ;; candidate : datum? -> (or/c #f access?)
-  ;;   Match complete calls with atomic operands. Leave stack arguments,
-  ;;   captured vectors, effectful values and tail calls untouched.
+  ;; candidate : datum? -> datum?
+  ;;   Share the operand check. Mark captures only for the guarded emitter.
   (define (candidate e)
-    (match e
-      [`(call ,op (local.get ,(? symbol? v)) ,i ,args ...)
-       #:when (and (case op
-                     [($loop-vector-ref $loop-vector-set!)
-                      (match i [`(local.get ,(? symbol?)) #t] [_ #f])]
-                     [($loop-vector-ref/i32 $loop-vector-set!/i32)
-                      (match i [`(i32.const ,(? exact-nonnegative-integer?)) #t] [_ #f])]
-                     [else #f])
-                   (case op
-                     [($loop-vector-ref $loop-vector-ref/i32) (null? args)]
-                     [else (match args
-                             [(list (or `(local.get ,_) `(global.get ,_) `(ref.i31 (i32.const ,_)))) #t]
-                             [_ #f])]))
-       (record! e v i (pair? args))]
-      [_ #f]))
+    (define eligible? (guarded-vector-call? e))
+    (when plan (note-index-call! plan e eligible?))
+    (cond
+      [(not eligible?) e]
+      [(eq? (car (caddr e)) 'local.get)
+       (if (< (length sites) 32)
+           (record! e (cadr (caddr e)) (cadddr e) (pair? (cddddr e)))
+           e)]
+      [plan (set! captured? #t) (captured-access e)]
+      [else e]))
 
   ;; observe : datum? (boolean? -> datum?) -> datum?
   ;;   Follow the existing vector traversal. Descend even on rejected paths
@@ -115,10 +114,10 @@
       [(not region) (descend #t)]
       [(and (eq? (car e) 'call) (memq (cadr e) '($loop-vector-ref $loop-vector-set!
                                                  $loop-vector-ref/i32 $loop-vector-set!/i32)))
-       (define out (descend #t))
-       (or (and (< (length sites) 32) (candidate out)) out)]
+       (candidate (descend #t))]
       [(memq (car e) '(local.set local.tee))
        (define out (descend #t))
+       (when plan (note-index-assignment! plan e))
        (define src (match e [`(,_ ,_ (local.get ,(? symbol? y))) (identity-of y)] [_ #f]))
        (if (symbol? (cadr e)) (assign! (cadr e) src) (clear!))
        out]
@@ -135,7 +134,11 @@
       [(memq (car e) '(br br_if br_table br_on_cast br_on_cast_fail br_on_null br_on_non_null
                        return return_call return_call_ref return_call_indirect try try_table))
        (set! exits (add1 exits))
-       (clear!) (descend #f)]
+       (clear!)
+       (define out (descend #f))
+       (when (and plan (eq? (car e) 'return_call))
+         (note-index-call! plan out #f))
+       out]
       [(eq? (car e) 'block)
        (define before exits)
        (define out (descend #t))
@@ -145,7 +148,7 @@
        out]
       [else (descend #t)]))
   (define marked (rewrite observe))
-  (values marked sites))
+  (values marked sites captured?))
 
 ;; validation-locals-available? : list? -> boolean?
 ;;   Refuse functions that already use the scratch namespace.
@@ -196,22 +199,31 @@
      ,@(if (access-save-index? site) `((local.set ,index-name (i32.const -1))) null)
      ,(access-expr site)))
 
-;; lower-validation : list? -> (values list? list?)
+;; lower-validation : list? boolean? -> (values list? list?)
 ;;   Allocate scratch locals only at selected sites and retain other calls.
-(define (lower-validation marked)
+(define (lower-validation marked independent?)
   (define scratch null)
+  ;; reserve : symbol? datum? -> symbol?
+  ;;   Declare each scratch slot once per worker.
+  (define (reserve name type)
+    (unless (assq name scratch) (set! scratch (cons (list name type) scratch)))
+    name)
+  ;; independent : datum? -> datum?
+  ;;   Keep the original call when the worker fails the profitability test.
+  (define (independent e)
+    (if independent? (emit-guarded-vector-call e reserve) e))
   ;; slot : symbol? (or/c #f access?) datum? -> symbol?
   ;;   Retain shared values until their last use. Sites with no dependent
   ;;   uses can all use the same temporary since the operands are atomic.
   (define (slot prefix source type)
     (define name (string->symbol (format "$sv.~a~a" prefix (if source (access-number source) "tmp"))))
-    (unless (assq name scratch) (set! scratch (cons (list name type) scratch)))
-    name)
+    (reserve name type))
   ;; lower : datum? -> datum?
   ;;   Replace markers without revisiting emitted code.
   (define (lower e)
     (cond
-      [(access? e) (if (selected? e) (emit-access e slot) (access-expr e))]
+      [(access? e) (if (selected? e) (emit-access e slot) (independent (access-expr e)))]
+      [(captured-access? e) (independent (captured-access-expr e))]
       [(pair? e)
        (define a (lower (car e)))
        (define d (lower (cdr e)))
@@ -221,27 +233,36 @@
   (values (for/list ([h scratch]) (cons 'local h)) out))
 
 ;; make-vector-validation-pass : -> procedure?
-;;   Budget 24 static accesses per module. The caller rewrites the body once,
+;;   Budget 24 shared and 12 independent accesses per module. The caller rewrites the body once,
 ;;   optionally reporting instructions to the observer in evaluation order.
 (define (make-vector-validation-pass)
   (define remaining 24)
+  (define independent-left 12)
   ;; specialize : list? procedure? -> (values list? list?)
-  ;;   Never split a producer from any of its consumers to meet the budget.
+  ;;   Prefer shared checks. Never split a worker to fit either budget.
   (define (specialize head rewrite)
     (cond
-      [(or (< remaining 2) (not (validation-locals-available? head)))
+      [(or (and (< remaining 2) (zero? independent-left))
+           (not (validation-locals-available? head)))
        (values null (rewrite #f))]
       [else
-       (define-values (marked sites) (analyze-vector-accesses rewrite))
+       (define plan (and (positive? independent-left) (make-index-plan)))
+       (define-values (marked sites captured?) (analyze-vector-accesses rewrite plan))
        (define size (count selected? sites))
+       (define independent-size (if plan (index-plan-size plan) 0))
        (cond
-         [(null? sites) (values null marked)]
+         [(and (null? sites) (not captured?)) (values null marked)]
+         [(and (zero? size) (<= 1 independent-size independent-left)
+               (not (for/or ([h head])
+                      (and (memq (car h) '(param local)) (memq (cadr h) '($ix.v $ix.vec $ix.a $ix.i))))))
+          (set! independent-left (- independent-left independent-size))
+          (lower-validation marked #t)]
          [(> size remaining)
           (for ([a sites]) (set-access-used?! a #f))
-          (lower-validation marked)]
+          (lower-validation marked #f)]
          [else
           (set! remaining (- remaining size))
-          (lower-validation marked)])]))
+          (lower-validation marked #f)])]))
   specialize)
 
 (module+ test
@@ -271,7 +292,7 @@
   ;; analyze : datum? ... -> (listof access?)
   ;;   Observe sites in one test loop in their original order.
   (define (analyze . body)
-    (define-values (_ sites) (analyze-vector-accesses (visit `((loop $again ,@body)))))
+    (define-values (_ sites captures?) (analyze-vector-accesses (visit `((loop $again ,@body)))))
     (reverse sites))
 
   (test-case "copies preserve the vector and index independently"
@@ -338,3 +359,30 @@
     (check-equal? (occurrences lowered 'array.len) 4)
     (check-equal? (occurrences lowered '$arr) 2)
     (check-equal? (occurrences lowered 'i31.get_s) 2)))
+
+(module+ test
+  (test-case "indirect indices need one read and at most one arithmetic step"
+    (define load `(local.set $x ,read-v))
+    (define capture '(array.get $Free (local.get $free) (i32.const 0)))
+    (define store `(drop (call $loop-vector-set! ,capture (local.get $j) (local.get $val))))
+    (for ([op '($loop-fx-add $loop-fx-sub)])
+      (define step `(local.set $j (call ,op (local.get $start) (local.get $x))))
+      (define worker `(func $worker (loop $again ,load ,step ,store)))
+      (check-equal? (occurrences (specialize-worker worker) 'br_on_cast_fail) 4)
+      (for ([barrier '((local.set $x (local.get $other))
+                       (local.set $x (call $loop-fx-add (local.get $x) (local.get $x))))])
+        (define bad `(func $worker (loop $again ,load ,barrier ,step ,store)))
+        (check-equal? (specialize-worker bad) (cddr bad)))))
+
+  (test-case "indirect workers reject mixed indices and avoid splitting a group"
+    (define lookup `(local.set $j ,read-v))
+    (define body `((loop $again ,lookup (drop ,read-w))))
+    (define mixed `((loop $again ,lookup (drop ,read-w)
+                          (return_call $loop-vector-ref/i32 (local.get $w) (i32.const 0)))))
+    (define pass (make-vector-validation-pass))
+    (check-equal? (call-with-values (lambda () (pass null (visit mixed))) list) (list null mixed))
+    (check-equal? (call-with-values (lambda () (pass '((param $ix.i i32)) (visit body))) list)
+                  (list null body))
+    (for ([i (in-range 7)])
+      (define-values (locals out) (pass null (visit body)))
+      (check-equal? (occurrences out 'br_on_cast_fail) (if (< i 6) 4 0)))))
