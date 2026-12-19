@@ -44,6 +44,18 @@
            (lookup key (list (cons (vector 1) 'wrong) (cons key 'right)))
            (let ([assq (lambda (_ xs) (car xs))]) (cdr (assq 'b '((a . 1) (b . 2))))))))
 
+(define pairs
+  '(let ()
+     (define log '())
+     (define (mark x) (set! log (cons x log)) x)
+     (define (make x y)
+       (define a (cons x y))
+       (define b (cons x y))
+       (list (eq? a b) (eq? (car a) x) (eq? (cdr b) y) (equal? a b)))
+     (list (make (vector 1) (vector 2))
+           (cons (mark 'first) (mark 'second)) log
+           (let ([cons (lambda (x y) (list y x))]) (cons 1 2)))))
+
 (define cells
   '(let ()
      (define (make-cell x)
@@ -63,7 +75,7 @@
   ;; run : string? -> string?
   ;;   Check compiled results against Racket and return the generated Wasm text.
   (define (run mode)
-    (define program `(list ,predicates ,selectors ,lookups ,cells))
+    (define program `(list ,predicates ,selectors ,lookups ,pairs ,cells))
     (define source (build-path work "program.rkt"))
     (write-to-file (list 'format "~s" program) source #:exists 'replace)
     (parameterize ([current-directory repo])

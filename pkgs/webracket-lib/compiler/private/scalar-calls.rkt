@@ -202,6 +202,7 @@
       (values (cadr f) i)))
   (define simple-primitives?
     (or (not used) (hash-has-key? used 'unboxed) (hash-has-key? used 'assq)
+        (hash-has-key? used 'cons)
         (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
   (define selectors?
     (and (or (not used) (for/or ([name (in-list selector-names)]) (hash-has-key? used name)))
@@ -256,8 +257,17 @@
       [else
        (define form (walk-list d))
        (or (and (eq? (car d) 'block) (simplify-block form))
-           (and (eq? (car d) 'call) (memq (cadr d) '($number? $symbol?))
-                (local-predicate (cadr d) form))
+           (and (eq? (car d) 'call)
+                (case (cadr d)
+                  [($number? $symbol?) (local-predicate (cadr d) form)]
+                  [($cons)
+                   ;; Both operands have already been evaluated. Allocate a
+                   ;; fresh pair with the same initial hash as the runtime.
+                   (match form
+                     [`(call $cons (local.get ,a) (local.get ,d))
+                      `(struct.new $Pair (i32.const 0) (local.get ,a) (local.get ,d))]
+                     [_ #f])]
+                  [else #f]))
            (and (memq (car d) '(call return_call))
                 (local-access form))
            (and (memq (car d) '(call return_call))
@@ -422,3 +432,17 @@
     (check-eq? (specialize-scalar-calls unchanged) unchanged)
     (check-equal? (specialize-scalar-calls (list site site) (hasheq 'assq #t))
                   (list assq-value-helper fused fused))))
+
+(module+ test
+  (test-case "construct fresh pairs only for plain local operands of direct non-tail cons"
+    (define unchanged
+      '((return_call $cons (local.get $x) (local.get $y))
+        (call $cons (call $effect) (local.get $y))
+        (call $cons (local.get $x) (call $effect))
+        (call $cons (local.get $x)) (ref.func $cons)
+        (call $other (local.get $x) (local.get $y))))
+    (check-eq? (specialize-scalar-calls unchanged) unchanged)
+    (define site '(call $cons (local.get $x) (local.get $y)))
+    (define pair '(struct.new $Pair (i32.const 0) (local.get $x) (local.get $y)))
+    (check-equal? (specialize-scalar-calls `((call $use ,site ,site)) (hasheq 'cons #t))
+                  `((call $use ,pair ,pair)))))
