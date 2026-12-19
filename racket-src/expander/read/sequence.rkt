@@ -16,8 +16,21 @@
 
 (provide read-unwrapped-sequence)
 
-;; Beware that the `read-one` function is called with a configuration keeping
-;; comments, so that special comment be be handled in the sequence
+;; read-one/not-eof : input-port? read-config? any/c char? char? any/c procedure? read-config? -> any/c
+;;   Read an element with its own configuration. Report EOF at the opener
+;;   using the enclosing sequence's position and the element's indentation.
+(define (read-one/not-eof in seq-config open-end-pos closer opener-c init-c read-one config)
+  (define e (read-one init-c in config))
+  (when (eof-object? e)
+    (reader-error in seq-config #:due-to e #:end-pos open-end-pos
+                  "expected a ~a to close `~a`~a"
+                  (closer-name closer config)
+                  opener-c
+                  (indentation-possible-cause config)))
+  e)
+
+;; Pass a configuration that keeps comments to the element reader so that
+;; the sequence can handle special comments.
 (define (read-unwrapped-sequence read-one opener-c opener closer in seq-config
                                  #:elem-config [elem-config (next-readtable seq-config)]
                                  #:dot-mode [dot-mode 'all]
@@ -32,16 +45,6 @@
   (define-values (open-end-line open-end-col open-end-pos) (port-next-location in))
 
   (define config/keep-comment (keep-comment config))
-
-  (define (read-one/not-eof init-c read-one config)
-    (define e (read-one init-c in config))
-    (when (eof-object? e)
-      (reader-error in seq-config #:due-to e #:end-pos open-end-pos
-                    "expected a ~a to close `~a`~a"
-                    (closer-name closer config)
-                    opener-c
-                    (indentation-possible-cause config)))
-    e)
 
   (define seq
     (let loop ([depth 0] [accum null] [init-c #f] [first? #t] [first-read-one first-read-one] [closing void])
@@ -68,7 +71,7 @@
                         "illegal use of `.`"))
         
         ;; Read one item for improper list or for infix:
-        (define v (read-one/not-eof #f first-read-one config))
+        (define v (read-one/not-eof in seq-config open-end-pos closer opener-c #f first-read-one config))
 
         (let post-dot-loop ()
           ;; Check for infix or list termination:
@@ -108,7 +111,8 @@
                            #:due-to rest-c
                            "illegal use of `.`")]))]
        [else
-        (define v (read-one/not-eof c first-read-one config/keep-comment))
+        (define v (read-one/not-eof in seq-config open-end-pos closer opener-c
+                                    c first-read-one config/keep-comment))
         (cond
          [(special-comment? v) (loop depth accum #f #f read-one closing)]
          [(depth . > . 1024)

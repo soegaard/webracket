@@ -12,6 +12,18 @@
 
 (provide read-symbol-or-number)
 
+;; unexpected-quoted : input-port? read-config? (or/c symbol? string?) any/c char? -> none/c
+;;   Report an incomplete escape or quoted token in the current scanner mode.
+(define (unexpected-quoted in config mode c after-c)
+  (reader-error in config
+                #:due-to c
+                "~a following `~a` in ~a"
+                (if (eof-object? c) "end-of-file" "non-character")
+                after-c (cond
+                         [(eq? mode 'keyword) "keyword"]
+                         [(string? mode) "number"]
+                         [else "symbol"])))
+
 (define (read-symbol-or-number init-c in orig-config
                                ;; `mode` can be 'symbol-or-number,
                                ;; 'symbol, 'symbol/indirect, 'keyword,
@@ -45,16 +57,6 @@
     (define source (read-config-source config))
     
     ;; If we encounter an EOF or special in the wrong place:
-    (define (unexpected-quoted c after-c)
-      (reader-error in config
-                    #:due-to c
-                    "~a following `~a` in ~a"
-                    (if (eof-object? c) "end-of-file" "non-character")
-                    after-c (cond
-                             [(eq? mode 'keyword) "keyword"]
-                             [(string? mode) "number"]
-                             [else "symbol"])))
-    
     (let loop ([init-c init-c]
                [pipe-quote-c #f] ; currently quoting?
                [foldcase-from 0]) ; keep track of range to foldcase for case-insens
@@ -65,7 +67,7 @@
              (not (char? ec)))
         ;; Interrupted while in quoting mode
         (unless init-c (consume-char/special in config c))
-        (unexpected-quoted c pipe-quote-c)]
+        (unexpected-quoted in config mode c pipe-quote-c)]
        [(and (not pipe-quote-c)
              (readtable-char-delimiter? rt c config))
         ;; EOF or other delimiter - done!
@@ -90,7 +92,7 @@
         (unless init-c (consume-char in c))
         (define next-c (read-char/special in config source))
         (unless (char? next-c)
-          (unexpected-quoted next-c c))
+          (unexpected-quoted in config mode next-c c))
         (unless (or pipe-quote-c case-sens?)
           (accum-string-convert! accum-str string-foldcase foldcase-from))
         (accum-string-add! accum-str next-c)

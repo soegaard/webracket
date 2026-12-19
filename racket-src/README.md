@@ -89,8 +89,9 @@ separators in `string-trim`.
 
 ### `expander/read` Slice
 
-Local changes in `number.rkt`, `delimiter.rkt`, `config.rkt` and `main.rkt`
-optimize token parsing and configuration construction.
+Local changes in `number.rkt`, `delimiter.rkt`, `config.rkt`, `main.rkt`,
+`sequence.rkt` and `symbol-or-number.rkt` optimize token parsing,
+configuration construction and local reader procedures.
 See [Updating WebRacket’s Racket reader](READER.md) for the local changes,
 their motivation and how to carry them forward.
 

@@ -85,6 +85,15 @@
                   (equal? (read p) '(λ a.b (x) (quote y) |a b|)))
                "#t")
        provider)
+      (check-equal?
+       (build! "sequence-elements"
+               '(let ([p (open-input-string "(#;skip [|a b| x\\ y] . tail) (#;1 2) after")])
+                  (list (equal? (read p) '((|a b| |x y|) . tail))
+                        (equal? (read p) '(2))
+                        (eq? (read p) 'after)
+                        (eof-object? (read p))))
+               "(#t #t #t #t)")
+       provider)
       (define log (open-output-string))
       (define warm-log (open-output-string))
       (parameterize ([current-error-port log] [current-output-port warm-log])

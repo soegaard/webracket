@@ -124,6 +124,25 @@ The compiler also recognizes directly entered tail-recursive bindings
 with wide environments. This reduces scanner closures without a source
 rewrite in the whitespace scanner.
 
+### 6. Pass context explicitly to two private reader helpers
+
+In [symbol-or-number.rkt](expander/read/symbol-or-number.rkt), move
+`unexpected-quoted` to module scope. Pass `in`, the current `config` and
+`mode` before the two original arguments at both the pipe and backslash
+sites. This avoids creating a closure for every ordinary token to handle
+a rare diagnostic. Preserve the offending character and distinguish
+symbols, keywords and number prefixes in the error message.
+
+In [sequence.rkt](expander/read/sequence.rkt), lift `read-one/not-eof`
+to module scope. Pass the port, enclosing sequence configuration,
+opening end position, closer and opening character before the original
+arguments. This saves a closure and its capture array on each sequence.
+Keep `first-read-one` at each call site. The dotted tail uses `config`
+and a regular element uses `config/keep-comment`. Report EOF against
+the opener, using the element configuration for indentation and the
+closer name. Verify nested sequences, quoted tokens and malformed input
+after refreshing either file.
+
 ## Refresh checklist
 
 1. From the WebRacket repository root, save the local reader patch before
@@ -136,7 +155,9 @@ rewrite in the whitespace scanner.
    old=39bb8e670cfc32eee930b9eaab7d7bf27aedfd80
    git diff 47b56f3f6 HEAD -- racket-src/expander/read/number.rkt \
      racket-src/expander/read/delimiter.rkt \
-     racket-src/expander/read/config.rkt racket-src/expander/read/main.rkt > local/reader.patch
+     racket-src/expander/read/config.rkt racket-src/expander/read/main.rkt \
+     racket-src/expander/read/symbol-or-number.rkt \
+     racket-src/expander/read/sequence.rkt > local/reader.patch
    git -C ../racket diff "$old" "$next" -- racket/src/expander/read \
      racket/src/expander/common racket/src/expander/host/string-to-number.rkt
    ```

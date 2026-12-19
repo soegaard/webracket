@@ -1,5 +1,6 @@
 #lang racket/base
 (require rackunit
+         (only-in "../racket-src/expander/read/main.rkt" [read staged:read])
          (prefix-in staged: "../racket-src/expander/read/config.rkt")
          (prefix-in staged: "../racket-src/expander/read/delimiter.rkt")
          (prefix-in staged: "../racket-src/expander/read/parameter.rkt")
@@ -91,3 +92,21 @@
     (check-not-eq? (staged:read-config-st a) (staged:read-config-st b))
     (check-eq? ((staged:read-config-coerce a) #f 'datum #f) 'datum)
     (check-eq? ((staged:read-config-coerce-key a) #f 'key) 'key)))
+
+(module+ test
+  (test-case "a readtable macro recursively reads a sequence and preserves the outer position"
+    (define input (open-input-string "(#;skip ![1 2] |a b| . x\\ y)"))
+    (port-count-lines! input)
+    (define seen '())
+    (define table
+      (staged:make-readtable #f #\! 'terminating-macro
+                             (lambda (c in source line col pos)
+                               (staged:read in #:recursive? #t))))
+    (define value
+      (staged:read input #:readtable table #:next-readtable table #:source 'source
+                   #:wrap (lambda (v loc rep)
+                            (set! seen (cons (list v loc) seen))
+                            v)))
+    (check-equal? value '((1 2) |a b| . |x y|))
+    (check-equal? (cadar seen) (srcloc 'source 1 0 1 28))
+    (check-equal? (cadr (assq '|a b| seen)) (srcloc 'source 1 15 16 5))))
