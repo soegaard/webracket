@@ -442,6 +442,25 @@
         (define wat (check-program work "range-products" program))
         (check-regexp-match #rx"loop [$]range[.]up" wat)
         (check-equal? (length (regexp-match* #rx"call [$]chain-mul" wat)) 2))
+      (test-case "inward ranges guard the inclusive high index and preserve parallel updates"
+        (define program
+          '(let ()
+             (define (reverse-range v lo hi)
+               (do ([i lo (+ i 1)] [j hi (- j 1)])
+                   ((>= i j) (list i j))
+                 (let ([x (vector-ref v i)])
+                   (vector-set! v i (vector-ref v j))
+                   (vector-set! v j x))))
+             (define (try v lo hi)
+               (list (with-handlers ([exn:fail:contract? (lambda (_) 'caught)])
+                       (reverse-range v lo hi))
+                     v))
+             (list (try (vector 1 2 3 4) 0 3) (try (vector 1 2 3 4 5) 1 3)
+                   (try #f 4 4) (try #f 3 1) (try (vector 1 2) 0 2)
+                   (try (vector 1 2) -1 1) (try '#(1 2) 0 1)
+                   (try (vector 1 2) 0 1.0))))
+        (define wat (check-program work "range-inward" program))
+        (check-regexp-match #rx"loop [$]range[.]inward" wat))
       (test-case "descending vector passes guard both arrays and preserve effects on fallback"
         (define program
           '(let ()

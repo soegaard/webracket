@@ -324,10 +324,11 @@
                  ,@rewritten))]
     [_ #f]))
 
-;; range-pass : list? symbol? symbol? (or/c #f symbol? natural?) list? -> (or/c #f list?)
+;; range-pass : list? symbol? symbol? (or/c #f symbol? natural?) list? [boolean?] -> (or/c #f list?)
 ;;   Prove one complete iteration. A false bound means count down to -1.
-;;   Otherwise the upper bound is exclusive and the index increases by one.
-(define (range-pass prelude done i bound steps)
+;;   Ascending loops use an exclusive bound unless the upper index moves
+;;   inward too. In that case the first upper index is itself accessible.
+(define (range-pass prelude done i bound steps [inward? #f])
   (let/ec reject
     ;; miss : -> none/c
     ;;   Keep the original loop if any part of the proof fails.
@@ -342,6 +343,13 @@
     (define idx '(local.get $range.i))
     (define end '(local.get $range.j))
     (define next `(,(if bound 'i32.add 'i32.sub) ,idx (i32.const 1)))
+    (define prev '(i32.sub (local.get $range.j) (i32.const 1)))
+    ;; index : symbol? -> datum?
+    ;;   Only the tested induction variables are known to be in range.
+    (define (index y)
+      (cond [(eq? y i) idx]
+            [(and inward? (eq? y bound)) end]
+            [else (miss)]))
     ;; assign! : symbol? (or/c #f symbol?) -> void?
     ;;   Track unit steps through parallel-update copies. Any other store
     ;;   kills the proof, even when it targets a previously proved temporary.
@@ -368,7 +376,9 @@
         [`(global.get ,_) #t]
         [`(ref.i31 (i32.const ,_)) #t]
         [_ #f]))
-    (define-values (work tail) (split-at-right steps 1))
+    (define updates (if inward? (list i bound) (list i)))
+    (when (< (length steps) (length updates)) (miss))
+    (define-values (work tail) (split-at-right steps (length updates)))
     (define body
       (for/list ([s (in-list work)])
         (match s
@@ -381,35 +391,40 @@
                 (and bound (eq? y i) i)]
                [(or `(call $loop-fx-dec (local.get ,y))
                     `(call $-/2 (local.get ,y) ,(== (Imm 1))))
-                (and (not bound) (eq? y i) i)]
+                (cond [(and inward? (eq? y bound)) bound]
+                      [(and (not bound) (eq? y i)) i]
+                      [else #f])]
                [_ #f]))
            (assign! x (match rhs
                         [`(local.get ,y) (hash-ref origins y #f)]
                         [_ step]))
            (match rhs
-             [`(call $loop-vector-ref (local.get ,v) (local.get ,(== i)))
-              `(local.set ,x (array.get $Array ,(storage v) ,idx))]
-             [_ #:when step `(local.set ,x ,(boxed-index next))]
+             [`(call $loop-vector-ref (local.get ,v) (local.get ,y))
+              `(local.set ,x (array.get $Array ,(storage v) ,(index y)))]
+             [_ #:when step `(local.set ,x ,(boxed-index (if (eq? step i) next prev)))]
              [`(call ,_ ,(? leaf?) ...) s]
              [(? leaf?) s]
              [_ (miss)])]
-          [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,(== i)) ,(? leaf? val)))
+          [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,y) ,(? leaf? val)))
            (hash-set! writes v #t)
            (when (equal? val `(local.get ,i)) (set! fill? #t))
-           `(array.set $Array ,(storage v) ,idx ,val)]
+           `(array.set $Array ,(storage v) ,(index y) ,val)]
           [_ (miss)])))
     ;; Avoid duplicating large bodies for one access or specializing a
     ;; constant fill already covered by strided lowering.
     (unless (or (>= accesses 2) (and fill? (<= (length work) 4))) (miss))
-    (match (car tail)
-      [`(local.set ,(== i) (local.get ,x)) #:when (eq? (hash-ref origins x #f) i) (void)]
-      [_ (miss)])
+    ;; Both copied steps must reach their own update. Since i < j,
+    ;; i + 1 and j - 1 remain within the original inclusive interval.
+    (for ([s (in-list tail)] [var (in-list updates)])
+      (match s
+        [`(local.set ,(== var) (local.get ,x)) #:when (eq? (hash-ref origins x #f) var) (void)]
+        [_ (miss)]))
     (define guards
       (for/list ([v (in-list (reverse sources))])
-        (when (or (eq? v i) (hash-has-key? assigned v)) (miss))
+        (when (or (eq? v i) (and inward? (eq? v bound)) (hash-has-key? assigned v)) (miss))
         (define a (hash-ref arrays v))
         `(,@(array-guard `(local.get ,v) a (hash-ref writes v #f))
-          (br_if $range.slow (,(if bound 'i32.gt_u 'i32.ge_u)
+          (br_if $range.slow (,(if (and bound (not inward?)) 'i32.gt_u 'i32.ge_u)
                               ,(if bound end idx) (array.len (local.get ,a)))))))
     ;; A positive trip count is necessary for the do-while fast path.
     ;; In particular, never turn a missed equality exit into a less-than
@@ -421,7 +436,7 @@
                  `((local.set $range.j (i32.const ,bound))))
             (br_if $range.slow (i32.ge_u ,idx ,end)))
           null))
-    (define label (if bound '$range.up '$range.down))
+    (define label (cond [inward? '$range.inward] [bound '$range.up] [else '$range.down]))
     `(block $range.slow
        ,@(index-guard i '$range.i)
        ,@upper-guard
@@ -431,6 +446,7 @@
          (local.set ,done (global.get $false))
          ,@body ,@tail
          (local.set $range.i ,next)
+         ,@(if inward? `((local.set $range.j ,prev)) null)
          (br_if ,label ,(if bound `(i32.lt_u ,idx ,end) `(i32.ge_s ,idx (i32.const 0))))))))
 
 ;; range-loop : list? list? -> (or/c #f list?)
@@ -465,7 +481,13 @@
           (match (statements work)
             [`(,steps ... (br ,(== label)))
              #:when (<= 1 (length steps) 14)
-             (range-pass (take forms (- (length forms) 2)) done i (and (not down?) bound) steps)]
+             (define inward?
+               (and (eq? op '$loop-fx-ge) (symbol? bound) (not alias)
+                    (match (last steps)
+                      [`(local.set ,(== bound) ,_) #t]
+                      [_ #f])))
+             (range-pass (take forms (- (length forms) 2)) done i (and (not down?) bound)
+                         steps inward?)]
             [_ #f]))]
     [_ #f]))
 
@@ -1001,3 +1023,21 @@
     (check-not-false (candidate null))
     (for ([x '($i $n $a $step)])
       (check-false (candidate `((local.set ,x (local.get $x))))))))
+
+(module+ test
+  (test-case "inward steps must update both indices from distinct unit steps"
+    ;; candidate : symbol? symbol? -> (or/c #f list?)
+    ;;   Vary the proof for the second induction variable.
+    (define (candidate op source)
+      (range-pass null '$done '$i '$j
+                  `((local.set $x (call $loop-vector-ref (local.get $v) (local.get $i)))
+                    (drop (call $loop-vector-set! (local.get $v) (local.get $j) (local.get $x)))
+                    (local.set $a (call $loop-fx-inc (local.get $i)))
+                    (local.set $b (call ,op (local.get $j)))
+                    (local.set $i (local.get $a))
+                    (local.set $j (local.get ,source)))
+                  #t))
+    (check-not-false (candidate '$loop-fx-dec '$b))
+    (check-false (candidate '$loop-fx-inc '$b))
+    (check-false (candidate '$loop-fx-dec '$a))
+    (check-false (candidate '$loop-fx-dec '$i))))
