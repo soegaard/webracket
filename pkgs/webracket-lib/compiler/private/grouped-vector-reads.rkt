@@ -146,6 +146,51 @@
          (and (pair? reads) (pair? (cdr reads))
               (emit-offset-group reads tail v x)))))
 
+;; stable-index? : datum? symbol? -> boolean?
+;;   Check a bounded intervening computation for assignments to the base.
+;;   A callback can mutate either vector, but cannot rebind a Wasm local.
+(define (stable-index? stmt base)
+  (let/ec reject
+    (define remaining 64)
+    ;; scan : datum? -> void?
+    ;;   Stop on control transfers, nested loops or an inconclusive scan.
+    (define (scan item)
+      (when (pair? item)
+        (set! remaining (sub1 remaining))
+        (when (negative? remaining) (reject #f))
+        (case (car item)
+          [(loop try try_table br br_if br_table br_on_cast br_on_cast_fail
+                 br_on_null br_on_non_null) (reject #f)]
+          [(local.set local.tee) (when (eq? (cadr item) base) (reject #f))])
+        (for-each scan (cdr item))))
+    (scan stmt)
+    #t))
+
+;; guard-offset-store : datum? symbol? -> (or/c #f datum?)
+;;   Leave the callback and its effects in place. Validate the current
+;;   destination only at the store, even when it aliases the source.
+(define (guard-offset-store tail base)
+  (let walk ([w tail] [steps 4])
+    (match w
+      [`(drop (call $loop-vector-set! (local.get ,dst) (local.get ,(== base)) (local.get ,value)))
+       (define v `(local.get ,dst))
+       (define cast `(ref.cast (ref $Vector) ,v))
+       `(block $of.written
+          (block $of.check
+            (br_if $of.check (i32.lt_s ,offset-index (i32.const 0)))
+            (br_if $of.check (i32.eqz (ref.test (ref $Vector) ,v)))
+            (br_if $of.check (struct.get $Vector $immutable ,cast))
+            (local.set $of.a (struct.get $Vector $arr ,cast))
+            (br_if $of.check (i32.ge_u ,offset-index (array.len ,offset-array)))
+            (array.set $Array ,offset-array ,offset-index (local.get ,value))
+            (br $of.written))
+          ,w)]
+      [`(block ,effect ,remaining)
+       #:when (and (positive? steps) (stable-index? effect base))
+       (define next (walk remaining (sub1 steps)))
+       (and next `(block ,effect ,next))]
+      [_ #f])))
+
 ;; emit-offset-group : list? datum? symbol? symbol? -> (or/c #f datum?)
 ;;   A failed guard takes the original instructions in order. Retain the
 ;;   suffix's block depth so even relative branches have the same targets.
@@ -158,6 +203,7 @@
          (define src `(local.get ,v))
          (define base `(local.get ,x))
          (define checked (append-map offset-read-originals reads))
+         (define guarded-tail (guard-offset-store tail x))
          (define group
            `(block $of.done
               (block $of.slow
@@ -172,6 +218,9 @@
                 (br_if $of.slow (i32.ge_u ,(displaced-index hi) (array.len ,offset-array)))
                 ,@(append-map direct-read reads)
                 (br $of.done))
-              ,@checked))
-         (for/fold ([body `(block ,group ,tail)]) ([_ (in-list (cdr checked))])
+              ,@checked
+              ;; A slow read may still succeed. Invalidate the speculative
+              ;; index so the later store uses its original checked helper.
+              ,@(if guarded-tail '((local.set $of.i (i32.const -1))) null)))
+         (for/fold ([body `(block ,group ,(or guarded-tail tail))]) ([_ (in-list (cdr checked))])
            `(block ,body)))))

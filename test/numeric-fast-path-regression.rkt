@@ -443,6 +443,31 @@
         (for ([debug (list current-debug-allocations? current-debug-procedures?)])
           (parameterize ([debug #t])
             (check-equal? (optimize loop) `(func $worker ,loop)))))
+      (test-case "guarded offset stores require a live cursor and an unchanged base"
+        (define store '(drop (call $loop-vector-set! (local.get $d) (local.get $i) (local.get $a))))
+        ;; grouped : datum? -> datum?
+        ;;   Put a continuation after two reads that use the same source.
+        (define (grouped tail)
+          (group-offset-reads
+           `(block (block (local.set $a (call $loop-vector-ref (local.get $v) (local.get $i))))
+                   (block (block (local.set $j (call $loop-fx-inc (local.get $i))))
+                          (block (block (local.set $b (call $loop-vector-ref (local.get $v) (local.get $j))))
+                                 ,tail)))))
+        (define callback '(call $callback))
+        (define good (grouped `(block ,callback ,store)))
+        (check-regexp-match #rx"local.set [$]of.i [(]i32.const -1" (format "~s" good))
+        (check-regexp-match #rx"call [$]callback[)] [(]block [$]of[.]written" (format "~s" good))
+        (check-equal? (count (lambda (x) (eq? x '$callback)) (flatten good)) 1)
+        (for ([effect (list '(local.set $i (local.get $n))
+                            '(drop (local.tee $i (local.get $n)))
+                            '(loop $again (br $again))
+                            '(br_if $exit (local.get $condition))
+                            `(block ,@(make-list 65 '(nop))))])
+          (define result (grouped `(block ,effect ,store)))
+          (check-not-false result)
+          (check-false (memq '$of.written (flatten result))))
+        (check-false (memq '$of.written (flatten (grouped (foldr (lambda (e t) `(block ,e ,t))
+                                                                 store (make-list 5 callback)))))))
       (test-case "offset reads preserve callback arguments, bounds errors and skipped iterations"
         (define program
           '(let ()
@@ -481,7 +506,8 @@
                    (run a (dst) -1 0 #f)
                    (run a a 2 5 #f))))
         (define wat (check-program work "offset-accesses" program))
-        (check-equal? (length (regexp-match* #rx"block [$]of[.]done" wat)) 1))
+        (check-equal? (length (regexp-match* #rx"block [$]of[.]done" wat)) 1)
+        (check-equal? (length (regexp-match* #rx"block [$]of[.]written" wat)) 1))
       (test-case "resumable vector ranges preserve early exits, strides, aliasing and partial writes"
         (define program
           '(let ()
