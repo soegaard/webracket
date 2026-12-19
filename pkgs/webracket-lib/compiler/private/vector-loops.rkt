@@ -324,6 +324,133 @@
                  ,@rewritten))]
     [_ #f]))
 
+;; descending-pass : list? symbol? symbol? list? symbol? -> (or/c #f list?)
+;;   Check an entire straight-line iteration. Track the decrement through
+;;   parallel-update copies and require invariant vector locals. The start
+;;   index bounds every access, including when source and destination alias.
+(define (descending-pass reset done i steps update)
+  (let/ec reject
+    ;; miss : -> none/c
+    ;;   Leave the original loop intact if any part of the proof fails.
+    (define (miss) (reject #f))
+    (define assigned (make-hasheq))
+    (define decremented (make-hasheq))
+    (define arrays (make-hasheq))
+    (define writes (make-hasheq))
+    (define sources '())
+    (define reads 0)
+    (for ([x (in-list (cons done reset))]) (hash-set! assigned x #t))
+    (when (hash-has-key? assigned i) (miss))
+    ;; storage : symbol? -> datum?
+    ;;   Allocate at most two guarded array slots, in order of first use.
+    (define (storage v)
+      (unless (hash-has-key? arrays v)
+        (when (= (hash-count arrays) 2) (miss))
+        (hash-set! arrays v (if (null? sources) '$range.a '$range.b))
+        (set! sources (cons v sources)))
+      `(local.get ,(hash-ref arrays v)))
+    ;; leaf? : datum? -> boolean?
+    ;;   Forbid hidden control transfers and nested local assignments.
+    (define (leaf? v)
+      (match v
+        [`(local.get ,_) #t]
+        [`(ref.i31 (i32.const ,_)) #t]
+        [_ #f]))
+    (define idx '(local.get $range.i))
+    (define next `(i32.sub ,idx (i32.const 1)))
+    (define body
+      (for/list ([s (in-list steps)])
+        (match s
+          [`(local.set ,x ,rhs)
+           (when (eq? x i) (miss))
+           (hash-set! assigned x #t)
+           ;; Late arithmetic may still have the ordinary binary subtraction.
+           (define step?
+             (match rhs
+               [`(call $loop-fx-dec (local.get ,(== i))) #t]
+               [`(call $-/2 (local.get ,(== i)) ,(== (Imm 1))) #t]
+               [_ #f]))
+           (define dec?
+             (match rhs
+               [`(local.get ,y) (hash-ref decremented y #f)]
+               [_ step?]))
+           (hash-set! decremented x dec?)
+           (match rhs
+             [`(call $loop-vector-ref (local.get ,v) (local.get ,(== i)))
+              (set! reads (add1 reads))
+              `(local.set ,x (array.get $Array ,(storage v) ,idx))]
+             [_ #:when step? `(local.set ,x ,(boxed-index next))]
+             [`(call ,_ ,(? leaf?) ...) s]
+             [(? leaf?) s]
+             [_ (miss)])]
+          [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,(== i)) ,(? leaf? val)))
+           (hash-set! writes v #t)
+           `(array.set $Array ,(storage v) ,idx ,val)]
+          [_ (miss)])))
+    (unless (and (positive? reads) (not (hash-empty? writes))
+                 (hash-ref decremented update #f))
+      (miss))
+    (define guards
+      (for/list ([v (in-list (reverse sources))])
+        (when (or (eq? v i) (hash-has-key? assigned v)) (miss))
+        (define a (hash-ref arrays v))
+        `(,@(array-guard `(local.get ,v) a (hash-ref writes v #f))
+          (br_if $range.slow (i32.ge_u ,idx (array.len (local.get ,a)))))))
+    ;; The generic loop handles the exit at -1 as well as all guard misses.
+    ;; Keep scratch assignments and the boxed induction value visible.
+    `(block $range.slow
+       ,@(index-guard i '$range.i)
+       ,@(append* guards)
+       (loop $range.down
+         ,@(for/list ([x (in-list reset)]) `(local.set ,x ,(Undefined)))
+         (local.set ,done (global.get $false))
+         ,@body
+         (local.set ,i (local.get ,update))
+         (local.set $range.i ,next)
+         (br_if $range.down (i32.ge_s ,idx (i32.const 0)))))))
+
+;; descending-loop : list? -> (or/c #f list?)
+;;   Prove the loop continues exactly while its signed index is nonnegative.
+(define (descending-loop loop)
+  (match-define `(loop ,label ,body ...) loop)
+  (define forms (statements body))
+  (define core (skip-prefills forms null))
+  (match core
+    [`((local.set ,done (call $loop-fx-lt (local.get ,i) ,(== (Imm 0))))
+       (if (ref.eq (local.get ,done) (global.get $false))
+           (then ,work ...) (else ,_ ...)))
+     (match (statements work)
+       [`(,steps ... (local.set ,(== i) (local.get ,next)) (br ,(== label)))
+        #:when (<= (length steps) 12)
+        (descending-pass (map cadr (take forms (- (length forms) (length core))))
+                         done i steps next)]
+       [_ #f])]
+    [_ #f]))
+
+;; descending-worker : list? -> (or/c #f list?)
+;;   Version at most one bounded loop. A failed outer match visits inner
+;;   loops separately. The caller caps the whole worker at 1024 pairs.
+(define (descending-worker f)
+  (define found? #f)
+  ;; walk : datum? -> datum?
+  ;;   Emit the fast path immediately before its unchanged fallback.
+  (define (walk w)
+    (cond
+      [(or found? (not (pair? w))) w]
+      [(and (eq? (car w) 'loop) (pair? (cdr w)) (symbol? (cadr w)) (descending-loop w))
+       => (lambda (fast) (set! found? #t) `(block ,fast ,w))]
+      [else (map walk w)]))
+  (match-define `(func ,name ,forms ...) f)
+  (define-values (header body)
+    (splitf-at forms (lambda (x) (and (pair? x) (memq (car x) '(type param result local))))))
+  (define rewritten (map walk body))
+  (and found?
+       (not (for/or ([decl (in-list header)])
+              (and (memq (car decl) '(param local)) (memq (cadr decl) '($range.i $range.a $range.b)))))
+       `(func ,name ,@header
+              (local $range.i i32) (local $range.a (ref $Array)) (local $range.b (ref $Array))
+              ,@rewritten)))
+
 ;; projection-index : datum? -> (or/c #f natural?)
 ;;   Recognize only a direct, effect-free projection at a small literal index.
 (define (projection-index f)
@@ -639,12 +766,19 @@
             `(func ,name ,@(for/list ([p params]) `(param ,p (ref eq))) (result (ref eq))
                    ,@(for/list ([x locals]) `(local ,x (ref eq))) ,@fast))]
       [_ #f]))
+  ;; The vector-projection flag also excludes instrumented builds.
+  (define descending-budget
+    (if (and loops? products? (hash-ref used '$vector-set! #f)) 2 0))
   (define optimized
     (if (or loops? (positive? budget))
         (for/list ([f (in-list fs)])
           (or (and (small-worker? f)
                    (or (specialize f)
-                       (and (not (hash-empty? swaps)) (partition-worker f swaps))))
+                       (and (not (hash-empty? swaps)) (partition-worker f swaps))
+                       (and (positive? descending-budget) (eq? (car f) 'func)
+                            (let ([result (descending-worker f)])
+                              (when result (set! descending-budget (sub1 descending-budget)))
+                              result))))
               f))
         fs))
   (if (hash-empty? regions) optimized (specialize-flonum-results optimized regions fresh-name)))
@@ -737,3 +871,21 @@
                 (append (for/list ([i (in-range 4)])
                           `(local.set ,(gensym) (call $dot (local.get $tmp) (local.get $a))))
                         '((return (local.get $d)))))))
+
+(module+ test
+  (test-case "descending pass rejects stale induction and storage proofs"
+    ;; candidate : list? -> (or/c #f list?)
+    ;;   Insert assignments between the unit step and parallel update.
+    (define (candidate extra)
+      (descending-pass
+       '($tmp) '$test '$i
+       `((local.set $x (call $loop-vector-ref (local.get $src) (local.get $i)))
+         (drop (call $loop-vector-set! (local.get $dst) (local.get $i) (local.get $x)))
+         (local.set $tmp (call $loop-fx-dec (local.get $i)))
+         ,@extra
+         (local.set $next (local.get $tmp)))
+       '$next))
+    (check-not-false (candidate null))
+    (for ([x '($src $dst $i $tmp)])
+      (check-false (candidate `((local.set ,x (local.get $x))))))
+    (check-false (candidate '((local.set $tmp (call $step (local.tee $i (local.get $x)))))))))

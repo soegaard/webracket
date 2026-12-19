@@ -391,6 +391,30 @@
   (dynamic-wind
     void
     (lambda ()
+      (test-case "descending vector passes guard both arrays and preserve effects on fallback"
+        (define program
+          '(let ()
+             (define (accumulate src dst start)
+               (do ([i start (- i 1)])
+                   ((< i 0))
+                 (vector-set! dst i (+ (vector-ref src i) (vector-ref dst i))))
+               dst)
+             (define (try src dst start)
+               (with-handlers ([exn:fail:contract? (lambda (_) (list 'caught dst))])
+                 (accumulate src dst start)))
+             (define same (vector 1 2 3))
+             (list (try '#(1 2 3) (vector 5 6 7) 2)
+                   (try same same 2)
+                   (try '#(536870911) (vector 1) 0)
+                   (try #f #f -1)
+                   (try '#(3) (vector 5 6) 1)
+                   (try '#(3 4) (vector 5) 1)
+                   (try '#(3) '#(5) 0)
+                   (try '#(3) (vector 5) 0.0)
+                   (try '#(1 bad 3) (vector 5 6 7) 2))))
+        (define wat (check-program work "descending-arrays" program))
+        (check-regexp-match #rx"loop [$]range[.]down" wat)
+        (check-regexp-match #rx"call [$]loop-vector-set!" wat))
       (test-case "a private accumulator materializes even when its loop runs zero times"
         (define program
           '(let ()
