@@ -2652,6 +2652,48 @@
                (then (return (global.get $eof))))
            (global.get $false)))))
 
+;; ascii-character-input : boolean? -> (listof datum?)
+;;   Emit an inline character read or peek on an explicit, open string port.
+;;   Branch to the general operation before changing any state on a miss.
+(define (ascii-character-input peek?)
+  (define peek-guard
+    '((br_if $slow (i32.eqz (i32.or (ref.eq (local.get $skip) (global.get $missing))
+                                    (ref.eq (local.get $skip) (ref.i31 (i32.const 0))))))))
+  (define peek-byte
+    '((br_if $slow (i32.ge_u (local.get $ascii) (i32.const 128)))))
+  (define consume-byte
+    ;; Bytes 32..127 each advance position and column by one. Leave tabs,
+    ;; line breaks, pending CR and partial UTF-8 sequences to read-byte.
+    '((br_if $slow (i32.ge_u (i32.sub (local.get $ascii) (i32.const 32)) (i32.const 96)))
+      (br_if $slow (struct.get $InputStringPort $utf8-len (local.get $sp)))
+      (local.set $location (struct.get $InputStringPort $loc (local.get $sp)))
+      (struct.set $Location $pos (local.get $location)
+                  (call $integer-add/2 (struct.get $Location $pos (local.get $location))
+                        (ref.i31 (i32.const 2))))
+      (struct.set $Location $col (local.get $location)
+                  (call $integer-add/2 (struct.get $Location $col (local.get $location))
+                        (ref.i31 (i32.const 2))))
+      (struct.set $InputStringPort $idx (local.get $sp) (i32.add (local.get $idx) (i32.const 1)))
+      (call $advance-input-progress (local.get $sp))))
+  `((local $sp (ref $InputStringPort))
+    (local $idx i32)
+    (local $ascii i32)
+    ,@(if peek? '() '((local $location (ref $Location))))
+    (block $slow
+      ,@(if peek? peek-guard '())
+      (br_if $slow (i32.eqz (ref.test (ref $InputStringPort) (local.get $in))))
+      (local.set $sp (ref.cast (ref $InputStringPort) (local.get $in)))
+      (br_if $slow (struct.get $InputStringPort $closed (local.get $sp)))
+      (local.set $idx (struct.get $InputStringPort $idx (local.get $sp)))
+      (br_if $slow (i32.ge_u (local.get $idx) (struct.get $InputStringPort $len (local.get $sp))))
+      (local.set $ascii
+                 (array.get_u $I8Array
+                              (struct.get $Bytes $bs (struct.get $InputStringPort $bytes (local.get $sp)))
+                              (local.get $idx)))
+      ,@(if peek? peek-byte consume-byte)
+      (return (ref.i31 (i32.or (i32.shl (local.get $ascii) (i32.const ,char-shift))
+                              (i32.const ,char-tag)))))))
+
 ;; port-byte-char-input-runtime-only-helpers : (listof core-runtime-helper?)
 ;;   Enumerate primitive byte and character input helpers.
 (define port-byte-char-input-runtime-only-helpers
@@ -2733,6 +2775,8 @@
            (local $acc          i32)
            (local $cp           i32)
            (local $cont         i32)
+
+           ,@(ascii-character-input #f)
 
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port
@@ -4550,6 +4594,8 @@
            (local $port (ref $InputPort))
            (local $offset i32)
            (local $cp i32)
+
+           ,@(ascii-character-input #t)
 
            (if (ref.eq (local.get $in) (global.get $missing))
                (then (local.set $in (call $current-input-port (global.get $missing)))))

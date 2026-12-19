@@ -12,6 +12,12 @@
     (thunk)
     #f))
 
+;; location : input-port? -> list?
+;;   Snapshot the character coordinates tracked by the runtime.
+(define (location p)
+  (let-values ([(line col pos) (port-next-location p)])
+    (list line col pos)))
+
 (list
  (list "special arguments evaluated once in order, callback unused on ordinary input"
        (let ([p (open-input-string "ab")] [seen '()])
@@ -51,4 +57,49 @@
               [p (make-input-port 'proxy data data (lambda () (void)))])
          (and (eqv? (peek-char-or-special p 0 'special) #\x)
               (eqv? (read-char-or-special p (lambda (x) x)) #\x)
-              (eof-object? (read-char data))))))
+              (eof-object? (read-char data)))))
+ (list "ASCII peeks do not consume input or signal progress"
+       (let* ([p (open-input-bytes (bytes 32 65 127))]
+              [evt (port-progress-evt p)])
+         (and (eqv? (peek-char p) #\space)
+              (eqv? (peek-char p 0) #\space)
+              (eqv? (peek-char p 1) #\A)
+              (equal? (location p) '(1 0 1))
+              (not (sync/timeout 0 evt))
+              (eqv? (read-char p) #\space)
+              (sync/timeout 0 evt)
+              (equal? (location p) '(1 1 2))
+              (eqv? (read-byte p) 65)
+              (eqv? (read-char p) (integer->char 127))
+              (eof-object? (peek-char p))
+              (eof-object? (read-char p))
+              (equal? (location p) '(1 3 4)))))
+ (list "ASCII reads interleaved with CRLF, tabs and multibyte characters"
+       (let ([p (open-input-string "a\r\nb\tλ𝄞\rc")])
+         (and (eqv? (read-char p) #\a)
+              (eqv? (read-char p) #\return)
+              (eqv? (peek-char p) #\newline)
+              (eqv? (read-char p) #\newline)
+              (equal? (location p) '(2 0 3))
+              (eqv? (read-char p) #\b)
+              (eqv? (read-char p) #\tab)
+              (equal? (location p) '(2 8 5))
+              (eqv? (peek-char p 2) #\𝄞)
+              (eqv? (read-char p) #\λ)
+              (eqv? (read-char p) #\𝄞)
+              (eqv? (read-char p) #\return)
+              (eqv? (read-char p) #\c)
+              (equal? (location p) '(3 1 9)))))
+ (list "ASCII after a partial UTF-8 lead byte resets the pending decoder"
+       (let ([p (open-input-bytes (bytes #xc3 65 #xbb))])
+         (and (= (read-byte p) #xc3)
+              (eqv? (peek-char p) #\A)
+              (eqv? (read-char p) #\A)
+              (= (read-byte p) #xbb)
+              (equal? (location p) '(1 3 4)))))
+ (list "ordinary characters through an implicit current input port"
+       (parameterize ([current-input-port (open-input-string "ab")])
+         (and (eqv? (peek-char) #\a)
+              (eqv? (read-char) #\a)
+              (eqv? (read-char) #\b)
+              (eof-object? (peek-char))))))
