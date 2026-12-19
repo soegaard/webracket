@@ -18975,6 +18975,7 @@
                   specialize-zero-test bitwise-disjoint-helper tagged-fixnum)
          "private/byte-access.rkt"
          "private/continuation-records.rkt"
+         "private/scalar-calls.rkt"
          "private/vector-loops.rkt")
 ;; Helpers like $, $$, prim:, Imm, Var, etc.
 
@@ -23448,9 +23449,13 @@
   (define numeric-dls
     (time-gen "uniform-fixnum-operands"
       (λ () (specialize-uniform-fixnums flvector-dls diagnostic-tms diagnostic-entry))))
+  (define scalar-dls
+    (if preserve-allocation-probes?
+        numeric-dls
+        (specialize-scalar-calls numeric-dls)))
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
-      (λ () (specialize-vector-indices numeric-dls diagnostic-tms diagnostic-entry))))
+      (λ () (specialize-vector-indices scalar-dls diagnostic-tms diagnostic-entry))))
   (when (pair? diagnostic-helpers) (record-used-primitive! 'string->symbol))
 
   (define primitives-also-declared-as-variables-at-top-level
