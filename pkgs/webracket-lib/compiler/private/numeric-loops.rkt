@@ -2,7 +2,7 @@
 
 ;; Specialize direct runtime calls in the folded Wasm of local loops.
 ;; Nested loops are visited as part of their outermost loop only.
-(require "vector-loops.rkt" "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
+(require racket/list "vector-loops.rkt" "arithmetic-intermediates.rkt" "fixnum-regions.rkt"
          racket/match "wasm-utils.rkt" "flonum-loop-state.rkt" "mixed-flonum-loop.rkt" "scalar-control.rkt"
          "bounded-induction.rkt" "fixnum-loop-state.rkt" "grouped-vector-reads.rkt"
          "pending-calls.rkt" "recursive-flonums.rkt" "captured-flonums.rkt" "flonum-reductions.rkt"
@@ -537,6 +537,14 @@
      (arithmetic-shift (cadadr index) (- fixnum-shift))]
     [_ #f]))
 
+(define range-locals
+  '((local $vr.i i32) (local $vr.n i32)
+    (local $vr.a (ref $Array)) (local $vr.b (ref $Array))
+    (local $vr.va (ref eq)) (local $vr.vb (ref eq))))
+;; A strided reduction emits its original loop as a sibling of its guard
+;; directly in the function body. Avoid cloning that fallback.
+(define reserved-range-locals (cons '$range.k (map cadr range-locals)))
+
 ;; specialize-vector-indices : list? list? list? -> list?
 ;;   Bypass the tagged entry only for an emitted private core. Retain the
 ;;   call kind and operand order, including nested reads in vectors or values.
@@ -551,20 +559,57 @@
   ;; stack arguments) or a function reference keeps the original signature.
   (define bypassed (make-hasheq))
   (define live (make-hasheq))
-  ;; walk-list : list? -> list?
+  (define budget 3)
+  ;; worker : datum? -> datum?
+  ;;   Share the late vector traversal and declare only scratch locals used
+  ;;   by successful proofs. Reuse those slots across disjoint loops.
+  (define (worker f)
+    (cond
+      [(or (zero? budget) (not (eq? (car f) 'func))) (walk f #f)]
+      [else
+       (define-values (head body)
+         (splitf-at (cddr f) (lambda (s) (and (pair? s) (memq (car s) '(param local type export result))))))
+       (define eligible?
+         (not (for/or ([h (in-list head)])
+                (and (memq (car h) '(param local)) (memq (cadr h) reserved-range-locals)))))
+       (define used #f)
+       ;; use! : symbol? -> void?
+       ;;   Allocate the set lazily, after finding a profitable range.
+       (define (use! name)
+         (unless used (set! used (make-hasheq)))
+         (hash-set! used name #t))
+       (define rewritten (walk-list body (and eligible? use!)))
+       (cond
+         [(eq? body rewritten) f]
+         [else
+          (define scratch
+            (if used (filter (lambda (d) (hash-has-key? used (cadr d))) range-locals) null))
+          `(func ,(cadr f) ,@head ,@scratch ,@rewritten)])]))
+  ;; walk-list : list? (or/c #f procedure?) -> list?
   ;;   Share unchanged instruction trees, especially in dynamic-only modules.
-  (define (walk-list xs)
+  (define (walk-list xs use!)
     (cond
       [(null? xs) xs]
       [else
-       (define a (walk (car xs)))
-       (define d (walk-list (cdr xs)))
+       (define a (walk (car xs) use!))
+       (define d (walk-list (cdr xs) use!))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
-  ;; walk : datum? -> datum?
-  ;;   Replace only the index expression and the helper name.
-  (define (walk w)
+  ;; walk : datum? (or/c #f procedure?) -> datum?
+  ;;   Still track literal calls and wrapper liveness in generated code,
+  ;;   without analyzing cloned loops a second time.
+  (define (walk w use!)
     (cond
       [(not (pair? w)) w]
+      [(and use! (positive? budget) (eq? (car w) 'loop) (pair? (cdr w))
+            (resumable-range w use!))
+       => (lambda (fast)
+            (set! budget (sub1 budget))
+            (walk-list fast #f))]
+      [(and use! (eq? (car w) 'block)
+            (for/or ([child (in-list (cdr w))])
+              (and (pair? child) (eq? (car child) 'block) (pair? (cdr child))
+                   (memq (cadr child) '($range.slow $stride.slow)))))
+       (walk-list w #f)]
       [(and (memq (car w) '(call return_call ref.func))
             (vector-core-name (cadr w)))
        => (lambda (core)
@@ -575,17 +620,17 @@
             (cond
               [idx
                (hash-set! bypassed name #t)
-               (list* (car w) core (walk (caddr w))
-                      `(i32.const ,idx) (walk-list (cddddr w)))]
+               (list* (car w) core (walk (caddr w) use!)
+                      `(i32.const ,idx) (walk-list (cddddr w) use!))]
               [else
                (hash-set! live name #t)
-               (walk-list w)]))]
-      [else (walk-list w)]))
+               (walk-list w use!)]))]
+      [else (walk-list w use!)]))
   (cond
     [(or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
      forms]
     [else
-     (define rewritten (walk-list (cons (specialize-resumable-ranges functions) (cdr forms))))
+     (define rewritten (cons (map worker functions) (walk-list (cdr forms) #f)))
      ;; Wait until module initializers and entry code have also been visited.
      (for ([name (in-hash-keys live)]) (hash-remove! bypassed name))
      (cond

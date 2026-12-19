@@ -5,7 +5,7 @@
 (require racket/list racket/match "wasm-utils.rkt" "flonum-results.rkt"
          (only-in "scalar-calls.rkt" projection-index)
          (only-in "immediates.rkt" most-positive-fixnum fixnum-shift))
-(provide specialize-vector-loops specialize-resumable-ranges)
+(provide specialize-vector-loops resumable-range)
 
 ;; statements : list? -> list?
 ;;   Flatten only anonymous sequencing blocks, stopping at control flow.
@@ -908,10 +908,10 @@
         fs))
   (if (hash-empty? regions) optimized (specialize-flonum-results optimized regions fresh-name)))
 
-;; resumable-range : datum? -> (or/c #f datum?)
+;; resumable-range : datum? [procedure?] -> (or/c #f datum?)
 ;;   Specialize the work arm of a counted loop. Keep the original loop as
 ;;   both the exit test and the continuation for unexpected index updates.
-(define (resumable-range loop)
+(define (resumable-range loop [use! void])
   (let/ec miss
     ;; reject : -> none/c
     ;;   Leave this candidate unchanged.
@@ -919,6 +919,8 @@
     (define label (cadr loop))
     (unless (symbol? label) (reject))
     (define stores (make-hasheq))
+    ;; Three accepted candidates per module (see specialize-vector-indices).
+    ;; Never charge an unbounded subtree to a rejected outer candidate.
     (define remaining 750)
     ;; scan : datum? -> void?
     ;;   Bound failed attempts even in nested loops. Adding blocks requires
@@ -1047,10 +1049,15 @@
            [_ node]))
        (define rewritten (map rewrite work))
        (when (or (null? sources) (not repeats?)) (reject))
+       ;; Only successful candidates contribute to the enclosing function.
+       (use! '$vr.i)
+       (use! '$vr.n)
        (define guards
          (for/list ([v (in-list (reverse sources))])
            (define arr (hash-ref slots v))
            (define src (if (symbol? v) v (cached-vector v)))
+           (use! arr)
+           (unless (symbol? v) (use! src))
            ;; Speculative capture loads must not trap on a skipped path.
            (define preload
              (match v
@@ -1080,42 +1087,6 @@
               (br $vr.done)))
           ,loop)]
       [_ #f])))
-
-;; specialize-resumable-ranges : list? -> list?
-;;   Only inspect original loops. Leave the generic arms of earlier range
-;;   passes alone, and share scratch slots across disjoint loops.
-(define (specialize-resumable-ranges fs)
-  (define budget 3)
-  ;; walk : datum? -> datum?
-  ;;   Consume one slot for each successful specialization.
-  (define (walk w)
-    (cond
-      [(or (not (pair? w)) (zero? budget)) w]
-      [(and (eq? (car w) 'loop) (pair? (cdr w)) (resumable-range w))
-       => (lambda (fast) (set! budget (sub1 budget)) fast)]
-      [(and (eq? (car w) 'block)
-            (for/or ([child (in-list (cdr w))])
-              (and (pair? child) (eq? (car child) 'block) (pair? (cdr child))
-                   (memq (cadr child) '($range.slow $stride.slow))))) w]
-      [else (map walk w)]))
-  (define scratch '((local $vr.i i32) (local $vr.n i32)
-                    (local $vr.a (ref $Array)) (local $vr.b (ref $Array))
-                    (local $vr.va (ref eq)) (local $vr.vb (ref eq))))
-  ;; A strided reduction emits its original loop as a sibling of its
-  ;; guard, directly in the function body. Never clone that fallback.
-  (define reserved (cons '$range.k (map cadr scratch)))
-  (for/list ([f (in-list fs)])
-    (cond
-      [(or (zero? budget) (not (eq? (car f) 'func))) f]
-      [else
-       (define-values (head body)
-         (splitf-at (cddr f) (lambda (s) (and (pair? s) (memq (car s) '(param local type export result))))))
-       (define before budget)
-       (define out
-         (and (not (for/or ([h (in-list head)])
-                     (and (memq (car h) '(param local)) (memq (cadr h) reserved))))
-              (map walk body)))
-       (if (= before budget) f `(func ,(cadr f) ,@head ,@scratch ,@out))])))
 
 (module+ test
   (require rackunit)

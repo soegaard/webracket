@@ -2772,6 +2772,43 @@
         (check-false (regexp-match? #rx"[(]func [$]loop-vector-(ref|set!) " wat))
         (check-regexp-match #rx"return_call [$]loop-vector-ref/i32 [(]local.get [^)]*[)] [(]i32.const 0[)]" wat)
         (check-regexp-match #rx"return_call [$]loop-vector-set!/i32 [(]local.get [^)]*[)] [(]i32.const 1[)]" wat))
+      (test-case "late vector ranges bound cloning, retain checked calls and avoid scratch collisions"
+        (define helpers (numeric-loop-helpers (hasheq '$vector-ref #t)))
+        (define read '(drop (call $loop-vector-ref (local.get $v) (local.get $i))))
+        ;; candidate : datum? ... -> datum?
+        ;;   Put potential invalidations before a direct read.
+        (define (candidate . effects)
+          `(loop $again
+             (local.set $done (call $loop-fx-eq (local.get $i) (local.get $n)))
+             (if (ref.eq (local.get $done) (global.get $false))
+                 (then ,@effects ,read (local.set $i (call $loop-fx-inc (local.get $i))) (br $again))
+                 (else (nop)))))
+        ;; optimize : datum? ... -> list?
+        ;;   Exercise the joint range and literal-index pass.
+        (define (optimize . body)
+          (car (specialize-vector-indices (cons `(func $worker ,@body) helpers) null null)))
+        (define many (apply optimize (make-list 6 (candidate))))
+        (define text (format "~s" many))
+        (check-equal? (length (regexp-match* #rx"block [$]vr[.]exit" text)) 3)
+        (check-equal? (length (regexp-match* #rx"local [$]vr[.]a " text)) 1)
+        (check-false (regexp-match? #rx"local [$]vr[.](b|v)" text))
+        (check-equal? (length (regexp-match* #rx"call [$]loop-vector-ref " text)) 6)
+        (for ([unsafe (in-list
+                       (list (candidate '(local.set $n (local.get $i)))
+                             (candidate '(if (local.get $c) (then (local.set $v (local.get $other)))))
+                             (candidate '(drop (local.tee $i (local.get $n))))
+                             (candidate '(br_if 1 (local.get $c)))
+                             (candidate '(br_if $vr.exit (local.get $c)))
+                             (candidate '(drop (call $loop-vector-ref (local.get $a) (local.get $i)))
+                                        '(drop (call $loop-vector-ref (local.get $b) (local.get $i))))
+                             (apply candidate (make-list 751 '(nop)))
+                             `(block (block $range.slow (nop)) ,(candidate))))])
+          (check-equal? (cddar (optimize unsafe)) (list unsafe)))
+        (define collision '(local $vr.i i32))
+        (check-equal? (cddar (optimize collision (candidate))) (list collision (candidate)))
+        (for ([debug (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug #t])
+            (check-equal? (cddar (optimize (candidate))) (list (candidate))))))
       (test-case "only canonical complete vector calls bypass the tagged entry"
         (define helpers (numeric-loop-helpers (hasheq '$vector-ref #t '$vector-set! #t)))
         (define read '(call $loop-vector-ref (local.get $v) (ref.i31 (i32.const -1073741824))))
