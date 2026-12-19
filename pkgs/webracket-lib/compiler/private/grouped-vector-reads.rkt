@@ -1,7 +1,8 @@
 #lang racket/base
 
-(require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
-(provide group-vector-reads)
+(require racket/list racket/match
+         (only-in "immediates.rkt" fixnum-shift most-positive-fixnum [fixnum? target-fixnum?]))
+(provide group-vector-reads group-offset-reads)
 
 ;; captured-read : datum? -> (or/c #f list?)
 ;;   Recognize a single already-checked helper call on a closure slot.
@@ -75,3 +76,102 @@
      (local ,idx i32) ,@(for/list ([a (in-list arrays)]) `(local ,a (ref $Array)))
      ,@(drop-right body 1)
      (block (result (ref eq)) ,group ,@rest)))
+
+;; Each record consumes one or two consecutive ANF assignments. Keep their
+;; original instructions for the checked path and the suffix by reference.
+(struct offset-read (vec base delta temp target originals rest))
+
+;; displacement : datum? -> (or/c #f pair?)
+;;   Recognize only exact fixnum arithmetic with a literal displacement.
+(define (displacement rhs)
+  (match rhs
+    [`(call ,(and op (or '$loop-fx-inc '$loop-fx-dec)) (local.get ,x))
+     (cons x (if (eq? op '$loop-fx-inc) 1 -1))]
+    [`(call ,(and op (or '$loop-fx-add '$loop-fx-sub))
+            (local.get ,x) (ref.i31 (i32.const ,(? exact-integer? tag))))
+     (define k (arithmetic-shift tag (- fixnum-shift)))
+     (and (even? tag) (target-fixnum? k) (cons x (if (eq? op '$loop-fx-add) k (- k))))]
+    [`(call $loop-fx-add ,(and c `(ref.i31 (i32.const ,_))) (local.get ,x))
+     (displacement `(call $loop-fx-add (local.get ,x) ,c))]
+    [_ #f]))
+
+;; next-offset-read : datum? -> (or/c #f offset-read?)
+;;   Match a fixed-size prefix without flattening the remaining block tree.
+(define (next-offset-read w)
+  (match w
+    [`(block (block ,(and read `(local.set ,dst (call $loop-vector-ref (local.get ,v) (local.get ,x)))))
+             ,rest)
+     (offset-read v x 0 #f dst (list read) rest)]
+    [`(block (block ,(and step `(local.set ,temp ,rhs)))
+             (block (block ,(and read `(local.set ,dst (call $loop-vector-ref (local.get ,v) (local.get ,temp)))))
+                    ,rest))
+     (define delta (displacement rhs))
+     (and delta (offset-read v (car delta) (cdr delta) temp dst (list step read) rest))]
+    [_ #f]))
+
+(define offset-index '(local.get $of.i))
+(define offset-array '(local.get $of.a))
+
+;; displaced-index : exact-integer? -> datum?
+;;   The sum or difference of two signed 30-bit fixnums always fits i32.
+(define (displaced-index k)
+  (if (zero? k) offset-index `(i32.add ,offset-index (i32.const ,k))))
+
+;; direct-read : offset-read? -> list?
+;;   Materialize the tagged offset temporary too, since it can have later uses.
+(define (direct-read r)
+  (define p (displaced-index (offset-read-delta r)))
+  (define temp (offset-read-temp r))
+  `(,@(if temp `((local.set ,temp (ref.i31 (i32.shl ,p (i32.const ,fixnum-shift))))) null)
+    (local.set ,(offset-read-target r) (array.get $Array ,offset-array ,p))))
+
+;; group-offset-reads : datum? -> (or/c #f datum?)
+;;   Check the entire index interval before performing any reads. Never
+;;   speculate past an effect or a reassignment of the base or source.
+(define (group-offset-reads w)
+  (define first (next-offset-read w))
+  (and first
+       (let ()
+         (define v (offset-read-vec first))
+         (define x (offset-read-base first))
+         (define-values (reads tail)
+           (let collect ([r first] [suffix w] [acc null] [left 8])
+             (cond
+               [(and r (eq? v (offset-read-vec r)) (eq? x (offset-read-base r))
+                     (not (eq? v (offset-read-temp r))) (not (eq? x (offset-read-temp r)))
+                     (not (eq? v (offset-read-target r))) (not (eq? x (offset-read-target r))))
+                (define rest (offset-read-rest r))
+                (collect (and (> left 1) (next-offset-read rest)) rest (cons r acc) (sub1 left))]
+               [else (values (reverse acc) suffix)])))
+         (and (pair? reads) (pair? (cdr reads))
+              (emit-offset-group reads tail v x)))))
+
+;; emit-offset-group : list? datum? symbol? symbol? -> (or/c #f datum?)
+;;   A failed guard takes the original instructions in order. Retain the
+;;   suffix's block depth so even relative branches have the same targets.
+(define (emit-offset-group reads tail v x)
+  (define offsets (map offset-read-delta reads))
+  (define lo (apply min offsets))
+  (define hi (apply max offsets))
+  (and (< lo hi)
+       (let ()
+         (define src `(local.get ,v))
+         (define base `(local.get ,x))
+         (define checked (append-map offset-read-originals reads))
+         (define group
+           `(block $of.done
+              (block $of.slow
+                (br_if $of.slow (i32.eqz (ref.test (ref i31) ,base)))
+                (local.set $of.i (i31.get_s (ref.cast (ref i31) ,base)))
+                (br_if $of.slow (i32.and ,offset-index (i32.const 1)))
+                (local.set $of.i (i32.shr_s ,offset-index (i32.const ,fixnum-shift)))
+                (br_if $of.slow (i32.lt_s ,(displaced-index lo) (i32.const 0)))
+                (br_if $of.slow (i32.gt_u ,(displaced-index hi) (i32.const ,most-positive-fixnum)))
+                (br_if $of.slow (i32.eqz (ref.test (ref $Vector) ,src)))
+                (local.set $of.a (struct.get $Vector $arr (ref.cast (ref $Vector) ,src)))
+                (br_if $of.slow (i32.ge_u ,(displaced-index hi) (array.len ,offset-array)))
+                ,@(append-map direct-read reads)
+                (br $of.done))
+              ,@checked))
+         (for/fold ([body `(block ,group ,tail)]) ([_ (in-list (cdr checked))])
+           `(block ,body)))))
