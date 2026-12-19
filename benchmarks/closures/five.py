@@ -166,9 +166,9 @@ def collect(cases, probe):
                 print(path,i+1,j+1,n,flush=True)
 
 
-def summarize(row, *, allocation_missing=False):
+def summarize(row, *, allocation_missing=False, rounds=3):
     batches = row['batches_ms']
-    if (len(batches) != 3 or len(row['build_ms']) != 3 or
+    if (rounds not in (3, 4) or len(batches) != rounds or len(row['build_ms']) != rounds or
             any(len(b) != 36 for b in batches) or
             any(not math.isfinite(x) or x <= 0 for b in [*batches,row['build_ms']] for x in b)):
         raise ValueError('Missing or invalid timing samples')
@@ -178,7 +178,7 @@ def summarize(row, *, allocation_missing=False):
                cumulative=median(sum(b) for b in batches),
                build=median(row['build_ms']), size=row['bytes'])
     if 'v8_ms' in row:
-        if len(row['v8_ms']) != 3:
+        if len(row['v8_ms']) != rounds:
             raise ValueError('Missing V8 measurements')
         if not all(math.isfinite(x) and x > 0 for x in row['v8_ms']):
             raise ValueError('Invalid V8 compilation time')
@@ -365,7 +365,11 @@ def main():
                            json.loads((gambit/'gambit.json').read_text()))
         if args.concurrent:
             data['concurrent'] = True
-        publish(data,work.parent/'results',json.loads(archive.read_text()) if archive else None)
+        output = work.parent / 'results'
+        publish(data, output, json.loads(archive.read_text()) if archive else None)
+        if gambit:
+            from cached_comparison import pin
+            pin(data, cases, work, output)
     else:
         collect(cases,args.stage=='probe')
 

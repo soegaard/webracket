@@ -55,6 +55,11 @@ button.on{color:white;background:var(--ink);border-color:var(--ink)}
 .headline select,.headline input{width:auto;max-width:100%}
 .headline .key{gap:6px}
 #summary{margin-bottom:13px}
+#omitted:not([hidden]){display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0 0 12px}
+#omitted button{padding:4px 8px;font-size:.81rem}
+#work button[data-name]:hover{text-decoration:line-through}
+#work button[data-profile]{display:block;color:var(--accent);font-size:.75rem;padding:3px 0;border:none;background:none}
+#work button[data-profile]:hover{text-decoration:underline}
 table{width:100%;border-spacing:0;table-layout:fixed;font-size:.91rem;line-height:1.3}
 td,th{padding:10px 9px;border-bottom:1px solid var(--line);text-align:right;overflow-wrap:anywhere}
 th{background:#e8efee;vertical-align:bottom;font-weight:600}
@@ -147,12 +152,15 @@ button:disabled{opacity:.55;cursor:default}
 <label id="runPicker" hidden>Benchmark run<select id="run"></select></label>
 </div>
 <p class="note" id="intro"></p>
+<p class="note" id="reference" hidden></p>
 <div class="tools">
 <div><div class="spread"><span class="eyebrow">Compilers</span><div class="actions"><button class="link" id="wasmOnly">Wasm only</button><button class="link" id="all">Select all</button></div></div>
 <div class="pick" id="pick" aria-label="Select compilers"></div></div>
 <label>Baseline<select id="base"></select></label>
 <label>Measure<select id="metric"></select></label>
 </div>
+<div id="omitted" hidden><span class="badge" aria-live="polite" id="excludedCount"></span>
+<button id="restoreAll">Restore all</button><div class="pick" id="restore"></div></div>
 <section id="overview" class="panel" aria-label="Shared totals"><div id="bars"></div></section>
 <div class="spread" id="context"><span class="badge" id="common"></span><span class="note" id="explain"></span></div>
 <div id="panels">
@@ -161,7 +169,7 @@ button:disabled{opacity:.55;cursor:default}
 <details id="profile"><summary>Warmup over 36 batches</summary>
 <div class="spread"><h3>Time per batch (ms)</h3><select id="focus" aria-label="Profile a benchmark"></select></div>
 <div id="legend" class="key"></div><div id="chart"></div>
-<p class="note">Median time for each batch across three processes. The vertical scale is logarithmic. The shaded regions mark batches 3–5 and 25–36.</p>
+<p class="note">Median time for each batch across fresh processes. The vertical scale is logarithmic. The shaded regions mark batches 3–5 and 25–36.</p>
 </details>
 </div>
 <div class="headline"><h2 id="workTitle">Benchmark results</h2><div class="key"><button id="speed">Speed change</button><button id="shared">Shared only</button><input type="search" id="filter" aria-label="Filter by benchmark" placeholder="Find benchmark"><select id="order" aria-label="Sort results"></select></div></div>
@@ -169,9 +177,9 @@ button:disabled{opacity:.55;cursor:default}
 <table id="work"><thead></thead><tbody></tbody><tfoot></tfoot></table>
 <details open><summary>Measurement notes</summary>
 <p id="versions"></p>
-<p>The same workload generator supplied the iterations and expected answers. Each compiled program ran in three fresh processes with 36 checked batches each. WebRacket, Hoot and Racket ran as one group. Bigloo and Chez ran as a second group. <span id="overlap" hidden>Parts of the builds, timings and allocation probes overlapped across groups.</span> Treat small differences as estimates. Results are specific to this machine.</p>
-<p>Short and sustained times pool samples from batches 3–5 and 25–36 respectively. Cumulative times use the median process total. Suite totals add the per-program medians. A long program can dominate a sum. The geometric mean gives equal weight to each program’s ratio. A dash indicates missing data or a ratio with a zero denominator. Speed change compares baseline time divided by measured time, minus one. Select a benchmark name to compare its warmup profile.</p>
-<p>Compilation measures three builds per program. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time covers compilation of all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
+<p>The same workload generator supplied the iterations and expected answers. <span id="method"></span> Each process ran 36 checked batches. Bigloo and Chez ran together. <span id="overlap" hidden>Parts of the builds, timings and allocation probes overlapped across groups.</span> Treat small differences as estimates. Results are specific to this machine.</p>
+<p>Short and sustained times pool samples from batches 3–5 and 25–36 respectively. Cumulative times use the median process total. Suite totals add the per-program medians. A long program can dominate a sum. The geometric mean gives equal weight to each program’s ratio. A dash indicates missing data or a ratio with a zero denominator. Speed change compares baseline time divided by measured time, minus one. Use Warmup below a benchmark name to see its batch times.</p>
+<p>Compilation uses the same number of builds as timing processes. Bigloo includes launching its CLI, the assembler and optimizer. WebRacket, Hoot, Racket and Chez use loaded compilers. WebRacket uses warm runtime and reader caches. V8 time covers compilation of all required modules. Launch, instantiation and output checks are outside the timed batches.</p>
 <p>Program size covers .wasm, Racket .zo or Chez .so files. Deployed Wasm includes shared binaries once and excludes JavaScript. Wasm GC counts dynamic struct and array constructors in separate instrumented runs. The allocated bytes view uses separate heap counters, whose definitions vary by runtime.</p>
 <p id="gambitNotes">Gambit uses a separate run group. Compilation includes gsc, the C compiler and static linking. Emscripten compiles C with -O2 and links with -O1. Each Wasm file contains its own Gambit runtime. V8 time uses synchronous module compilation. Gambit uses native records and f64vectors. Persistent hash updates copy a table. Gambit’s separate heap probe uses -:m131072 to reduce collection effects. Its counter includes stack use and counts both copying spaces for movable data. Treat its bytes as a runtime estimate. Missing probe values affect allocation totals only.</p>
 <p>Bigloo uses its generated Node launcher with its default stack and Wasm options. The driver records high-resolution timestamps at the runtime clock import. Chez uses native records and flvectors. Bigloo uses f64vectors. Hoot has no matching flvector representation in this installation.</p>
@@ -184,6 +192,7 @@ button:disabled{opacity:.55;cursor:default}
 const $=id=>document.getElementById(id);
 const runs=[JSON.parse($('data').textContent),JSON.parse($('archive').textContent)].filter(Boolean);
 let data,cases,names;
+const excluded=new Set();
 const title={web:'WebRacket',hoot:'Hoot',bigloo:'Bigloo Wasm',gambit:'Gambit Wasm',native:'Racket CS',chez:'Chez Scheme'};
 const colors={web:'#00796e',hoot:'#b45112',bigloo:'#2865ba',gambit:'#b12563',native:'#7940a8',chez:'#926815'};
 const chosen=new Set(Object.keys(title));
@@ -256,6 +265,13 @@ function selectRun(){
  $('pick').innerHTML=hosts.map(h=>'<button data-h="'+h+'" style="--hue:'+colors[h]+'">'+dot(h)+title[h]+'</button>').join('');
  cases=data.cases;
  names=Object.keys(cases);
+ excluded.clear();
+ const ref=data.reference;
+ $('reference').hidden=!ref;
+ $('reference').textContent=ref?'WebRacket measured '+data.date+' · Five cached compilers measured '+ref.date+' on '+ref.cpu+' · Reference '+ref.revision:'';
+ const rounds=cases[names[0]].web.batches_ms.length;
+ $('method').textContent=ref?'WebRacket ran separately in '+rounds+' fresh processes per program. The cached systems used three each. Hoot and Racket ran together.':
+   'Each program ran in three fresh processes. WebRacket, Hoot and Racket ran together.';
  $('filter').value='';
  $('overlap').hidden=!data.concurrent;
  $('stamp').textContent=data.date+'   /   '+data.node;
@@ -270,9 +286,14 @@ function selectRun(){
 }
 $('run').onchange=selectRun;
 function profile(){
- const n=$('focus').value, series=hosts.filter(h=>chosen.has(h)&&cases[n][h]).map(h=>{
+ const n=$('focus').value;
+ if(!n){$('legend').replaceChildren();$('chart').textContent='No benchmarks selected.';return}
+ const series=hosts.filter(h=>chosen.has(h)&&cases[n][h]).map(h=>{
   const rounds=cases[n][h].batches_ms;
-  return {h,y:rounds[0].map((_,i)=>rounds.map(r=>r[i]).sort((a,b)=>a-b)[1])};
+  return {h,y:rounds[0].map((_,i)=>{
+   const sorted=rounds.map(r=>r[i]).sort((a,b)=>a-b);
+   return (sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2;
+  })};
  });
  $('legend').innerHTML=series.map(({h})=>'<span>'+dot(h)+' '+title[h]+' · '+fmt(value(n,h,'sustained'),'sustained')+' ms sustained</span>').join('');
  if(!series.length){$('chart').textContent='No selected compiler has data for this program.';return}
@@ -324,7 +345,15 @@ function comparisonRow(label,hs,values,base,m){
 }
 function draw(){
  const m=$('metric').value, hs=selected(m);
- const filtered=names.filter(n=>n.includes($('filter').value.toLowerCase().trim()));
+ const query=$('filter').value.toLowerCase().trim();
+ const filtered=names.filter(n=>!excluded.has(n)&&n.includes(query));
+ $('omitted').hidden=!excluded.size;
+ $('excludedCount').textContent=excluded.size+' excluded';
+ $('restore').innerHTML=[...excluded].map(n=>`<button data-restore="${n}" aria-label="Restore ${n}">+ ${n}</button>`).join('');
+ const focus=$('focus'), current=focus.value;
+ focus.innerHTML=options(Object.fromEntries([...filtered].sort().map(n=>[n,n])));
+ if(filtered.includes(current))focus.value=current;
+ focus.disabled=!filtered.length;
  const matched=common(filtered,hs,m);
  const ns=shared?[...matched]:[...filtered];
  const base=hs.includes(baseline)?baseline:hs[0];
@@ -386,7 +415,7 @@ function draw(){
  const arrow=k=>sortBy===k?(descending?' ↓':' ↑'):'';
  const relative=asSpeed()?'speed':unit(m)==='ms'?'time':unit(m)==='B'?'size':'count';
  $('summary').textContent=hs.length?ns.length+' programs · '+unit(m)+'. Bars share a scale within each row. '+(asSpeed()?'Longer is faster. ':'Shorter is better. ')+
-  'Factors show '+relative+' relative to '+title[base]+'.':'Choose an applicable compiler.';
+  'Factors show '+relative+' relative to '+title[base]+'. Click a name to exclude it.':'Choose an applicable compiler.';
  const work=$('work');
  work.classList.toggle('few',hs.length<3);
  work.style.setProperty('--cols',hs.length);
@@ -399,7 +428,8 @@ function draw(){
  work.querySelector('thead').innerHTML=`<tr><th scope="col"><button data-sort="name">Benchmark${arrow('name')}</button></th>${columns}
    <th class="graph" scope="col">Relative ${relative}<span class="subhead">In column order · ${title[base]} = 1.00×</span></th></tr>`;
  work.querySelector('tbody').innerHTML=hs.length?ns.map(n=>{
-   const label=`<button class="label" data-name="${n}" title="Show warmup for ${n}">${n}</button>`;
+   const label=`<button class="label" data-name="${n}" aria-label="Exclude ${n}" title="Exclude ${n}">${n}</button>
+     <button data-profile="${n}" aria-label="Show warmup for ${n}">Warmup</button>`;
    return comparisonRow(label,hs,Object.fromEntries(hs.map(h=>[h,value(n,h,m)])),base,m);
  }).join(''):'';
  work.querySelector('tfoot').innerHTML=matched.length?comparisonRow('Total · '+matched.length,hs,sums,base,m):'';
@@ -436,10 +466,18 @@ $('speed').onclick=()=>{speed=!speed;draw()};
 $('shared').onclick=()=>{shared=!shared;draw()};
 $('totals').onclick=e=>{if(e.target.dataset.m){$('metric').value=e.target.dataset.m;draw();$('overview').scrollIntoView()}};
 $('work').onclick=e=>{
- const {name,sort}=e.target.dataset;
+ const {name,sort,profile:target}=e.target.dataset;
  if(sort)setOrder(sort);
- if(name){$('profile').open=true;$('focus').value=name;profile();$('profile').scrollIntoView({block:'center'})}
+ if(name){
+  const next=e.target.closest('tr').rowIndex-1;
+  excluded.add(name);draw();
+  const buttons=$('work').querySelectorAll('[data-name]');
+  (buttons[Math.min(next,buttons.length-1)]||$('restoreAll')).focus({preventScroll:true});
+ }
+ if(target){$('profile').open=true;$('focus').value=target;profile();$('profile').scrollIntoView({block:'center'})}
 };
+$('restoreAll').onclick=()=>{excluded.clear();draw()};
+$('restore').onclick=e=>{if(excluded.delete(e.target.dataset.restore))draw()};
 window.addEventListener('resize',profile);
 selectRun();
 </script>

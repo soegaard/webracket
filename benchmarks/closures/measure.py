@@ -1,5 +1,6 @@
 """Measure ordinary split modules and verify a separately instrumented copy."""
 
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ from statistics import median
 import subprocess
 import sys
 
+import cached_comparison
 from profile_wat import instrument
 
 
@@ -100,7 +102,8 @@ def main(output):
         name = case['name']
         rows[name] = dict(iterations=case['iterations'], build_ms=config['builds'][name],
                           wasm_bytes=Path(name + '.wasm').stat().st_size,
-                          engine_ms=[], batches_ms=[], run_ms=[], cumulative_ms=[], sustained_ms=[])
+                          workload=cached_comparison.workload(case, Path.cwd()),
+                          engine_ms=[], v8_ms=[], batches_ms=[], run_ms=[], cumulative_ms=[], sustained_ms=[])
         provider = provider_for(case)
         if provider:
             providers[provider.name] = provider.stat().st_size
@@ -114,6 +117,7 @@ def main(output):
             core, *support, program = data['compileMs']
             if support:
                 row['provider_engine_ms'].extend(support)
+            row['v8_ms'].append(sum(data['compileMs']))
             core_ms.append(core)
             row['engine_ms'].append(program)
             times = [s['ms'] for s in data['samples']]
@@ -155,10 +159,19 @@ def main(output):
 
     for name, size in providers.items():
         print(f'Shared provider {name}: {size} bytes')
-    report = dict(provider_bytes=providers, racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
+    revision = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'],
+                              cwd=Path(__file__).resolve().parent, capture_output=True, text=True)
+    report = dict(cpu=cached_comparison.cpu(), date=date.today().isoformat(), revision=revision.stdout.strip() or 'unknown',
+                  provider_bytes=providers, racket=config['racket'], node=subprocess.check_output(['node', '-v'], text=True).strip(),
                   platform=platform.platform(), runtime_bytes=runtime.stat().st_size,
                   runtime_engine_ms=core_ms, cases=rows)
     output.write_text(json.dumps(report, indent=2) + '\n')
+    if os.environ.get('CLOSURE_CASES', '').strip() == 'all':
+        try:
+            cached_comparison.publish(report, output)
+        except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+            print(f'Skipping cached comparison ({error}). Refresh the six-compiler reference.',
+                  file=sys.stderr)
 
 
 # print_row : str, list -> None

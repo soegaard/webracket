@@ -21,6 +21,36 @@ CLOSURE_CASES=all python3 tools/verify-separate.py tests --racket '/Applications
 Set `CLOSURE_CASES` to a group or a space-separated list of workload names
 such as `CLOSURE_CASES='cpstak graphs kd-tree'`.
 
+### Reusing the other five compilers
+
+The full `CLOSURE_CASES=all` command above benchmarks only WebRacket.
+Racket still evaluates the reference answers during preparation. The
+runner writes a WebRacket JSON receipt and a sibling `build-…-six-way/index.html`
+under `local/closure-benchmarks/`. The comparison reuses the five other
+compilers' samples and coverage from [the saved run](six-way-104/index.html).
+The page identifies both measurement dates. Treat small differences across
+sessions cautiously. Use paired runs to evaluate compiler changes.
+
+Click a program name to exclude it from the table, totals, warmup selector
+and CSV export. Click its name in the excluded list to bring it back, or
+choose **Restore all**. **Warmup** opens that program's batch chart.
+The raw download always includes the full run.
+
+The [manifest](six-way-104/cache.json) pins the original samples, CPU,
+adapter sources and each generated program with its iterations, batch
+count, settings and expected answers. The runner also compares the OS,
+architecture, Node and Racket versions. A mismatch skips the comparison
+and preserves the WebRacket receipt. The reference compiler versions are
+fixed at measurement time. The runner never invokes those toolchains to
+check for upgrades.
+
+To refresh after changing hardware, workloads or toolchains, use the
+six-compiler procedure below in a fresh directory. Its report step writes
+`cache.json` alongside `index.html`. Set `CLOSURE_REFERENCE` to that
+directory's absolute path for subsequent runs. To rebuild the comparison
+from an existing WebRacket receipt without running any benchmarks, use
+`python3 -B benchmarks/closures/cached_comparison.py /path/to/build-….json`.
+
 | Selection | Workloads |
 | --- | --- |
 | `all` | All 104 active workloads |
