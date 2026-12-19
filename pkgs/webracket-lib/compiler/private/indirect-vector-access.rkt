@@ -1,0 +1,99 @@
+#lang racket/base
+
+;; Independent guards for loop accesses that cannot reuse a dominating
+;; validation. Only atomic operands may be evaluated again on a slow path.
+(require racket/match (only-in "immediates.rkt" fixnum-shift))
+(provide guarded-vector-call? emit-guarded-vector-call)
+
+;; guarded-vector-call? : datum? -> boolean?
+;;   Require explicit operands and the index representation of the callee.
+;;   A capture load is allowed only as the first argument, evaluated once.
+(define (guarded-vector-call? e)
+  (match e
+    [`(call ,op ,(or `(local.get ,(? symbol?))
+                    `(array.get $Free (local.get ,_) (i32.const ,_))
+                    `(struct.get ,_ ,_ (ref.cast (ref ,_) (local.get ,_))))
+            ,i ,args ...)
+     (and (case op
+            [($loop-vector-ref $loop-vector-set!)
+             (match i [`(local.get ,(? symbol?)) #t] [_ #f])]
+            [($loop-vector-ref/i32 $loop-vector-set!/i32)
+             (match i [`(i32.const ,(? exact-nonnegative-integer?)) #t] [_ #f])]
+            [else #f])
+          (case op
+            [($loop-vector-ref $loop-vector-ref/i32) (null? args)]
+            [else (match args
+                    [(list (or `(local.get ,_) `(global.get ,_) `(ref.i31 (i32.const ,_)))) #t]
+                    [_ #f])]))]
+    [_ #f]))
+
+;; emit-guarded-vector-call : datum? procedure? -> datum?
+;;   Emit a checked read or write. On failure let the original helper
+;;   decide the result, including error priority and bignum indices.
+(define (emit-guarded-vector-call e slot)
+  (match-define `(call ,op ,v ,i ,args ...) e)
+  (define captured? (not (eq? (car v) 'local.get)))
+  (define literal?  (eq? (car i) 'i32.const))
+  (define write?    (pair? args))
+  (define src     (if captured? `(local.get ,(slot '$ix.v '(ref eq))) v))
+  (define checked `(br_on_cast_fail $ix.fail (ref eq) (ref $Vector) ,src))
+  (define vec     (if write? `(local.get ,(slot '$ix.vec '(ref $Vector))) checked))
+  (define base    `(local.get ,(slot '$ix.a '(ref $Array))))
+  (define idx     (if literal? i `(local.get ,(slot '$ix.i 'i32))))
+  ;; fail-if : datum? -> datum?
+  ;;   Match the branch result of a failed cast and discard it on success.
+  (define (fail-if test) `(drop (br_if $ix.fail ,src ,test)))
+  `(block $ix.done (result (ref eq))
+     ,@(if captured? `((local.set $ix.v ,v)) null)
+     (drop
+      (block $ix.fail (result (ref eq))
+        ,@(if write?
+              `((local.set $ix.vec ,checked)
+                ,(fail-if `(struct.get $Vector $immutable ,vec))) null)
+        (local.set $ix.a (struct.get $Vector $arr ,vec))
+        ,@(if literal? null
+              `(,(fail-if
+                  `(i32.and (local.tee $ix.i (i31.get_s (br_on_cast_fail $ix.fail (ref eq) (ref i31) ,i)))
+                            (i32.const 1)))
+                (local.set $ix.i (i32.shr_s ,idx (i32.const ,fixnum-shift)))))
+        ;; The unsigned comparison also rejects negative fixnums.
+        ,(fail-if `(i32.ge_u ,idx (array.len ,base)))
+        ,@(if write?
+              `((array.set $Array ,base ,idx ,@args)
+                (br $ix.done (global.get $void)))
+              `((br $ix.done (array.get $Array ,base ,idx))))))
+     (call ,op ,src ,i ,@args)))
+
+(module+ test
+  (require rackunit racket/list)
+  (define capture '(array.get $Free (local.get $free) (i32.const 2)))
+  ;; emit : datum? -> datum?
+  ;;   Inspect one accepted site with its original slot names.
+  (define (emit e)
+    (check-true (guarded-vector-call? e))
+    (emit-guarded-vector-call e (lambda (name type) name)))
+
+  (test-case "guarded calls require complete atomic arguments"
+    (for ([e '((call $loop-vector-ref (local.get $v))
+               (return_call $loop-vector-ref (local.get $v) (local.get $i))
+               (call $loop-vector-ref/i32 (local.get $v) (local.get $i))
+               (call $loop-vector-ref (local.get $v) (i32.const 1))
+               (call $loop-vector-ref (call $effect) (local.get $i))
+               (call $loop-vector-set! (local.get $v) (local.get $i) (call $effect))
+               (call $loop-vector-set! (local.get $v) (local.get $i))
+               (call $other (local.get $v) (local.get $i)))])
+      (check-false (guarded-vector-call? e))))
+
+  (test-case "capture is fetched once even on a failed index guard"
+    (define out (emit `(call $loop-vector-ref ,capture (local.get $i))))
+    (check-equal? (count (lambda (x) (eq? x '$Free)) (flatten out)) 1)
+    (check-equal? (count (lambda (x) (eq? x 'br_on_cast_fail)) (flatten out)) 2)
+    (check-equal? (last out) '(call $loop-vector-ref (local.get $ix.v) (local.get $i))))
+
+  (test-case "literal stores retain bounds and mutability checks"
+    (define call '(call $loop-vector-set!/i32 (local.get $v) (i32.const 2) (global.get $false)))
+    (define out (emit call))
+    (for ([op '($immutable array.len i32.ge_u array.set)])
+      (check-not-false (memq op (flatten out))))
+    (check-false (memq 'i31.get_s (flatten out)))
+    (check-equal? (last out) call)))
