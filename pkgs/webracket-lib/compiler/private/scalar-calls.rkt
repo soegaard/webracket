@@ -1,6 +1,6 @@
 #lang racket/base
 
-(require racket/match "wasm-utils.rkt")
+(require racket/match "wasm-utils.rkt" (only-in "immediates.rkt" fixnum-mask))
 (provide specialize-scalar-calls projection-index)
 
 ;; A typed wrapper projects one capture and forwards the remaining arguments
@@ -78,10 +78,27 @@
         ,call)]
     [_ #f]))
 
-;; specialize-scalar-calls : list? -> list?
+;; local-predicate : symbol? list? -> (or/c #f list?)
+;;   Mirror the runtime tests on a stable local. Keep effectful operands,
+;;   stack calls and tail transfers intact.
+(define (local-predicate op form)
+  (match form
+    [`(call ,_ ,(and arg (list 'local.get _)))
+     (define test
+       (case op
+         [($symbol?) `(ref.test (ref $Symbol) ,arg)]
+         [($number?)
+          `(if (result i32) (ref.test i31ref ,arg)
+               (then (i32.eqz (i32.and (i31.get_s (ref.cast i31ref ,arg))
+                                       (i32.const ,fixnum-mask))))
+               (else (ref.test (ref $Number) ,arg)))]))
+     `(select (result (ref eq)) (global.get $true) (global.get $false) ,test)]
+    [_ #f]))
+
+;; specialize-scalar-calls : list? [(or/c #f hash?)] -> list?
 ;;   Index once and fold at most one layer per original call. Neither chase
 ;;   forwarding chains nor revisit new expressions. Share unchanged subtrees.
-(define (specialize-scalar-calls fs)
+(define (specialize-scalar-calls fs [used #f])
   (define transfers
     (for/hasheq ([f (in-list fs)] #:do [(define t (scalar-transfer f))] #:when t)
       (values (cadr f) t)))
@@ -90,6 +107,8 @@
   (define projections
     (for/hasheq ([f (in-list fs)] #:do [(define i (projection-index f))] #:when i)
       (values (cadr f) i)))
+  (define predicates?
+    (or (not used) (hash-has-key? used 'number?) (hash-has-key? used 'symbol?)))
   (define remaining 6)
   ;; walk : datum? -> datum?
   ;;   Visit actuals before rewriting their enclosing call.
@@ -98,7 +117,9 @@
       [(not (pair? d)) d]
       [else
        (define form (walk-list d))
-       (or (and (memq (car d) '(call return_call))
+       (or (and (eq? (car d) 'call) (memq (cadr d) '($number? $symbol?))
+                (local-predicate (cadr d) form))
+           (and (memq (car d) '(call return_call))
                 (let ([t (hash-ref transfers (cadr d) #f)])
                   (and t (not (hash-has-key? transfers (transfer-target t)))
                        (forward-call t form))))
@@ -117,10 +138,12 @@
        (define a (walk (car xs)))
        (define d (walk-list (cdr xs)))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
-  (if (and (hash-empty? transfers) (hash-empty? projections)) fs (walk-list fs)))
+  (if (and (not predicates?) (hash-empty? transfers) (hash-empty? projections))
+      fs
+      (walk-list fs)))
 
 (module+ test
-  (require rackunit)
+  (require rackunit racket/list)
   (define wrapper
     `(func $outer (type $BinaryClosureCode) (param $clos (ref $Closure))
            (param $a (ref eq)) (param $b (ref eq)) (result (ref eq))
@@ -173,3 +196,16 @@
      (projection-index
       `(func $get (param $v (ref eq)) (result (ref eq))
              (call $probe) (return_call $vector-ref (local.get $v) ,(Imm 0)))))))
+
+(module+ test
+  (test-case "local predicates preserve canonical booleans and leave nonlocals alone"
+    (define untouched
+      '((call $number? (call $effect)) (return_call $symbol? (local.get $x))
+        (call $number?) (ref.func $symbol?) (call $shadow (local.get $x))))
+    (check-eq? (specialize-scalar-calls untouched) untouched)
+    (for ([op '($number? $symbol?)] [type '($Number $Symbol)])
+      (define input `((call ,op (local.get $x))))
+      (define result (car (specialize-scalar-calls input)))
+      (check-equal? (take result 4)
+                    '(select (result (ref eq)) (global.get $true) (global.get $false)))
+      (check-not-false (memq type (flatten result))))))

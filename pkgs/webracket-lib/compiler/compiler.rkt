@@ -23452,7 +23452,7 @@
   (define scalar-dls
     (if preserve-allocation-probes?
         numeric-dls
-        (specialize-scalar-calls numeric-dls)))
+        (specialize-scalar-calls numeric-dls used-primitives-ht)))
   (match-define (list dls* tms* entry-body*)
     (time-gen "vector-indices"
       (λ () (specialize-vector-indices scalar-dls diagnostic-tms diagnostic-entry))))
