@@ -446,6 +446,29 @@
                    (copy '#(9 8 bad 7) (vector 0 0 0 0) 0 4 1))))
         (define wat (check-program work "range-resume" program))
         (check-equal? (length (regexp-match* #rx"block [$]vr[.]exit" wat)) 2))
+      (test-case "captured vector ranges preserve dependent reads and skipped accesses"
+        (define program
+          '(let ()
+             (define (make-reader a b start initial)
+               (lambda (end input)
+                 (let loop ([i start] [sum initial])
+                   (if (= i end)
+                       sum
+                       (loop (+ i 1) (+ sum (* (vector-ref a i)
+                                                (vector-ref input (vector-ref b i)))))))))
+             (define (attempt f end v)
+               (with-handlers ([exn:fail? (lambda (_) 'bad)]) (f end v)))
+             (define weights (vector 2 3 4))
+             (define reader (make-reader weights '#(2 1 0) 0 7))
+             (define v '#(10 20 30))
+             (list (reader 3 v)
+                   (begin (vector-set! weights 0 5) (reader 3 v))
+                   (attempt reader 3 '#(0))
+                   (attempt reader 4 v)
+                   (attempt (make-reader #f #f 0 0) 0 v)
+                   (attempt (make-reader weights 'bad 0 0) 1 v))))
+        (define wat (check-program work "range-captured" program))
+        (check-regexp-match #rx"ref.eq [(]array.get [$]Free [(]local.get [^)]*[)] [(]i32.const [0-9]+[)][)] [(]local.get [$]vr[.]v[ab]" wat))
       (test-case "ascending copies and descending results preserve partial writes and empty exits"
         (define program
           '(let ()

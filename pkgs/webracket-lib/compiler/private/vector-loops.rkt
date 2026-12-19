@@ -992,12 +992,16 @@
               (local.set $vr.n (array.len (struct.get $Vector $arr (ref.cast (ref $Vector) (local.get ,v)))))
               (br_if $vr.exit (i32.gt_u ,end (i32.const ,most-positive-fixnum))))]
            [(_ _) (reject)]))
-       (define slots (make-hasheq))
+       (define slots (make-hash))
        (define sources null)
        (define writes (make-hasheq))
        (define updated? #f)
        (define repeats? #f)
-       ;; storage : symbol? -> datum?
+       ;; cached-vector : datum? -> symbol?
+       ;;   Pair each guarded array with its original captured vector.
+       (define (cached-vector v)
+         (if (eq? (hash-ref slots v) '$vr.a) '$vr.va '$vr.vb))
+       ;; storage : datum? -> datum?
        ;;   Record the backing arrays in first-use order. A write to i in
        ;;   either branch prevents using the cursor for any later access.
        (define (storage v)
@@ -1019,6 +1023,17 @@
            [`(call $loop-vector-ref (local.get ,v) (local.get ,(== i)))
             #:when (not (hash-has-key? stores v))
             `(array.get $Array ,(storage v) ,idx)]
+           [`(call $loop-vector-ref
+                   ,(and v `(array.get $Free (local.get ,free) (i32.const ,slot)))
+                   (local.get ,(== i)))
+            #:when (and (not (hash-has-key? stores free)) (not (eq? free i))
+                        (exact-nonnegative-integer? slot))
+            ;; The closure's array can be stable while the slot changes.
+            ;; Recheck at the read, after any calls in this iteration.
+            (define arr (storage v))
+            `(if (result (ref eq)) (ref.eq ,v (local.get ,(cached-vector v)))
+               (then (array.get $Array ,arr ,idx))
+               (else ,node))]
            [`(drop (call $loop-vector-set! (local.get ,v) (local.get ,(== i)) (local.get ,x)))
             #:when (not (hash-has-key? stores v))
             (hash-set! writes v #t)
@@ -1035,7 +1050,16 @@
        (define guards
          (for/list ([v (in-list (reverse sources))])
            (define arr (hash-ref slots v))
-           `(,@(array-guard `(local.get ,v) arr (hash-ref writes v #f) '$vr.exit)
+           (define src (if (symbol? v) v (cached-vector v)))
+           ;; Speculative capture loads must not trap on a skipped path.
+           (define preload
+             (match v
+               [`(array.get $Free ,free ,slot)
+                `((br_if $vr.exit (i32.ge_u ,slot (array.len ,free)))
+                  (local.set ,src ,v))]
+               [_ null]))
+           `(,@preload
+             ,@(array-guard `(local.get ,src) arr (hash-ref writes v #f) '$vr.exit)
              ,@(if (eq? v length-source) null
                    `((br_if $vr.exit (i32.gt_u ,end (array.len (local.get ,arr)))))))))
        ;; The first increment undoes the wrapping subtraction even at zero.
@@ -1075,7 +1099,8 @@
                    (memq (cadr child) '($range.slow $stride.slow))))) w]
       [else (map walk w)]))
   (define scratch '((local $vr.i i32) (local $vr.n i32)
-                    (local $vr.a (ref $Array)) (local $vr.b (ref $Array))))
+                    (local $vr.a (ref $Array)) (local $vr.b (ref $Array))
+                    (local $vr.va (ref eq)) (local $vr.vb (ref eq))))
   ;; A strided reduction emits its original loop as a sibling of its
   ;; guard, directly in the function body. Never clone that fallback.
   (define reserved (cons '$range.k (map cadr scratch)))
@@ -1094,6 +1119,32 @@
 
 (module+ test
   (require rackunit)
+  (test-case "captured vector reads check slot bounds, identity and current contents"
+    (define capture '(array.get $Free (local.get $env) (i32.const 5)))
+    (define read `(call $loop-vector-ref ,capture (local.get $i)))
+    ;; candidate : datum? -> datum?
+    ;;   A callback can change the slot before the read.
+    (define (candidate effect)
+      `(loop $again
+         (local.set $done (call $loop-fx-ge (local.get $i) (local.get $n)))
+         (if (ref.eq (local.get $done) (global.get $false))
+             (then ,effect (drop ,read) (br $again))
+             (else (nop)))))
+    (define got (resumable-range (candidate '(call $callback))))
+    (check-match got
+      `(block $vr.done
+         (block $vr.exit
+           ,_ ...
+           (br_if $vr.exit (i32.ge_u (i32.const 5) (array.len (local.get $env))))
+           (local.set $vr.va ,(== capture))
+           ,_ ...
+           (loop $again ,_ ... (call $callback)
+             (drop (if (result (ref eq)) (ref.eq ,(== capture) (local.get $vr.va))
+                     (then (array.get $Array (local.get $vr.a) (local.get $vr.i)))
+                     (else ,(== read))))
+             ,_ ...))
+         ,_))
+    (check-false (resumable-range (candidate '(local.set $env (local.get $other))))))
   (test-case "guarded additions preserve strided reduction recognition and fallback"
     (define loop
       '(loop $again (result (ref eq))
