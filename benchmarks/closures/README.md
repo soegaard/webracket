@@ -162,9 +162,11 @@ Run `python3 -B benchmarks/closures/test_paired.py` to test the methodology.
 
 ## Six compilers including Gambit via Emscripten
 
-The [six-compiler report](six-way-104/index.html) covers the 104 programs
-at WebRacket `91c4838b4`. See the [measurements](six-way-104/comparison.csv)
-and [coverage](six-way-104/coverage.csv). The report contains the raw samples.
+The [latest six-compiler report](six-way-104/latest/index.html) covers all
+104 programs at WebRacket `1f7e56863` (December 19, 2026). It reuses the
+other five compilers’ measurements from the [December 18 reference run](six-way-104/index.html).
+See the [measurements](six-way-104/latest/comparison.csv) and
+[coverage](six-way-104/latest/coverage.csv). The report contains the raw samples.
 Select **Wasm only** to compare WebRacket, Hoot, Bigloo and Gambit. Select a
 baseline and click the percentage heading to sort. The number of programs
 included in each total follows the selection and available measurements.
@@ -827,6 +829,18 @@ short, cumulative and sustained time, compilation time, application and
 shared Wasm size, and test-basics. Control for function ordering and V8
 tiering. Preserve inherited offsets, mutation through aliases, reflection
 and procedure metadata sharing.
+
+#### Deferred investigation of vector reads in `destruc`
+
+At `1f7e56863`, the `cell-count` loop in [destruc](kernels/destruc.sch)
+made 180,816 of the program’s 199,835 loop vector helper calls per steady
+batch. Investigate whether the compiler can safely eliminate these calls
+for loops that follow a fixed vector field. Keep the analysis linear and
+preserve checks when the next cell has an unexpected type or length.
+
+Check which calls V8 already inlines. Estimate savings across all 104
+benchmarks, with totals and percentages for helper calls, execution time,
+compilation time and Wasm size.
 
 ## Measurement protocol
 
