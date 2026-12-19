@@ -237,7 +237,7 @@
 ;;   optionally reporting instructions to the observer in evaluation order.
 (define (make-vector-validation-pass)
   (define remaining 24)
-  (define independent-left 12)
+  (define independent-left index-site-limit)
   ;; specialize : list? procedure? -> (values list? list?)
   ;;   Prefer shared checks. Never split a worker to fit either budget.
   (define (specialize head rewrite)
@@ -386,3 +386,19 @@
     (for ([i (in-range 7)])
       (define-values (locals out) (pass null (visit body)))
       (check-equal? (occurrences out 'br_on_cast_fail) (if (< i 6) 4 0)))))
+
+(module+ test
+  (test-case "fixed fields require a repeated vector local and uniform indices"
+    (define a '(drop (call $loop-vector-ref/i32 (local.get $v) (i32.const 0))))
+    (define b '(drop (call $loop-vector-set!/i32 (local.get $v) (i32.const 1) (local.get $x))))
+    (define other '(drop (call $loop-vector-ref/i32 (local.get $w) (i32.const 1))))
+    (define tail '(return_call $loop-vector-ref (local.get $w) (local.get $i)))
+    (define worker `(func $worker (loop $again ,a ,b)))
+    (define out (specialize-worker worker))
+    (check-equal? (occurrences out 'br_on_cast_fail) 2)
+    (check-equal? (occurrences out 'i31.get_s) 0)
+    (check-equal? (occurrences out '$immutable) 1)
+    (for ([body (list (list a other) (list a b tail) (list read-w a b)
+                      (make-list (add1 index-site-limit) a))])
+      (define f `(func $worker (loop $again ,@body)))
+      (check-equal? (specialize-worker f) (cddr f)))))

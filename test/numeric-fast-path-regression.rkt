@@ -444,6 +444,37 @@
                    (run 12345678901234567 v v 0 1 #f))))
         (define wat (check-program work "indirect-vector" program))
         (check-regexp-match #rx"block [$]ix[.]done" wat))
+      (test-case "fixed vector fields reload after callbacks and retain checked writes"
+        (define program
+          '(let ()
+             (define (worker v n f)
+               (let loop ([left n] [r '()])
+                 (if (zero? left)
+                     r
+                     (let ([x (vector-ref v 0)])
+                       (vector-set! v 1 (f x))
+                       (loop (sub1 left) (cons (vector-ref v 0) r))))))
+             (define (run v n action)
+               (define trace '())
+               (define (record x)
+                 (set! trace (cons x trace))
+                 (cond [(eq? action 'fail) (error 'record "stop")]
+                       [(eq? action 'mutate) (vector-set! v 0 (add1 x))])
+                 x)
+               (define result
+                 (with-handlers ([exn:fail:contract? (lambda (_) 'contract)]
+                                 [exn:fail? (lambda (_) 'user)])
+                   (worker v n record)))
+               (list result trace v))
+             (list (run (vector 4 5) 3 'mutate)
+                   (run (vector 4) 1 'mutate)
+                   (run (vector) 1 #f)
+                   (run '#(3 4) 1 'fail)
+                   (run '#(3 4) 1 #f)
+                   (run #f 0 #f)
+                   (run #f 1 #f))))
+        (define wat (check-program work "fixed-vector-fields" program))
+        (check-regexp-match #rx"block [$]ix[.]done" wat))
       (test-case "shared validation budgets complete groups and reuses temporary slots"
         (define helpers (numeric-loop-helpers (hasheq '$vector-ref #t)))
         (define read '(drop (call $loop-vector-ref (local.get $v) (local.get $i))))

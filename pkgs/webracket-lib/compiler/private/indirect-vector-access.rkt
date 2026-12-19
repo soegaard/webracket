@@ -4,27 +4,31 @@
 ;; validation. Only atomic operands may be evaluated again on a slow path.
 (require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
 (provide guarded-vector-call? emit-guarded-vector-call
-         make-index-plan note-index-assignment! note-index-call! index-plan-size)
+         make-index-plan note-index-assignment! note-index-call! index-plan-size index-site-limit)
 
 ;; These are profitability hints, never type or dominance proofs. Missing a
 ;; flow edge can change which workers get guards, never which checks run.
-(struct plan ([sources #:mutable] [related? #:mutable] [count #:mutable]))
+(define index-site-limit 12)
+(struct plan ([sources #:mutable] [fields #:mutable] [kind #:mutable]
+              [related? #:mutable] [count #:mutable]))
 
 ;; make-index-plan : -> plan?
 ;;   Track one worker without scanning its loops separately.
-(define (make-index-plan) (plan null #f 0))
+(define (make-index-plan) (plan null null #f #f 0))
 
 ;; note-index-assignment! : plan? datum? -> void?
 ;;   Remember a read used directly or through one addition or subtraction.
 ;;   Limit the table even in a function with many unrelated temporaries.
 (define (note-index-assignment! p e)
-  (unless (or (plan-related? p) (not (plan-count p)))
+  (unless (or (plan-related? p) (eq? (plan-kind p) 'fixed) (not (plan-count p)))
     (define sources (plan-sources p))
     ;; read? : datum? -> boolean?
     ;;   Recognize a direct read without following definition chains.
     (define (read? expr)
       (match expr
-        [`(local.get ,x) (eq? (cond [(assq x sources) => cdr] [else #f]) 'read)]
+        [`(local.get ,x)
+         (define binding (assq x sources))
+         (and binding (eq? (cdr binding) 'read))]
         [_ #f]))
     (define x (cadr e))
     (define origin
@@ -41,15 +45,36 @@
         (if origin (cons (cons x origin) (if (= (length rest) 32) (take rest 31) rest)) rest)))))
 
 ;; note-index-call! : plan? datum? boolean? -> void?
-;;   A literal helper, including a tail call, excludes a dynamic worker.
+;;   Require one index representation throughout the worker. Include tail
+;;   calls in this decision, but never expand them. A false count rejects
+;;   the whole worker without charging any of its sites to the module.
 (define (note-index-call! p e eligible?)
-  (when (plan-count p)
+  (define kind
+    (case (cadr e)
+      [($loop-vector-ref/i32 $loop-vector-set!/i32) 'fixed]
+      [($loop-vector-ref $loop-vector-set!)          'dynamic]
+      [else #f]))
+  (when (and kind (plan-count p))
     (cond
-      [(memq (cadr e) '($loop-vector-ref/i32 $loop-vector-set!/i32)) (set-plan-count! p #f)]
-      [eligible?
-       (set-plan-count! p (add1 (plan-count p)))
-       (when (assq (cadr (cadddr e)) (plan-sources p))
-         (set-plan-related?! p #t))])))
+      [(or (and (plan-kind p) (not (eq? kind (plan-kind p))))
+           (and eligible? (= (plan-count p) index-site-limit)))
+       (set-plan-count! p #f)]
+      [else
+       (set-plan-kind! p kind)
+       (when eligible?
+         (set-plan-count! p (add1 (plan-count p)))
+         (define v (caddr e))
+         (cond
+           [(eq? kind 'dynamic)
+            (when (assq (cadr (cadddr e)) (plan-sources p))
+              (set-plan-related?! p #t))]
+           [(eq? (car v) 'local.get)
+            ;; Two fields of the same local, possibly at different indices.
+            ;; Each operation still checks the current value of the local.
+            (define x (cadr v))
+            (if (memq x (plan-fields p))
+                (set-plan-related?! p #t)
+                (set-plan-fields! p (cons x (plan-fields p))))]))])))
 
 ;; index-plan-size : plan? -> exact-nonnegative-integer?
 ;;   Charge the module only for an accepted worker.
