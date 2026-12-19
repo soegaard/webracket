@@ -4,22 +4,23 @@
 ;; value, never the contents of the array. Even a call that mutates a vector
 ;; cannot rebind the caller's locals or change an array's length.
 (require racket/list racket/match (only-in "immediates.rkt" fixnum-shift))
-(provide share-vector-validation)
+(provide make-vector-validation-pass)
 
 ;; A separate record per occurrence matters when instruction trees share
 ;; subexpressions. Sources point to the first dominating check on this path.
 (struct access (expr number loop vector index array-source index-source
-                     in-bounds? mutable? write? [used? #:mutable] [save-index? #:mutable]))
+                     in-bounds? mutable? write? [used? #:mutable] [save-index? #:mutable]
+                     [save-array? #:mutable]))
 
 ;; selected? : access? -> boolean?
 ;;   A loop qualifies when one operation reuses both an array and a dynamic index.
 (define (selected? a)
   (and (unbox (access-loop a)) (access-used? a)))
 
-;; analyze-vector-accesses : list? -> (values list? (listof access?))
+;; analyze-vector-accesses : procedure? -> (values list? (listof access?))
 ;;   Mark candidate calls in evaluation order. Limit both the alias set and
 ;;   the number of sites per function, including unsuccessful candidates.
-(define (analyze-vector-accesses body)
+(define (analyze-vector-accesses rewrite)
   (define aliases null)
   (define facts null)
   (define sites null)
@@ -69,9 +70,11 @@
            (for/or ([a facts]) (and (eq? vec (access-vector a)) (access-write? a)))))
     (define site
       (access call (length sites) region vec idx array-source index-source
-              in-bounds? mutable? write? (and (or array-source index-source) #t) #f))
+              in-bounds? mutable? write? (and (or array-source index-source) #t) #f #f))
     (when (and array-source index-source) (set-box! region #t))
-    (when array-source (set-access-used?! array-source #t))
+    (when array-source
+      (set-access-used?! array-source #t)
+      (set-access-save-array?! array-source #t))
     (when index-source
       (set-access-used?! index-source #t)
       (set-access-save-index?! index-source #t))
@@ -99,60 +102,50 @@
        (record! e v i (pair? args))]
       [_ #f]))
 
-  ;; walk : datum? -> datum?
-  ;;   Analyze nested loops independently and never speculate across exits.
-  (define (walk e)
+  ;; observe : datum? (boolean? -> datum?) -> datum?
+  ;;   Follow the existing vector traversal. Descend even on rejected paths
+  ;;   so literal specialization and wrapper liveness still see every call.
+  (define (observe e descend)
     (cond
-      [(or (not (pair? e)) (= (length sites) 32)) e]
       [(eq? (car e) 'loop)
        (define outer region)
        (set! region (box #f))
        (clear!)
-       (begin0 (sequence e) (clear!) (set! region outer))]
-      [(not region) (sequence e)]
-      [(and (eq? (car e) 'call) (candidate e)) => values]
+       (begin0 (descend #t) (clear!) (set! region outer))]
+      [(not region) (descend #t)]
+      [(and (eq? (car e) 'call) (memq (cadr e) '($loop-vector-ref $loop-vector-set!
+                                                 $loop-vector-ref/i32 $loop-vector-set!/i32)))
+       (define out (descend #t))
+       (or (and (< (length sites) 32) (candidate out)) out)]
       [(memq (car e) '(local.set local.tee))
-       (define out (sequence e))
+       (define out (descend #t))
        (define src (match e [`(,_ ,_ (local.get ,(? symbol? y))) (identity-of y)] [_ #f]))
        (if (symbol? (cadr e)) (assign! (cadr e) src) (clear!))
        out]
       [(memq (car e) '(then else))
-       ;; Keep only unchanged incoming bindings. No new proof escapes an
-       ;; optional arm. Forgetting a modified binding in both arms is safe.
+       ;; Only unchanged incoming bindings survive an optional arm.
        (define incoming aliases)
        (define saved facts)
-       (define out (sequence e))
+       (define out (descend #t))
        (set! aliases (filter (lambda (binding) (memq binding aliases)) incoming))
        (set! facts saved)
        out]
       [(and (eq? (car e) 'block) (pair? (cdr e)) (memq (cadr e) '($of.done $of.written)))
-       (clear!) e]
+       (clear!) (descend #f)]
       [(memq (car e) '(br br_if br_table br_on_cast br_on_cast_fail br_on_null br_on_non_null
                        return return_call return_call_ref return_call_indirect try try_table))
        (set! exits (add1 exits))
-       (clear!) e]
+       (clear!) (descend #f)]
       [(eq? (car e) 'block)
        (define before exits)
-       (begin0 (sequence e) (unless (= exits before) (clear!)))]
-      [else (sequence e)]))
-
-  ;; sequence : list? -> list?
-  ;;   Skip the original slow loop after a range guard.
-  (define (sequence xs)
-    (cond
-      [(null? xs) xs]
-      [else
-       (define e (car xs))
-       (define a (walk e))
-       (define b
-         (cond
-           [(and (pair? e) (eq? (car e) 'block) (pair? (cdr e))
-                 (memq (cadr e) '($vr.exit $range.slow $stride.slow)))
-            (clear!) (cdr xs)]
-           [else (sequence (cdr xs))]))
-       (if (and (eq? a e) (eq? b (cdr xs))) xs (cons a b))]))
-  (define marked (sequence body))
-  (values marked (reverse sites)))
+       (define out (descend #t))
+       (when (or (not (= exits before))
+                 (and (pair? (cdr e)) (memq (cadr e) '($vr.exit $range.slow $stride.slow))))
+         (clear!))
+       out]
+      [else (descend #t)]))
+  (define marked (rewrite observe))
+  (values marked sites))
 
 ;; validation-locals-available? : list? -> boolean?
 ;;   Refuse functions that already use the scratch namespace.
@@ -168,9 +161,11 @@
   (match-define `(call ,_ ,v ,i ,args ...) (access-expr site))
   (define array-source (access-array-source site))
   (define index-source (access-index-source site))
-  (define array-name (slot 'a (or array-source site) '(ref null $Array)))
+  (define array-name (slot 'a (or array-source (and (access-save-array? site) site)) '(ref null $Array)))
   (define array `(ref.as_non_null (local.get ,array-name)))
-  (define index-name (and (box? (access-index site)) (slot 'i (or index-source site) 'i32)))
+  (define index-name
+    (and (box? (access-index site))
+         (slot 'i (or index-source (and (access-save-index? site) site)) 'i32)))
   (define index (if index-name `(local.get ,index-name) i))
   (define vec `(ref.cast (ref $Vector) ,v))
   `(block $sv.done (result (ref eq))
@@ -205,10 +200,11 @@
 ;;   Allocate scratch locals only at selected sites and retain other calls.
 (define (lower-validation marked)
   (define scratch null)
-  ;; slot : symbol? access? datum? -> symbol?
-  ;;   Share a slot between a proof and all its dominated uses.
+  ;; slot : symbol? (or/c #f access?) datum? -> symbol?
+  ;;   Retain shared values until their last use. Sites with no dependent
+  ;;   uses can all use the same temporary since the operands are atomic.
   (define (slot prefix source type)
-    (define name (string->symbol (format "$sv.~a~a" prefix (access-number source))))
+    (define name (string->symbol (format "$sv.~a~a" prefix (if source (access-number source) "tmp"))))
     (unless (assq name scratch) (set! scratch (cons (list name type) scratch)))
     name)
   ;; lower : datum? -> datum?
@@ -216,32 +212,58 @@
   (define (lower e)
     (cond
       [(access? e) (if (selected? e) (emit-access e slot) (access-expr e))]
-      [(pair? e) (map lower e)]
+      [(pair? e)
+       (define a (lower (car e)))
+       (define d (lower (cdr e)))
+       (if (and (eq? a (car e)) (eq? d (cdr e))) e (cons a d))]
       [else e]))
-  (define out (map lower marked))
+  (define out (lower marked))
   (values (for/list ([h scratch]) (cons 'local h)) out))
 
-;; share-vector-validation : list? -> list?
-;;   Process workers after literal-index lowering. Keep helpers for fallbacks.
-(define (share-vector-validation functions)
+;; make-vector-validation-pass : -> procedure?
+;;   Budget 24 static accesses per module. The caller rewrites the body once,
+;;   optionally reporting instructions to the observer in evaluation order.
+(define (make-vector-validation-pass)
   (define remaining 24)
-  (for/list ([f functions])
+  ;; specialize : list? procedure? -> (values list? list?)
+  ;;   Never split a producer from any of its consumers to meet the budget.
+  (define (specialize head rewrite)
     (cond
-      [(or (< remaining 2) (not (eq? (car f) 'func))) f]
+      [(or (< remaining 2) (not (validation-locals-available? head)))
+       (values null (rewrite #f))]
       [else
-       (define-values (head body)
-         (splitf-at (cddr f) (lambda (h) (and (pair? h) (memq (car h) '(param type local export result))))))
-       (define-values (marked sites) (analyze-vector-accesses body))
+       (define-values (marked sites) (analyze-vector-accesses rewrite))
        (define size (count selected? sites))
        (cond
-         [(or (zero? size) (> size remaining) (not (validation-locals-available? head))) f]
+         [(null? sites) (values null marked)]
+         [(> size remaining)
+          (for ([a sites]) (set-access-used?! a #f))
+          (lower-validation marked)]
          [else
-          (define-values (scratch out) (lower-validation marked))
           (set! remaining (- remaining size))
-          `(func ,(cadr f) ,@head ,@scratch ,@out)])])))
+          (lower-validation marked)])]))
+  specialize)
 
 (module+ test
   (require rackunit)
+  ;; visit : list? -> procedure?
+  ;;   Exercise the observer without the other numeric optimizations.
+  (define (visit body)
+    (lambda (observe)
+      ;; walk : datum? -> datum?
+      ;;   Supply the unmodified instruction to the observer.
+      (define (walk e)
+        (if (pair? e)
+            (observe e (lambda (track?) (if track? (map walk e) e)))
+            e))
+      (if observe (map walk body) body)))
+
+  ;; specialize-worker : datum? -> list?
+  ;;   Lower one worker body with a fresh module budget.
+  (define (specialize-worker worker)
+    (define-values (scratch body) ((make-vector-validation-pass) null (visit (cddr worker))))
+    (append scratch body))
+
   (define read-v '(call $loop-vector-ref (local.get $v) (local.get $i)))
   (define read-w '(call $loop-vector-ref (local.get $w) (local.get $j)))
   (define write-v '(call $loop-vector-set! (local.get $v) (local.get $i) (local.get $val)))
@@ -249,8 +271,8 @@
   ;; analyze : datum? ... -> (listof access?)
   ;;   Observe sites in one test loop in their original order.
   (define (analyze . body)
-    (define-values (_ sites) (analyze-vector-accesses `((loop $again ,@body))))
-    sites)
+    (define-values (_ sites) (analyze-vector-accesses (visit `((loop $again ,@body)))))
+    (reverse sites))
 
   (test-case "copies preserve the vector and index independently"
     (define sites (analyze read-v '(local.set $w (local.get $v))
@@ -296,7 +318,7 @@
     (define worker
       `(func $worker (loop $again (drop ,read-v) (drop ,write-v)
                            (call $callback) (drop ,read-v) (drop ,write-v))))
-    (define lowered (car (share-vector-validation (list worker))))
+    (define lowered (specialize-worker worker))
     (check-equal? (occurrences lowered 'array.len) 1)
     (check-equal? (occurrences lowered 'i31.get_s) 1)
     (check-equal? (occurrences lowered 'i32.lt_s) 3)
@@ -312,7 +334,7 @@
                            (drop (call $loop-vector-ref (local.get $w) (local.get $i)))
                            (drop ,read-w)
                            (drop (call $loop-vector-ref (local.get $v) (local.get $j))))))
-    (define lowered (car (share-vector-validation (list worker))))
+    (define lowered (specialize-worker worker))
     (check-equal? (occurrences lowered 'array.len) 4)
     (check-equal? (occurrences lowered '$arr) 2)
     (check-equal? (occurrences lowered 'i31.get_s) 2)))

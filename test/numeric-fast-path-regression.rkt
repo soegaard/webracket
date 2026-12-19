@@ -406,6 +406,41 @@
                    (field (source)) count)))
         (define wat (check-program work "guarded-vector-accessor" program))
         (check-regexp-match #rx"block [$]projection[.]read" wat))
+      (test-case "shared validation budgets complete groups and reuses temporary slots"
+        (define helpers (numeric-loop-helpers (hasheq '$vector-ref #t)))
+        (define read '(drop (call $loop-vector-ref (local.get $v) (local.get $i))))
+        (define loop `(loop $again ,read ,read))
+        ;; optimize : list? -> list?
+        ;;   Run the late vector pass with its real module budget.
+        (define (optimize workers)
+          (take (car (specialize-vector-indices (append workers helpers) null null)) (length workers)))
+        (define workers
+          (for/list ([n (in-range 13)]) `(func ,(string->symbol (format "$f~a" n)) ,loop)))
+        (define out (optimize workers))
+        (for ([worker (take out 12)])
+          (check-equal? (length (regexp-match* #rx"block [$]sv[.]done" (format "~s" worker))) 2))
+        (check-equal? (last out) (last workers))
+        (define mixed
+          `(func $mixed
+             (loop $again ,read ,read
+               (drop (call $loop-vector-ref (local.get $v) (local.get $j)))
+               (drop (call $loop-vector-ref (local.get $v) (local.get $k)))
+               (drop (call $loop-vector-ref (local.get $w) (local.get $i)))
+               (drop (call $loop-vector-ref (local.get $u) (local.get $i))))))
+        (define optimized (car (optimize (list mixed))))
+        (define slots (filter (lambda (h) (eq? (car h) 'local)) (cddr optimized)))
+        (check-equal? (sort slots symbol<? #:key cadr)
+                      '((local $sv.a0 (ref null $Array)) (local $sv.atmp (ref null $Array))
+                        (local $sv.i0 i32) (local $sv.itmp i32)))
+        (define skipped
+          (list `(func $collision (local $sv.a0 (ref null $Array)) ,loop)
+                `(func $partial (loop $again ,read
+                                  (drop (call $loop-vector-ref (local.get $w) (local.get $i)))))
+                `(func $fallback (block $vr.exit (nop)) ,loop)
+                `(func $conditional (loop $again (if (local.get $p) (then ,read) (else ,read))))))
+        (check-equal? (optimize skipped) skipped)
+        (for ([debug (list current-debug-allocations? current-debug-procedures?)])
+          (parameterize ([debug #t]) (check-equal? (optimize workers) workers))))
       (test-case "shared validation preserves aliasing, skipped accesses and callback errors"
         (define program
           '(let ()

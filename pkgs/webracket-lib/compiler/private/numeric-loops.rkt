@@ -561,13 +561,14 @@
   (define bypassed (make-hasheq))
   (define live (make-hasheq))
   (define budget 3)
+  (define validate (make-vector-validation-pass))
   (define group-available? (hash-has-key? cores '$loop-vector-ref/i32))
   ;; worker : datum? -> datum?
   ;;   Share the late vector traversal and declare only scratch locals used
   ;;   by successful proofs. Reuse those slots across disjoint loops.
   (define (worker f)
     (cond
-      [(or (and (zero? budget) (not group-available?)) (not (eq? (car f) 'func))) (walk f #f #f)]
+      [(not (eq? (car f) 'func)) (walk f #f #f #f)]
       [else
        (define-values (head body)
          (splitf-at (cddr f) (lambda (s) (and (pair? s) (memq (car s) '(param local type export result))))))
@@ -580,48 +581,64 @@
        (define (use! name)
          (unless used (set! used (make-hasheq)))
          (hash-set! used name #t))
-       (define rewritten (walk-list body (and eligible? use!) #f))
+       (define-values (validation-locals rewritten)
+         (validate head (lambda (observe) (walk-list body (and eligible? use!) #f observe))))
        (cond
          [(eq? body rewritten) f]
          [else
           (define scratch
             (if used (filter (lambda (d) (hash-has-key? used (cadr d))) range-locals) null))
-          `(func ,(cadr f) ,@head ,@scratch ,@rewritten)])]))
-  ;; walk-list : list? (or/c #f procedure?) (or/c #f procedure?) -> list?
+          `(func ,(cadr f) ,@head ,@scratch ,@validation-locals ,@rewritten)])]))
+  ;; walk-list : list? (or/c #f procedure?) (or/c #f procedure?) (or/c #f procedure?) -> list?
   ;;   Share unchanged instruction trees, especially in dynamic-only modules.
-  (define (walk-list xs use! group!)
+  (define (walk-list xs use! group! observe)
     (cond
       [(null? xs) xs]
       [else
-       (define a (walk (car xs) use! group!))
-       (define d (walk-list (cdr xs) use! group!))
+       (define a (walk (car xs) use! group! observe))
+       ;; The original loop follows its guard. Keep tracking wrapper liveness
+       ;; there without generating an extra fast path on the slow branch.
+       (define tail-observer
+         (and observe
+              (let ([e (car xs)])
+                (not (and (pair? e) (eq? (car e) 'block) (pair? (cdr e))
+                          (memq (cadr e) '($vr.exit $range.slow $stride.slow)))))
+              observe))
+       (define d (walk-list (cdr xs) use! group! tail-observer))
        (if (and (eq? a (car xs)) (eq? d (cdr xs))) xs (cons a d))]))
-  ;; walk : datum? (or/c #f procedure?) (or/c #f procedure?) -> datum?
+  ;; walk : datum? (or/c #f procedure?) (or/c #f procedure?) (or/c #f procedure?) -> datum?
   ;;   Still track literal calls and wrapper liveness in generated code,
   ;;   without analyzing cloned loops a second time.
-  (define (walk w use! group!)
+  (define (walk w use! group! observe)
     (cond
       [(not (pair? w)) w]
+      [observe
+       (observe w (lambda (track?) (instruction w use! group! (and track? observe))))]
+      [else (instruction w use! group! #f)]))
+  ;; instruction : pair? (or/c #f procedure?) (or/c #f procedure?) (or/c #f procedure?) -> datum?
+  ;;   Visit the final shape of generated loops before choosing shared accesses.
+  (define (instruction w use! group! observe)
+    (cond
       [(and use! (positive? budget) (eq? (car w) 'loop) (pair? (cdr w))
             (resumable-range w use!))
        => (lambda (fast)
             (set! budget (sub1 budget))
             ;; Permit one offset group inside the fast loop, without
             ;; attempting to specialize the generated range again.
-            (walk-list fast #f use!))]
+            (walk-list fast #f use! observe))]
       [(and use! group-available? (eq? (car w) 'loop))
-       (walk-list w use! use!)]
+       (walk-list w use! use! observe)]
       [(and group! group-available? (eq? (car w) 'block) (group-offset-reads w))
        => (lambda (replacement)
             (set! group-available? #f)
             (group! '$of.i)
             (group! '$of.a)
-            (walk-list replacement use! #f))]
+            (walk-list replacement use! #f observe))]
       [(and use! (eq? (car w) 'block)
             (for/or ([child (in-list (cdr w))])
               (and (pair? child) (eq? (car child) 'block) (pair? (cdr child))
                    (memq (cadr child) '($range.slow $stride.slow)))))
-       (walk-list w #f #f)]
+       (walk-list w #f #f observe)]
       [(and (memq (car w) '(call return_call ref.func))
             (vector-core-name (cadr w)))
        => (lambda (core)
@@ -632,18 +649,17 @@
             (cond
               [idx
                (hash-set! bypassed name #t)
-               (list* (car w) core (walk (caddr w) use! group!)
-                      `(i32.const ,idx) (walk-list (cddddr w) use! group!))]
+               (list* (car w) core (walk (caddr w) use! group! observe)
+                      `(i32.const ,idx) (walk-list (cddddr w) use! group! observe))]
               [else
                (hash-set! live name #t)
-               (walk-list w use! group!)]))]
-      [else (walk-list w use! group!)]))
+               (walk-list w use! group! observe)]))]
+      [else (walk-list w use! group! observe)]))
   (cond
     [(or (hash-empty? cores) (current-debug-allocations?) (current-debug-procedures?))
      forms]
     [else
-     (define rewritten (cons (share-vector-validation (map worker functions))
-                             (walk-list (cdr forms) #f #f)))
+     (define rewritten (cons (map worker functions) (walk-list (cdr forms) #f #f #f)))
      ;; Wait until module initializers and entry code have also been visited.
      (for ([name (in-hash-keys live)]) (hash-remove! bypassed name))
      (cond
